@@ -47,11 +47,18 @@ tasks:
     desc: Validate native backlog files with bl
     cmd: mise exec backlog -- bl check
 
+  typecheck:
+    desc: Type-check scripts and all workspace packages
+    cmds:
+      - mise exec bun -- bunx tsc --noEmit
+      - mise exec bun -- bun run --filter '*' typecheck
+
   check:
-    desc: Run all static checks (scripts, formatting, backlog)
+    desc: Run all static checks (scripts, formatting, typecheck, backlog)
     cmds:
       - task: check:scripts
       - task: check:format
+      - task: typecheck
       - task: check:backlog
 
   fix:
@@ -68,10 +75,15 @@ tasks:
     desc: Run all tests
     cmds:
       - task: test:worktree
+      - task: test:packages
 
   test:worktree:
     desc: Verify worktree env isolation, broker routing, and commit-msg hook
     cmd: mise exec bun -- bun test scripts
+
+  test:packages:
+    desc: Run tests across all workspace packages
+    cmd: mise exec bun -- bun run --filter '*' test
 
   ci:
     desc: Full local and CI gate (security, static checks, and tests)

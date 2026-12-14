@@ -1,0 +1,50 @@
+---
+# yaml-language-server: $schema=https://raw.githubusercontent.com/brettinternet/hum/main/hum.schema.json
+version: 1
+processes:
+  reference-server:
+    argv:
+      - mise
+      - exec
+      - task
+      - --
+      - task
+      - --silent
+      - setup:env:run
+      - --
+      - mise
+      - exec
+      - bun
+      - --
+      - bun
+      - run
+      - --cwd
+      - packages/reference-server
+      - dev
+    ready:
+      match: "reference-server listening on http://"
+    restart: on-failure
+  web:
+    after:
+      - reference-server
+    argv:
+      - mise
+      - exec
+      - task
+      - --
+      - task
+      - --silent
+      - setup:env:run
+      - --
+      - mise
+      - exec
+      - bun
+      - --
+      - bun
+      - run
+      - --cwd
+      - apps/web
+      - dev
+    ready:
+      match: "web listening on http://"
+    restart: on-failure

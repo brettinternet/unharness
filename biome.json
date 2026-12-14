@@ -19,10 +19,13 @@
       "packages/**/*.jsx",
       "scripts/**/*.ts",
       "scripts/**/*.js",
+      "apps/**/*.json",
+      "packages/**/*.json",
       "*.json",
       ".mcp.json",
       "!**/.worktrees",
-      "!**/dist"
+      "!**/dist",
+      "!**/node_modules"
     ]
   },
   "formatter": {

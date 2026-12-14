@@ -4,11 +4,16 @@ version: "3"
 
 tasks:
   init:
-    desc: Install tools, local env files, and Git hooks
+    desc: Install tools, workspace dependencies, local env files, and Git hooks
     cmds:
       - task: mise
+      - task: deps
       - task: env:init
       - task: lefthook
+
+  deps:
+    desc: Install Bun workspace dependencies from lockfile
+    cmd: mise exec bun -- bun install --frozen-lockfile
 
   mise:
     desc: Trust this repo's mise config and install pinned tools
@@ -22,6 +27,7 @@ tasks:
   worktree:
     desc: Prepare a checkout without starting or changing any stack
     cmds:
+      - task: deps
       - task: env:init
       - task: lefthook
 

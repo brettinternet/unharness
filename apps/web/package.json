@@ -1,0 +1,15 @@
+{
+  "name": "@unharness/web",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@unharness/protocol": "workspace:*"
+  },
+  "scripts": {
+    "dev": "bun --watch src/dev-server.ts",
+    "start": "bun src/dev-server.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "bun test --pass-with-no-tests"
+  }
+}
