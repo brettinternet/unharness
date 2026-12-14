@@ -449,7 +449,9 @@ next open.
 - Notifications use `session_id` as their `tag` so repeated doorbells collapse.
 - `POST /push/subscriptions` takes the browser's `PushSubscription` JSON plus an optional
   `preview_key`, and is idempotent by `(device_id, endpoint)`: re-registering updates and returns
-  the existing subscription ID.
+  the existing subscription ID. Re-registering with `preview_key: null` (or omitted) deletes any
+  stored `preview_key` for that subscription while keeping push active, so turning previews off
+  clears the server copy immediately.
 
 ### Notification Text
 
@@ -471,13 +473,15 @@ What a notification says is the device's choice, made in client settings:
 
 ### Delivery Format (Provisional)
 
-The push message body is a declarative push message (W3C Push API): `web_push: 8030`,
-`mutable: true`, and a `notification` whose `title` and `body` are fixed generic strings chosen by
-`kind`, whose `navigate` is `<home origin>/#open=<session_id>/<target_id>`, whose `tag` is the
-`session_id`, and whose `data` is the doorbell. Engines with declarative support show the generic
-notification even when the service worker never runs, which removes the revocation risk above; when
-the worker does run, it replaces the notification as described under Notification Text. Other
-engines hand the same JSON to the worker. The client strips `#open=` from history like `#pair=`.
+The push message body is a declarative push message (W3C Push API): top-level `web_push: 8030` and a
+`notification` object with `mutable: true`, fixed generic `title` and `body` strings chosen by
+`kind`, `navigate: "<home origin>/#open=<session_id>/<target_id>"`, `tag: "<session_id>"`,
+`app_badge` set from `badge`, and `data` holding the doorbell. Engines with declarative support show
+the generic notification and update the badge even when the service worker never runs, which removes
+the revocation risk above; when the worker does run on `notification.mutable: true`, Safari hands
+the proposed notification on `event.notification` (with `event.data === null`) and the worker
+replaces it as described under Notification Text. Engines without declarative support hand the same
+JSON to the worker on `event.data`. The client strips `#open=` from history like `#pair=`.
 
 This wrapper and sealed previews are unproven on iOS. A push spike on a real iPhone confirms or
 replaces them before the push work starts.

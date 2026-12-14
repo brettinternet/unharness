@@ -5,9 +5,9 @@ status: todo
 priority: low
 labels: [ops, security]
 milestone: m5-expansion
-blocked_by: [UNH-13]
+blocked_by: [UNH-14]
 created: 2026-12-14T22:50:07Z
-updated: 2026-12-14T22:50:15Z
+updated: 2026-12-14T23:19:36Z
 ---
 
 Document deploying one isolated container per household member behind Tailscale Serve HTTPS, each serving its own client as home backend: separate state volume, secrets, and scoped MCP endpoints, hybrid post-quantum TLS and SSH settings, and Tailscale VPN On Demand on phones so the backend is reachable when a notification is tapped.

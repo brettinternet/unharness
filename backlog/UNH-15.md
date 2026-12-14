@@ -5,9 +5,9 @@ status: draft
 priority: low
 labels: [bridge]
 milestone: m5-expansion
-blocked_by: [UNH-13]
+blocked_by: [UNH-14, UNH-6]
 created: 2026-12-14T21:36:42Z
-updated: 2026-12-14T22:50:15Z
+updated: 2026-12-14T23:19:36Z
 ---
 
 Build an optional standalone CLI and daemon adapter (`packages/bridge`: `unharness-bridge pi|claude|codex` or a Herdr daemon) that exposes coding-agent sessions over the same USP contract using the ACP mapping in `docs/protocol.md` §10 (stable ACP v1; adopt v2 when ratified). The bridge serves as the home backend for people without a personal assistant, and joins a personal assistant as a secondary backend once the client supports those.
