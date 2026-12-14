@@ -7,7 +7,9 @@ Backend**.
 
 Draft. The wire version is `usp/0` under `/usp/v0`. It changes freely, with no compatibility shims,
 until a real backend has carried daily use through the Telegram cutover. `usp/1` and `/usp/v1` are
-declared then, and later changes are additive.
+declared then, and later changes are additive. The normative machine-readable contract is generated
+from `packages/protocol` and committed under `packages/protocol/schemas/` (per-event JSON Schema
+Draft 2020-12 in `events/*.schema.json` and OpenAPI 3.2 in `openapi.json`).
 
 ## Why Another Protocol
 
@@ -229,7 +231,10 @@ reused sequence numbers.
 Timeline order is `seq` order. A live draft occupies the slot where its first delta arrived and is
 replaced in place by its `message.created`. Older history loads with
 `GET /sessions/:id/history?before_seq=N&limit=50`, which returns
-`{"events": [...], "has_more": true}`; backends may omit events superseded within that range.
+`{"events": [...], "has_more": true}`; backends may omit events superseded within that range. Each
+entry in `events[]` (both here and in `session.snapshot`) is an envelope
+`{"event": "<event_type>", "data": { ... }}` whose `data` matches the corresponding SSE event
+payload.
 
 ### Event Catalog
 
@@ -243,7 +248,7 @@ Durable events (persisted in the session log; all carry `seq`, `ts`, and SSE `id
 | `tool.started`       | `tool_call_id`, `name`, `label`, `args_preview`, `run_id?`, `approval_id?`, `subagent_id?`                                                                                                                           |
 | `tool.completed`     | `tool_call_id`, `status` (`ok\|error\|denied\|canceled`), `summary`, `run_id?`, `approval_id?`, `artifact_id?`                                                                                                       |
 | `subagent.started`   | `run_id`, `subagent_id`, `label`, `tier?` (`fast\|deep`), `model?`                                                                                                                                                   |
-| `subagent.completed` | `run_id`, `subagent_id`, `status`, `summary`, `artifact_id?`                                                                                                                                                         |
+| `subagent.completed` | `run_id`, `subagent_id`, `status` (`ok\|error\|canceled`), `summary`, `artifact_id?`                                                                                                                                 |
 | `approval.requested` | `session_id`, `approval_id`, `tool_name`, `args`, `action_hash`, `title`, `risk` (`normal\|high`), `host_badge?`, `warnings[]`, `expires_at`, `options[]`, `run_id?`                                                 |
 | `approval.resolved`  | `session_id`, `approval_id`, `option_id?`, `status` (`resolved\|expired\|withdrawn`), `resolved_by?`, `resolved_at`                                                                                                  |
 | `question.requested` | `session_id`, `question_id`, `prompt`, `options[]` (`id`, `label`), `allow_text`, `expires_at?`, `run_id?`                                                                                                           |
@@ -255,15 +260,15 @@ Durable events (persisted in the session log; all carry `seq`, `ts`, and SSE `id
 Live & control events (never persisted in the durable log, never allocate a new `seq`, never
 replayed):
 
-| Event Type         | Key Fields                                                                                                                                                                               |
-| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `session.snapshot` | `epoch`, `last_seq`, `session`, `events[]` (recent durable events up to `last_seq`), `pending_approvals[]`, `open_questions[]`, `active_runs[]` (sent with SSE `id: <epoch>:<last_seq>`) |
-| `session.updated`  | Full session summary matching `GET /sessions` (`id`, `title`, `status`, `unread_count`, `pending_approvals`, `open_questions`, `read_seq`, `last_seq`, …)                                |
-| `message.partial`  | `run_id`, `message_id`, `parts[]` (content so far)                                                                                                                                       |
-| `text.delta`       | `run_id`, `message_id`, `delta`                                                                                                                                                          |
-| `thinking.delta`   | `run_id`, `message_id`, `delta`                                                                                                                                                          |
-| `tool.progress`    | `tool_call_id`, `text`, `run_id?`                                                                                                                                                        |
-| `replay.complete`  | `last_seq`                                                                                                                                                                               |
+| Event Type         | Key Fields                                                                                                                                                                                                                                      |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `session.snapshot` | `epoch`, `last_seq`, `session`, `events[]` (recent durable event envelopes up to `last_seq`), `pending_approvals[]`, `open_questions[]`, `active_runs[]` (`run_id`, `trigger`, `model?`, `started_at`) (sent with SSE `id: <epoch>:<last_seq>`) |
+| `session.updated`  | Full session summary matching `GET /sessions` (`id`, `title`, `status`, `unread_count`, `pending_approvals`, `open_questions`, `read_seq`, `last_seq`, …)                                                                                       |
+| `message.partial`  | `run_id`, `message_id`, `parts[]` (content so far)                                                                                                                                                                                              |
+| `text.delta`       | `run_id`, `message_id`, `delta`                                                                                                                                                                                                                 |
+| `thinking.delta`   | `run_id`, `message_id`, `delta`                                                                                                                                                                                                                 |
+| `tool.progress`    | `tool_call_id`, `text`, `run_id?`                                                                                                                                                                                                               |
+| `replay.complete`  | `last_seq`                                                                                                                                                                                                                                      |
 
 Because `session.snapshot` is synthesized on connect as of `last_seq` and `session.updated` carries
 no `seq`, reconnecting or advancing `read_seq` never mutates the durable log or increments

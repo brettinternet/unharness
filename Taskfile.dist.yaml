@@ -47,6 +47,10 @@ tasks:
     desc: Validate native backlog files with bl
     cmd: mise exec backlog -- bl check
 
+  check:contract:
+    desc: Verify generated USP JSON Schema and OpenAPI 3.2 match source schemas
+    cmd: mise exec bun -- bun run --cwd packages/protocol check:contract
+
   typecheck:
     desc: Type-check scripts and all workspace packages
     cmds:
@@ -54,11 +58,12 @@ tasks:
       - mise exec bun -- bun run --filter '*' typecheck
 
   check:
-    desc: Run all static checks (scripts, formatting, typecheck, backlog)
+    desc: Run all static checks (scripts, formatting, typecheck, contract, backlog)
     cmds:
       - task: check:scripts
       - task: check:format
       - task: typecheck
+      - task: check:contract
       - task: check:backlog
 
   fix:

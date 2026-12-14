@@ -8,7 +8,12 @@
     ".": "./src/index.ts"
   },
   "scripts": {
-    "typecheck": "tsc --noEmit",
-    "test": "bun test --pass-with-no-tests"
+    "generate:contract": "bun run src/generate-contract.ts",
+    "check:contract": "bun run src/generate-contract.ts --check",
+    "test": "bun test --pass-with-no-tests",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "zod": "^4.6.7"
   }
 }

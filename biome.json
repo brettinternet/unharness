@@ -25,7 +25,8 @@
       ".mcp.json",
       "!**/.worktrees",
       "!**/dist",
-      "!**/node_modules"
+      "!**/node_modules",
+      "!packages/protocol/schemas"
     ]
   },
   "formatter": {

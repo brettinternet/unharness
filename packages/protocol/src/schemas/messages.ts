@@ -1,0 +1,105 @@
+import * as z from "zod/mini";
+import { BusyModeSchema, IdempotencyKeySchema, NonEmptyStringSchema } from "./common";
+
+export const TextPartSchema = z.looseObject({
+  type: z.literal("text"),
+  text: z.string(),
+});
+export type TextPart = z.infer<typeof TextPartSchema>;
+
+export const ThinkingPartSchema = z.looseObject({
+  type: z.literal("thinking"),
+  text: z.string(),
+});
+export type ThinkingPart = z.infer<typeof ThinkingPartSchema>;
+
+export const ArtifactPartSchema = z.looseObject({
+  type: z.literal("artifact"),
+  artifact_id: NonEmptyStringSchema,
+});
+export type ArtifactPart = z.infer<typeof ArtifactPartSchema>;
+
+const KNOWN_PART_TYPES = new Set(["text", "thinking", "artifact"]);
+
+/** Forward-compatible message part for unrecognized future part types. */
+export const UnknownPartSchema = z
+  .looseObject({
+    type: NonEmptyStringSchema,
+  })
+  .check(
+    z.refine((part) => !KNOWN_PART_TYPES.has(part.type), "Known message part failed validation"),
+  );
+export type UnknownPart = z.infer<typeof UnknownPartSchema>;
+
+export const MessagePartSchema = z.union([
+  TextPartSchema,
+  ThinkingPartSchema,
+  ArtifactPartSchema,
+  UnknownPartSchema,
+]);
+export type MessagePart = z.infer<typeof MessagePartSchema>;
+
+export const MessageRoleSchema = z.enum(["user", "assistant", "system"]);
+export type MessageRole = z.infer<typeof MessageRoleSchema>;
+
+export const MessageOriginSchema = z.enum(["user", "schedule", "proactive"]);
+export type MessageOrigin = z.infer<typeof MessageOriginSchema>;
+
+export const MessageDispositionSchema = z.enum(["started", "steered", "queued", "handled"]);
+export type MessageDisposition = z.infer<typeof MessageDispositionSchema>;
+
+export const MessageQueueStatusSchema = z.enum(["started", "canceled"]);
+export type MessageQueueStatus = z.infer<typeof MessageQueueStatusSchema>;
+
+export const AttachmentSchema = z.looseObject({
+  name: NonEmptyStringSchema,
+  mime_type: NonEmptyStringSchema,
+  data: NonEmptyStringSchema,
+});
+export type Attachment = z.infer<typeof AttachmentSchema>;
+
+export const ClientContextSchema = z.looseObject({
+  device: z.optional(z.enum(["mobile", "desktop", "tablet", "other"])),
+  input: z.optional(z.enum(["text", "voice", "share", "shortcut"])),
+  timezone: z.optional(NonEmptyStringSchema),
+});
+export type ClientContext = z.infer<typeof ClientContextSchema>;
+
+export const SendMessageRequestSchema = z
+  .looseObject({
+    idempotency_key: IdempotencyKeySchema,
+    text: z.optional(z.string()),
+    mode: z.optional(BusyModeSchema),
+    reply_to: z.optional(NonEmptyStringSchema),
+    option_id: z.optional(NonEmptyStringSchema),
+    attachments: z.optional(z.array(AttachmentSchema)),
+    client_context: z.optional(ClientContextSchema),
+  })
+  .check(
+    z.refine(
+      (msg) =>
+        (msg.text !== undefined && msg.text.length > 0) ||
+        msg.option_id !== undefined ||
+        (msg.attachments !== undefined && msg.attachments.length > 0),
+      "Message must include non-empty text, an option_id, or at least one attachment",
+    ),
+  );
+export type SendMessageRequest = z.infer<typeof SendMessageRequestSchema>;
+
+export const SendMessageResponseSchema = z.looseObject({
+  message_id: NonEmptyStringSchema,
+  disposition: MessageDispositionSchema,
+});
+export type SendMessageResponse = z.infer<typeof SendMessageResponseSchema>;
+
+export const StopRequestSchema = z.looseObject({
+  idempotency_key: IdempotencyKeySchema,
+  target_id: z.optional(NonEmptyStringSchema),
+});
+export type StopRequest = z.infer<typeof StopRequestSchema>;
+
+export const StopResponseSchema = z.looseObject({
+  stopped: z.boolean(),
+  target_id: z.optional(NonEmptyStringSchema),
+});
+export type StopResponse = z.infer<typeof StopResponseSchema>;
