@@ -1,0 +1,58 @@
+---
+# yaml-language-server: $schema=https://taskfile.dev/schema.json
+version: "3"
+
+tasks:
+  init:
+    desc: Install tools, local env files, and Git hooks
+    cmds:
+      - task: mise
+      - task: env:init
+      - task: lefthook
+
+  mise:
+    desc: Trust this repo's mise config and install pinned tools
+    cmds:
+      - mise trust -q
+      - mise install -q
+    preconditions:
+      - sh: command -v mise
+        msg: Mise is not installed
+
+  worktree:
+    desc: Prepare a checkout without starting or changing any stack
+    cmds:
+      - task: env:init
+      - task: lefthook
+
+  env:init:
+    desc: Create private local overrides and stable worktree identity, then validate
+    cmds:
+      - mise exec bun -- bun scripts/worktree-env.ts
+      - task: env:check
+
+  env:check:
+    desc: Validate and resolve the Varlock environment
+    cmd: '{{.ENV_RUN}} -- true && echo "Environment valid"'
+
+  env:encrypt:
+    desc: Encrypt one value for use in .env.local
+    cmd: mise exec varlock -- varlock encrypt
+
+  env:run:
+    desc: Run a command with scoped Varlock environment values
+    cmd: "{{.ENV_RUN}} -- {{.CLI_ARGS}}"
+
+  env:lock:
+    desc: Lock the Varlock local encryption session
+    cmd: mise exec varlock -- varlock lock
+
+  upgrade:
+    desc: Upgrade pinned project tools and rewrite mise.toml
+    cmd: mise upgrade --bump --local
+
+  lefthook:
+    desc: Install Lefthook Git hooks
+    cmd: mise exec lefthook -- lefthook install
+    preconditions:
+      - test -f lefthook.yaml

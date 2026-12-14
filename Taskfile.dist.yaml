@@ -1,0 +1,81 @@
+---
+# yaml-language-server: $schema=https://taskfile.dev/schema.json
+version: "3"
+
+vars:
+  # Varlock normally gives ambient env priority. Drop checkout-scoped vars
+  # inherited from another worktree; local files are authoritative.
+  ENV_RUN: >-
+    env -u DEV_ENV_ID -u LOCAL_DOMAIN -u APP_HOST
+    -u APP_BIND_HOST -u APP_PORT -u API_PORT -u APP_URL -u API_URL
+    -u BROKER_URL -u TIMEZONE -u LOCAL_BROKER_DIR -u LOCAL_BROKER_NETWORK
+    mise exec varlock -- varlock run
+    -p "{{.ROOT_DIR}}/.env.schema" -p "{{.ROOT_DIR}}/.env.local"
+    -p "{{.ROOT_DIR}}/.env.worktree.local"
+
+includes:
+  setup: .taskfiles/setup.yaml
+  broker: .taskfiles/broker.yaml
+
+tasks:
+  default:
+    silent: true
+    cmd: task -l
+
+  init:
+    desc: Install pinned tools, local env files, and Git hooks
+    aliases: [setup]
+    cmds:
+      - task: setup:init
+
+  check:staged:
+    desc: Run fast pre-commit checks scoped to staged files
+    aliases: [check-staged]
+    cmd: mise exec lefthook -- lefthook run pre-commit
+
+  check:scripts:
+    desc: Lint and format-check JS/TS/JSON and shell scripts (Biome + ShellCheck)
+    cmds:
+      - mise exec biome -- biome check
+      - mise exec shellcheck -- shellcheck scripts/*.sh scripts/check-commit-message
+
+  check:format:
+    desc: Check YAML and Markdown formatting with Prettier
+    cmd: mise exec prettier -- prettier --check .
+
+  check:backlog:
+    desc: Validate native backlog files with bl
+    cmd: mise exec backlog -- bl check
+
+  check:
+    desc: Run all static checks (scripts, formatting, backlog)
+    cmds:
+      - task: check:scripts
+      - task: check:format
+      - task: check:backlog
+
+  fix:
+    desc: Auto-format and apply safe lint fixes across the project
+    cmds:
+      - mise exec biome -- biome check --write
+      - mise exec prettier -- prettier --write .
+
+  security:
+    desc: Scan Git history for leaked secrets
+    cmd: mise exec betterleaks -- betterleaks git --redact --verbose --no-banner
+
+  test:
+    desc: Run all tests
+    cmds:
+      - task: test:worktree
+
+  test:worktree:
+    desc: Verify worktree env isolation, broker routing, and commit-msg hook
+    cmd: mise exec bun -- bun test scripts
+
+  ci:
+    desc: Full local and CI gate (security, static checks, and tests)
+    cmds:
+      - task: security
+      - task: check
+      - task: test

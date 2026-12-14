@@ -1,0 +1,16 @@
+---
+# yaml-language-server: $schema=https://taskfile.dev/schema.json
+version: "3"
+
+tasks:
+  enable:
+    desc: Register this checkout's optional HTTPS route (https://APP_HOST) with ../local
+    cmd: "{{.ENV_RUN}} -- mise exec bun -- bun scripts/broker-route.ts enable"
+
+  disable:
+    desc: Remove only this checkout's optional route from ../local
+    cmd: "{{.ENV_RUN}} -- mise exec bun -- bun scripts/broker-route.ts disable"
+
+  status:
+    desc: Show direct and optional ../local broker URLs for this checkout
+    cmd: "{{.ENV_RUN}} -- mise exec bun -- bun scripts/broker-route.ts status {{.CLI_ARGS}}"

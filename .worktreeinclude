@@ -1,0 +1,5 @@
+# Copy-on-write on supported filesystems; full-copy fallback elsewhere.
+# Uncomment allowlisted dependency caches once Bun workspace packages are installed:
+# /node_modules/
+
+# Never copy .env*, secrets, .state/, PID files, build output, or test results.

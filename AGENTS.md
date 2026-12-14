@@ -1,0 +1,75 @@
+@AGENTS.local.md
+
+# Agents
+
+## Overview
+
+**Unharness** (`unharness.dev`) is an open, privacy-owned client and minimal Session Protocol
+(**USP v1**) for durable personal AI assistants and remote agents. It is deliberately lean: no
+central hub database, no Kanban boards, no built-in LLM runtime, and no vendor lock-in.
+
+Read [`docs/architecture.md`](./docs/architecture.md), [`docs/protocol.md`](./docs/protocol.md),
+and [`docs/security.md`](./docs/security.md) before changing protocol contracts, client state, or
+security boundaries.
+
+## Tooling & Fast Feedback
+
+- Install pinned tools, local env files, and Git hooks with `task init`.
+- Use project `task` targets instead of reconstructing commands. Invoke managed tools via
+  `mise exec <tool> -- <cmd>` (or `mise exec -- <cmd>`).
+- Use the smallest verification loop that covers your change:
+
+| Change                                  | Run                  |
+| --------------------------------------- | -------------------- |
+| Before every commit (staged files only) | `task check:staged`  |
+| TypeScript, JSON, or shell scripts      | `task check:scripts` |
+| YAML or Markdown docs                   | `task check:format`  |
+| Backlog integrity                       | `task check:backlog` |
+| Tests                                   | `task test`          |
+| Full local and CI gate                  | `task ci`            |
+
+- Format with `task fix`. Never run Prettier from a subdirectory (it resolves `.prettierignore`
+  relative to cwd).
+- Use Conventional Commits (`type(scope): summary`); enforced by Lefthook's `commit-msg` hook.
+
+## Architecture & Security Invariants
+
+Treat every tracked file and commit as public-safe:
+
+- Never commit credentials, real hostnames, tailnet names, personal emails, local directory paths,
+  or private transcripts. Use generic synthetic placeholders (`acme`, `example.test`, `example.com`).
+- **Never pass bearer tokens in URL query strings** (including SSE endpoints). Always use
+  `fetch`-based SSE with `Authorization: Bearer ...` headers or same-origin `HttpOnly` cookies.
+- **Bind approvals cryptographically:** Client approval resolutions must echo the server-provided
+  `action_hash` (`SHA-256(toolName + canonicalArgs)`). Never approve blindly by ID alone.
+- **Sanitize untrusted content:** Never execute raw HTML in Markdown. Render HTML/SVG artifacts only
+  inside opaque-origin sandboxed iframes with strict CSP so prompt-injected artifacts cannot access
+  client credentials or IndexedDB.
+- **Content-free push doorbells:** Push notifications carry opaque wake metadata only (or end-to-end
+  encrypted ciphertext), never plaintext private content through third-party push relays.
+- **Zero telemetry / zero third-party CDNs:** Bundle assets and fonts locally.
+- **Stay bloat-free:** The client stays a fast, responsive session/approval/artifact surface. Refuse
+  feature creep (Kanban, generic shell execution, central hub DBs) unless an explicit backlog item
+  and architecture decision authorize it.
+
+## Backlog (`bl`)
+
+- `backlog/` is the native `bl` task queue configured in `backlog.yaml` (prefix `UNH`). Read and
+  modify tasks strictly through `mise exec backlog -- bl`; never edit item Markdown directly.
+- Run `mise exec backlog -- bl instructions workflow` once per session before changing items.
+- Pick and claim work in one step with one stable session:
+  `mise exec backlog -- bl next --claim --start --session SESSION --json`.
+- Renew with `mise exec backlog -- bl heartbeat --session SESSION` before half TTL.
+- Record concrete verification evidence on each acceptance criterion (`bl ac ID check N --evidence ...`)
+  before completing with `bl done ID --session SESSION`.
+
+## Git & Worktrees
+
+- Agent-created branches MUST be Worktrunk worktrees under `.worktrees/`; do not create feature
+  branches in the primary checkout unless explicitly instructed.
+- Create one with
+  `mise exec worktrunk -- wt switch --create <branch> --base main --no-cd --format=json`.
+- Remove finished worktrees via `wt remove <branch> --foreground` so `[pre-remove]` stops Hum and
+  cleans up any optional local broker route.
+- Use `gh` for GitHub operations. Never run `git push` or open pull requests without explicit
+  instruction.

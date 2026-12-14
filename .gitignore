@@ -1,0 +1,38 @@
+# Env vars
+.env
+.env.local
+.env.*.local
+
+# Local runtime state
+.state/
+
+# Build outputs
+dist/
+coverage/
+
+# Tools
+/Taskfile.yaml
+/Taskfile.yml
+/.task/
+mise.local.toml
+mise.*.local.toml
+
+# Git worktrees
+/.worktrees/
+
+# AI
+.claude/settings.local.json
+.opencode/
+CLAUDE.local.md
+GEMINI.local.md
+AGENTS.local.md
+
+# Shared with .mcp.json; overrides a global ignore
+!/.pi/mcp.json
+!/.worktreeinclude
+
+# Dependencies
+node_modules/
+
+# System
+.DS_Store

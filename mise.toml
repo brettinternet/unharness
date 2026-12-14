@@ -1,0 +1,22 @@
+#:schema https://mise.en.dev/schema/mise.json
+
+[tool_alias]
+backlog = "github:brettinternet/backlog"
+hum = "github:brettinternet/hum"
+varlock = "github:dmno-dev/varlock"
+
+[tools]
+backlog = { version = "latest", minimum_release_age = "0" }
+betterleaks = "1.10.1"
+biome = "2.6.10"
+bun = "1.4.5"
+hum = { version = "latest", minimum_release_age = "0" }
+lefthook = "latest"
+prettier = "3.10.2"
+shellcheck = "0.12.0"
+task = "3.55.0"
+varlock = { version = "1.22.0", version_prefix = "varlock@" }
+worktrunk = "latest"
+
+[settings]
+npm.package_manager = "bun"

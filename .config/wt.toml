@@ -1,0 +1,22 @@
+# Ordered, blocking setup: separate [[pre-start]] blocks run sequentially.
+# Never hand an agent a half-prepared checkout or start background services here.
+[[pre-start]]
+tools = "mise trust && mise install"
+
+# Uncomment after adding dependency paths to .worktreeinclude:
+# [[pre-start]]
+# dependencies = "mise exec worktrunk -- wt step copy-ignored --require-include"
+
+[[pre-start]]
+setup = "mise exec -- task setup:worktree"
+
+[pre-remove]
+hum = "mise exec -- hum --project {{ worktree_path }} down"
+broker = "mise exec -- task --dir {{ worktree_path }} broker:disable"
+
+[aliases]
+# Read-only: the primary stack runs primary-checkout code, not branch edits.
+shared = "mise exec -- hum --project {{ primary_worktree_path }} status"
+up = "mise exec -- hum --project {{ worktree_path }} up --detach"
+broker-on = "mise exec -- task --dir {{ worktree_path }} broker:enable"
+broker-off = "mise exec -- task --dir {{ worktree_path }} broker:disable"
