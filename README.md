@@ -31,8 +31,8 @@ It is built first for people who run a self-hosted, always-on assistant and reac
 app today, and second for people who want their coding agents in the same pocket client through a
 bridge.
 
-**Status:** Design and backlog; no client code yet. The protocol is a draft (`usp/0`) and changes
-freely until it has carried daily use.
+**Status:** Early workspace scaffold (`packages/protocol`, `packages/reference-server`,
+`apps/web`). The protocol is a draft (`usp/0`) and changes freely until it has carried daily use.
 
 ## Documentation
 
@@ -74,8 +74,9 @@ task check:staged   # Staged files only (Biome, Prettier, ShellCheck, Betterleak
 task check:scripts  # Biome + ShellCheck
 task check:format   # Prettier (YAML & Markdown)
 task check:backlog  # Validate native bl backlog
+task typecheck      # TypeScript strict check across scripts and workspaces
 task security       # Betterleaks secret scan
-task test           # Automated tests
+task test           # Automated tests (scripts + workspaces)
 task ci             # Full local & CI gate
 task fix            # Auto-format Biome + Prettier
 ```

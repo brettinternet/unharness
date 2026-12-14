@@ -31,6 +31,9 @@ jobs:
         with:
           install_args: backlog bun biome prettier shellcheck betterleaks task varlock
 
+      - name: Install workspace dependencies
+        run: task setup:deps
+
       - name: Initialize local environment files
         run: task setup:env:init
 
