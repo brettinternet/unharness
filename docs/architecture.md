@@ -1,10 +1,12 @@
-# Architecture & UX Design
+# Architecture
+
+How the system is put together. How it looks and behaves is in [design.md](./design.md).
 
 ## 1. Product Thesis
 
 **Unharness** is the client you carry when a terminal doesn't make sense: a fast, privacy-owned
 surface for durable personal AI assistants and remote agents, plus the minimal Session Protocol
-(**USP v1**) that lets any backend use it.
+(**USP**) that lets any backend use it.
 
 Rather than wrapping interactive CLI terminals with brittle hook parsers or forcing agents onto a
 heavy central hub (Postgres + Redis), Unharness inverts the seam:
@@ -15,27 +17,28 @@ heavy central hub (Postgres + Redis), Unharness inverts the seam:
    unsolicited proactive messages.
 3. **CLI agents** (`pi`, `claude`, `codex`) plug into the _exact same_ client later through an
    optional adapter (`packages/bridge` over ACP / Herdr).
-4. **The client aggregates multiple backends locally on the device**, giving one view across a
-   personal assistant, household containers, and remote coding sessions with zero central broker.
+4. **The client needs no central broker.** It connects straight to its home backend. Client state is
+   keyed by backend from the start, so secondary backends (a coding-agent bridge, a household
+   container) are added later without a migration.
 
 ```text
   ┌──────────────────────────────────────────────────────────────────────┐
   │            UNHARNESS CLIENT (Desktop + Mobile PWA / SwiftUI)         │
-  │  • Multi-backend aggregation (client-side, zero central hub)         │
-  │  • Thread-first: opens into the default session · Needs You inbox    │
+  │  • Home backend first · secondary backends later · no central hub    │
+  │  • Thread-first: opens into the default session · Needs You dock     │
   │  • Thread: 60fps streaming · Steer / Follow-up / Stop                │
-  │  • Collapsible thinking, tool calls, and subagent/deep-worker pills  │
+  │  • One activity line per stretch of thinking, tools, and subagents   │
   │  • Content-bound approval cards · Question quick replies · Voice     │
   │  • IndexedDB cold-start cache · VAPID Web Push / APNs doorbell       │
   └──────────────────────────────────┬───────────────────────────────────┘
-                                     │  Unharness Session Protocol (USP v1)
+                                     │  Unharness Session Protocol (USP)
          ┌───────────────────────────┴───────────────────────────┐
          ▼                                                       ▼
   ┌──────────────────────────────┐            ┌──────────────────────────────┐
   │ BACKEND #1: Native Daemon    │            │ BACKEND #2: Optional Bridge  │
   │ Durable Personal Agent       │            │ (Phase 2: ACP / Herdr)       │
   │ • Bun + SQLite (1 container  │            │ • Exposes pi / claude /      │
-  │   per household member)      │            │   codex over USP v1          │
+  │   per household member)      │            │   codex over USP             │
   │ • Thin host MCP bridges      │            │ • Optional daemon mode to    │
   │   across private network     │            │   spawn sessions from UI     │
   └──────────────────────────────┘            └──────────────────────────────┘
@@ -46,9 +49,10 @@ heavy central hub (Postgres + Redis), Unharness inverts the seam:
 Every backend may serve the client bundle at `/`. The one a user installs the PWA from is that
 install's **home backend**: it is same-origin (cookie credential, zero CORS) and it is the only
 backend that can send push doorbells, because Web Push binds a service worker registration to one
-VAPID key. Other backends are added cross-origin with bearer tokens and stay live while the client
-is open. Attention from them reaches a closed phone through the home backend's agent (for example,
-a personal assistant that already watches coding sessions) or on next open.
+VAPID key. The first release talks to the home backend only. Secondary backends, when they arrive,
+are added cross-origin with bearer tokens and stay live while the client is open; attention from
+them reaches a closed phone through the home backend's agent (for example, a personal assistant that
+already watches coding sessions) or on next open.
 
 ## 2. Explicit Non-Goals (Anti-Bloat Guardrails)
 
@@ -62,26 +66,39 @@ scope**:
   calm conversational, approval, and artifact interface—not an IDE.
 - **No generic shell execution** or implicit host access.
 - **No third-party cloud telemetry, fonts, CDNs, or proprietary license gates.**
-- **No message edit/fork in v1.** Durable assistant logs are append-only; steering covers the
-  correction case. Add it as a capability only when a backend needs it.
+- **No message edit/fork.** Durable assistant logs are append-only; steering covers the correction
+  case. Add it as a capability only when a backend needs it.
 
 ## 3. Recommended Stack
 
 Single-language TypeScript monorepo on **Bun workspaces** with zero external database dependencies:
 
-| Package / App               | Stack                                                                                | Responsibility                                                                                       |
-| --------------------------- | ------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------- |
-| `packages/protocol`         | TypeScript (strict), Zod 4 (`zod/mini` in the client), `fetch`-based SSE reader      | Canonical USP v1 schemas (JSON Schema + OpenAPI 3.2 output), client SDK, server helpers, conformance |
-| `packages/reference-server` | Bun `Bun.serve` + `bun:sqlite`                                                       | Reference USP v1 backend for client dev, E2E tests, and demos, built on the server helpers           |
-| `apps/web`                  | Vite, React 19, TypeScript, Tailwind CSS v4, Base UI, Zustand, TanStack Virtual, PWA | Snappy Desktop + Mobile PWA (installable on iOS/macOS/Linux/Android, same-origin embeddable)         |
-| `packages/bridge` _(Ph. 2)_ | Bun + ACP / Herdr adapter                                                            | Optional CLI/daemon exposing coding agents (`pi`, `claude`, `codex`) over USP v1                     |
-| `apps/ios` _(Ph. 2)_        | SwiftUI (iOS / iPadOS / macOS)                                                       | Thin native Apple client over USP v1 with APNs `.p8` doorbell, Live Activities, PQ Face ID           |
+| Package / App               | Stack                                                                           | Responsibility                                                                                    |
+| --------------------------- | ------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| `packages/protocol`         | TypeScript (strict), Zod 4 (`zod/mini` in the client), `fetch`-based SSE reader | Canonical USP schemas (JSON Schema + OpenAPI 3.2 output), client SDK, server helpers, conformance |
+| `packages/reference-server` | Bun `Bun.serve` + `bun:sqlite`                                                  | Reference USP backend on the server helpers, with named scenarios for dev, E2E, perf, and demos   |
+| `apps/web`                  | Vite, React 19, TypeScript, Tailwind CSS v4, Base UI, Zustand, PWA              | Snappy Desktop + Mobile PWA (installable on iOS/macOS/Linux/Android, same-origin embeddable)      |
+| `packages/bridge` _(Ph. 2)_ | Bun + ACP / Herdr adapter                                                       | Optional CLI/daemon exposing coding agents (`pi`, `claude`, `codex`) over USP                     |
+| `apps/ios` _(Ph. 2)_        | SwiftUI (iOS / iPadOS / macOS)                                                  | Thin native Apple client over USP with APNs doorbell, Live Activities, PQ Face ID                 |
 
 **Server helpers** (`@unharness/protocol/server`) own the parts every backend otherwise gets subtly
-wrong: the epoch + `seq` event log, durable/live event split, `Last-Event-ID` replay and snapshot
-fallback, keepalives, idempotency, read cursors, and `action_hash` computation and atomic approval
-consumption. The reference server, the personal agent channel, and the bridge all use them, so
-conformance fixes land once.
+wrong:
+
+- pairing codes and the device registry: hashed tokens, constant-time comparison, scopes, and the
+  list and revoke calls behind a backend's admin CLI;
+- the epoch + `seq` event log, the durable/live event split, `Last-Event-ID` replay and snapshot
+  fallback, and keepalives;
+- idempotency, cookie `Origin` checks, and read cursors;
+- `action_hash` computation and atomic approval consumption;
+- the push subscription registry, doorbell sealing, and delivery;
+- same-origin serving of the client bundle with its Content-Security-Policy.
+
+The reference server, the personal agent channel, and the bridge all use them, so security-critical
+code is written once and conformance fixes land once.
+
+**Named scenarios.** The reference server ships deterministic scenarios (`fast-stream`,
+`long-thread`, `approval-race`, `proactive-briefing`, `offline-resume`). They are the single fixture
+behind client development, `task e2e`, the performance budgets in §4, and demos.
 
 ### Why a Lean Custom Thread Renderer Over Heavy Chat Frameworks
 
@@ -93,114 +110,37 @@ streamed back on that same request. Durable personal assistants violate that ass
 - Two open devices (desktop + phone) must stay mirrored in real time, including mid-run `steer`
   updates and cross-device approval resolution.
 
-Building the thread view with **React 19 + Zustand + TanStack Virtual + incremental block Markdown**
-(while keeping USP v1 events aligned with AG-UI concepts so external adapters stay trivial) avoids
-fighting framework assumptions and keeps the initial JS bundle under **150 KB gzipped**.
+Building the thread view with **React 19 + Zustand + incremental block Markdown** (while keeping USP
+events aligned with AG-UI concepts so external adapters stay trivial) avoids fighting framework
+assumptions and keeps the initial JS bundle under **150 KB gzipped**.
 
-## 4. UX & Ergonomics
+## 4. Performance Budgets
 
-Every layout and interaction decision favors calmness, speed, and zero visual noise.
+Budgets are outcomes measured against a named scenario, not mechanisms.
 
-### Navigation & Triage
+| Metric               | Budget                                                                           | Measured by                                                            |
+| -------------------- | -------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| Cold start           | `< 100 ms` from app script start to first paint of the cached thread             | `performance.measure` in `long-thread`; recorded on a real iPhone      |
+| Initial JS (gzip)    | `< 150 KB`                                                                       | Bundle size check in `task ci`                                         |
+| Streaming smoothness | No main-thread task over 50 ms while streaming; the view stays pinned to the end | Trace of `fast-stream` (100 tokens/s) at 4x CPU throttle in `task e2e` |
+| Long thread          | Rendered DOM node count stays bounded as history grows                           | `long-thread` (2,000 durable events) in `task e2e`                     |
+| Replay payload       | No deltas replayed; inline previews at most 4 KiB; full artifacts fetched lazily | Conformance suite                                                      |
 
-- **Thread-first launch:** The app opens straight into the session marked `default` (or the last
-  one viewed). There is no home screen to get past.
-- **Two groups, in a desktop sidebar or mobile drawer:**
-    1. **Needs You** lists individual approvals and questions across every connected backend, each
-       answerable in place, with a badge count. It is hidden when empty.
-    2. **Sessions** lists pinned sessions first (pins are client-local), then everything else by
-       recency, filterable by backend. A small inline dot shows work in progress; rows never move
-       between groups when a run starts or stops.
-- **Read state syncs:** Opening a thread advances the backend read cursor, so the badge clears on
-  every device and pending escalations are acknowledged.
-- **Keyboard-first desktop:** `Cmd+K` session switcher, `Enter` send, arrow navigation through Needs
-  You items.
+The cold-start number is a target until it has been measured on a real iPhone, where IndexedDB open
+time varies widely; the mirror milestone (§8) records the measurement and revises the budget.
 
-### Calm, Scannable Conversation View
+Starting approach, kept only while the budgets hold:
 
-- **Prose-first hierarchy:** Assistant responses take visual priority. Thinking blocks, Tier-1 tool
-  calls, and subagent runs collapse into compact, single-line activity pills
-  (`Calendar · 2 events`, `Deep worker · researching...`, `Watch · 3 deltas`) that expand cleanly on
-  click/tap without flooding the transcript. A running subagent's pill holds its own stop control.
-- **Origin labels:** Proactive and scheduled messages carry a quiet label (`Scheduled · Morning
-briefing`) so unsolicited content is never mistaken for a reply.
-- **No unwanted auto-popups:** Artifacts and rich previews open on explicit tap into a desktop
-  split drawer or mobile bottom sheet—never hijacking viewport focus on session reopen.
-- **Draft cards:** Outbound drafts (messages, emails, PR replies) render as cards with inline edit,
-  one-tap copy, and a hand-off: the system share sheet, or a prefilled `mailto:` / `sms:` link when
-  the draft names a channel.
-- **Questions as quick replies:** `question.requested` renders its options as buttons above the
-  composer; tapping one sends the answer as a normal message. When `allow_text: true`, a dismissible
-  "Answering: …" bar above the composer binds typed replies to `reply_to` while letting the user
-  dismiss it to send an unrelated message without closing the question.
+- Accumulate deltas outside React state and flush once per animation frame.
+- Parse only the streaming tail of Markdown; memoize finished blocks.
+- Render recent history, page older events on scroll, and set `content-visibility: auto` on settled
+  items.
+- Lazy-load the syntax highlighter, artifact viewers, and voice recorder.
 
-### Composer & Mid-Run Control
+Add list virtualization only if `long-thread` misses its budget. It hides rows from browser find and
+assistive tech, and reverse-scroll virtualization is still unreliable on iOS Safari.
 
-- **Always unlocked:** Typing while a run is active never locks the input.
-- **Keys:** `Enter` sends, and steers while a run is active. `Shift+Enter` inserts a newline.
-  `Opt+Enter` queues a follow-up instead. `Cmd+.` stops the run. `Esc` only closes overlays, so
-  dismissing `Cmd+K` can never kill a long deep-worker run.
-- **One action button:** It is Send when the composer has text and Stop when the composer is empty
-  during a run. Stop never sits next to Send, so a mis-tap cannot kill a run. On mobile, long-press
-  Send queues a follow-up.
-- **Visible disposition:** Sent bubbles show `steered` or `queued` from the server's response. A
-  queued follow-up can be canceled until it runs.
-- **Sub-16ms optimistic feedback:** User messages appear immediately with a client-generated
-  `idempotency_key` and reconcile when echoed on the SSE stream.
-- **Nothing typed is lost:** Unsent text persists per session across reloads, and messages sent
-  offline wait in an IndexedDB outbox and retry with the same `idempotency_key` when the network
-  returns.
-
-### High-Signal Approval Cards
-
-- Clear visual contrast with **action summary**, **host/trust badge** (including prominent
-  `CROSS-HOST WARNING` or `RESTRICTED` indicators when supplied by the backend), **exact bound
-  payload preview** rendered on-device from the hashed `args` (recipient, message body, calendar
-  time, worktree/command), **expiry countdown**, thumb-sized option buttons (**hold-to-approve** on
-  `risk: "high"` cards to prevent accidental taps), and batch approval (`allow_once` only, excluding
-  unreviewed `risk: "high"` cards) when backend policy allows.
-
-### Voice & OS Hooks
-
-- **Thumb-zone Voice button:** Tap-to-record or press-and-hold with live audio level meter, swipe or
-  tap to cancel, automatic codec selection by probing `MediaRecorder.isTypeSupported`, and upload to
-  the backend's STT endpoint (e.g., local `mlx_whisper`). The transcript lands in the composer for
-  review before sending.
-- **OS integration:**
-    - **PWA (Phase 1):** Installable Home Screen app, Web Share Target (share URLs/text/images into a
-      session), iOS Shortcuts / Action Button compatible REST endpoint over Tailscale HTTPS (using a
-      bearer device token minted via `POST /v1/pair`).
-    - **Native SwiftUI (Phase 2):** iOS Share Extension, Siri / App Intents, Lock Screen / Dynamic
-      Island Live Activities, hardware post-quantum Face ID confirmation on high-risk approvals
-      (iOS 26+ CryptoKit `SecureEnclave.MLDSA65`), on-device Speech dictation.
-
-### Visual Direction
-
-- **System type:** `system-ui` and `ui-monospace` stacks give native feel on every platform with
-  zero font bytes to bundle. Sizes are `rem`-based so the user's text size setting applies.
-- **Color means attention:** Neutral surfaces and one accent for interactive elements. A single
-  attention hue is reserved for Needs You items and approval cards, so color always means "act".
-- **Shape follows role:** Assistant prose runs full-width without a bubble; user messages are
-  compact, right-aligned bubbles; activity pills are single quiet lines.
-- **Motion only for state change** (pill expand, card collapse on resolve), at most 150 ms, and none
-  under `prefers-reduced-motion`. Light and dark follow the system.
-- **Accessible by default:** 44 pt minimum touch targets, labeled pills and cards for VoiceOver, and
-  a polite live region that announces new approvals and questions—never individual tokens.
-
-## 5. Performance Architecture & Budgets
-
-| Metric                        | Target Budget                  | Mechanism                                                                            |
-| ----------------------------- | ------------------------------ | ------------------------------------------------------------------------------------ |
-| Cold-start perceived render   | `< 100 ms`                     | Render cached sessions + recent messages from IndexedDB, reconcile SSE delta async   |
-| Initial PWA JS bundle (gzip)  | `< 150 KB`                     | Lazy-load syntax highlighter, artifact viewers, and voice recorder on demand         |
-| Streaming frame rate (mobile) | `60 fps` steady                | Accumulate SSE deltas in a mutable ref; flush to React state once per `rAF` tick     |
-| Markdown re-parse cost        | `O(active block)`              | Freeze completed Markdown blocks with `React.memo`; only parse the streaming tail    |
-| Long thread DOM node count    | Bounded (`@tanstack/virtual`)  | Virtualized timeline with sticky-bottom autoscroll that yields immediately on drag   |
-| Replay payload                | Bounded (inline preview <=4KB) | Deltas are never replayed; tool outputs are truncated; full artifacts fetched lazily |
-
-Measure the cold-start budget on a real iPhone: IndexedDB open time on iOS Safari varies widely.
-
-## 6. Technical Pitfalls & Concrete Mitigations
+## 5. Technical Pitfalls & Concrete Mitigations
 
 1. **iOS Safari kills background SSE connections within seconds.**
     - _Mitigation:_ Never treat an SSE connection as permanent. Durable events carry
@@ -209,7 +149,7 @@ Measure the cold-start budget on a real iPhone: IndexedDB open time on iOS Safar
 2. **Browser mixed-content blocking breaks HTTPS PWA -> HTTP LAN backends.**
     - _Mitigation:_ Same-origin static serving from the home backend is the primary deployment
       (each agent container serves `apps/web/dist` behind a single Tailscale Serve HTTPS origin—zero
-      CORS, zero mixed content). Additional backends require HTTPS endpoints (e.g. Tailscale
+      CORS, zero mixed content). Secondary backends require HTTPS endpoints (e.g. Tailscale
       `*.ts.net` certs) with strict CORS allowlists.
 3. **iOS Safari virtual keyboard breaks `100vh` chat layouts.**
     - _Mitigation:_ Layout strictly around `100dvh`, `window.visualViewport` height tracking, and
@@ -221,21 +161,27 @@ Measure the cold-start budget on a real iPhone: IndexedDB open time on iOS Safar
     - _Mitigation:_ Backend enforces single-use atomic approval consumption and broadcasts
       `approval.resolved` on the session stream so every open device collapses the card
       immediately.
-6. **iOS Web Push requires HTTPS + Home Screen installation + explicit user gesture, and revokes
-   subscriptions that receive silent pushes.**
+6. **iOS Web Push requires HTTPS + Home Screen installation + an explicit user gesture, has no
+   notification action buttons, and removes subscriptions that receive silent pushes.**
     - _Mitigation:_ Never prompt for notification permission on boot; guide users through an
-      explicit in-app setup flow showing connection status. Every doorbell shows a notification.
+      explicit in-app setup flow showing connection status. Every doorbell shows a notification,
+      delivered as a declarative push message so the engine shows a fallback even when the service
+      worker never runs. Approvals are always resolved in the app, never from the notification.
 7. **Web Push allows one VAPID key per service worker registration.**
     - _Mitigation:_ Only the home backend subscribes to push (§1). Secondary backends never ask.
 8. **Sandboxed `srcdoc` iframes inherit the app's CSP.**
     - _Mitigation:_ Render HTML artifacts scriptless and SVG through `<img>`; defer interactive
       artifacts until a dedicated sandbox origin exists.
-9. **Virtualized rows are invisible to browser find (`Cmd+F`) and to assistive tech while
-   unmounted.**
-    - _Mitigation:_ Give the timeline `role="log"` with stable item labels, keep the streaming tail
-      and any focused card mounted, and accept that browser find covers only rendered rows.
+9. **A private-network backend is unreachable whenever the phone's VPN is off.** On iOS this is the
+   common failure, not an edge case.
+    - _Mitigation:_ Unreachable is a designed state (design.md §7): the cached thread stays
+      readable and sends wait in the outbox. Sealed previews keep notifications useful without the
+      backend. The deployment guide recommends Tailscale VPN On Demand.
+10. **iOS has no Web Share Target.**
+    - _Mitigation:_ The iOS share-sheet and Action Button path is a Shortcut that posts a message
+      with a `send`-scoped token. A Web Share Target for Android and desktop can follow.
 
-## 7. Multi-Scenario Topologies
+## 6. Multi-Scenario Topologies
 
 1. **Solo Personal Assistant (Containerized):** One lightweight Bun + SQLite agent container on a
    home server serving the Unharness PWA same-origin over Tailscale HTTPS as the home backend,
@@ -252,19 +198,39 @@ Measure the cold-start budget on a real iPhone: IndexedDB open time on iOS Safar
    the home backend: it serves the PWA, prints a pairing QR, and sends doorbells when an agent needs
    an answer or approval.
 5. **Third-Party Agent Adoption:** Any custom backend (Bun, Go, Python, Rust) implementing the ten
-   required USP v1 endpoints and passing the `packages/protocol` conformance suite works out of the
-   box with the Unharness client.
+   required USP endpoints and passing the `packages/protocol` conformance suite works out of the box
+   with the Unharness client.
 
-## 8. Agent Experience
+## 7. Agent Experience
 
 Unharness is built for agents on both sides of the wire.
 
 - **A small UI vocabulary for agents:** Agents shape the interface only through typed events—
   `question.requested` for a choice, `approval.requested` for a consequential action,
   `artifact.created` with `kind: "draft"` for text the user will send, `subagent.*` for background
-  work. The client never parses free text for UI intent.
+  work, `marker.created` when their context changes. Backends list `commands[]` for operations that
+  need no model turn. The client never parses free text for UI intent.
 - **Context for adapting replies:** `client_context` tells the agent whether the user is on a phone,
   speaking, or sharing content, and their local time zone.
 - **Machine-checkable contract:** Per-event JSON Schema and OpenAPI 3.2 are generated from
-  `packages/protocol`, and the conformance runner emits JSON results, so a coding agent can
-  implement a backend and iterate to green without a human reading the spec.
+  `packages/protocol` and committed. The generated JSON Schema is the normative contract, so a
+  schema diff is a protocol change and prose that disagrees with it is a documentation bug.
+- **Implementable without a human:** The conformance runner is one command against a base URL and a
+  pairing link, emits JSON results, and ships golden JSONL streams of each named scenario. A coding
+  agent can implement a backend from `docs/protocol.md` and iterate to green.
+
+## 8. Delivery Order
+
+The order tests the riskiest assumptions first and puts the real agent and a real phone in the loop
+before the client is polished. Each stage ends with a gate on real hardware.
+
+1. **Protocol:** Schemas, server helpers, reference server, and conformance.
+2. **Mirror:** The personal agent serves a read-only thread to an installed PWA on a phone while
+   Telegram still handles input. This proves install, reachability, resume, and rendering against
+   real traffic.
+3. **Parity:** Reply and steer, approvals and questions, and push. A push spike on a real iPhone
+   runs before any push code is built on its assumptions.
+4. **Cutover:** Drafts and artifacts, voice, and attachments. Both channels run side by side until
+   two weeks pass without needing Telegram; then `usp/1` is declared.
+5. **Expansion:** Multi-session navigation, secondary backends, the coding-agent bridge, and a
+   native client.

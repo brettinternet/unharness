@@ -1,16 +1,16 @@
 # Unharness
 
-An open, snappy, privacy-owned client and minimal Session Protocol (**USP v1**) for durable
+An open, snappy, privacy-owned client and minimal Session Protocol (**USP**) for durable
 personal AI assistants and remote agents.
 
 ```text
   Unharness Client (Desktop + Mobile PWA · optional native SwiftUI later)
-     │  • Thread-first · Needs You inbox across backends · Sessions
+     │  • Thread-first · Needs You dock above the composer
      │  • 60fps token streaming + instant mid-run Steer / Follow-up / Stop
-     │  • Collapsible thinking, tool calls, and subagent/deep-worker blocks
+     │  • One quiet activity line per stretch of thinking, tools, and subagents
      │  • Content-bound approvals, question quick replies, drafts, voice, Web Push
      │
-     ▼  Unharness Session Protocol (USP v1 — tiny HTTP + resumable SSE contract)
+     ▼  Unharness Session Protocol (USP — tiny HTTP + resumable SSE contract)
      ├──▶ Personal Durable Agent (native channel, 1 container per user, zero hub)
      ├──▶ Household Agent Container (isolated state, keys, and MCP tools)
      └──▶ Remote Coding Agents (Phase 2: ACP / Herdr bridge for pi, claude, codex)
@@ -27,18 +27,27 @@ Unharness separates a **razor-minimal, ergonomic client** from a **tiny open ses
 any self-hosted agent can offer a native-feeling desktop and mobile experience without surrendering
 ownership, privacy, or speed.
 
+It is built first for people who run a self-hosted, always-on assistant and reach it through a chat
+app today, and second for people who want their coding agents in the same pocket client through a
+bridge.
+
+**Status:** Design and backlog; no client code yet. The protocol is a draft (`usp/0`) and changes
+freely until it has carried daily use.
+
 ## Documentation
 
-- [Architecture & UX Design](docs/architecture.md) — Home backend model, stack, UX and visual
-  direction, performance budgets, topologies, agent experience, and explicit non-goals.
-- [Unharness Session Protocol (USP v1)](docs/protocol.md) — Pairing, capability discovery,
-  durable/live resumable SSE, event catalog, steering, read cursors, questions, content-bound
-  approvals, push doorbell, and ACP bridge mapping.
+- [Architecture](docs/architecture.md) — Home backend model, stack, performance budgets, pitfalls,
+  topologies, agent experience, delivery order, and explicit non-goals.
+- [Design Direction](docs/design.md) — The three jobs, layout, thread, dock, composer, approval
+  cards, connection states, notifications, and visual direction.
+- [Unharness Session Protocol (USP)](docs/protocol.md) — Pairing, capability discovery,
+  durable/live resumable SSE, event catalog, steering, commands, read cursors, questions,
+  content-bound approvals, scoped credentials, push doorbell, and ACP bridge mapping.
 - [Security Model](docs/security.md) — Transport & post-quantum verification, pairing and
-  header-only auth, on-device `action_hash` verification, exfiltration-safe rendering, and
-  content-free push.
+  header-only auth, scoped credentials, on-device `action_hash` verification, exfiltration-safe
+  rendering, and content-free push with sealed previews.
 - [Personal Agent Integration Guide](docs/agent-integration.md) — Refactoring a durable personal
-  agent onto USP v1 and containerizing per household member.
+  agent onto USP and containerizing per household member.
 
 ## Quick start
 

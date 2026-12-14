@@ -1,22 +1,22 @@
 ---
 id: UNH-11
-title: Add cross-browser Voice Recording (Opus and AAC) and PWA OS Hooks
+title: Add cross-browser Voice Recording and a send-scoped iOS Shortcut
 status: todo
 priority: medium
 labels: [pwa, voice, ux]
-milestone: m2-pwa
+milestone: m4-cutover
 blocked_by: [UNH-8]
 created: 2026-12-14T21:36:42Z
-updated: 2026-12-14T22:01:28Z
+updated: 2026-12-14T22:50:13Z
 ---
 
-Add a thumb-zone voice recorder with live audio level meter and cancel gesture that probes `MediaRecorder.isTypeSupported` (`audio/webm;codecs=opus`, then `audio/mp4`), uploads to `POST /v1/transcribe`, and places the transcript in the composer for review. Ship the PWA manifest, Web Share Target for sharing URLs/text/images (inline attachments with `client_context.input: "share"`) into a session, and a documented iOS Shortcuts/Action Button REST trigger.
+Add a thumb-zone voice recorder with live audio level meter and cancel gesture that probes `MediaRecorder.isTypeSupported` (`audio/webm;codecs=opus`, then `audio/mp4`), uploads to `POST /usp/v0/transcribe`, and places the transcript in the composer for review. iOS has no Web Share Target, so document and test an iOS Shortcut for the share sheet and Action Button that posts a message with a `send`-scoped device token and `client_context.input: "share"`.
 
 ## Acceptance criteria
 
-- [ ] Voice recorder selects a supported codec, uploads to `/v1/transcribe`, puts the transcript in the composer for review, and cleanly handles permission denial or cancellation
-- [ ] PWA manifest configures standalone display, local icons, and Web Share Target routing shared content into the active/favorite session composer
-- [ ] Docs include tested curl/Shortcuts recipe for triggering a prompt from iOS Action Button or Siri over Tailscale HTTPS
+- [ ] Voice recorder selects a supported codec, uploads to `/usp/v0/transcribe`, puts the transcript in the composer for review, and cleanly handles permission denial or cancellation
+- [ ] Docs include a tested Shortcut recipe that shares text, URLs, and images from the iOS share sheet and triggers a prompt from the Action Button over Tailscale HTTPS
+- [ ] The Shortcut's token is minted with `send` scope only: it posts messages, and reading a session or resolving an approval with it returns `403 forbidden`
 
 ## Definition of done
 

@@ -5,12 +5,16 @@
 ## Overview
 
 **Unharness** (`unharness.dev`) is an open, privacy-owned client and minimal Session Protocol
-(**USP v1**) for durable personal AI assistants and remote agents. It is deliberately lean: no
+(**USP**) for durable personal AI assistants and remote agents. It is deliberately lean: no
 central hub database, no Kanban boards, no built-in LLM runtime, and no vendor lock-in.
 
 Read [`docs/architecture.md`](./docs/architecture.md), [`docs/protocol.md`](./docs/protocol.md),
 and [`docs/security.md`](./docs/security.md) before changing protocol contracts, client state, or
-security boundaries.
+security boundaries, and [`docs/design.md`](./docs/design.md) before changing anything a user sees.
+
+The protocol is a draft (`usp/0`) until the Telegram cutover completes. Change it when a real
+backend or device shows it is wrong, without compatibility shims, and update `docs/protocol.md` in
+the same change.
 
 ## Tooling & Fast Feedback
 
@@ -48,8 +52,9 @@ Treat every tracked file and commit as public-safe:
   (exfiltration channel). Render HTML artifacts only in scriptless opaque-origin sandboxed iframes
   and SVG only through `<img>`, so prompt-injected artifacts cannot access client credentials or
   IndexedDB.
-- **Content-free push doorbells:** Push notifications carry opaque wake metadata only, never
-  plaintext private content through third-party push relays.
+- **Content-free push doorbells:** Push notifications carry opaque wake metadata and, at most, a
+  preview sealed under a per-device AES-256-GCM key. Never send plaintext private content through
+  third-party push relays.
 - **Zero telemetry / zero third-party CDNs:** Bundle assets and fonts locally.
 - **Stay bloat-free:** The client stays a fast, responsive session/approval/artifact surface. Refuse
   feature creep (Kanban, generic shell execution, central hub DBs) unless an explicit backlog item
@@ -65,6 +70,9 @@ Treat every tracked file and commit as public-safe:
 - Renew with `mise exec backlog -- bl heartbeat --session SESSION` before half TTL.
 - Record concrete verification evidence on each acceptance criterion (`bl ac ID check N --evidence ...`)
   before completing with `bl done ID --session SESSION`.
+- Priority is horizon, following the delivery order in `docs/architecture.md` §8: `high` is work up
+  to the next gate, `medium` is the rest of the road to cutover, and `low` is everything after.
+  Re-rank when a gate closes.
 
 ## Git & Worktrees
 

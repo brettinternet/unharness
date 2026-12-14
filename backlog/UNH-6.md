@@ -1,24 +1,23 @@
 ---
 id: UNH-6
-title: Build thread-first navigation with Needs You inbox, Sessions list, and Cmd-K switcher
+title: Build session switcher with pins and Cmd-K for multi-session backends
 status: todo
-priority: high
+priority: low
 labels: [pwa, ux]
-milestone: m2-pwa
-blocked_by: [UNH-5]
+milestone: m5-expansion
+blocked_by: [UNH-14]
 created: 2026-12-14T21:36:41Z
-updated: 2026-12-14T22:16:41Z
+updated: 2026-12-14T22:50:14Z
 ---
 
-Open straight into the `default` (or last-viewed) session. Build the calm desktop sidebar and mobile drawer with two groups: `Needs You` (individual approvals and questions across all backends, actionable in place) and `Sessions` (client-local pins first, then recency, filterable by backend, with an inline activity dot). Keep badges live with one `GET /v1/events` stream per backend, sync read state through the read cursor, and add a `Cmd+K` keyboard switcher.
+When a backend lists more than one session, show a mobile drawer and desktop sidebar of sessions (client-local pins first, then recency, with an inline activity dot and unread and Needs You badges) and a `Cmd+K` switcher. With one session none of this renders. Badges stay live from the backend `GET /usp/v0/events` stream; the dock already aggregates attention across sessions.
 
 ## Acceptance criteria
 
-- [ ] `Needs You` lists individual approvals and questions across all backends driven directly by each backend `GET /v1/events` stream (no per-session SSE fan-out), hides when empty, and clears items as they resolve on any device
-- [ ] Sessions show pins first, then recency, without a central server; rows never change group or position when runs start or stop; launch opens the `default` or last-viewed session
-- [ ] `Cmd+K` filters and switches sessions cleanly via keyboard; mobile drawer operates smoothly with touch targets and safe-area insets
-
-- [ ] Opening a thread advances the backend read cursor and clears its badge on a second connected client
+- [ ] The switcher renders only when the backend lists more than one session; with one session there is no sidebar, drawer, or list
+- [ ] Sessions show pins first, then recency; rows never change group or position when runs start or stop; launch opens the `default` or last-viewed session
+- [ ] `Cmd+K` filters and switches sessions via keyboard; the mobile drawer works with touch targets and safe-area insets
+- [ ] Unread and Needs You badges update live from one backend stream with no per-session SSE fan-out
 
 ## Definition of done
 

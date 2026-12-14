@@ -6,7 +6,7 @@ priority: high
 labels: [setup]
 milestone: m1-protocol
 created: 2026-12-14T21:35:35Z
-updated: 2026-12-14T21:35:35Z
+updated: 2026-12-14T22:50:07Z
 ---
 
 Initialize the Bun monorepo workspace (`packages/protocol`, `packages/reference-server`, `apps/web`), shared strict `tsconfig.json`, Biome includes, `hum.yaml` dev process supervision, and `task typecheck`/`task test` targets so all packages build and verify in `task ci`.

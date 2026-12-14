@@ -41,11 +41,13 @@ Primary threats considered in design:
     - _Documented external constraint (Web Push):_ Browser Web Push (RFC 8291/8292) mandates
       classical P-256 ECDH / ECDSA VAPID keys and 128-bit `aes128gcm` payload encryption. Unharness
       keeps push payloads **content-free doorbells** so no private message text or credentials
-      traverse classical-only push relays.
+      traverse classical-only push relays. Notification text, when a device opts in, is sealed
+      separately under a per-device AES-256-GCM key (§6), so its confidentiality never rests on that
+      envelope.
     - _Intentional omission (WebAuthn passkeys in PWA):_ Even though RFC 9964 standardized ML-DSA
       for COSE/WebAuthn, iOS Safari + Apple Passwords still emits classical ES256 platform passkeys,
       and WebAuthn adds origin-bound Relying Party state that cannot span cross-origin backends.
-      USP v1 intentionally omits WebAuthn; the PWA uses hold-to-approve friction on `risk: "high"`
+      USP intentionally omits WebAuthn; the PWA uses hold-to-approve friction on `risk: "high"`
       cards, while the optional native SwiftUI client (`apps/ios`) can use iOS 26+ CryptoKit
       `SecureEnclave.MLDSA65` behind Face ID (`.biometryCurrentSet`) for hardware post-quantum
       biometric confirmation.
@@ -55,12 +57,17 @@ Primary threats considered in design:
 - **Per-device revocable credentials:** Each paired device receives a distinct 256-bit random
   token, stored on the backend only as `SHA-256(token)` and compared in constant time. Losing a
   phone means revoking only that device.
-- **Fail-closed auth boundary:** `POST /v1/pair` is the only unauthenticated `/v1/*` endpoint. All
-  other routes—including `GET /v1/info`—return `401 unauthorized` without a valid device credential.
+- **Least-privilege scopes:** A credential carries the scopes its pairing code was minted with
+  (`read`, `send`, `approve`). Interactive devices hold all three. Tokens for Shortcuts and scripts
+  hold `send` alone, so a token that leaks from an automation tool can submit a prompt but cannot
+  read a thread, acknowledge an escalation, or approve an action.
+- **Fail-closed auth boundary:** `POST /usp/v0/pair` is the only unauthenticated `/usp/v0/*`
+  endpoint. All other routes—including `GET /usp/v0/info`—return `401 unauthorized` without a valid
+  device credential.
 - **Pairing links:** A backend mints a single-use, 256-bit pairing code that expires within 90
   seconds and is delivered in a URL **fragment** (`#pair=...`), which never appears in a request
   line or proxy log. The client strips it from history immediately and exchanges it over HTTPS
-  `POST /v1/pair`. If the home origin is already paired, the client asks for confirmation before
+  `POST /usp/v0/pair`. If the home origin is already paired, the client asks for confirmation before
   replacing the active credential.
 - **Cookie for the home backend, bearer for the rest:** The backend that serves the client issues
   an `HttpOnly; Secure; SameSite=Strict` cookie, so even a successful XSS cannot read and exfiltrate
@@ -91,10 +98,13 @@ Primary threats considered in design:
   expiry, consumes the approval atomically once, and broadcasts `approval.resolved` to all connected
   clients. This binds the decision to the displayed content; it is not a signature, and the backend
   remains the trusted executor.
-- High-risk (`risk: "high"`) approvals MUST require deliberate confirmation (**hold-to-approve** in
-  the PWA, or hardware Face ID in native SwiftUI), MUST NOT be swept silently into batch approvals
-  without explicit individual review, and MUST NOT allow 1-tap resolution directly from a
-  lock-screen notification without first opening the app and viewing the bound preview.
+- High-risk (`risk: "high"`) approvals MUST show every field of the bound `args` in full before the
+  approve control arms, MUST require deliberate confirmation (**hold-to-approve** in the PWA, or
+  hardware Face ID in native SwiftUI), MUST NOT be swept silently into batch approvals without
+  explicit individual review, and MUST NOT allow 1-tap resolution directly from a lock-screen
+  notification without first opening the app and viewing the bound preview.
+- Backend commands (`/name` messages) MUST NOT resolve approvals. An approval by ID or by "approve
+  all" text has no hash to verify.
 
 ## 5. Untrusted Content & Sandboxed Artifact Rendering
 
@@ -118,12 +128,24 @@ Every string returned by an LLM or tool is treated as untrusted input:
 ## 6. Content-Free Push & Privacy Ownership
 
 - **Zero plaintext in push relays:** Push payloads contain only opaque wake metadata (`kind`,
-  `backend_id`, `session_id`, `target_id`, `urgency`, `expires_at`). Content is fetched directly
-  from the user's backend over private HTTPS once the client or Service Worker wakes.
+  `backend_id`, `session_id`, `target_id`, `urgency`, `expires_at`, `badge`) and fixed generic
+  notification strings. Content is fetched directly from the user's backend over private HTTPS once
+  the client wakes.
+- **Sealed previews** (design; unproven on iOS until the push spike): A device that wants
+  notification text generates a 256-bit key, keeps it as a non-extractable AES-GCM key in IndexedDB,
+  and registers it once with its push subscription over the hybrid TLS session. The backend seals a short title and body with AES-256-GCM under a fresh
+  96-bit random nonce, with the doorbell metadata as associated data so a preview cannot be spliced
+  onto another doorbell. Relays hold only ciphertext, and a recorded push stays sealed even if the
+  classical Web Push envelope is later broken. The key is deleted with the subscription or the
+  device. Previews are off unless the device registers a key.
+- **Native distribution needs a relay:** APNs accepts pushes only from the app publisher's key. A
+  self-built app with a personal `.p8` key needs no relay; a publicly distributed native client
+  needs a stateless doorbell relay, which would see only the same content-free metadata and sealed
+  ciphertext.
 - **Zero telemetry:** Unharness never phones home, sends crash reports to third parties, or loads
   external analytics/CDNs.
-- **Clean local teardown:** Removing a backend calls `DELETE /v1/devices/current`, unsubscribes push,
-  and purges its credential and IndexedDB messages/artifacts locally.
+- **Clean local teardown:** Removing a backend calls `DELETE /usp/v0/devices/current`, unsubscribes
+  push, and purges its credential, preview key, and IndexedDB messages/artifacts locally.
 
 ## 7. Household & Multi-User Isolation
 

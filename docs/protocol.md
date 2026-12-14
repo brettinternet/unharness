@@ -1,7 +1,13 @@
-# Unharness Session Protocol (USP v1)
+# Unharness Session Protocol (USP)
 
-USP v1 is a minimal HTTP + resumable SSE contract between the **Unharness Client** and any **Agent
+USP is a minimal HTTP + resumable SSE contract between the **Unharness Client** and any **Agent
 Backend**.
+
+## Status
+
+Draft. The wire version is `usp/0` under `/usp/v0`. It changes freely, with no compatibility shims,
+until a real backend has carried daily use through the Telegram cutover. `usp/1` and `/usp/v1` are
+declared then, and later changes are additive.
 
 ## Why Another Protocol
 
@@ -14,70 +20,81 @@ is only that layer. Bridges map ACP and AG-UI onto it (§10); USP does not repla
 Design lineage:
 
 - **Session lifecycle, replay, permission options, and child tasks** follow **ACP** (stable
-  protocol v1; protocol v2 and the Streamable HTTP transport are drafts as of 2026-12).
+  protocol v1; as of 2026-12 protocol v2 is in preview and its Streamable HTTP transport is a
+  draft).
 - **Turn events** follow the **AG-UI** event model (start/content/end deltas plus snapshots, tool
   call lifecycles, interrupts). USP aligns with its concepts, not its wire names, while the AG-UI
   1.0 spec is still marked draft.
 - **Additive durable-assistant primitives:** mid-run `steer` / `follow_up` / `stop`,
-  server-originated runs, questions, read cursors, content-bound approvals, and content-free push
-  doorbells.
+  server-originated runs, questions, read cursors, content-bound approvals, scoped device
+  credentials, and content-free push doorbells.
 
 ## 1. Conventions
 
-- **Base path:** `/v1`
+- **Base path:** `/usp/v0`, namespaced so a backend can mount USP beside its own API on one origin.
+  Paths in this document are relative to it.
 - **Content type:** `application/json; charset=utf-8`, except SSE (`text/event-stream`), audio
-  uploads (`POST /v1/transcribe`), and artifact bodies (`GET /v1/artifacts/:id`, served with the
+  uploads (`POST /transcribe`), and artifact bodies (`GET /artifacts/:id`, served with the
   artifact's MIME type).
-- **Authentication:** `POST /v1/pair` is the only unauthenticated `/v1/*` route (gated by its
-  one-time pairing code). Every other `/v1/*` endpoint (including `GET /v1/info`) fails closed with
+- **Authentication:** `POST /pair` is the only unauthenticated `/usp/v0/*` route (gated by its
+  one-time pairing code). Every other `/usp/v0/*` endpoint (including `GET /info`) fails closed with
   `401 unauthorized` unless authenticated via `Authorization: Bearer <device token>` (including SSE,
   read with `fetch()` streaming) or the same-origin `HttpOnly; Secure; SameSite=Strict` cookie
   issued at pairing (§2.1). **Credentials MUST NEVER appear in URL query strings.** Cookie-auth
   requests MUST also pass exact-origin `Origin` (and `Sec-Fetch-Site: same-origin` when present)
-  validation on the server to prevent same-site CSRF across sibling hosts (such as `*.ts.net`).
+  validation on the server to prevent same-site CSRF across sibling hosts (such as `*.ts.net`). A
+  credential acts only within its scopes (§2.1); anything else returns `403 forbidden`.
 - **Idempotency:** Requests that create effects (`messages`, `stop`, `approvals/resolve`, session
   creation) carry an `idempotency_key` (UUIDv7), scoped per `(device_id, route)`. A retry with the
   same key and payload returns the original result (reusing a key with a different payload returns
   `409 invalid_request`), so mobile reconnects never duplicate messages or approvals.
-  `POST /v1/push/subscriptions` is idempotent by `(device_id, endpoint)`.
+  `POST /push/subscriptions` is idempotent by `(device_id, endpoint)`.
 - **Errors:** RFC 9457 Problem Details (`application/problem+json`) with a stable `code`:
   `unauthorized`, `forbidden`, `not_found`, `invalid_request`, `pairing_invalid`, `run_active`,
   `question_closed`, `capability_unsupported`, `payload_too_large`, `rate_limited`.
 - **Time and IDs:** Timestamps are RFC 3339 UTC. IDs are opaque strings.
+- **Forward compatibility:** Clients MUST ignore event types and fields they do not recognize, and
+  servers MUST ignore unrecognized request fields. Anything a client must understand to stay correct
+  is gated by a capability in `info`.
 
 ## 2. Endpoint Surface
 
-| Method & Path                       | Required         | Purpose                                                          |
-| ----------------------------------- | ---------------- | ---------------------------------------------------------------- |
-| `GET /v1/info`                      | Yes              | Backend identity, protocol version (`usp/1`), capabilities       |
-| `POST /v1/pair`                     | Yes              | Exchange a one-time pairing code for a device credential         |
-| `DELETE /v1/devices/current`        | Yes              | Revoke the calling device's credential                           |
-| `GET /v1/sessions`                  | Yes              | Session index with attention and unread counts                   |
-| `GET /v1/attention`                 | Yes              | All pending approvals and open questions (fast SW/inbox fetch)   |
-| `GET /v1/events`                    | Yes              | Backend stream: session summaries + attention events             |
-| `GET /v1/sessions/:id/events`       | Yes              | Session stream: resumable replay + live events                   |
-| `GET /v1/sessions/:id/history`      | Yes              | Page older durable events (`before_seq`, `limit`)                |
-| `POST /v1/sessions/:id/messages`    | Yes              | Send; steer or queue while a run is active; answer a question    |
-| `POST /v1/sessions/:id/read`        | Yes              | Advance the read cursor (syncs badges, acknowledges escalations) |
-| `POST /v1/sessions`                 | `create_session` | Create a session                                                 |
-| `POST /v1/sessions/:id/stop`        | `stop`           | Stop the active run, a subagent or tool, or a queued message     |
-| `POST /v1/approvals/resolve`        | `approvals`      | Resolve one or more approvals with echoed `action_hash`          |
-| `GET /v1/artifacts/:id`             | `artifacts`      | Fetch a full artifact body (ETag, size bounds)                   |
-| `POST /v1/transcribe`               | `voice_stt`      | Upload recorded audio, receive a transcript                      |
-| `POST /v1/push/subscriptions`       | `push`           | Register a Web Push subscription for this device                 |
-| `DELETE /v1/push/subscriptions/:id` | `push`           | Unregister a push subscription                                   |
+| Method & Path                    | Required         | Purpose                                                          |
+| -------------------------------- | ---------------- | ---------------------------------------------------------------- |
+| `GET /info`                      | Yes              | Backend identity, protocol version (`usp/0`), capabilities       |
+| `POST /pair`                     | Yes              | Exchange a one-time pairing code for a device credential         |
+| `DELETE /devices/current`        | Yes              | Revoke the calling device's credential                           |
+| `GET /sessions`                  | Yes              | Session index with attention and unread counts                   |
+| `GET /attention`                 | Yes              | All pending approvals and open questions (one-shot fetch)        |
+| `GET /events`                    | Yes              | Backend stream: session summaries + attention events             |
+| `GET /sessions/:id/events`       | Yes              | Session stream: resumable replay + live events                   |
+| `GET /sessions/:id/history`      | Yes              | Page older durable events (`before_seq`, `limit`)                |
+| `POST /sessions/:id/messages`    | Yes              | Send; steer or queue while a run is active; answer a question    |
+| `POST /sessions/:id/read`        | Yes              | Advance the read cursor (syncs badges, acknowledges escalations) |
+| `POST /sessions`                 | `create_session` | Create a session                                                 |
+| `POST /sessions/:id/stop`        | `stop`           | Stop the active run, a subagent or tool, or a queued message     |
+| `POST /approvals/resolve`        | `approvals`      | Resolve one or more approvals with echoed `action_hash`          |
+| `GET /artifacts/:id`             | `artifacts`      | Fetch a full artifact body (ETag, size bounds)                   |
+| `POST /transcribe`               | `voice_stt`      | Upload recorded audio, receive a transcript                      |
+| `POST /push/subscriptions`       | `push`           | Register a Web Push subscription for this device                 |
+| `DELETE /push/subscriptions/:id` | `push`           | Unregister a push subscription                                   |
 
-### Capability Negotiation (`GET /v1/info`)
+### Capability Negotiation (`GET /info`)
 
 Backends declare what they support; the client hides controls for anything absent or `false`.
 
 ```json
 {
-    "protocol": "usp/1",
+    "protocol": "usp/0",
     "backend_id": "acme-personal",
     "display_name": "Personal Assistant",
     "default_busy_mode": "steer",
     "max_attachment_bytes": 10485760,
+    "scopes": ["read", "send", "approve"],
+    "commands": [
+        { "name": "status", "description": "Show agent status" },
+        { "name": "new", "description": "Start a fresh context", "args_hint": "[handoff note]" }
+    ],
     "capabilities": {
         "create_session": false,
         "steer": true,
@@ -88,10 +105,12 @@ Backends declare what they support; the client hides controls for anything absen
         "questions": true,
         "artifacts": true,
         "voice_stt": true,
-        "push": { "vapid_public_key": "BExamplePublicKey..." }
+        "push": { "vapid_public_key": "BExamplePublicKey...", "sealed_previews": true }
     }
 }
 ```
+
+`scopes` are those of the calling credential (§2.1). `commands` are optional (§4).
 
 ### 2.1 Pairing & Devices
 
@@ -104,20 +123,33 @@ log; the client reads it, strips it with `history.replaceState`, and exchanges i
 { "code": "...", "device_name": "Phone", "credential": "cookie" }
 ```
 
-`POST /v1/pair` returns `{ "device_id": "dev_01", "token": "..." }`. With `credential: "cookie"`
-(the home backend that served the client) the token arrives only as an `HttpOnly` cookie and is
-omitted from the body. Cross-origin backends, CLI tools, conformance tests, and iOS Shortcuts use
-`credential: "bearer"` (supported on home backends too); the client's "Add backend" flow accepts the
-same pairing link and posts to that link's origin. If the client is already paired with its home
-origin and opened with a `#pair=` fragment, it strips the fragment and asks for confirmation before
-replacing the active credential.
+`POST /pair` returns `{ "device_id": "dev_01", "token": "...", "scopes": [...] }`. With
+`credential: "cookie"` (the home backend that served the client) the token arrives only as an
+`HttpOnly` cookie and is omitted from the body. Cross-origin backends, CLI tools, conformance tests,
+and iOS Shortcuts use `credential: "bearer"` (supported on home backends too); adding a secondary
+backend uses the same pairing link and posts to that link's origin. If the client is already paired
+with its home origin and opened with a `#pair=` fragment, it strips the fragment and asks for
+confirmation before replacing the active credential.
 
-`DELETE /v1/devices/current` revokes the calling credential. Revoking other devices is a backend
-admin action outside the protocol.
+`DELETE /devices/current` revokes the calling credential. Listing and revoking other devices is a
+backend admin action outside the protocol.
+
+**Scopes.** A pairing code carries the scopes the backend minted it with, and the credential keeps
+them for life. Interactive devices get all three. A Shortcut or script gets `send` alone, so a
+leaked automation token can submit a prompt but cannot read a thread, silence an escalation, or
+approve an action.
+
+| Scope     | Grants                                                                                         |
+| --------- | ---------------------------------------------------------------------------------------------- |
+| `read`    | Sessions, attention, both streams, history, artifacts, the read cursor, and push subscriptions |
+| `send`    | Messages (including question answers and commands), stop, transcription, and session creation  |
+| `approve` | `POST /approvals/resolve`                                                                      |
+
+`GET /info` and `DELETE /devices/current` accept any valid credential.
 
 ### 2.2 Session Index
 
-`GET /v1/sessions`:
+`GET /sessions`:
 
 ```json
 {
@@ -141,20 +173,21 @@ admin action outside the protocol.
 
 - `status`: `idle | working | error`. Attention is derived, never stored: a session needs you when
   `pending_approvals + open_questions > 0`.
-- `default: true` marks the session the client opens on launch. Favorites and pins are client-local.
+- `default: true` marks the session the client opens on launch. Pins are client-local.
 
-`GET /v1/attention` returns `{"pending_approvals": [...], "open_questions": [...]}` across all
-sessions, with `session_id` on every item. Service Workers use it to fetch a display title on push
-wake without opening an SSE stream; backends without `approvals` or `questions` return empty arrays.
+`GET /attention` returns `{"pending_approvals": [...], "open_questions": [...]}` across all
+sessions, with `session_id` on every item. A service worker without a sealed preview (§9) uses it
+to fetch a display title on push wake without opening an SSE stream; backends without `approvals` or
+`questions` return empty arrays.
 
-`GET /v1/events` is the backend stream that keeps both the session index and the **Needs You** inbox
+`GET /events` is the backend stream that keeps both the session index and the **Needs You** dock
 live with one connection per backend. It begins with `sessions.snapshot` (`{"sessions": [...],
 "pending_approvals": [...], "open_questions": [...]}`), then streams `session.updated` (one full
-session summary matching the `GET /v1/sessions` item shape) and `approval.requested`,
+session summary matching the `GET /sessions` item shape) and `approval.requested`,
 `approval.resolved`, `question.requested`, `question.resolved` (each carrying `session_id`) whenever
 state changes. It has no replay: a reconnect receives a fresh snapshot.
 
-## 3. Session Stream (`GET /v1/sessions/:id/events`)
+## 3. Session Stream (`GET /sessions/:id/events`)
 
 ### Durable and Live Events
 
@@ -186,7 +219,7 @@ reused sequence numbers.
 2. The server replays durable events after `seq`. If the header is absent, from another epoch, ahead
    of the log, or older than retention, the server sends `session.snapshot` instead.
 3. For every assistant message still streaming, the server sends `message.partial` with the content
-   so far.
+   so far, and for every running tool its latest `tool.progress`.
 4. The server sends `replay.complete` (`{"last_seq": N}`); everything after is live. The stream
    stays open for client-initiated runs **and** server-originated events (schedules, alerts,
    finished background work, resolutions from other devices).
@@ -195,28 +228,29 @@ reused sequence numbers.
 
 Timeline order is `seq` order. A live draft occupies the slot where its first delta arrived and is
 replaced in place by its `message.created`. Older history loads with
-`GET /v1/sessions/:id/history?before_seq=N&limit=50`, which returns
+`GET /sessions/:id/history?before_seq=N&limit=50`, which returns
 `{"events": [...], "has_more": true}`; backends may omit events superseded within that range.
 
 ### Event Catalog
 
 Durable events (persisted in the session log; all carry `seq`, `ts`, and SSE `id: <epoch>:<seq>`):
 
-| Event Type           | Key Fields                                                                                                                                                                                                  |
-| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `message.created`    | `message_id`, `role` (`user\|assistant\|system`), `origin` (`user\|schedule\|proactive`), `channel?`, `idempotency_key?`, `disposition?` (`started\|steered\|queued`), `reply_to?`, `option_id?`, `parts[]` |
-| `message.updated`    | `message_id`, `status` (`started\|canceled`)                                                                                                                                                                |
-| `run.started`        | `run_id`, `trigger` (`user\|schedule\|event`), `model?`                                                                                                                                                     |
-| `tool.started`       | `tool_call_id`, `name`, `label`, `args_preview`, `run_id?`, `approval_id?`, `subagent_id?`                                                                                                                  |
-| `tool.completed`     | `tool_call_id`, `status` (`ok\|error\|denied\|canceled`), `summary`, `run_id?`, `approval_id?`, `artifact_id?`                                                                                              |
-| `subagent.started`   | `run_id`, `subagent_id`, `label`, `tier?` (`fast\|deep`), `model?`                                                                                                                                          |
-| `subagent.completed` | `run_id`, `subagent_id`, `status`, `summary`, `artifact_id?`                                                                                                                                                |
-| `approval.requested` | `session_id`, `approval_id`, `tool_name`, `args`, `action_hash`, `title`, `risk` (`normal\|high`), `host_badge?`, `warnings[]`, `expires_at`, `options[]`, `run_id?`                                        |
-| `approval.resolved`  | `session_id`, `approval_id`, `option_id?`, `status` (`resolved\|expired\|withdrawn`), `resolved_by?`, `resolved_at`                                                                                         |
-| `question.requested` | `session_id`, `question_id`, `prompt`, `options[]` (`id`, `label`), `allow_text`, `expires_at?`, `run_id?`                                                                                                  |
-| `question.resolved`  | `session_id`, `question_id`, `status` (`answered\|expired\|withdrawn`), `answer_message_id?`, `resolved_by?`                                                                                                |
-| `artifact.created`   | `artifact_id`, `message_id?`, `run_id?`, `kind`, `title`, `mime_type`, `byte_size`, `inline_preview?`, `draft?`                                                                                             |
-| `run.finished`       | `run_id`, `status` (`completed\|stopped\|failed`), `usage?`, `error?`                                                                                                                                       |
+| Event Type           | Key Fields                                                                                                                                                                                                           |
+| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `message.created`    | `message_id`, `role` (`user\|assistant\|system`), `origin` (`user\|schedule\|proactive`), `channel?`, `idempotency_key?`, `disposition?` (`started\|steered\|queued\|handled`), `reply_to?`, `option_id?`, `parts[]` |
+| `message.updated`    | `message_id`, `status` (`started\|canceled`)                                                                                                                                                                         |
+| `run.started`        | `run_id`, `trigger` (`user\|schedule\|event`), `model?`                                                                                                                                                              |
+| `tool.started`       | `tool_call_id`, `name`, `label`, `args_preview`, `run_id?`, `approval_id?`, `subagent_id?`                                                                                                                           |
+| `tool.completed`     | `tool_call_id`, `status` (`ok\|error\|denied\|canceled`), `summary`, `run_id?`, `approval_id?`, `artifact_id?`                                                                                                       |
+| `subagent.started`   | `run_id`, `subagent_id`, `label`, `tier?` (`fast\|deep`), `model?`                                                                                                                                                   |
+| `subagent.completed` | `run_id`, `subagent_id`, `status`, `summary`, `artifact_id?`                                                                                                                                                         |
+| `approval.requested` | `session_id`, `approval_id`, `tool_name`, `args`, `action_hash`, `title`, `risk` (`normal\|high`), `host_badge?`, `warnings[]`, `expires_at`, `options[]`, `run_id?`                                                 |
+| `approval.resolved`  | `session_id`, `approval_id`, `option_id?`, `status` (`resolved\|expired\|withdrawn`), `resolved_by?`, `resolved_at`                                                                                                  |
+| `question.requested` | `session_id`, `question_id`, `prompt`, `options[]` (`id`, `label`), `allow_text`, `expires_at?`, `run_id?`                                                                                                           |
+| `question.resolved`  | `session_id`, `question_id`, `status` (`answered\|expired\|withdrawn`), `answer_message_id?`, `resolved_by?`                                                                                                         |
+| `artifact.created`   | `artifact_id`, `message_id?`, `run_id?`, `kind`, `title`, `mime_type`, `byte_size`, `inline_preview?`, `draft?`                                                                                                      |
+| `run.finished`       | `run_id`, `status` (`completed\|stopped\|failed`), `usage?`, `error?`                                                                                                                                                |
+| `marker.created`     | `marker_id`, `kind` (`context_reset\|context_compacted`), `label?`                                                                                                                                                   |
 
 Live & control events (never persisted in the durable log, never allocate a new `seq`, never
 replayed):
@@ -224,7 +258,7 @@ replayed):
 | Event Type         | Key Fields                                                                                                                                                                               |
 | ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `session.snapshot` | `epoch`, `last_seq`, `session`, `events[]` (recent durable events up to `last_seq`), `pending_approvals[]`, `open_questions[]`, `active_runs[]` (sent with SSE `id: <epoch>:<last_seq>`) |
-| `session.updated`  | Full session summary matching `GET /v1/sessions` (`id`, `title`, `status`, `unread_count`, `pending_approvals`, `open_questions`, `read_seq`, `last_seq`, …)                             |
+| `session.updated`  | Full session summary matching `GET /sessions` (`id`, `title`, `status`, `unread_count`, `pending_approvals`, `open_questions`, `read_seq`, `last_seq`, …)                                |
 | `message.partial`  | `run_id`, `message_id`, `parts[]` (content so far)                                                                                                                                       |
 | `text.delta`       | `run_id`, `message_id`, `delta`                                                                                                                                                          |
 | `thinking.delta`   | `run_id`, `message_id`, `delta`                                                                                                                                                          |
@@ -234,8 +268,10 @@ replayed):
 Because `session.snapshot` is synthesized on connect as of `last_seq` and `session.updated` carries
 no `seq`, reconnecting or advancing `read_seq` never mutates the durable log or increments
 `last_seq`. `run_id` is optional on `tool.*` so host-executed tools approved out of band can emit
-normal tool pills linked via `approval_id` without inventing a synthetic run. `message.updated`
+normal tool steps linked via `approval_id` without inventing a synthetic run. `message.updated`
 tracks queued follow-ups transitioning to `started` or `canceled` across all connected devices.
+`marker.created` records a point where the agent's working context changed (a reset, an idle
+rollover, a compaction), so the thread shows why earlier turns are no longer in the model's view.
 
 Message `parts[]` are `{"type": "text", "text": "..."}` (Markdown), `{"type": "thinking", "text":
 "..."}`, and `{"type": "artifact", "artifact_id": "..."}`. Backends emit an assistant
@@ -245,7 +281,7 @@ another way (for example `telegram` during a cutover).
 
 ## 4. Sending, Steering, and Stopping
 
-### `POST /v1/sessions/:id/messages`
+### `POST /sessions/:id/messages`
 
 ```json
 {
@@ -262,8 +298,8 @@ another way (for example `telegram` during a cutover).
   continues) or `follow_up` (queue; a new run starts when the current one finishes). Omitted means
   `default_busy_mode`. If the backend supports neither, it returns `409 run_active`.
 - The response is `202` with `{"message_id": "...", "disposition": "started" | "steered" |
-"queued"}`. Clients never need to know the run state in advance, so a scheduled run that starts a
-  moment before the user sends cannot cause an error.
+"queued" | "handled"}`. Clients never need to know the run state in advance, so a scheduled run
+  that starts a moment before the user sends cannot cause an error.
 - `reply_to` (plus `option_id` for a quick reply) answers an open question (§6). Question answers
   bypass busy `mode` checks and MUST NOT fail with `409 run_active` even when `steer: false` and
   `follow_up: false`.
@@ -272,14 +308,24 @@ another way (for example `telegram` during a cutover).
 - `client_context` is advisory so agents can adapt: shorter answers on mobile or after voice input,
   the user's local time, and whether content arrived through a share sheet (`input: "share"`).
 
-### `POST /v1/sessions/:id/stop`
+### Commands
+
+A backend may list `commands[]` in `info` (`name`, `description`, `args_hint?`) for operations it
+handles itself without a model turn, such as status, usage, or starting a fresh context. The client
+offers them when the composer text starts with `/`. Invoking one is an ordinary message whose text
+is `/name args`: the backend intercepts it whatever the run state, answers with
+`disposition: "handled"`, and replies with a `message.created` of `role: "system"`. Text that
+matches no listed command is a normal message. Commands MUST NOT resolve approvals; that always goes
+through `POST /approvals/resolve` with the echoed hash.
+
+### `POST /sessions/:id/stop`
 
 `{"idempotency_key": "...", "target_id": "..."}`. Without `target_id` it stops the active run. A
 `subagent_id` or `tool_call_id` stops only that work; a queued message's `message_id` cancels it
 before it runs and emits durable `message.updated` (`status: "canceled"`). Backends return
 `capability_unsupported` for targets they cannot stop.
 
-### `POST /v1/sessions/:id/read`
+### `POST /sessions/:id/read`
 
 `{"seq": 4211}` advances the device-independent read cursor. Lower values are ignored. The backend
 broadcasts a live `session.updated` (without advancing `last_seq`) on both streams so every device
@@ -313,11 +359,13 @@ escalations (such as a Pushover siren) for events at or before `seq`.
   from those same `args`, and keep approve controls disabled on mismatch. Echoing the hash then
   proves the approving device displayed exactly what will run. This is integrity binding, not a
   signature: the backend remains trusted.
+- On `risk: "high"` the client MUST show every field of `args` in full, with long values expanded,
+  before its approve control arms. A hash over text the user never saw binds nothing.
 - Option `kind` uses ACP's values: `allow_once | allow_always | reject_once | reject_always`. Batch
   approval ("Approve all") selects only options with `kind: "allow_once"` (never `allow_always`) and
   MUST NOT sweep unreviewed `risk: "high"` approvals.
 
-### `POST /v1/approvals/resolve`
+### `POST /approvals/resolve`
 
 ```json
 {
@@ -336,8 +384,8 @@ escalations (such as a Pushover siren) for events at or before `seq`.
   independently. The response is `200` with one result per item: `status` is `resolved`,
   `action_hash_mismatch`, `already_resolved`, `expired`, `not_found`, or `invalid_option`.
 - First valid resolution wins and is broadcast as `approval.resolved` on both the session stream and
-  `GET /v1/events` so every device collapses the card.
-- `POST /v1/approvals/resolve` returns `200` promptly after atomic state transition and broadcast;
+  `GET /events` so every device collapses the card.
+- `POST /approvals/resolve` returns `200` promptly after atomic state transition and broadcast;
   post-approval execution runs asynchronously so tool calls or LLM turns never block the HTTP
   response. Three backend execution models are supported, all observed through subsequent stream
   events:
@@ -356,7 +404,7 @@ to the `question_id` (and `option_id` for a quick reply; `text` may be omitted o
 which case the backend populates the option's `label` on `message.created`), so they stay visible in
 the thread and work from any client. When `allow_text: false`, a reply without a valid `option_id`
 returns `400 invalid_request`. The first answer wins and is broadcast as `question.resolved` on both
-the session stream and `GET /v1/events`; later answers return `409 question_closed`.
+the session stream and `GET /events`; later answers return `409 question_closed`.
 
 ## 7. Artifacts
 
@@ -365,12 +413,12 @@ will send elsewhere; its optional `draft` field (`{"channel": "email" | "sms" | 
 "...", "subject"?: "..."}`) lets the client offer a prefilled hand-off. `inline_preview` is at most
 4 KiB.
 
-`GET /v1/artifacts/:id` serves the full body with `ETag`, `X-Content-Type-Options: nosniff`, and
+`GET /artifacts/:id` serves the full body with `ETag`, `X-Content-Type-Options: nosniff`, and
 `Content-Security-Policy: sandbox; default-src 'none'` so direct navigation can never execute it.
 
 ## 8. Transcription
 
-`POST /v1/transcribe` takes raw audio (`Content-Type: audio/webm;codecs=opus` or `audio/mp4`) and
+`POST /transcribe` takes raw audio (`Content-Type: audio/webm;codecs=opus` or `audio/mp4`) and
 returns `{"text": "..."}`. The client places the transcript in the composer for review; sending is
 an ordinary message with `client_context.input: "voice"`.
 
@@ -388,31 +436,63 @@ next open.
     "session_id": "main",
     "target_id": "appr_01945c",
     "urgency": "high",
-    "expires_at": "2026-12-14T15:19:00Z"
+    "expires_at": "2026-12-14T15:19:00Z",
+    "badge": 2
 }
 ```
 
-- `kind` is `approval | question | message`; `target_id` deep-links to the card or message.
+- `kind` is `approval | question | message`; `target_id` names the card or message to open.
+- `badge` is the backend's current count of pending approvals plus open questions. The worker sets
+  the app badge from it.
 - Every doorbell MUST produce a visible notification. iOS revokes subscriptions that receive silent
   pushes, so push is never used for background sync.
-- The Service Worker may fetch a display title from the home backend via `GET /v1/attention` (for
-  `approval` or `question` doorbells) or `GET /v1/sessions` (for `message` doorbells)—never by
-  opening an SSE stream; when that fails it shows a generic prompt (_"Approval waiting · Personal
-  Assistant"_) using cached backend metadata. Notifications use `session_id` as their `tag` so
-  repeated doorbells collapse.
-- `POST /v1/push/subscriptions` is idempotent by `(device_id, endpoint)`: re-registering updates and
-  returns the existing subscription ID.
+- Notifications use `session_id` as their `tag` so repeated doorbells collapse.
+- `POST /push/subscriptions` takes the browser's `PushSubscription` JSON plus an optional
+  `preview_key`, and is idempotent by `(device_id, endpoint)`: re-registering updates and returns
+  the existing subscription ID.
+
+### Notification Text
+
+What a notification says is the device's choice, made in client settings:
+
+1. **Sealed preview** (`push.sealed_previews`). The device registers a `preview_key`: 32 random
+   bytes it generated, base64url-encoded, kept on the device as a non-extractable AES-GCM key. The
+   backend stores it with the subscription, deletes both together, and adds `sealed` to that
+   device's doorbells: `{"nonce": "<base64url, 12 random bytes>", "ciphertext": "<base64url>"}`.
+   The ciphertext is AES-256-GCM over UTF-8 JSON `{"title": "...", "body": "..."}` of at most
+   1 KiB, with the JCS encoding of the doorbell without `sealed` as associated data. The worker
+   decrypts and shows it with the backend unreachable, and no relay ever holds the plaintext.
+2. **Fetched title.** Against a backend without sealed previews, the worker may fetch a title from
+   `GET /attention` (for `approval` or `question`) or `GET /sessions` (for `message`), bounded by a
+   3-second timeout and never by opening an SSE stream.
+3. **Generic prompt.** With previews off, or when a path above fails (no key, failed authentication
+   tag, expired doorbell, unreachable backend), the worker shows a fixed prompt built from cached
+   backend metadata (_"Approval waiting · Personal Assistant"_).
+
+### Delivery Format (Provisional)
+
+The push message body is a declarative push message (W3C Push API): `web_push: 8030`,
+`mutable: true`, and a `notification` whose `title` and `body` are fixed generic strings chosen by
+`kind`, whose `navigate` is `<home origin>/#open=<session_id>/<target_id>`, whose `tag` is the
+`session_id`, and whose `data` is the doorbell. Engines with declarative support show the generic
+notification even when the service worker never runs, which removes the revocation risk above; when
+the worker does run, it replaces the notification as described under Notification Text. Other
+engines hand the same JSON to the worker. The client strips `#open=` from history like `#pair=`.
+
+This wrapper and sealed previews are unproven on iOS. A push spike on a real iPhone confirms or
+replaces them before the push work starts.
 
 ## 10. Bridging ACP
 
 A bridge exposes ACP agents as USP sessions. The mapping must stay lossless for these:
 
-| ACP                                           | USP                                                               |
-| --------------------------------------------- | ----------------------------------------------------------------- |
-| `session/prompt`                              | `POST /messages` (no steer: the bridge advertises `steer: false`) |
-| `session/cancel`                              | `POST /stop`                                                      |
-| `agent_message_chunk` / `agent_thought_chunk` | `text.delta` / `thinking.delta`, then `message.created`           |
-| `tool_call` / `tool_call_update`              | `tool.started` / `tool.progress` / `tool.completed`               |
-| `session/request_permission`                  | `approval.requested`; the bridge hashes the tool call's raw input |
-| `session/load` replay                         | Bridge-owned durable log served via snapshot and `history`        |
-| `plan`                                        | Unmapped; add a `plan.updated` event only when a bridge needs it  |
+| ACP                                           | USP                                                                                       |
+| --------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| `session/prompt`                              | `POST /messages` (no steer: the bridge advertises `steer: false`)                         |
+| `session/cancel`                              | `POST /stop`                                                                              |
+| `agent_message_chunk` / `agent_thought_chunk` | `text.delta` / `thinking.delta`, then `message.created`                                   |
+| `tool_call` / `tool_call_update`              | `tool.started` / `tool.progress` / `tool.completed`                                       |
+| `session/request_permission`                  | `approval.requested`; the bridge hashes the tool call's raw input                         |
+| `session/load` replay                         | Bridge-owned durable log served via snapshot and `history`                                |
+| `available_commands_update`                   | Backend-level `commands[]` in `info`; per-session sets unmapped until a bridge needs them |
+| `plan`                                        | Unmapped; add a `plan.updated` event only when a bridge needs it                          |

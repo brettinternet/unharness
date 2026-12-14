@@ -1,22 +1,23 @@
 ---
 id: UNH-14
-title: Validate personal durable agent USP v1 channel integration and Telegram cutover
+title: Cut over from Telegram after a two-week dual run and declare usp/1
 status: todo
-priority: high
+priority: medium
 labels: [protocol, ops]
-milestone: m3-agent
-blocked_by: [UNH-13, UNH-17]
+milestone: m4-cutover
+blocked_by: [UNH-20, UNH-8, UNH-9, UNH-12]
 created: 2026-12-14T21:36:42Z
-updated: 2026-12-14T22:16:42Z
+updated: 2026-12-14T22:50:14Z
 ---
 
-Validate the full daily-driver desktop and iOS PWA flows and Telegram cutover against the personal durable agent channel built in `UNH-17`, covering pairing/revocation, streaming, mid-run steering, deep workers, direct-host and retry-grant `PolicyGate` approvals, read-cursor Tell/Pushover escalation ack, `mlx_whisper` voice STT, and VAPID push wakes (question quick replies remain optional until `ask_user` is added in the personal agent repo).
+Parity and cutover gate. With reply, approvals, and push in place, verify the parity checklist in `docs/agent-integration.md` §4 on a desktop and an iPhone, then run Unharness and Telegram side by side. Both channels deliver every proactive event, so missed pushes are counted against Telegram's deliveries. Cut over when two consecutive weeks pass without needing Telegram; anything that sends you back to it becomes a backlog item, and the two weeks restart once it is fixed. Question quick replies remain optional until `ask_user` is added in the personal agent repo.
 
 ## Acceptance criteria
 
-- [ ] Personal durable agent's `/v1` channel passes 100% of `packages/protocol` conformance checks
-- [ ] End-to-end daily smoke checklist passes on desktop + iOS PWA: pairing and revocation, streaming + `message.partial` mid-answer reconnect, mid-run steer, deep worker pill, content-bound approval (direct-host and retry-grant) + cross-device dismissal, read-cursor escalation ack, voice STT, and VAPID wake
-- [ ] `docs/agent-integration.md` reflects any refinements discovered during live cutover
+- [ ] Parity checklist passes on desktop + iOS PWA: pairing and revocation, streaming + `message.partial` mid-answer reconnect, mid-run steer and stop, deep worker in the dock, content-bound approval (direct-host and retry-grant) + cross-device dismissal, read-cursor escalation ack, and push wake to the target
+- [ ] Over a two-week dual run, every proactive event Telegram delivered also arrived as an Unharness notification; misses are counted and explained
+- [ ] Two consecutive weeks pass without needing Telegram, each gap that forced a return is filed and closed, and Telegram polling is disabled
+- [ ] `usp/1` is declared: the protocol string and base path move to `usp/1` and `/usp/v1`, the Status section of `docs/protocol.md` is updated, and `docs/agent-integration.md` reflects refinements from the live cutover
 
 ## Definition of done
 

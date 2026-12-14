@@ -1,22 +1,22 @@
 ---
 id: UNH-4
-title: Build standalone Bun and SQLite Reference Server
+title: Build Bun and SQLite reference server with named scenarios
 status: todo
 priority: high
 labels: [server, protocol]
 milestone: m1-protocol
-blocked_by: [UNH-2, UNH-3]
+blocked_by: [UNH-18]
 created: 2026-12-14T21:36:41Z
-updated: 2026-12-14T22:16:28Z
+updated: 2026-12-14T22:50:08Z
 ---
 
-Implement `packages/reference-server` on `Bun.serve` + `bun:sqlite`, built on the `packages/protocol` server helpers, as a deterministic, zero-external-dependency USP v1 server supporting simulated token/thinking streaming, mid-run steering, collapsible tool calls, deep subagent progress, questions, content-bound approvals (with host/warning badges and expiry), lazy artifacts, unsolicited scheduled events, mock STT, and VAPID push—passing the full conformance suite.
+Implement `packages/reference-server` on `Bun.serve` + `bun:sqlite`, built on the server helpers, as a deterministic, zero-external-dependency USP backend. It simulates token/thinking streaming, mid-run steering, tool calls, deep subagent progress, questions, commands, context markers, content-bound approvals (with host/warning badges and expiry), lazy artifacts, unsolicited scheduled events, and mock STT. Ship named deterministic scenarios (`fast-stream`, `long-thread`, `approval-race`, `proactive-briefing`, `offline-resume`) as the single fixture for client development, `task e2e`, performance budgets, and demos. Push is added with the push work.
 
 ## Acceptance criteria
 
-- [ ] Reference server passes 100% of the `packages/protocol` conformance suite in `task test`
-- [ ] Simulates streaming tokens, tools, deep subagents, mid-run steer/stop + queued-message cancel (`message.updated`), `GET /v1/attention`, questions, unsolicited proactive events, cross-device resolution, and all three approval execution models (direct host execution with `approval_id` and no `run_id`, single-use grant consumed by an exact retry run, and resuming a paused run)
-- [ ] Binds loopback by default, issues hashed device credentials through pairing links, and persists session/event state with a stable epoch in SQLite
+- [ ] Simulates streaming tokens, tools, deep subagents, mid-run steer/stop + queued-message cancel (`message.updated`), `attention`, questions, commands (`handled` disposition with a system reply), context markers, unsolicited proactive events, cross-device resolution, and all three approval execution models (direct host execution with `approval_id` and no `run_id`, single-use grant consumed by an exact retry run, and resuming a paused run)
+- [ ] Each named scenario (`fast-stream`, `long-thread`, `approval-race`, `proactive-briefing`, `offline-resume`) starts from one command and replays identically across runs
+- [ ] Binds loopback by default, mints scoped pairing links and lists and revokes devices from its CLI, and persists session/event state with a stable epoch in SQLite
 
 ## Definition of done
 
