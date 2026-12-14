@@ -83,3 +83,8 @@ task fix            # Auto-format Biome + Prettier
 
 Commits follow [Conventional Commits](https://www.conventionalcommits.org/), enforced locally by
 `scripts/check-commit-message` via Lefthook.
+
+## License
+
+Unharness and the Unharness Session Protocol (USP) specification are licensed under the
+[MIT License](LICENSE).
