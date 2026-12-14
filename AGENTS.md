@@ -39,7 +39,8 @@ Treat every tracked file and commit as public-safe:
 - Never commit credentials, real hostnames, tailnet names, personal emails, local directory paths,
   or private transcripts. Use generic synthetic placeholders (`acme`, `example.test`, `example.com`).
 - **Never pass bearer tokens in URL query strings** (including SSE endpoints). Always use
-  `fetch`-based SSE with `Authorization: Bearer ...` headers or same-origin `HttpOnly` cookies.
+  `fetch`-based SSE with `Authorization: Bearer ...` headers or same-origin `HttpOnly` cookies
+  paired with strict server-side `Origin` validation.
 - **Bind approvals to what the user saw:** The client recomputes
   `SHA-256(tool_name || 0x00 || JCS(args))` from the exact `args` it renders, disables approval on
   mismatch, and echoes the hash on resolve. Never approve by ID alone or from a server summary.
@@ -47,8 +48,8 @@ Treat every tracked file and commit as public-safe:
   (exfiltration channel). Render HTML artifacts only in scriptless opaque-origin sandboxed iframes
   and SVG only through `<img>`, so prompt-injected artifacts cannot access client credentials or
   IndexedDB.
-- **Content-free push doorbells:** Push notifications carry opaque wake metadata only (or end-to-end
-  encrypted ciphertext), never plaintext private content through third-party push relays.
+- **Content-free push doorbells:** Push notifications carry opaque wake metadata only, never
+  plaintext private content through third-party push relays.
 - **Zero telemetry / zero third-party CDNs:** Bundle assets and fonts locally.
 - **Stay bloat-free:** The client stays a fast, responsive session/approval/artifact surface. Refuse
   feature creep (Kanban, generic shell execution, central hub DBs) unless an explicit backlog item

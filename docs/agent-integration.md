@@ -7,40 +7,57 @@ containerization.
 
 ## 1. Refactoring Surface Inside the Personal Agent
 
-Add Unharness as a **first-class channel** (e.g. `src/channels/unharness.ts`) running alongside
-Telegram during cutover. Both channels feed the same durable session, so messages sent from
-Telegram appear in the Unharness thread with `channel: "telegram"` and nothing forks.
+Add Unharness as a **first-class channel** (e.g. `src/channels/unharness.ts`) built on
+`@unharness/protocol/server` and running alongside Telegram during cutover. Wire up an early
+vertical slice right after Milestone 1 (`packages/protocol` + conformance) to validate `pi-durable`
+streaming and `PolicyGate` approval flows against the real runtime before final PWA packaging and
+Telegram cutover. Both channels feed the same durable session, so messages sent from Telegram appear
+in the Unharness thread with `channel: "telegram"` and nothing forks.
 
 ### Mapping Agent Primitives to USP v1
 
-| Personal Agent Primitive                         | USP v1 Surface                                                                                                         |
-| ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
-| Primary durable conversation (`pi-durable`)      | Session `main` with `default: true` (opened on launch)                                                                 |
-| Durable entry log                                | Durable events with per-session `seq`; `epoch` regenerated when `.state/` is reset or restored                         |
-| `text_delta` / `thinking_delta` harness events   | Live `text.delta` / `thinking.delta`, then a durable `message.created` with final `parts[]`                            |
-| Narrow Tier-1 tools (`calendar_*`, `watch_*`)    | `tool.started` / `tool.completed` with compact summary + optional lazy artifact                                        |
-| Background deep worker (`run_deep_task`)         | `subagent.started` / `subagent.completed` (collapsible progress pill + summary)                                        |
-| `when_busy: steer \| followUp`                   | `default_busy_mode`; per-message `mode: "steer" \| "follow_up"`                                                        |
-| `/stop` command                                  | `POST /v1/sessions/main/stop`                                                                                          |
-| `PolicyGate` Tier-2 approvals                    | `approval.requested` with full `args`; `hashToolInvocation` already computes `SHA-256(tool \0 canonicalJson(args))`    |
-| Approve → host-executed tool or single-use grant | Unchanged; `POST /v1/approvals/resolve` calls the existing `resolveApproval` path after verifying `action_hash`        |
-| "Approve all" inline button                      | `batch_approvals: true`; one resolution per approval, each with its own hash                                           |
-| `CROSS-HOST WARNING` / `restricted` badges       | `approval.requested.host_badge` & `approval.requested.warnings[]`                                                      |
-| Clarifying questions                             | New `ask_user` tool emitting `question.requested`; the answer arrives as a normal message with `reply_to`              |
-| `<copy>` outbound drafts & large excerpts        | `artifact.created` (`kind: "draft" \| "markdown" \| "diff" \| "image"`)                                                |
-| Schedules, reminders, Watch/Herdr deltas         | Server-originated `run.started` / `message.created` (`origin: "schedule" \| "proactive"`) + VAPID doorbell             |
-| Local `mlx_whisper` / Whisper STT                | `POST /v1/transcribe` returning a transcript the user reviews before sending                                           |
-| Tell / Pushover critical escalations             | Unchanged siren. Resolving an approval or advancing the read cursor acknowledges escalations and cancels Pushover tags |
-| Telegram `/pair`-style bootstrap                 | Agent CLI (or Telegram during cutover) mints the `#pair=` link                                                         |
+| Personal Agent Primitive                         | USP v1 Surface                                                                                                                                                                                                                                                                                     |
+| ------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Primary durable conversation (`pi-durable`)      | Session `main` with `default: true` (opened on launch)                                                                                                                                                                                                                                             |
+| Durable entry log                                | Durable events with per-session `seq`; `epoch` regenerated when `.state/` is reset or restored                                                                                                                                                                                                     |
+| `text_delta` / `thinking_delta` harness events   | Live `text.delta` / `thinking.delta`, then a durable `message.created` with final `parts[]`                                                                                                                                                                                                        |
+| Narrow Tier-1 tools (`calendar_*`, `watch_*`)    | `tool.started` / `tool.completed` with compact summary + optional lazy artifact                                                                                                                                                                                                                    |
+| Background deep worker (`run_deep_task`)         | `subagent.started` / `subagent.completed` (collapsible progress pill + summary)                                                                                                                                                                                                                    |
+| `when_busy: steer \| followUp`                   | `default_busy_mode`; per-message `mode: "steer" \| "follow_up"`                                                                                                                                                                                                                                    |
+| `/stop` command                                  | `POST /v1/sessions/main/stop`                                                                                                                                                                                                                                                                      |
+| `PolicyGate` Tier-2 approvals                    | `approval.requested` with full `args`; `hashToolInvocation` already computes `SHA-256(tool \0 canonicalJson(args))`                                                                                                                                                                                |
+| Approve → host-executed tool or single-use grant | `POST /v1/approvals/resolve` verifies `action_hash`, resolves atomically, broadcasts `approval.resolved`, returns `200`, and runs `resolveApproval` async: direct host tools emit `tool.started`/`tool.completed` with `approval_id` (no `run_id`), while Harness-dependent tools run a retry turn |
+| "Approve all" inline button                      | `batch_approvals: true`; one resolution per approval (`allow_once`), each with its own hash                                                                                                                                                                                                        |
+| `CROSS-HOST WARNING` / `restricted` badges       | `approval.requested.host_badge` & `approval.requested.warnings[]`                                                                                                                                                                                                                                  |
+| Clarifying questions _(deferred; optional)_      | Day 1 advertises `capabilities.questions: false`; later add a non-blocking `ask_user` tool (see below)                                                                                                                                                                                             |
+| `<copy>` outbound drafts & large excerpts        | `artifact.created` (`kind: "draft" \| "markdown" \| "diff" \| "image"`)                                                                                                                                                                                                                            |
+| Schedules, reminders, Watch/Herdr deltas         | Server-originated `run.started` / `message.created` (`origin: "schedule" \| "proactive"`) + VAPID doorbell                                                                                                                                                                                         |
+| Local `mlx_whisper` / Whisper STT                | `POST /v1/transcribe` returning a transcript the user reviews before sending                                                                                                                                                                                                                       |
+| Tell / Pushover critical escalations             | Unchanged siren. Resolving an approval or advancing the read cursor acknowledges escalations and cancels Pushover tags                                                                                                                                                                             |
+| Telegram `/pair`-style bootstrap                 | Agent CLI (or Telegram during cutover) mints the `#pair=` link                                                                                                                                                                                                                                     |
 
 PolicyGate's `canonicalJson` sorts object keys by UTF-16 code unit and serializes leaves with
-`JSON.stringify`, which is what RFC 8785 specifies, so the channel only adds the `sha256:` prefix.
-The one divergence: an object member whose value is `undefined` serializes as invalid JSON instead
-of being omitted. Hash the parsed JSON arguments (as stored in `argsJson`), never post-processed
-objects.
+`JSON.stringify`, which matches RFC 8785 for valid JSON values, so the channel only adds the
+`sha256:` prefix. The divergence is `undefined` (object members with `undefined` serialize as
+invalid JSON instead of being omitted, and array `undefined` elements do not become `null`). Hash
+the parsed JSON arguments (as stored in `argsJson`), never post-processed objects with `undefined`.
 
 The agent should also read `client_context`: a voice message from a phone wants a short answer, and
 `timezone` keeps scheduling correct while traveling.
+
+### Deferred `ask_user` Design (Optional Capability)
+
+Because `capabilities.questions` is optional in USP v1, the personal agent does not need `ask_user`
+for initial channel wiring or Telegram cutover (`capabilities.questions: false` on day 1). When
+added in the personal agent repository, `ask_user` should be **non-blocking**—matching `PolicyGate`
+and `run_deep_task` rather than holding an LLM turn open for hours:
+
+1. Persist a pending question row in SQLite (`question_id`, `prompt`, `options`, `allow_text`,
+   `expires_at`, `status`), emit `question.requested` to Unharness (and inline keyboard buttons to
+   Telegram if still active), and return immediately so the model ends its turn cleanly.
+2. When the user replies (`POST /v1/sessions/main/messages` with `reply_to` and optional
+   `option_id`), atomically close the question (`question.resolved`), append the user message, and
+   submit the answer into the durable conversation to start the next turn.
 
 ## 2. Same-Origin Serving (Zero-CORS Default)
 

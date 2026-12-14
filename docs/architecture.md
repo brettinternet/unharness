@@ -75,7 +75,7 @@ Single-language TypeScript monorepo on **Bun workspaces** with zero external dat
 | `packages/reference-server` | Bun `Bun.serve` + `bun:sqlite`                                                       | Reference USP v1 backend for client dev, E2E tests, and demos, built on the server helpers           |
 | `apps/web`                  | Vite, React 19, TypeScript, Tailwind CSS v4, Base UI, Zustand, TanStack Virtual, PWA | Snappy Desktop + Mobile PWA (installable on iOS/macOS/Linux/Android, same-origin embeddable)         |
 | `packages/bridge` _(Ph. 2)_ | Bun + ACP / Herdr adapter                                                            | Optional CLI/daemon exposing coding agents (`pi`, `claude`, `codex`) over USP v1                     |
-| `apps/ios` _(Ph. 2)_        | SwiftUI (iOS / iPadOS / macOS)                                                       | Thin native Apple client over USP v1 with APNs `.p8` doorbell, Live Activities, Face ID              |
+| `apps/ios` _(Ph. 2)_        | SwiftUI (iOS / iPadOS / macOS)                                                       | Thin native Apple client over USP v1 with APNs `.p8` doorbell, Live Activities, PQ Face ID           |
 
 **Server helpers** (`@unharness/protocol/server`) own the parts every backend otherwise gets subtly
 wrong: the epoch + `seq` event log, durable/live event split, `Last-Event-ID` replay and snapshot
@@ -130,7 +130,9 @@ briefing`) so unsolicited content is never mistaken for a reply.
   one-tap copy, and a hand-off: the system share sheet, or a prefilled `mailto:` / `sms:` link when
   the draft names a channel.
 - **Questions as quick replies:** `question.requested` renders its options as buttons above the
-  composer; tapping one sends the answer as a normal message.
+  composer; tapping one sends the answer as a normal message. When `allow_text: true`, a dismissible
+  "Answering: …" bar above the composer binds typed replies to `reply_to` while letting the user
+  dismiss it to send an unrelated message without closing the question.
 
 ### Composer & Mid-Run Control
 
@@ -154,8 +156,9 @@ briefing`) so unsolicited content is never mistaken for a reply.
 - Clear visual contrast with **action summary**, **host/trust badge** (including prominent
   `CROSS-HOST WARNING` or `RESTRICTED` indicators when supplied by the backend), **exact bound
   payload preview** rendered on-device from the hashed `args` (recipient, message body, calendar
-  time, worktree/command), **expiry countdown**, thumb-sized option buttons, and batch approval when
-  backend policy allows.
+  time, worktree/command), **expiry countdown**, thumb-sized option buttons (**hold-to-approve** on
+  `risk: "high"` cards to prevent accidental taps), and batch approval (`allow_once` only, excluding
+  unreviewed `risk: "high"` cards) when backend policy allows.
 
 ### Voice & OS Hooks
 
@@ -165,9 +168,11 @@ briefing`) so unsolicited content is never mistaken for a reply.
   review before sending.
 - **OS integration:**
     - **PWA (Phase 1):** Installable Home Screen app, Web Share Target (share URLs/text/images into a
-      session), iOS Shortcuts / Action Button compatible REST endpoint over Tailscale HTTPS.
+      session), iOS Shortcuts / Action Button compatible REST endpoint over Tailscale HTTPS (using a
+      bearer device token minted via `POST /v1/pair`).
     - **Native SwiftUI (Phase 2):** iOS Share Extension, Siri / App Intents, Lock Screen / Dynamic
-      Island Live Activities, Face ID confirmation on high-risk approvals, on-device Speech dictation.
+      Island Live Activities, hardware post-quantum Face ID confirmation on high-risk approvals
+      (iOS 26+ CryptoKit `SecureEnclave.MLDSA65`), on-device Speech dictation.
 
 ### Visual Direction
 
@@ -246,7 +251,7 @@ Measure the cold-start budget on a real iPhone: IndexedDB open time on iOS Safar
 4. **Coding Agents Only (Phase 2):** For people without a personal assistant, the bridge itself is
    the home backend: it serves the PWA, prints a pairing QR, and sends doorbells when an agent needs
    an answer or approval.
-5. **Third-Party Agent Adoption:** Any custom backend (Bun, Go, Python, Rust) implementing the nine
+5. **Third-Party Agent Adoption:** Any custom backend (Bun, Go, Python, Rust) implementing the ten
    required USP v1 endpoints and passing the `packages/protocol` conformance suite works out of the
    box with the Unharness client.
 

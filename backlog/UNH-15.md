@@ -2,12 +2,12 @@
 id: UNH-15
 title: Design and build optional ACP and Herdr coding-agent bridge
 status: draft
-priority: low
+priority: medium
 labels: [bridge]
 milestone: m4-expansion
-blocked_by: [UNH-14]
+blocked_by: [UNH-13]
 created: 2026-12-14T21:36:42Z
-updated: 2026-12-14T22:01:29Z
+updated: 2026-12-14T22:16:42Z
 ---
 
 Build an optional standalone CLI and daemon adapter (`packages/bridge`: `unharness-bridge pi|claude|codex` or a Herdr daemon) that exposes coding-agent sessions over the same USP v1 contract using the ACP mapping in `docs/protocol.md` §10 (stable ACP v1; adopt v2 when ratified). Coding agents then appear alongside the personal assistant, or the bridge serves as the home backend for people without one.

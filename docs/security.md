@@ -31,29 +31,46 @@ Primary threats considered in design:
       bridges. Do not count a WireGuard or Tailscale tunnel toward post-quantum protection; hybrid
       TLS end to end is the required layer.
     - Browser JavaScript cannot observe the negotiated TLS group, so the client cannot enforce this.
-      It is a deployment property: verify it with a hybrid-only handshake probe (for example
-      OpenSSL 3.5+ `s_client -groups X25519MLKEM768`). The conformance runner performs this probe
-      against `https://` targets and reports a classical-only result as a failure.
+      It is a deployment property: verify it with a hybrid-only TLS 1.3 handshake probe (offering
+      only group `0x11ec` / `X25519MLKEM768`). The conformance runner implements this probe natively
+      over TCP (so it does not depend on an external OpenSSL 3.5 binary; macOS ships LibreSSL) and
+      reports a classical-only `https://` target as a failure.
     - All symmetric primitives, bearer tokens, pairing codes, and approval hashes use **>=256-bit**
       security (`SHA-256`, 256-bit CSPRNG tokens, AES-256-GCM / ChaCha20-Poly1305 where symmetric
       encryption is applied).
-    - _Documented external constraint:_ Browser Web Push (RFC 8291/8292) mandates classical P-256
-      ECDH / ECDSA VAPID keys and 128-bit `aes128gcm` payload encryption. Unharness keeps push
-      payloads **content-free doorbells** so no private message text or credentials traverse
-      classical-only push relays.
+    - _Documented external constraint (Web Push):_ Browser Web Push (RFC 8291/8292) mandates
+      classical P-256 ECDH / ECDSA VAPID keys and 128-bit `aes128gcm` payload encryption. Unharness
+      keeps push payloads **content-free doorbells** so no private message text or credentials
+      traverse classical-only push relays.
+    - _Intentional omission (WebAuthn passkeys in PWA):_ Even though RFC 9964 standardized ML-DSA
+      for COSE/WebAuthn, iOS Safari + Apple Passwords still emits classical ES256 platform passkeys,
+      and WebAuthn adds origin-bound Relying Party state that cannot span cross-origin backends.
+      USP v1 intentionally omits WebAuthn; the PWA uses hold-to-approve friction on `risk: "high"`
+      cards, while the optional native SwiftUI client (`apps/ios`) can use iOS 26+ CryptoKit
+      `SecureEnclave.MLDSA65` behind Face ID (`.biometryCurrentSet`) for hardware post-quantum
+      biometric confirmation.
 
 ## 3. Authentication & Header-Only SSE
 
 - **Per-device revocable credentials:** Each paired device receives a distinct 256-bit random
   token, stored on the backend only as `SHA-256(token)` and compared in constant time. Losing a
   phone means revoking only that device.
+- **Fail-closed auth boundary:** `POST /v1/pair` is the only unauthenticated `/v1/*` endpoint. All
+  other routes—including `GET /v1/info`—return `401 unauthorized` without a valid device credential.
 - **Pairing links:** A backend mints a single-use, 256-bit pairing code that expires within 90
   seconds and is delivered in a URL **fragment** (`#pair=...`), which never appears in a request
   line or proxy log. The client strips it from history immediately and exchanges it over HTTPS
-  `POST /v1/pair`.
+  `POST /v1/pair`. If the home origin is already paired, the client asks for confirmation before
+  replacing the active credential.
 - **Cookie for the home backend, bearer for the rest:** The backend that serves the client issues
   an `HttpOnly; Secure; SameSite=Strict` cookie, so even a successful XSS cannot read and exfiltrate
-  the credential. Cross-origin backends receive bearer tokens stored in IndexedDB.
+  the credential. Cross-origin backends (and CLI/Shortcuts callers) receive bearer tokens; the
+  client stores cross-origin bearer tokens in IndexedDB.
+- **Same-site CSRF defense (`*.ts.net`):** Because `ts.net` is on the Public Suffix List, sibling
+  hosts on the same tailnet (`a.<tailnet>.ts.net` and `b.<tailnet>.ts.net`) are **same-site** and
+  receive `SameSite=Strict` cookies on cross-origin requests. Backends MUST validate exact `Origin`
+  (and `Sec-Fetch-Site: same-origin` when present) on all cookie-authenticated requests, failing
+  closed on mismatch or when a mutating cookie-auth request omits `Origin`.
 - **No tokens in URLs—ever:** Native browser `EventSource` cannot set custom `Authorization`
   headers, which tempts implementations into `?token=...` query strings (leaking into reverse proxy
   logs, referrer headers, and browser history). Unharness uses **`fetch()`-based `ReadableStream`
@@ -74,8 +91,10 @@ Primary threats considered in design:
   expiry, consumes the approval atomically once, and broadcasts `approval.resolved` to all connected
   clients. This binds the decision to the displayed content; it is not a signature, and the backend
   remains the trusted executor.
-- High-risk approvals MUST NOT allow 1-tap resolution directly from a lock-screen notification
-  without first opening the app and viewing the bound preview.
+- High-risk (`risk: "high"`) approvals MUST require deliberate confirmation (**hold-to-approve** in
+  the PWA, or hardware Face ID in native SwiftUI), MUST NOT be swept silently into batch approvals
+  without explicit individual review, and MUST NOT allow 1-tap resolution directly from a
+  lock-screen notification without first opening the app and viewing the bound preview.
 
 ## 5. Untrusted Content & Sandboxed Artifact Rendering
 
