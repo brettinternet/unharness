@@ -1,22 +1,24 @@
 ---
 id: UNH-2
-title: Implement USP v1 schemas, OpenAPI spec, and fetch-based SSE client
+title: Implement USP v1 schemas, fetch-based SSE client, and server helpers
 status: todo
 priority: high
 labels: [protocol, security]
 milestone: m1-protocol
 blocked_by: [UNH-1]
 created: 2026-12-14T21:35:35Z
-updated: 2026-12-14T21:35:35Z
+updated: 2026-12-14T22:01:27Z
 ---
 
-Implement canonical Unharness Session Protocol (USP v1) schemas in `packages/protocol` covering `GET /v1/info`, sessions, AG-UI-aligned events, mid-run `steer`/`follow_up`/`stop`/`edit`, SHA-256 `action_hash` approval resolution, artifacts, voice upload, RFC 9457 errors, and content-free push envelopes. Provide a zero-query-token `fetch()` ReadableStream SSE client with `Last-Event-ID` catch-up, `replay.complete`, heartbeat timeout, and jittered reconnect.
+Implement the canonical USP v1 schemas in `packages/protocol` with Zod 4 (`zod/mini` for the client), generating per-event JSON Schema and OpenAPI 3.2. Cover `GET /v1/info`, pairing and device revocation, the backend stream (`GET /v1/events`) and session stream, durable versus live events with `<epoch>:<seq>` IDs, history paging, read cursors, `steer`/`follow_up`/`stop` dispositions, questions, JCS-based `action_hash` approvals with per-item resolution, artifacts, transcription, RFC 9457 errors, and content-free push envelopes. Provide a zero-query-token `fetch()` ReadableStream SSE client, plus server helpers (`@unharness/protocol/server`) shared by the reference server, the personal agent channel, and the bridge.
 
 ## Acceptance criteria
 
-- [ ] All USP v1 request, response, error, and SSE event schemas validate strictly and export generated OpenAPI 3.1 JSON
-- [ ] SSE client sends `Authorization: Bearer` headers via `fetch()` (never URL query strings), tracks monotonic `seq`, deduplicates replays, and reconnects after missed keepalives
-- [ ] Unit tests cover replay deduplication, truncated `session.snapshot` catch-up, `action_hash` schema validation, and non-loopback HTTP rejection
+- [ ] All USP v1 request, response, error, and SSE event schemas validate strictly and generate per-event JSON Schema and OpenAPI 3.2
+- [ ] SSE client sends credentials only via `Authorization` header or same-origin cookie, resumes from the last durable `<epoch>:<seq>`, renders `message.partial` drafts, deduplicates replays, and reconnects after missed keepalives
+- [ ] Unit tests cover replay deduplication, epoch-change snapshot fallback, `action_hash` vectors matching the personal agent `hashToolInvocation`, and non-loopback HTTP rejection
+
+- [ ] Server helpers provide the epoch/seq event log, SSE writer with keepalives, replay and snapshot fallback, idempotency, read cursors, and atomic approval consumption
 
 ## Definition of done
 

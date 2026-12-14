@@ -7,16 +7,16 @@ labels: [server, protocol]
 milestone: m1-protocol
 blocked_by: [UNH-2, UNH-3]
 created: 2026-12-14T21:36:41Z
-updated: 2026-12-14T21:36:41Z
+updated: 2026-12-14T22:01:27Z
 ---
 
-Implement `packages/reference-server` on `Bun.serve` + `bun:sqlite` as a deterministic, zero-external-dependency USP v1 server supporting simulated token/thinking streaming, mid-run steering, collapsible tool calls, deep subagent progress, SHA-256 approvals (with host/warning badges and expiry), lazy artifacts, unsolicited scheduled events, mock STT, and VAPID push—passing the full conformance suite.
+Implement `packages/reference-server` on `Bun.serve` + `bun:sqlite`, built on the `packages/protocol` server helpers, as a deterministic, zero-external-dependency USP v1 server supporting simulated token/thinking streaming, mid-run steering, collapsible tool calls, deep subagent progress, questions, content-bound approvals (with host/warning badges and expiry), lazy artifacts, unsolicited scheduled events, mock STT, and VAPID push—passing the full conformance suite.
 
 ## Acceptance criteria
 
 - [ ] Reference server passes 100% of the `packages/protocol` conformance suite in `task test`
-- [ ] Simulates realistic streaming tokens, collapsible tools, deep subagents, mid-run `steer`/`stop`, unsolicited proactive events, and cross-device approval resolution
-- [ ] Binds loopback by default, enforces hashed bearer tokens (`SHA-256` constant-time), and persists session/event state cleanly in SQLite
+- [ ] Simulates streaming tokens, tools, deep subagents, mid-run steer/stop, questions, unsolicited proactive events, cross-device resolution, and both approval execution models (resume a paused run; single-use grant consumed by an exact retry, as in the personal agent PolicyGate)
+- [ ] Binds loopback by default, issues hashed device credentials through pairing links, and persists session/event state with a stable epoch in SQLite
 
 ## Definition of done
 

@@ -1,21 +1,21 @@
 ---
 id: UNH-10
-title: Build sandboxed Artifact and Image Viewer and 1-tap Copy Cards
+title: Build sandboxed Artifact and Image Viewer and Draft Cards
 status: todo
 priority: medium
 labels: [pwa, security, ux]
 milestone: m2-pwa
 blocked_by: [UNH-7]
 created: 2026-12-14T21:36:42Z
-updated: 2026-12-14T21:36:42Z
+updated: 2026-12-14T22:01:28Z
 ---
 
-Add lazy-fetched artifact previews (`GET /v1/artifacts/:id`) opening on explicit user tap (never auto-opening) in a desktop split drawer or mobile bottom sheet for Markdown, diffs, JSON, images, and strictly sandboxed HTML/SVG, plus dedicated inline 1-tap Copy Cards for outbound drafts.
+Add lazy-fetched artifact previews (`GET /v1/artifacts/:id`) opening on explicit user tap (never auto-opening) in a desktop split drawer or mobile bottom sheet for Markdown, diffs, JSON, images, scriptless sandboxed HTML, and SVG rendered through `<img>`, plus Draft Cards for outbound text with inline edit, 1-tap copy, and share-sheet or prefilled `mailto:`/`sms:` hand-off.
 
 ## Acceptance criteria
 
-- [ ] HTML and SVG artifacts render exclusively inside opaque-origin sandboxed iframes (`sandbox=''` by default, strict CSP blocking network egress and parent storage access)
-- [ ] Dedicated `copy` artifacts render clean inline copy cards with 1-tap clipboard copy and quick pre-copy edit
+- [ ] HTML artifacts render only in scriptless opaque-origin sandboxed iframes (`sandbox=""`, no `allow-same-origin`) and SVG only through `<img src="blob:...">`, so artifacts cannot reach parent storage or the network
+- [ ] `draft` artifacts render as cards with inline edit, 1-tap clipboard copy, and share-sheet or prefilled `mailto:`/`sms:` hand-off
 - [ ] Large artifacts load lazily on tap and respect ETag/cache headers without slowing initial thread replay
 
 ## Definition of done

@@ -7,16 +7,18 @@ labels: [pwa, security]
 milestone: m2-pwa
 blocked_by: [UNH-4]
 created: 2026-12-14T21:36:41Z
-updated: 2026-12-14T21:36:41Z
+updated: 2026-12-14T22:01:27Z
 ---
 
-Scaffold `apps/web` with Vite, React 19, Tailwind CSS v4, Base UI, Zustand, and local bundled fonts (zero third-party CDNs or telemetry). Add multi-backend configuration (same-origin default + optional remote Tailscale HTTPS backends with pairing/bearer token exchange), strict non-loopback HTTPS enforcement, and IndexedDB caching for `<100ms` perceived startup.
+Scaffold `apps/web` with Vite, React 19, Tailwind CSS v4, Base UI, Zustand, and system font stacks (zero third-party CDNs or telemetry). Add the backend manager: the home backend (same origin, cookie credential, push owner) plus optional cross-origin Tailscale HTTPS backends added from `#pair=` links with bearer tokens. Enforce non-loopback HTTPS, cache in IndexedDB for `<100ms` perceived startup, and establish the design tokens and accessibility baseline from `docs/architecture.md`.
 
 ## Acceptance criteria
 
 - [ ] PWA renders cached sessions and recent thread messages from IndexedDB in `<100ms` on reload and reconciles live SSE deltas asynchronously
-- [ ] Client refuses plaintext `http://` for non-loopback backends and supports clean per-backend removal that purges local tokens and IndexedDB data
+- [ ] Client refuses plaintext `http://` for non-loopback backends, pairs from `#pair=` links (stripping the fragment from history), and removing a backend revokes its credential, unsubscribes push, and purges local data
 - [ ] Strict CSP blocks third-party scripts/fonts/telemetry; initial gzipped JS bundle stays under `150 KB`
+
+- [ ] Design tokens implement the visual direction (system font stacks, rem type, one accent plus one attention hue, light/dark, `prefers-reduced-motion`) with 44pt minimum touch targets
 
 ## Definition of done
 

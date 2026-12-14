@@ -1,22 +1,24 @@
 ---
 id: UNH-8
-title: Implement responsive Composer with Steer, Follow-up, Stop, Edit, and mobile viewport ergonomics
+title: Implement responsive Composer with Steer, Follow-up, Stop, offline outbox, and mobile viewport ergonomics
 status: todo
 priority: high
 labels: [pwa, ux]
 milestone: m2-pwa
 blocked_by: [UNH-7]
 created: 2026-12-14T21:36:42Z
-updated: 2026-12-14T21:36:42Z
+updated: 2026-12-14T22:01:28Z
 ---
 
-Keep the composer permanently unlocked during active runs: default to `Steer` when busy with a quick toggle for `Follow-up`, add prominent `Stop` (`Esc`) and conditional `Edit & resend` (capability-gated), render `<16ms` optimistic bubbles reconciled via `idempotency_key`, and handle iOS `100dvh` + `visualViewport` virtual keyboards cleanly.
+Keep the composer permanently unlocked during active runs. `Enter` sends (steering while busy), `Shift+Enter` adds a newline, `Opt+Enter` or mobile long-press queues a follow-up, `Cmd+.` stops, and `Esc` only closes overlays. One action button is Send when there is text and Stop when the composer is empty during a run. Show the server's `steered`/`queued` disposition on sent bubbles, render `<16ms` optimistic bubbles reconciled via `idempotency_key`, persist unsent text per session, queue offline sends in an IndexedDB outbox, and handle iOS `100dvh` + `visualViewport` virtual keyboards cleanly.
 
 ## Acceptance criteria
 
-- [ ] Sending while a run is active dispatches `mode: 'steer'` (or `'follow_up'` when toggled) and `Stop` cancels the active run or subagent cleanly
-- [ ] Optimistic user messages reconcile without duplication when echoed over SSE or retried after reconnect
+- [ ] Enter sends (steer while busy), Opt+Enter or long-press queues, Cmd+. stops, Esc never stops a run, and the single action button switches between Send and Stop by composer content
+- [ ] Optimistic messages show their server disposition and reconcile without duplication when echoed over SSE, retried after reconnect, or flushed from the offline outbox
 - [ ] Composer respects `100dvh`, `visualViewport`, and `env(safe-area-inset-bottom)` without sliding behind mobile keyboards
+
+- [ ] Unsent composer text survives reload and app termination per session
 
 ## Definition of done
 

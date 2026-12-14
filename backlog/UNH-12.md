@@ -7,15 +7,15 @@ labels: [pwa, push, security]
 milestone: m2-pwa
 blocked_by: [UNH-5, UNH-9]
 created: 2026-12-14T21:36:42Z
-updated: 2026-12-14T21:36:42Z
+updated: 2026-12-14T22:01:29Z
 ---
 
-Implement Workbox Service Worker push handling and guided notification opt-in (including iOS Add-to-Home-Screen checklist). Handle content-free wake envelopes (`kind`, `backend_id`, `session_id`, `event_id`, `urgency`), deep-link notification clicks directly to the session/approval card, and reconcile missed SSE events on `visibilitychange` and `online`.
+Implement Workbox Service Worker push handling and guided notification opt-in (including iOS Add-to-Home-Screen checklist) for the home backend only. Handle content-free wake envelopes (`kind`, `backend_id`, `session_id`, `target_id`, `urgency`), always show a notification (collapsed per session via `tag`), deep-link notification clicks directly to the session, approval, or question, and reconcile missed SSE events on `visibilitychange` and `online`.
 
 ## Acceptance criteria
 
-- [ ] Push subscription registers VAPID endpoint via `POST /v1/push/subscribe` only after explicit user gesture; zero plaintext message bodies required in push payload
-- [ ] Clicking a notification focuses or opens the PWA directly to the target backend, session, and approval card
+- [ ] Only the home backend registers a push subscription (`POST /v1/push/subscriptions`), only after an explicit user gesture; payloads are content-free and every push shows a notification
+- [ ] Clicking a notification focuses or opens the PWA directly to the target backend, session, and approval or question card
 - [ ] Returning from background (`visibilitychange` -> `visible`) resumes SSE from `Last-Event-ID` cleanly without duplicate events or stuck spinners
 
 ## Definition of done

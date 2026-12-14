@@ -8,35 +8,54 @@ containerization.
 ## 1. Refactoring Surface Inside the Personal Agent
 
 Add Unharness as a **first-class channel** (e.g. `src/channels/unharness.ts`) running alongside
-Telegram during cutover, so you can validate daily use with zero regression risk before disabling
-Telegram polling.
+Telegram during cutover. Both channels feed the same durable session, so messages sent from
+Telegram appear in the Unharness thread with `channel: "telegram"` and nothing forks.
 
 ### Mapping Agent Primitives to USP v1
 
-| Personal Agent Primitive                      | USP v1 Surface                                                                                                                                                                     |
-| --------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Primary durable conversation (`pi-durable`)   | Pinned default session (`session_id: "main"`, `favorite: true`)                                                                                                                    |
-| Streaming model text + thinking blocks        | `text.delta`, `thinking.delta` SSE events                                                                                                                                          |
-| Narrow Tier-1 tools (`calendar_*`, `watch_*`) | `tool.started` / `tool.completed` with compact summary + optional lazy artifact                                                                                                    |
-| Background deep worker (`run_deep_task`)      | `subagent.started` / `subagent.completed` (collapsible progress pill + summary)                                                                                                    |
-| `when_busy: steer` / `followUp`               | `POST /v1/sessions/main/messages` (`mode: "steer" \| "follow_up"`)                                                                                                                 |
-| `/stop` command                               | `POST /v1/sessions/main/stop`                                                                                                                                                      |
-| `PolicyGate` Tier-2 SHA-256 approvals         | `approval.requested` -> `POST /v1/approvals/:id/resolve` (verifies `action_hash`)                                                                                                  |
-| `CROSS-HOST WARNING` / `restricted` badges    | `approval.requested.host_badge` & `approval.requested.warnings[]`                                                                                                                  |
-| `<copy>` outbound drafts & large excerpts     | `artifact.created` (`kind: "copy" \| "markdown" \| "diff" \| "image"`)                                                                                                             |
-| Schedules, reminders, Watch/Herdr deltas      | Unsolicited `run.started` / `message.created` (`origin: "schedule" \| "proactive"`) + VAPID doorbell                                                                               |
-| Local `mlx_whisper` / Whisper STT             | `POST /v1/sessions/main/voice` returning transcript + optional immediate send                                                                                                      |
-| Critical unacknowledged Tell escalations      | Unchanged: `TellNotifier` / Pushover remains the high-reliability critical siren; resolving an approval or replying via USP v1 calls the existing `ack` + `cancelPushoverTag` path |
+| Personal Agent Primitive                         | USP v1 Surface                                                                                                         |
+| ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
+| Primary durable conversation (`pi-durable`)      | Session `main` with `default: true` (opened on launch)                                                                 |
+| Durable entry log                                | Durable events with per-session `seq`; `epoch` regenerated when `.state/` is reset or restored                         |
+| `text_delta` / `thinking_delta` harness events   | Live `text.delta` / `thinking.delta`, then a durable `message.created` with final `parts[]`                            |
+| Narrow Tier-1 tools (`calendar_*`, `watch_*`)    | `tool.started` / `tool.completed` with compact summary + optional lazy artifact                                        |
+| Background deep worker (`run_deep_task`)         | `subagent.started` / `subagent.completed` (collapsible progress pill + summary)                                        |
+| `when_busy: steer \| followUp`                   | `default_busy_mode`; per-message `mode: "steer" \| "follow_up"`                                                        |
+| `/stop` command                                  | `POST /v1/sessions/main/stop`                                                                                          |
+| `PolicyGate` Tier-2 approvals                    | `approval.requested` with full `args`; `hashToolInvocation` already computes `SHA-256(tool \0 canonicalJson(args))`    |
+| Approve → host-executed tool or single-use grant | Unchanged; `POST /v1/approvals/resolve` calls the existing `resolveApproval` path after verifying `action_hash`        |
+| "Approve all" inline button                      | `batch_approvals: true`; one resolution per approval, each with its own hash                                           |
+| `CROSS-HOST WARNING` / `restricted` badges       | `approval.requested.host_badge` & `approval.requested.warnings[]`                                                      |
+| Clarifying questions                             | New `ask_user` tool emitting `question.requested`; the answer arrives as a normal message with `reply_to`              |
+| `<copy>` outbound drafts & large excerpts        | `artifact.created` (`kind: "draft" \| "markdown" \| "diff" \| "image"`)                                                |
+| Schedules, reminders, Watch/Herdr deltas         | Server-originated `run.started` / `message.created` (`origin: "schedule" \| "proactive"`) + VAPID doorbell             |
+| Local `mlx_whisper` / Whisper STT                | `POST /v1/transcribe` returning a transcript the user reviews before sending                                           |
+| Tell / Pushover critical escalations             | Unchanged siren. Resolving an approval or advancing the read cursor acknowledges escalations and cancels Pushover tags |
+| Telegram `/pair`-style bootstrap                 | Agent CLI (or Telegram during cutover) mints the `#pair=` link                                                         |
+
+PolicyGate's `canonicalJson` sorts object keys by UTF-16 code unit and serializes leaves with
+`JSON.stringify`, which is what RFC 8785 specifies, so the channel only adds the `sha256:` prefix.
+The one divergence: an object member whose value is `undefined` serializes as invalid JSON instead
+of being omitted. Hash the parsed JSON arguments (as stored in `argsJson`), never post-processed
+objects.
+
+The agent should also read `client_context`: a voice message from a phone wants a short answer, and
+`timezone` keeps scheduling correct while traveling.
 
 ## 2. Same-Origin Serving (Zero-CORS Default)
 
 The simplest, most reliable self-hosted deployment serves `apps/web/dist` directly from the agent's
-HTTP server behind Tailscale Serve HTTPS:
+HTTP server behind Tailscale Serve HTTPS. That makes the agent the client's **home backend**: it
+owns the push subscription and issues an `HttpOnly` cookie credential.
 
 - `GET /` and static assets -> Unharness PWA bundle (`dist/`)
 - `/v1/*` -> USP v1 API & resumable SSE endpoints
 - **Benefits:** Single HTTPS origin (`https://agent.example.ts.net`), zero CORS configuration,
-  `HttpOnly; SameSite=Strict; Secure` cookie option, and instant iOS Home Screen Web Push readiness.
+  `HttpOnly; SameSite=Strict; Secure` cookie credential, and iOS Home Screen Web Push readiness.
+
+Because only the home backend can wake the phone, the personal agent is also where attention from
+other systems should converge. It already watches Herdr; a coding session that needs the user
+becomes a proactive message or question in `main`, which the doorbell can deliver.
 
 ## 3. Containerized Server + Thin Mac Host Bridges
 
@@ -72,9 +91,13 @@ integrations intact:
 Before retiring Telegram as the daily client, run the USP v1 conformance suite
 (`packages/protocol`) against the agent's `/v1` endpoint and verify:
 
-- Cold-start hydration and `Last-Event-ID` catch-up after killing and reopening the iOS PWA.
+- Pairing a phone from a `#pair=` link, then revoking it without affecting the desktop.
+- Cold-start hydration and `Last-Event-ID` catch-up after killing and reopening the iOS PWA,
+  including reopening mid-answer (`message.partial`).
 - Mid-run `steer` and `stop` responsiveness during a multi-tool turn and a background deep worker.
 - Cross-device approval race (opening one approval on desktop + phone, approving on phone, verifying
-  instant dismissal on desktop and `409` on duplicate resolve).
+  instant dismissal on desktop and `already_resolved` on duplicate resolve).
+- Reading the thread on one device clears the badge on the other and cancels a pending Pushover
+  escalation.
 - Unsolicited scheduled briefing + Watch alert waking the closed iOS PWA via content-free VAPID push
   and deep-linking to the thread.
