@@ -1,0 +1,47 @@
+import * as z from "zod/mini";
+import {
+  BusyModeSchema,
+  NonEmptyStringSchema,
+  NonNegativeIntSchema,
+  ScopeSchema,
+  USP_PROTOCOL_VERSION,
+} from "./common";
+
+export const CommandInfoSchema = z.looseObject({
+  name: NonEmptyStringSchema,
+  description: z.string(),
+  args_hint: z.optional(z.string()),
+});
+export type CommandInfo = z.infer<typeof CommandInfoSchema>;
+
+export const PushCapabilitySchema = z.looseObject({
+  vapid_public_key: NonEmptyStringSchema,
+  sealed_previews: z.optional(z.boolean()),
+});
+export type PushCapability = z.infer<typeof PushCapabilitySchema>;
+
+export const CapabilitiesSchema = z.looseObject({
+  create_session: z.optional(z.boolean()),
+  steer: z.optional(z.boolean()),
+  follow_up: z.optional(z.boolean()),
+  stop: z.optional(z.boolean()),
+  approvals: z.optional(z.boolean()),
+  batch_approvals: z.optional(z.boolean()),
+  questions: z.optional(z.boolean()),
+  artifacts: z.optional(z.boolean()),
+  voice_stt: z.optional(z.boolean()),
+  push: z.optional(z.union([z.literal(false), PushCapabilitySchema])),
+});
+export type Capabilities = z.infer<typeof CapabilitiesSchema>;
+
+export const InfoResponseSchema = z.looseObject({
+  protocol: z.literal(USP_PROTOCOL_VERSION),
+  backend_id: NonEmptyStringSchema,
+  display_name: NonEmptyStringSchema,
+  default_busy_mode: z.optional(BusyModeSchema),
+  max_attachment_bytes: z.optional(NonNegativeIntSchema),
+  scopes: z.array(ScopeSchema),
+  commands: z.optional(z.array(CommandInfoSchema)),
+  capabilities: CapabilitiesSchema,
+});
+export type InfoResponse = z.infer<typeof InfoResponseSchema>;

@@ -1,0 +1,453 @@
+import { describe, expect, test } from "bun:test";
+import {
+  ALL_EVENT_SCHEMAS,
+  AttentionResponseSchema,
+  DeclarativePushMessageSchema,
+  formatEventId,
+  HistoryResponseSchema,
+  InfoResponseSchema,
+  PairRequestSchema,
+  PairResponseSchema,
+  ProblemDetailsSchema,
+  PushDoorbellSchema,
+  PushSubscriptionRequestSchema,
+  parseBackendStreamEvent,
+  parseEventId,
+  parseSessionStreamEvent,
+  ResolveApprovalsRequestSchema,
+  ResolveApprovalsResponseSchema,
+  SendMessageRequestSchema,
+  SendMessageResponseSchema,
+  SessionSnapshotEventSchema,
+  StopRequestSchema,
+  USP_PROTOCOL_VERSION,
+} from "../index";
+
+const VALID_UUID_V7 = "01945c90-7a10-7000-8000-000000000001";
+const VALID_TS = "2026-12-14T15:04:05Z";
+const VALID_HASH = "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08";
+const VALID_SESSION_SUMMARY = {
+  id: "main",
+  title: "Personal Assistant",
+  status: "working" as const,
+  default: true,
+  unread_count: 2,
+  pending_approvals: 1,
+  open_questions: 0,
+  updated_at: VALID_TS,
+  epoch: "e7f3a1",
+  last_seq: 42,
+  read_seq: 40,
+};
+
+describe("USP event IDs (<epoch>:<seq>)", () => {
+  test("formats and parses valid <epoch>:<seq> IDs", () => {
+    expect(formatEventId("e7f3a1", 42)).toBe("e7f3a1:42");
+    expect(formatEventId("e7f3a1", 0)).toBe("e7f3a1:0");
+    expect(parseEventId("e7f3a1:42")).toEqual({ epoch: "e7f3a1", seq: 42 });
+    expect(parseEventId("e7f3a1:0")).toEqual({ epoch: "e7f3a1", seq: 0 });
+  });
+
+  test("rejects malformed event IDs", () => {
+    expect(parseEventId("")).toBeNull();
+    expect(parseEventId("42")).toBeNull();
+    expect(parseEventId(":42")).toBeNull();
+    expect(parseEventId("e7f3a1:")).toBeNull();
+    expect(parseEventId("e7f3a1:-1")).toBeNull();
+    expect(parseEventId("e7f3a1:01")).toBeNull();
+    expect(parseEventId("a:b:1")).toBeNull();
+  });
+});
+
+describe("USP request, response, and error schemas", () => {
+  test("validates GET /info with capabilities, scopes, commands, and tolerates unknown fields", () => {
+    const parsed = InfoResponseSchema.parse({
+      protocol: USP_PROTOCOL_VERSION,
+      backend_id: "acme-personal",
+      display_name: "Personal Assistant",
+      default_busy_mode: "steer",
+      max_attachment_bytes: 10_485_760,
+      scopes: ["read", "send", "approve"],
+      commands: [
+        { name: "status", description: "Show status", future_flag: true },
+        { name: "new", description: "Fresh context", args_hint: "[note]" },
+      ],
+      capabilities: {
+        create_session: false,
+        steer: true,
+        follow_up: true,
+        stop: true,
+        approvals: true,
+        batch_approvals: true,
+        questions: true,
+        artifacts: true,
+        voice_stt: true,
+        push: { vapid_public_key: "BExamplePublicKey", sealed_previews: true },
+        future_capability: true,
+      },
+      extra_server_field: "kept-for-forward-compat",
+    });
+
+    expect(parsed.protocol).toBe("usp/0");
+    expect((parsed as Record<string, unknown>).extra_server_field).toBe("kept-for-forward-compat");
+  });
+
+  test("rejects GET /info with wrong protocol version or invalid scope", () => {
+    expect(
+      InfoResponseSchema.safeParse({
+        protocol: "usp/99",
+        backend_id: "acme",
+        display_name: "Acme",
+        scopes: ["read"],
+        capabilities: {},
+      }).success,
+    ).toBe(false);
+
+    expect(
+      InfoResponseSchema.safeParse({
+        protocol: "usp/0",
+        backend_id: "acme",
+        display_name: "Acme",
+        scopes: ["admin"],
+        capabilities: {},
+      }).success,
+    ).toBe(false);
+  });
+
+  test("validates pairing request/response with cookie (omitted token) and bearer", () => {
+    expect(
+      PairRequestSchema.safeParse({
+        code: "secret-code",
+        device_name: "Phone",
+        credential: "cookie",
+      }).success,
+    ).toBe(true);
+
+    expect(
+      PairResponseSchema.safeParse({
+        device_id: "dev_01",
+        scopes: ["read", "send", "approve"],
+      }).success,
+    ).toBe(true);
+
+    expect(
+      PairResponseSchema.safeParse({
+        device_id: "dev_02",
+        token: "tok_256bit",
+        scopes: ["send"],
+      }).success,
+    ).toBe(true);
+
+    expect(
+      PairRequestSchema.safeParse({
+        code: "",
+        device_name: "Phone",
+        credential: "cookie",
+      }).success,
+    ).toBe(false);
+  });
+
+  test("validates send message dispositions, quick replies, stop, and rejects empty messages", () => {
+    expect(
+      SendMessageRequestSchema.safeParse({
+        idempotency_key: VALID_UUID_V7,
+        text: "Check conflicts",
+        mode: "steer",
+        client_context: { device: "mobile", input: "voice", timezone: "UTC" },
+      }).success,
+    ).toBe(true);
+
+    // Quick-reply answer without text
+    expect(
+      SendMessageRequestSchema.safeParse({
+        idempotency_key: VALID_UUID_V7,
+        reply_to: "q_01",
+        option_id: "opt_yes",
+      }).success,
+    ).toBe(true);
+
+    // Rejects empty message with neither text, option_id, nor attachments
+    expect(
+      SendMessageRequestSchema.safeParse({
+        idempotency_key: VALID_UUID_V7,
+      }).success,
+    ).toBe(false);
+
+    for (const disposition of ["started", "steered", "queued", "handled"] as const) {
+      expect(
+        SendMessageResponseSchema.safeParse({
+          message_id: "msg_01",
+          disposition,
+        }).success,
+      ).toBe(true);
+    }
+
+    expect(
+      StopRequestSchema.safeParse({
+        idempotency_key: VALID_UUID_V7,
+        target_id: "msg_queued_01",
+      }).success,
+    ).toBe(true);
+  });
+
+  test("validates approval resolution with all per-item statuses including not_found and invalid_option", () => {
+    expect(
+      ResolveApprovalsRequestSchema.safeParse({
+        idempotency_key: VALID_UUID_V7,
+        resolutions: [
+          {
+            approval_id: "appr_01",
+            option_id: "send",
+            action_hash: VALID_HASH,
+          },
+        ],
+      }).success,
+    ).toBe(true);
+
+    // Rejects malformed action_hash
+    expect(
+      ResolveApprovalsRequestSchema.safeParse({
+        idempotency_key: VALID_UUID_V7,
+        resolutions: [
+          {
+            approval_id: "appr_01",
+            option_id: "send",
+            action_hash: "md5:1234",
+          },
+        ],
+      }).success,
+    ).toBe(false);
+
+    const statuses = [
+      "resolved",
+      "action_hash_mismatch",
+      "already_resolved",
+      "expired",
+      "not_found",
+      "invalid_option",
+    ] as const;
+
+    const response = ResolveApprovalsResponseSchema.safeParse({
+      results: statuses.map((status, idx) => ({
+        approval_id: `appr_${String(idx)}`,
+        status,
+      })),
+    });
+    expect(response.success).toBe(true);
+  });
+
+  test("validates RFC 9457 Problem Details errors and rejects unknown codes", () => {
+    expect(
+      ProblemDetailsSchema.safeParse({
+        type: "https://unharness.dev/errors/run-active",
+        title: "Run Active",
+        status: 409,
+        detail: "Session already has an active run",
+        code: "run_active",
+        retry_after_seconds: 5,
+      }).success,
+    ).toBe(true);
+
+    expect(
+      ProblemDetailsSchema.safeParse({
+        title: "Unknown",
+        status: 500,
+        code: "not_a_real_code",
+      }).success,
+    ).toBe(false);
+  });
+
+  test("validates push subscription, doorbell with optional sealed preview, and declarative wrapper", () => {
+    const key32 = "A".repeat(43);
+    const nonce12 = "B".repeat(16);
+
+    expect(
+      PushSubscriptionRequestSchema.safeParse({
+        endpoint: "https://push.example.test/sub/1",
+        keys: { p256dh: "key1", auth: "key2" },
+        preview_key: key32,
+      }).success,
+    ).toBe(true);
+
+    // Clearing preview_key with null is valid
+    expect(
+      PushSubscriptionRequestSchema.safeParse({
+        endpoint: "https://push.example.test/sub/1",
+        keys: { p256dh: "key1", auth: "key2" },
+        preview_key: null,
+      }).success,
+    ).toBe(true);
+
+    const doorbell = {
+      kind: "approval" as const,
+      backend_id: "acme-personal",
+      session_id: "main",
+      target_id: "appr_01",
+      urgency: "high" as const,
+      expires_at: VALID_TS,
+      badge: 2,
+      sealed: {
+        nonce: nonce12,
+        ciphertext: "YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXo",
+      },
+    };
+    expect(PushDoorbellSchema.safeParse(doorbell).success).toBe(true);
+
+    expect(
+      DeclarativePushMessageSchema.safeParse({
+        web_push: 8030,
+        notification: {
+          title: "Approval waiting",
+          body: "Personal Assistant",
+          mutable: true,
+          navigate: "https://agent.example.test/#open=main/appr_01",
+          tag: "main",
+          app_badge: 2,
+          data: doorbell,
+        },
+      }).success,
+    ).toBe(true);
+  });
+});
+
+describe("USP SSE events: durable vs live, unknown tolerance, and strict known validation", () => {
+  test("validates tool.* without run_id when linked via approval_id", () => {
+    const started = parseSessionStreamEvent("tool.started", {
+      seq: 10,
+      ts: VALID_TS,
+      tool_call_id: "tc_1",
+      name: "mail_send",
+      label: "Sending email",
+      args_preview: "to: pat@example.com",
+      approval_id: "appr_01",
+    });
+    expect(started.ok).toBe(true);
+    if (started.ok && started.value.known && started.value.event === "tool.started") {
+      expect(started.value.durable).toBe(true);
+      expect(started.value.data.run_id).toBeUndefined();
+      expect(started.value.data.approval_id).toBe("appr_01");
+    }
+
+    const completed = parseSessionStreamEvent("tool.completed", {
+      seq: 11,
+      ts: VALID_TS,
+      tool_call_id: "tc_1",
+      status: "ok",
+      summary: "Sent",
+      approval_id: "appr_01",
+    });
+    expect(completed.ok).toBe(true);
+  });
+
+  test("validates marker.created, message.updated, and enforces 4 KiB UTF-8 inline_preview bound", () => {
+    expect(
+      parseSessionStreamEvent("marker.created", {
+        seq: 12,
+        ts: VALID_TS,
+        marker_id: "mk_1",
+        kind: "context_compacted",
+        label: "Older turns summarized",
+      }).ok,
+    ).toBe(true);
+
+    expect(
+      parseSessionStreamEvent("message.updated", {
+        seq: 13,
+        ts: VALID_TS,
+        message_id: "msg_q1",
+        status: "canceled",
+      }).ok,
+    ).toBe(true);
+
+    // 2000 multi-byte chars (3 bytes each = 6000 bytes > 4096 bytes) must be rejected
+    const oversizedPreview = "\u2603".repeat(2000);
+    expect(
+      parseSessionStreamEvent("artifact.created", {
+        seq: 14,
+        ts: VALID_TS,
+        artifact_id: "art_1",
+        kind: "text",
+        title: "Too large preview",
+        mime_type: "text/plain",
+        byte_size: 6000,
+        inline_preview: oversizedPreview,
+      }).ok,
+    ).toBe(false);
+  });
+
+  test("tolerates unknown event types and unknown fields while rejecting malformed known events", () => {
+    const unknownSession = parseSessionStreamEvent("plan.updated", {
+      seq: 99,
+      ts: VALID_TS,
+      steps: ["step 1"],
+    });
+    expect(unknownSession.ok).toBe(true);
+    if (unknownSession.ok) {
+      expect(unknownSession.value.known).toBe(false);
+    }
+
+    const unknownBackend = parseBackendStreamEvent("backend.notice", { text: "hello" });
+    expect(unknownBackend.ok).toBe(true);
+    if (unknownBackend.ok) {
+      expect(unknownBackend.value.known).toBe(false);
+    }
+
+    // Malformed known event MUST fail
+    const malformed = parseSessionStreamEvent("message.created", {
+      seq: 1,
+      ts: VALID_TS,
+      // missing message_id, role, origin, parts
+    });
+    expect(malformed.ok).toBe(false);
+
+    // Snapshot and history tolerate unknown durable events but reject malformed known ones
+    const snapshotOk = SessionSnapshotEventSchema.safeParse({
+      epoch: "e7f3a1",
+      last_seq: 2,
+      session: VALID_SESSION_SUMMARY,
+      events: [
+        {
+          event: "marker.created",
+          data: { seq: 1, ts: VALID_TS, marker_id: "mk_1", kind: "context_reset" },
+        },
+        {
+          event: "future.custom_event",
+          data: { seq: 2, ts: VALID_TS, payload: { hello: "world" } },
+        },
+      ],
+      pending_approvals: [],
+      open_questions: [],
+      active_runs: [],
+    });
+    expect(snapshotOk.success).toBe(true);
+
+    const historyMalformedKnown = HistoryResponseSchema.safeParse({
+      events: [
+        {
+          event: "marker.created",
+          data: { seq: 1, ts: VALID_TS }, // missing marker_id & kind
+        },
+      ],
+      has_more: false,
+    });
+    expect(historyMalformedKnown.success).toBe(false);
+  });
+
+  test("attention and non-durable session.updated validate cleanly", () => {
+    expect(
+      AttentionResponseSchema.safeParse({
+        pending_approvals: [],
+        open_questions: [],
+      }).success,
+    ).toBe(true);
+
+    const sessionUpdated = parseSessionStreamEvent("session.updated", VALID_SESSION_SUMMARY);
+    expect(sessionUpdated.ok).toBe(true);
+    if (sessionUpdated.ok) {
+      expect(sessionUpdated.value.known).toBe(true);
+      expect(sessionUpdated.value.durable).toBe(false);
+    }
+
+    expect(Object.keys(ALL_EVENT_SCHEMAS).length).toBe(22);
+  });
+});

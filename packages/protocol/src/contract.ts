@@ -1,0 +1,656 @@
+import * as z from "zod/mini";
+import {
+  ApprovalOptionSchema,
+  ApprovalRequestSchema,
+  ApprovalResolutionItemSchema,
+  ApprovalResolutionResultSchema,
+  ResolveApprovalsRequestSchema,
+  ResolveApprovalsResponseSchema,
+} from "./schemas/approvals";
+import {
+  ArtifactDraftSchema,
+  ArtifactMetadataSchema,
+  TranscribeResponseSchema,
+} from "./schemas/artifacts";
+import { ProblemDetailsSchema, USP_BASE_PATH, USP_PROTOCOL_VERSION } from "./schemas/common";
+import {
+  ActiveRunSchema,
+  ALL_EVENT_SCHEMAS,
+  BACKEND_STREAM_EVENT_SCHEMAS,
+  DURABLE_EVENT_SCHEMAS,
+  DurableEventEnvelopeSchema,
+  HistoryResponseSchema,
+  SESSION_STREAM_EVENT_SCHEMAS,
+  type UspEventType,
+} from "./schemas/events";
+import {
+  CapabilitiesSchema,
+  CommandInfoSchema,
+  InfoResponseSchema,
+  PushCapabilitySchema,
+} from "./schemas/info";
+import {
+  AttachmentSchema,
+  ClientContextSchema,
+  MessagePartSchema,
+  SendMessageRequestSchema,
+  SendMessageResponseSchema,
+  StopRequestSchema,
+  StopResponseSchema,
+} from "./schemas/messages";
+import { PairRequestSchema, PairResponseSchema } from "./schemas/pairing";
+import {
+  DeclarativePushMessageSchema,
+  PushDoorbellSchema,
+  PushSubscriptionRequestSchema,
+  PushSubscriptionResponseSchema,
+  SealedPreviewPlaintextSchema,
+  SealedPreviewSchema,
+} from "./schemas/push";
+import { QuestionOptionSchema, QuestionRequestSchema } from "./schemas/questions";
+import {
+  AttentionResponseSchema,
+  CreateSessionRequestSchema,
+  CreateSessionResponseSchema,
+  ListSessionsResponseSchema,
+  ReadCursorRequestSchema,
+  ReadCursorResponseSchema,
+  SessionSummarySchema,
+} from "./schemas/sessions";
+
+export const JSON_SCHEMA_DRAFT_2020_12 = "https://json-schema.org/draft/2020-12/schema" as const;
+export const OPENAPI_VERSION = "3.2.0" as const;
+export const SCHEMA_BASE_URL = "https://unharness.dev/schemas/usp/v0" as const;
+
+type JsonObject = Record<string, unknown>;
+
+function toComponentSchema(schema: z.core.$ZodType): JsonObject {
+  const generated = z.toJSONSchema(schema, {
+    target: "draft-2020-12",
+    unrepresentable: "any",
+  }) as JsonObject;
+  const { $schema: _ignored, ...rest } = generated;
+  return rest;
+}
+
+function eventSchemaComponentName(eventName: string): string {
+  const pascal = eventName
+    .split(".")
+    .map((segment) => (segment[0]?.toUpperCase() ?? "") + segment.slice(1))
+    .join("");
+  return `${pascal}Event`;
+}
+
+export function generatePerEventJsonSchemas(): Record<UspEventType, JsonObject> {
+  const result = {} as Record<UspEventType, JsonObject>;
+  const eventNames = Object.keys(ALL_EVENT_SCHEMAS).sort() as UspEventType[];
+
+  for (const eventName of eventNames) {
+    const schema = ALL_EVENT_SCHEMAS[eventName];
+    const generated = z.toJSONSchema(schema, {
+      target: "draft-2020-12",
+      unrepresentable: "any",
+    }) as JsonObject;
+    const { $schema: _ignored, ...rest } = generated;
+    result[eventName] = {
+      $schema: JSON_SCHEMA_DRAFT_2020_12,
+      $id: `${SCHEMA_BASE_URL}/events/${eventName}.schema.json`,
+      title: eventName,
+      ...rest,
+    };
+  }
+
+  return result;
+}
+
+const problemErrorResponse = (description: string): JsonObject => ({
+  description,
+  content: {
+    "application/problem+json": {
+      schema: { $ref: "#/components/schemas/ProblemDetails" },
+    },
+  },
+});
+
+const jsonContent = (refName: string): JsonObject => ({
+  "application/json": {
+    schema: { $ref: `#/components/schemas/${refName}` },
+  },
+});
+
+export function generateOpenApiDocument(): JsonObject {
+  const componentSchemas: Record<string, JsonObject> = {
+    ProblemDetails: toComponentSchema(ProblemDetailsSchema),
+    CommandInfo: toComponentSchema(CommandInfoSchema),
+    PushCapability: toComponentSchema(PushCapabilitySchema),
+    Capabilities: toComponentSchema(CapabilitiesSchema),
+    InfoResponse: toComponentSchema(InfoResponseSchema),
+    PairRequest: toComponentSchema(PairRequestSchema),
+    PairResponse: toComponentSchema(PairResponseSchema),
+    SessionSummary: toComponentSchema(SessionSummarySchema),
+    ListSessionsResponse: toComponentSchema(ListSessionsResponseSchema),
+    CreateSessionRequest: toComponentSchema(CreateSessionRequestSchema),
+    CreateSessionResponse: toComponentSchema(CreateSessionResponseSchema),
+    AttentionResponse: toComponentSchema(AttentionResponseSchema),
+    ReadCursorRequest: toComponentSchema(ReadCursorRequestSchema),
+    ReadCursorResponse: toComponentSchema(ReadCursorResponseSchema),
+    HistoryResponse: toComponentSchema(HistoryResponseSchema),
+    MessagePart: toComponentSchema(MessagePartSchema),
+    Attachment: toComponentSchema(AttachmentSchema),
+    ClientContext: toComponentSchema(ClientContextSchema),
+    SendMessageRequest: toComponentSchema(SendMessageRequestSchema),
+    SendMessageResponse: toComponentSchema(SendMessageResponseSchema),
+    StopRequest: toComponentSchema(StopRequestSchema),
+    StopResponse: toComponentSchema(StopResponseSchema),
+    ApprovalOption: toComponentSchema(ApprovalOptionSchema),
+    ApprovalRequest: toComponentSchema(ApprovalRequestSchema),
+    ApprovalResolutionItem: toComponentSchema(ApprovalResolutionItemSchema),
+    ResolveApprovalsRequest: toComponentSchema(ResolveApprovalsRequestSchema),
+    ApprovalResolutionResult: toComponentSchema(ApprovalResolutionResultSchema),
+    ResolveApprovalsResponse: toComponentSchema(ResolveApprovalsResponseSchema),
+    QuestionOption: toComponentSchema(QuestionOptionSchema),
+    QuestionRequest: toComponentSchema(QuestionRequestSchema),
+    ArtifactDraft: toComponentSchema(ArtifactDraftSchema),
+    ArtifactMetadata: toComponentSchema(ArtifactMetadataSchema),
+    TranscribeResponse: toComponentSchema(TranscribeResponseSchema),
+    PushSubscriptionRequest: toComponentSchema(PushSubscriptionRequestSchema),
+    PushSubscriptionResponse: toComponentSchema(PushSubscriptionResponseSchema),
+    SealedPreview: toComponentSchema(SealedPreviewSchema),
+    SealedPreviewPlaintext: toComponentSchema(SealedPreviewPlaintextSchema),
+    PushDoorbell: toComponentSchema(PushDoorbellSchema),
+    DeclarativePushMessage: toComponentSchema(DeclarativePushMessageSchema),
+    ActiveRun: toComponentSchema(ActiveRunSchema),
+    DurableEventEnvelope: toComponentSchema(DurableEventEnvelopeSchema),
+  };
+
+  const eventNames = Object.keys(ALL_EVENT_SCHEMAS).sort() as UspEventType[];
+  for (const eventName of eventNames) {
+    componentSchemas[eventSchemaComponentName(eventName)] = toComponentSchema(
+      ALL_EVENT_SCHEMAS[eventName],
+    );
+  }
+
+  const sessionStreamEventRefs = (Object.keys(SESSION_STREAM_EVENT_SCHEMAS).sort() as string[]).map(
+    (name) => ({
+      type: "object",
+      required: ["event", "data"],
+      properties: {
+        id:
+          Object.hasOwn(DURABLE_EVENT_SCHEMAS, name) || name === "session.snapshot"
+            ? { type: "string", pattern: "^[^:\\s]+:[0-9]+$" }
+            : undefined,
+        event: { const: name },
+        data: { $ref: `#/components/schemas/${eventSchemaComponentName(name)}` },
+      },
+    }),
+  );
+
+  const backendStreamEventRefs = (Object.keys(BACKEND_STREAM_EVENT_SCHEMAS).sort() as string[]).map(
+    (name) => ({
+      type: "object",
+      required: ["event", "data"],
+      properties: {
+        event: { const: name },
+        data: { $ref: `#/components/schemas/${eventSchemaComponentName(name)}` },
+      },
+    }),
+  );
+
+  // Strip undefined properties from sessionStreamEventRefs cleanly.
+  const cleanSessionStreamRefs = sessionStreamEventRefs.map((item) => {
+    const props: Record<string, unknown> = {
+      event: item.properties.event,
+      data: item.properties.data,
+    };
+    if (item.properties.id !== undefined) {
+      props.id = item.properties.id;
+    }
+    return {
+      type: item.type,
+      required: item.required,
+      properties: props,
+    };
+  });
+
+  const sessionIdParam: JsonObject = {
+    name: "id",
+    in: "path",
+    required: true,
+    description: "Opaque session identifier",
+    schema: { type: "string", minLength: 1 },
+  };
+
+  const defaultAuthErrors: Record<string, JsonObject> = {
+    "401": problemErrorResponse("Unauthorized"),
+    "403": problemErrorResponse("Forbidden (missing required scope)"),
+  };
+
+  return {
+    openapi: OPENAPI_VERSION,
+    jsonSchemaDialect: JSON_SCHEMA_DRAFT_2020_12,
+    info: {
+      title: "Unharness Session Protocol (USP)",
+      version: USP_PROTOCOL_VERSION,
+      summary: "Minimal HTTP + resumable SSE protocol for durable personal AI assistants",
+      description:
+        "Canonical wire contract for USP (usp/0) under /usp/v0. Credentials are passed only via Authorization: Bearer header or same-origin HttpOnly cookie, never in URL query strings.",
+    },
+    servers: [
+      {
+        url: USP_BASE_PATH,
+        description: "USP v0 base path mounted on the backend origin",
+      },
+    ],
+    security: [{ bearerAuth: [] }, { cookieAuth: [] }],
+    paths: {
+      "/info": {
+        get: {
+          operationId: "getInfo",
+          summary: "Backend identity, protocol version, scopes, commands, and capabilities",
+          responses: {
+            "200": {
+              description: "Backend capability metadata",
+              content: jsonContent("InfoResponse"),
+            },
+            "401": problemErrorResponse("Unauthorized"),
+          },
+        },
+      },
+      "/pair": {
+        post: {
+          operationId: "pairDevice",
+          summary: "Exchange a single-use pairing code for a scoped device credential",
+          security: [],
+          requestBody: {
+            required: true,
+            content: jsonContent("PairRequest"),
+          },
+          responses: {
+            "200": {
+              description: "Paired device credential (token omitted when credential is cookie)",
+              content: jsonContent("PairResponse"),
+            },
+            "400": problemErrorResponse("Invalid pairing request"),
+            "401": problemErrorResponse("Invalid or expired pairing code"),
+          },
+        },
+      },
+      "/devices/current": {
+        delete: {
+          operationId: "revokeCurrentDevice",
+          summary: "Revoke the calling device credential",
+          responses: {
+            "204": { description: "Credential revoked" },
+            "401": problemErrorResponse("Unauthorized"),
+          },
+        },
+      },
+      "/sessions": {
+        get: {
+          operationId: "listSessions",
+          summary: "List sessions with unread, approval, and question counts",
+          responses: {
+            "200": {
+              description: "Session index",
+              content: jsonContent("ListSessionsResponse"),
+            },
+            ...defaultAuthErrors,
+          },
+        },
+        post: {
+          operationId: "createSession",
+          summary: "Create a new session (requires create_session capability and send scope)",
+          requestBody: {
+            required: true,
+            content: jsonContent("CreateSessionRequest"),
+          },
+          responses: {
+            "201": {
+              description: "Created session",
+              content: jsonContent("CreateSessionResponse"),
+            },
+            "400": problemErrorResponse("Invalid request"),
+            "409": problemErrorResponse("Idempotency key reused with different payload"),
+            "501": problemErrorResponse("Capability unsupported"),
+            ...defaultAuthErrors,
+          },
+        },
+      },
+      "/attention": {
+        get: {
+          operationId: "getAttention",
+          summary: "Fetch all pending approvals and open questions across sessions",
+          responses: {
+            "200": {
+              description: "Pending attention items",
+              content: jsonContent("AttentionResponse"),
+            },
+            ...defaultAuthErrors,
+          },
+        },
+      },
+      "/events": {
+        get: {
+          operationId: "streamBackendEvents",
+          summary: "Backend SSE stream of session summaries and attention changes",
+          responses: {
+            "200": {
+              description: "Server-Sent Events stream beginning with sessions.snapshot",
+              content: {
+                "text/event-stream": {
+                  itemSchema: {
+                    oneOf: [
+                      ...backendStreamEventRefs,
+                      {
+                        type: "object",
+                        description: "Forward-compatible unknown event type",
+                        required: ["event", "data"],
+                        properties: {
+                          event: { type: "string", minLength: 1 },
+                          data: {},
+                        },
+                      },
+                    ],
+                  },
+                },
+              },
+            },
+            ...defaultAuthErrors,
+          },
+        },
+      },
+      "/sessions/{id}/events": {
+        get: {
+          operationId: "streamSessionEvents",
+          summary: "Resumable session SSE stream (durable replay + live events)",
+          parameters: [
+            sessionIdParam,
+            {
+              name: "Last-Event-ID",
+              in: "header",
+              required: false,
+              description: "Last durable event ID in <epoch>:<seq> format",
+              schema: { type: "string", pattern: "^[^:\\s]+:[0-9]+$" },
+            },
+          ],
+          responses: {
+            "200": {
+              description: "Server-Sent Events stream with replay and live deltas",
+              content: {
+                "text/event-stream": {
+                  itemSchema: {
+                    oneOf: [
+                      ...cleanSessionStreamRefs,
+                      {
+                        type: "object",
+                        description: "Forward-compatible unknown event type",
+                        required: ["event", "data"],
+                        properties: {
+                          id: { type: "string" },
+                          event: { type: "string", minLength: 1 },
+                          data: {},
+                        },
+                      },
+                    ],
+                  },
+                },
+              },
+            },
+            "404": problemErrorResponse("Session not found"),
+            ...defaultAuthErrors,
+          },
+        },
+      },
+      "/sessions/{id}/history": {
+        get: {
+          operationId: "getSessionHistory",
+          summary: "Page older durable session events",
+          parameters: [
+            sessionIdParam,
+            {
+              name: "before_seq",
+              in: "query",
+              required: false,
+              description: "Return durable events strictly older than this sequence number",
+              schema: { type: "integer", minimum: 1 },
+            },
+            {
+              name: "limit",
+              in: "query",
+              required: false,
+              description: "Maximum number of events to return (1-200)",
+              schema: { type: "integer", minimum: 1, maximum: 200 },
+            },
+          ],
+          responses: {
+            "200": {
+              description: "Page of durable events",
+              content: jsonContent("HistoryResponse"),
+            },
+            "404": problemErrorResponse("Session not found"),
+            ...defaultAuthErrors,
+          },
+        },
+      },
+      "/sessions/{id}/messages": {
+        post: {
+          operationId: "sendMessage",
+          summary:
+            "Send a message, steer or queue while busy, invoke a command, or answer a question",
+          parameters: [sessionIdParam],
+          requestBody: {
+            required: true,
+            content: jsonContent("SendMessageRequest"),
+          },
+          responses: {
+            "202": {
+              description: "Message accepted",
+              content: jsonContent("SendMessageResponse"),
+            },
+            "400": problemErrorResponse("Invalid message or option"),
+            "404": problemErrorResponse("Session not found"),
+            "409": problemErrorResponse("Run active, question closed, or idempotency conflict"),
+            "413": problemErrorResponse("Attachment or request payload too large"),
+            ...defaultAuthErrors,
+          },
+        },
+      },
+      "/sessions/{id}/read": {
+        post: {
+          operationId: "advanceReadCursor",
+          summary: "Advance the device-independent read cursor for a session",
+          parameters: [sessionIdParam],
+          requestBody: {
+            required: true,
+            content: jsonContent("ReadCursorRequest"),
+          },
+          responses: {
+            "200": {
+              description: "Updated read cursor",
+              content: jsonContent("ReadCursorResponse"),
+            },
+            "404": problemErrorResponse("Session not found"),
+            ...defaultAuthErrors,
+          },
+        },
+      },
+      "/sessions/{id}/stop": {
+        post: {
+          operationId: "stopSessionWork",
+          summary: "Stop the active run, a subagent/tool, or cancel a queued message",
+          parameters: [sessionIdParam],
+          requestBody: {
+            required: true,
+            content: jsonContent("StopRequest"),
+          },
+          responses: {
+            "200": {
+              description: "Stop result",
+              content: jsonContent("StopResponse"),
+            },
+            "404": problemErrorResponse("Session or target not found"),
+            "409": problemErrorResponse("Idempotency conflict"),
+            "501": problemErrorResponse("Stop target unsupported"),
+            ...defaultAuthErrors,
+          },
+        },
+      },
+      "/approvals/resolve": {
+        post: {
+          operationId: "resolveApprovals",
+          summary: "Atomically resolve one or more content-bound approvals with echoed action_hash",
+          requestBody: {
+            required: true,
+            content: jsonContent("ResolveApprovalsRequest"),
+          },
+          responses: {
+            "200": {
+              description: "Per-item approval resolution results",
+              content: jsonContent("ResolveApprovalsResponse"),
+            },
+            "400": problemErrorResponse("Invalid resolution request"),
+            "409": problemErrorResponse("Idempotency conflict"),
+            "501": problemErrorResponse("Approvals or batch_approvals unsupported"),
+            ...defaultAuthErrors,
+          },
+        },
+      },
+      "/artifacts/{id}": {
+        get: {
+          operationId: "getArtifact",
+          summary: "Fetch a full artifact body with ETag and sandboxed CSP headers",
+          parameters: [
+            {
+              name: "id",
+              in: "path",
+              required: true,
+              description: "Opaque artifact identifier",
+              schema: { type: "string", minLength: 1 },
+            },
+          ],
+          responses: {
+            "200": {
+              description: "Artifact body served with its MIME type",
+              headers: {
+                ETag: { schema: { type: "string" } },
+                "X-Content-Type-Options": { schema: { type: "string", const: "nosniff" } },
+                "Content-Security-Policy": {
+                  schema: { type: "string", const: "sandbox; default-src 'none'" },
+                },
+              },
+              content: {
+                "*/*": {
+                  schema: { type: "string", contentEncoding: "binary" },
+                },
+              },
+            },
+            "304": { description: "Not Modified" },
+            "404": problemErrorResponse("Artifact not found"),
+            ...defaultAuthErrors,
+          },
+        },
+      },
+      "/transcribe": {
+        post: {
+          operationId: "transcribeAudio",
+          summary: "Upload recorded audio and receive a text transcript",
+          requestBody: {
+            required: true,
+            content: {
+              "audio/webm;codecs=opus": {
+                schema: { type: "string", contentEncoding: "binary" },
+              },
+              "audio/mp4": {
+                schema: { type: "string", contentEncoding: "binary" },
+              },
+            },
+          },
+          responses: {
+            "200": {
+              description: "Transcript text",
+              content: jsonContent("TranscribeResponse"),
+            },
+            "413": problemErrorResponse("Audio payload too large"),
+            "501": problemErrorResponse("voice_stt capability unsupported"),
+            ...defaultAuthErrors,
+          },
+        },
+      },
+      "/push/subscriptions": {
+        post: {
+          operationId: "registerPushSubscription",
+          summary: "Register or update a Web Push subscription (and optional sealed preview key)",
+          requestBody: {
+            required: true,
+            content: jsonContent("PushSubscriptionRequest"),
+          },
+          responses: {
+            "200": {
+              description: "Registered push subscription",
+              content: jsonContent("PushSubscriptionResponse"),
+            },
+            "400": problemErrorResponse("Invalid push subscription"),
+            "501": problemErrorResponse("Push capability unsupported"),
+            ...defaultAuthErrors,
+          },
+        },
+      },
+      "/push/subscriptions/{id}": {
+        delete: {
+          operationId: "deletePushSubscription",
+          summary: "Unregister a Web Push subscription and delete any stored preview key",
+          parameters: [
+            {
+              name: "id",
+              in: "path",
+              required: true,
+              description: "Opaque push subscription identifier",
+              schema: { type: "string", minLength: 1 },
+            },
+          ],
+          responses: {
+            "204": { description: "Subscription deleted" },
+            "404": problemErrorResponse("Subscription not found"),
+            ...defaultAuthErrors,
+          },
+        },
+      },
+    },
+    components: {
+      securitySchemes: {
+        bearerAuth: {
+          type: "http",
+          scheme: "bearer",
+          description: "Per-device 256-bit bearer token sent in Authorization header only",
+        },
+        cookieAuth: {
+          type: "apiKey",
+          in: "cookie",
+          name: "unharness_session",
+          description:
+            "Same-origin HttpOnly; Secure; SameSite=Strict cookie issued at pairing (requires exact Origin validation)",
+        },
+      },
+      schemas: componentSchemas,
+    },
+  };
+}
+
+/**
+ * Return the full map of relative paths under `packages/protocol/schemas/` to
+ * deterministically formatted JSON strings.
+ */
+export function generateContractFiles(): Map<string, string> {
+  const files = new Map<string, string>();
+
+  const perEvent = generatePerEventJsonSchemas();
+  for (const eventName of Object.keys(perEvent).sort() as UspEventType[]) {
+    files.set(
+      `events/${eventName}.schema.json`,
+      `${JSON.stringify(perEvent[eventName], null, 2)}\n`,
+    );
+  }
+
+  files.set("openapi.json", `${JSON.stringify(generateOpenApiDocument(), null, 2)}\n`);
+  return files;
+}

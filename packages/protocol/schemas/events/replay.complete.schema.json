@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://unharness.dev/schemas/usp/v0/events/replay.complete.schema.json",
+  "title": "replay.complete",
+  "type": "object",
+  "properties": {
+    "last_seq": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    }
+  },
+  "required": [
+    "last_seq"
+  ],
+  "additionalProperties": {}
+}

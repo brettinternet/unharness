@@ -1,4 +1,42 @@
-export const USP_PROTOCOL_VERSION = "usp/0" as const;
-export const USP_BASE_PATH = "/usp/v0" as const;
-
-export type UspProtocolVersion = typeof USP_PROTOCOL_VERSION;
+export { canonicalJson, computeActionHash, verifyActionHash } from "./action-hash";
+export {
+  generateContractFiles,
+  generateOpenApiDocument,
+  generatePerEventJsonSchemas,
+  JSON_SCHEMA_DRAFT_2020_12,
+  OPENAPI_VERSION,
+  SCHEMA_BASE_URL,
+} from "./contract";
+export * from "./schemas/approvals";
+export * from "./schemas/artifacts";
+export * from "./schemas/common";
+export * from "./schemas/events";
+export * from "./schemas/info";
+export * from "./schemas/messages";
+export * from "./schemas/pairing";
+export * from "./schemas/push";
+export * from "./schemas/questions";
+export * from "./schemas/sessions";
+export {
+  type BackendStreamOptions,
+  createBackendStream,
+  createSessionStream,
+  DEFAULT_KEEPALIVE_TIMEOUT_MS,
+  DEFAULT_RECONNECT_BASE_DELAY_MS,
+  DEFAULT_RECONNECT_MAX_DELAY_MS,
+  type DraftMessage,
+  type FetchLike,
+  type KnownBackendStreamEvent,
+  type KnownSessionStreamEvent,
+  parseSseStream,
+  type RawSseFrame,
+  type SessionStreamOptions,
+  type SessionStreamState,
+  type SseClientOptions,
+  SseHttpError,
+  SseKeepaliveTimeoutError,
+  type UspAuth,
+  UspBackendStream,
+  UspSessionStream,
+} from "./sse-client";
+export { assertSecureUspUrl, isLoopbackHostname, UspTransportError } from "./transport";

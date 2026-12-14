@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://unharness.dev/schemas/usp/v0/events/thinking.delta.schema.json",
+  "title": "thinking.delta",
+  "type": "object",
+  "properties": {
+    "run_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "message_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "delta": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "run_id",
+    "message_id",
+    "delta"
+  ],
+  "additionalProperties": {}
+}
