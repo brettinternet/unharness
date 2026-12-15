@@ -104,18 +104,32 @@ Deterministic golden JSONL streams for all five named scenarios are published in
 `proactive-briefing.jsonl`, `offline-resume.jsonl`) for adapter authors. Regenerate or check drift
 with `bun run --cwd packages/reference-server generate:golden` / `check:golden`.
 
+## PWA shell (`apps/web`)
+
+Installable Desktop + Mobile PWA built with Vite, React 19, Tailwind CSS v4, Base UI, and Zustand
+with system font stacks, strict CSP, and an offline app-shell service worker:
+
+```sh
+# Start the Vite dev server (proxies /usp/v0 to API_URL for same-origin cookie pairing)
+bun run --cwd apps/web dev
+
+# Build production bundle and verify strict CSP, PWA assets, and <150 KB gzipped initial JS
+task check:web-bundle
+```
+
 ## Fast feedback & checks
 
 ```sh
-task check:staged   # Staged files only (Biome, Prettier, ShellCheck, Betterleaks, Varlock)
-task check:scripts  # Biome + ShellCheck
-task check:format   # Prettier (YAML & Markdown)
-task check:backlog  # Validate native bl backlog
-task typecheck      # TypeScript strict check across scripts and workspaces
-task security       # Betterleaks secret scan
-task test           # Automated tests (scripts + workspaces)
-task ci             # Full local & CI gate
-task fix            # Auto-format Biome + Prettier
+task check:staged     # Staged files only (Biome, Prettier, ShellCheck, Betterleaks, Varlock)
+task check:scripts    # Biome + ShellCheck
+task check:format     # Prettier (YAML & Markdown)
+task check:web-bundle # Build apps/web and enforce strict CSP + <150 KB gzipped JS budget
+task check:backlog    # Validate native bl backlog
+task typecheck        # TypeScript strict check across scripts and workspaces
+task security         # Betterleaks secret scan
+task test             # Automated tests (scripts + workspaces)
+task ci               # Full local & CI gate
+task fix              # Auto-format Biome + Prettier
 ```
 
 Commits follow [Conventional Commits](https://www.conventionalcommits.org/), enforced locally by
