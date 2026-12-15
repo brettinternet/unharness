@@ -4,6 +4,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ArtifactBodyContent } from "../components/ArtifactViewer";
 import { DraftCard } from "../components/DraftCard";
+import { InlineArtifactPreview } from "../components/InlineArtifactPreview";
 import {
   buildMailtoHref,
   buildSmsHref,
@@ -290,5 +291,61 @@ describe("artifact helpers and timeline metadata indexing", () => {
       expect(msg.artifactRefs[0]?.inlinePreview).toBe("Hello");
     }
     expect(timeline.artifacts.art_late?.title).toBe("Late Draft");
+  });
+});
+
+describe("InlineArtifactPreview safety", () => {
+  const render = (artifact: ArtifactRef) =>
+    renderToStaticMarkup(
+      createElement(InlineArtifactPreview, {
+        backendId: "b1",
+        origin: "http://127.0.0.1:4174",
+        artifact,
+        onOpen: () => {},
+      }),
+    );
+  const base = { artifactId: "art_x", title: "Sample", mimeType: "text/plain", byteSize: 40 };
+
+  test("svg never renders inline <svg>/<iframe> and stays a placeholder until fetched", () => {
+    const html = render({ ...base, kind: "svg", mimeType: "image/svg+xml" });
+    expect(html).not.toContain("<svg");
+    expect(html).not.toContain("<iframe");
+    expect(html).toContain("data-inline-artifact-loading");
+  });
+
+  test("html stays a tap-to-open chip even with an inline preview", () => {
+    const html = render({ ...base, kind: "html", inlinePreview: "<script>alert(1)</script>" });
+    expect(html).toContain('data-artifact-ref="art_x"');
+    expect(html).not.toContain("<iframe");
+    expect(html).not.toContain("<script");
+    expect(html).not.toContain("data-inline-artifact-preview");
+  });
+
+  test("diff/json/markdown cards render the inline preview without injecting markup", () => {
+    const diff = render({
+      ...base,
+      kind: "diff",
+      inlinePreview: "@@ -1 +1 @@\n-old\n+<script>x</script>",
+    });
+    expect(diff).toContain('data-inline-artifact-preview="art_x"');
+    expect(diff).toContain('data-diff-line="add"');
+    expect(diff).not.toContain("<script");
+
+    const json = render({ ...base, kind: "json", inlinePreview: '{"a":1}' });
+    expect(json).toContain("&quot;a&quot;: 1");
+
+    const md = render({
+      ...base,
+      kind: "markdown",
+      inlinePreview:
+        '<img src="https://evil.example.test/x.png"> ![t](https://evil.example.test/b.png)',
+    });
+    expect(md).not.toContain('src="https://evil.example.test');
+  });
+
+  test("falls back to a chip when no inline preview is available", () => {
+    const html = render({ ...base, kind: "diff" });
+    expect(html).toContain('data-artifact-ref="art_x"');
+    expect(html).not.toContain("data-inline-artifact-preview");
   });
 });

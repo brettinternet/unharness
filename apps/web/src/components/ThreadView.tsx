@@ -25,9 +25,9 @@ import type { OptimisticMessage, ThreadState } from "../state/reducer";
 import { useAppStore } from "../state/store";
 import { ActivityLine } from "./ActivityLine";
 import { ApprovalCard, CollapsedApprovalRow } from "./ApprovalCard";
-import { ArtifactChip } from "./ArtifactChip";
 import { DraftCard } from "./DraftCard";
 import { CheckIcon, CopyIcon } from "./Icons";
+import { InlineArtifactPreview, type OpenArtifactFn } from "./InlineArtifactPreview";
 import { MarkdownContent } from "./MarkdownContent";
 import { CollapsedQuestionRow, QuestionCard } from "./QuestionCard";
 
@@ -58,7 +58,7 @@ export interface ThreadViewProps {
   canSend?: boolean;
   replyTargetQuestionId?: string | null;
   scrollContainerRef: RefObject<HTMLElement | null>;
-  onOpenArtifact?: (artifact: ArtifactRef) => void;
+  onOpenArtifact?: OpenArtifactFn;
   onBindQuestionToComposer?: (question: QuestionRequest) => void;
   onUnauthorized?: () => void;
 }
@@ -96,6 +96,43 @@ const MarkerRowView = memo(function MarkerRowView({ row }: { row: MarkerRow }) {
   );
 });
 
+function MessageArtifacts({
+  refs,
+  backendId,
+  origin,
+  onOpenArtifact,
+  align,
+}: {
+  refs: ArtifactRef[];
+  backendId: string;
+  origin: string;
+  onOpenArtifact?: OpenArtifactFn;
+  align?: "end";
+}) {
+  if (refs.length === 0) return null;
+  const open: OpenArtifactFn = (art, options) => onOpenArtifact?.(art, options);
+  return (
+    <div className={`mt-1 flex flex-col gap-2 ${align === "end" ? "items-end" : ""}`}>
+      {refs
+        .filter((ref) => ref.kind !== "draft")
+        .map((ref) => (
+          <InlineArtifactPreview
+            key={ref.artifactId}
+            backendId={backendId}
+            origin={origin}
+            artifact={ref}
+            onOpen={open}
+          />
+        ))}
+      {refs
+        .filter((ref) => ref.kind === "draft")
+        .map((ref) => (
+          <DraftCard key={ref.artifactId} backendId={backendId} origin={origin} artifact={ref} />
+        ))}
+    </div>
+  );
+}
+
 const MessageRowView = memo(function MessageRowView({
   row,
   backendId,
@@ -105,7 +142,7 @@ const MessageRowView = memo(function MessageRowView({
   row: MessageRow;
   backendId: string;
   origin: string;
-  onOpenArtifact?: (artifact: ArtifactRef) => void;
+  onOpenArtifact?: OpenArtifactFn;
 }) {
   const seqEnd = Number.isFinite(row.endSeq) ? row.endSeq : undefined;
 
@@ -159,6 +196,13 @@ const MessageRowView = memo(function MessageRowView({
         >
           {row.text}
         </div>
+        <MessageArtifacts
+          refs={row.artifactRefs}
+          backendId={backendId}
+          origin={origin}
+          onOpenArtifact={onOpenArtifact}
+          align="end"
+        />
         {dispositionLabel ? (
           <span
             data-testid="message-disposition"
@@ -213,33 +257,12 @@ const MessageRowView = memo(function MessageRowView({
           className="text-[var(--text-base)] leading-[var(--leading-prose)] text-[var(--text-primary)]"
         />
       ) : null}
-      {row.artifactRefs.length > 0 ? (
-        <div className="mt-1 flex flex-col gap-2">
-          {row.artifactRefs.some((ref) => ref.kind !== "draft") ? (
-            <div className="flex flex-wrap gap-2">
-              {row.artifactRefs
-                .filter((ref) => ref.kind !== "draft")
-                .map((ref) => (
-                  <ArtifactChip
-                    key={ref.artifactId}
-                    artifact={ref}
-                    onOpen={(art) => onOpenArtifact?.(art)}
-                  />
-                ))}
-            </div>
-          ) : null}
-          {row.artifactRefs
-            .filter((ref) => ref.kind === "draft")
-            .map((ref) => (
-              <DraftCard
-                key={ref.artifactId}
-                backendId={backendId}
-                origin={origin}
-                artifact={ref}
-              />
-            ))}
-        </div>
-      ) : null}
+      <MessageArtifacts
+        refs={row.artifactRefs}
+        backendId={backendId}
+        origin={origin}
+        onOpenArtifact={onOpenArtifact}
+      />
       {!row.live && row.text.length > 0 ? (
         <MessageActions text={row.text} timestamp={row.timestamp} />
       ) : null}
@@ -395,7 +418,7 @@ const SettledRowList = memo(function SettledRowList({
   canApprove: boolean;
   canSend: boolean;
   replyTargetQuestionId: string | null;
-  onOpenArtifact?: (artifact: ArtifactRef) => void;
+  onOpenArtifact?: OpenArtifactFn;
   onBindQuestionToComposer?: (question: QuestionRequest) => void;
   onUnauthorized?: () => void;
 }) {

@@ -1,15 +1,18 @@
 import type { QuestionRequest } from "@unharness/protocol";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { countNeedsYouBySession, orderSessions } from "../lib/sessions";
 import { savePersistedBackend } from "../lib/storage";
 import type { ArtifactRef } from "../lib/timeline";
 import { type BackendState, toPersistedBackendRecord, useAppStore } from "../state/store";
-import { ArtifactViewer } from "./ArtifactViewer";
 import { Composer } from "./Composer";
 import { DeviceDialog } from "./Dialogs";
 import { Dock } from "./Dock";
 import { SessionDrawer, SessionPalette, SessionSidebar } from "./SessionSwitcher";
 import { ThreadView } from "./ThreadView";
+
+const ArtifactViewer = lazy(() =>
+  import("./ArtifactViewer").then((m) => ({ default: m.ArtifactViewer })),
+);
 
 export interface ShellProps {
   backend: BackendState;
@@ -31,7 +34,10 @@ export function Shell({
   const [deviceDialogOpen, setDeviceDialogOpen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
-  const [openArtifact, setOpenArtifact] = useState<ArtifactRef | null>(null);
+  const [openArtifact, setOpenArtifact] = useState<{
+    artifact: ArtifactRef;
+    fullscreen?: boolean;
+  } | null>(null);
   const [explicitReplyQuestionId, setExplicitReplyQuestionId] = useState<string | null>(null);
   const [dismissedQuestionIds, setDismissedQuestionIds] = useState<ReadonlySet<string>>(
     () => new Set(),
@@ -204,6 +210,12 @@ export function Shell({
     setExplicitReplyQuestionId((prev) => (prev === questionId ? null : prev));
   }, []);
 
+  const handleOpenArtifact = useCallback(
+    (artifact: ArtifactRef, options?: { fullscreen?: boolean }) =>
+      setOpenArtifact({ artifact, fullscreen: options?.fullscreen }),
+    [],
+  );
+
   const handleCloseArtifact = useCallback(() => {
     setOpenArtifact(null);
   }, []);
@@ -312,7 +324,7 @@ export function Shell({
               canSend={canSend}
               replyTargetQuestionId={replyTarget?.question_id ?? null}
               scrollContainerRef={scrollContainerRef}
-              onOpenArtifact={setOpenArtifact}
+              onOpenArtifact={handleOpenArtifact}
               onBindQuestionToComposer={handleBindQuestionToComposer}
               onUnauthorized={onUnauthorized}
             />
@@ -368,12 +380,17 @@ export function Shell({
         </div>
       </div>
 
-      <ArtifactViewer
-        backendId={backend.backendId}
-        origin={backend.origin}
-        artifact={openArtifact}
-        onClose={handleCloseArtifact}
-      />
+      {openArtifact ? (
+        <Suspense fallback={null}>
+          <ArtifactViewer
+            backendId={backend.backendId}
+            origin={backend.origin}
+            artifact={openArtifact.artifact}
+            initialFullscreen={openArtifact.fullscreen}
+            onClose={handleCloseArtifact}
+          />
+        </Suspense>
+      ) : null}
 
       <DeviceDialog
         open={deviceDialogOpen}

@@ -11,13 +11,14 @@ import {
 } from "../lib/artifacts";
 import type { ArtifactRef } from "../lib/timeline";
 import { DraftCard } from "./DraftCard";
-import { CloseIcon } from "./Icons";
+import { CloseIcon, CompressIcon, DownloadIcon, ExpandIcon } from "./Icons";
 import { MarkdownContent } from "./MarkdownContent";
 
 export interface ArtifactViewerProps {
   backendId: string;
   origin: string;
   artifact: ArtifactRef | null;
+  initialFullscreen?: boolean;
   onClose: () => void;
 }
 
@@ -194,6 +195,7 @@ export const ArtifactViewer = memo(function ArtifactViewer({
   backendId,
   origin,
   artifact,
+  initialFullscreen = false,
   onClose,
 }: ArtifactViewerProps) {
   const [result, setResult] = useState<ArtifactFetchResult | null>(null);
@@ -202,6 +204,14 @@ export const ArtifactViewer = memo(function ArtifactViewer({
   const [retryState, setRetryState] = useState<{ artifactId: string; count: number } | null>(null);
   const [copied, setCopied] = useState(false);
   const [blobUrl, setBlobUrl] = useState<string | null>(null);
+  const [fullscreen, setFullscreen] = useState(initialFullscreen);
+  const [zoomed, setZoomed] = useState(false);
+
+  // Re-sync when a different artifact (or open mode) is requested.
+  useEffect(() => {
+    setFullscreen(initialFullscreen);
+    setZoomed(false);
+  }, [artifact, initialFullscreen]);
 
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -318,16 +328,129 @@ export const ArtifactViewer = memo(function ArtifactViewer({
   const kindLabel = KIND_LABELS[artifact.kind] ?? artifact.kind;
   const byteSize = result?.entry.bytes.byteLength ?? artifact.byteSize;
   const canCopy = result !== null && TEXT_COPYABLE_KINDS.has(artifact.kind);
+  const isMedia = artifact.kind === "image" || artifact.kind === "svg";
+
+  if (fullscreen && isMedia) {
+    const toolbarButton =
+      "touch-target state-transition flex items-center justify-center rounded-xl px-3 text-[var(--text-sm)] font-medium text-white/80 hover:bg-white/10 hover:text-white";
+    return (
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={artifact.title}
+        data-testid="artifact-lightbox"
+        data-artifact-viewer={artifact.artifactId}
+        data-artifact-kind={artifact.kind}
+        className="fixed inset-0 z-50 flex flex-col bg-black/92 text-white"
+      >
+        <div
+          aria-hidden="true"
+          data-testid="lightbox-backdrop"
+          onClick={onClose}
+          className="absolute inset-0"
+        />
+        <header
+          className="relative flex shrink-0 items-center justify-between gap-2 pb-2"
+          style={{
+            paddingTop: "max(0.5rem, env(safe-area-inset-top))",
+            paddingLeft: "max(1rem, env(safe-area-inset-left))",
+            paddingRight: "max(1rem, env(safe-area-inset-right))",
+          }}
+        >
+          <div className="min-w-0 flex-1">
+            <h2 className="truncate text-[var(--text-base)] font-semibold">{artifact.title}</h2>
+            {byteSize > 0 ? (
+              <span className="font-mono text-[var(--text-xs)] text-white/60">
+                {formatByteSize(byteSize)}
+              </span>
+            ) : null}
+          </div>
+          <div className="flex shrink-0 items-center gap-1">
+            {blobUrl ? (
+              <>
+                <button
+                  type="button"
+                  data-testid="lightbox-zoom-toggle"
+                  aria-pressed={zoomed}
+                  onClick={() => setZoomed((z) => !z)}
+                  className={toolbarButton}
+                >
+                  {zoomed ? "Fit" : "Zoom"}
+                </button>
+                <a
+                  href={blobUrl}
+                  download={artifact.title}
+                  aria-label="Download"
+                  data-testid="lightbox-download"
+                  className={toolbarButton}
+                >
+                  <DownloadIcon />
+                </a>
+              </>
+            ) : null}
+            <button
+              type="button"
+              aria-label="Close artifact viewer"
+              data-testid="artifact-viewer-close"
+              onClick={onClose}
+              className={toolbarButton}
+            >
+              <CloseIcon />
+            </button>
+          </div>
+        </header>
+        <div
+          data-testid="lightbox-stage"
+          className={
+            zoomed
+              ? "relative flex min-h-0 flex-1 overflow-auto overscroll-contain p-4"
+              : "pointer-events-none relative flex min-h-0 flex-1 items-center justify-center overflow-hidden p-4"
+          }
+          style={{ paddingBottom: "max(1rem, env(safe-area-inset-bottom))" }}
+        >
+          {loading ? (
+            <p role="status" className="m-auto text-[var(--text-sm)] text-white/70">
+              Loading…
+            </p>
+          ) : error ? (
+            <p role="alert" className="m-auto text-[var(--text-sm)] text-white/90">
+              {error}
+            </p>
+          ) : blobUrl ? (
+            <img
+              src={blobUrl}
+              alt={artifact.title}
+              data-lightbox-media="img"
+              data-zoomed={zoomed ? "true" : "false"}
+              className={
+                zoomed
+                  ? "m-auto max-w-none shrink-0"
+                  : "pointer-events-auto max-h-full max-w-full object-contain"
+              }
+            />
+          ) : result ? (
+            <p className="m-auto text-[var(--text-sm)] text-white/70">Unsupported image type.</p>
+          ) : null}
+        </div>
+      </div>
+    );
+  }
+
+  const asideClass = fullscreen
+    ? "state-transition fixed inset-0 z-50 flex h-[100dvh] w-screen max-w-none flex-col overflow-hidden rounded-none bg-[var(--surface-canvas)] text-[var(--text-primary)]"
+    : "state-transition fixed inset-x-0 bottom-0 z-50 flex max-h-[85dvh] flex-col overflow-hidden rounded-t-2xl border-t border-[var(--border-subtle)] bg-[var(--surface-canvas)] text-[var(--text-primary)] shadow-2xl md:static md:inset-auto md:z-auto md:h-full md:max-h-none md:w-[min(36rem,45vw)] md:shrink-0 md:rounded-none md:border-l md:border-t-0 md:shadow-none";
 
   return (
     <>
       {/* Mobile bottom-sheet backdrop */}
-      <div
-        aria-hidden="true"
-        data-testid="artifact-backdrop"
-        onClick={onClose}
-        className="fixed inset-0 z-40 bg-black/45 md:hidden"
-      />
+      {fullscreen ? null : (
+        <div
+          aria-hidden="true"
+          data-testid="artifact-backdrop"
+          onClick={onClose}
+          className="fixed inset-0 z-40 bg-black/45 md:hidden"
+        />
+      )}
 
       {/* Mobile bottom sheet (< md) / Desktop side drawer (>= md) */}
       <aside
@@ -337,10 +460,18 @@ export const ArtifactViewer = memo(function ArtifactViewer({
         data-artifact-viewer={artifact.artifactId}
         data-artifact-kind={artifact.kind}
         data-artifact-source={result?.source ?? (loading ? "loading" : "idle")}
-        className="state-transition fixed inset-x-0 bottom-0 z-50 flex max-h-[85dvh] flex-col overflow-hidden rounded-t-2xl border-t border-[var(--border-subtle)] bg-[var(--surface-canvas)] text-[var(--text-primary)] shadow-2xl md:static md:inset-auto md:z-auto md:h-full md:max-h-none md:w-[min(36rem,45vw)] md:shrink-0 md:rounded-none md:border-l md:border-t-0 md:shadow-none"
+        data-fullscreen={fullscreen ? "true" : "false"}
+        className={asideClass}
+        style={{
+          paddingTop: fullscreen ? "env(safe-area-inset-top)" : undefined,
+          paddingBottom: "env(safe-area-inset-bottom)",
+        }}
       >
         {/* Mobile drag-handle cue */}
-        <div className="flex justify-center pt-2 md:hidden" aria-hidden="true">
+        <div
+          className={fullscreen ? "hidden" : "flex justify-center pt-2 md:hidden"}
+          aria-hidden="true"
+        >
           <span className="h-1 w-9 rounded-full bg-[var(--border-strong)]" />
         </div>
 
@@ -365,6 +496,15 @@ export const ArtifactViewer = memo(function ArtifactViewer({
                 {copied ? "Copied" : "Copy"}
               </button>
             ) : null}
+            <button
+              type="button"
+              aria-label={fullscreen ? "Exit full screen" : "View full screen"}
+              data-testid="artifact-fullscreen-toggle"
+              onClick={() => setFullscreen((f) => !f)}
+              className="touch-target state-transition flex items-center justify-center rounded-xl text-[var(--text-lg)] text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
+            >
+              {fullscreen ? <CompressIcon /> : <ExpandIcon />}
+            </button>
             <button
               ref={closeButtonRef}
               type="button"
