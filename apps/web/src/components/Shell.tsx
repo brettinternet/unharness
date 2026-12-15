@@ -4,12 +4,15 @@ import { countNeedsYouBySession, orderSessions } from "../lib/sessions";
 import { savePersistedBackend } from "../lib/storage";
 import type { ArtifactRef } from "../lib/timeline";
 import { type BackendState, toPersistedBackendRecord, useAppStore } from "../state/store";
-import { ArtifactViewer } from "./ArtifactViewer";
 import { Composer } from "./Composer";
 import { Dock } from "./Dock";
 import { ArrowDownIcon, MenuIcon, SidebarIcon } from "./Icons";
 import { SessionDrawer, SessionPalette, SessionSidebar } from "./SessionSwitcher";
 import { ThreadView } from "./ThreadView";
+
+const ArtifactViewer = lazy(() =>
+  import("./ArtifactViewer").then((m) => ({ default: m.ArtifactViewer })),
+);
 
 const SettingsView = lazy(() =>
   import("./SettingsView").then((m) => ({ default: m.SettingsView })),
@@ -35,7 +38,10 @@ export function Shell({
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
-  const [openArtifact, setOpenArtifact] = useState<ArtifactRef | null>(null);
+  const [openArtifact, setOpenArtifact] = useState<{
+    artifact: ArtifactRef;
+    fullscreen?: boolean;
+  } | null>(null);
   const [explicitReplyQuestionId, setExplicitReplyQuestionId] = useState<string | null>(null);
   const [dismissedQuestionIds, setDismissedQuestionIds] = useState<ReadonlySet<string>>(
     () => new Set(),
@@ -242,6 +248,12 @@ export function Shell({
     onOpenSettings: () => setSettingsOpen(true),
   };
 
+  const handleOpenArtifact = useCallback(
+    (artifact: ArtifactRef, options?: { fullscreen?: boolean }) =>
+      setOpenArtifact({ artifact, fullscreen: options?.fullscreen }),
+    [],
+  );
+
   const handleCloseArtifact = useCallback(() => {
     setOpenArtifact(null);
   }, []);
@@ -321,7 +333,7 @@ export function Shell({
                 canSend={canSend}
                 replyTargetQuestionId={replyTarget?.question_id ?? null}
                 scrollContainerRef={scrollContainerRef}
-                onOpenArtifact={setOpenArtifact}
+                onOpenArtifact={handleOpenArtifact}
                 onBindQuestionToComposer={handleBindQuestionToComposer}
                 onJumpToLatestChange={handleJumpToLatestChange}
                 onUnauthorized={onUnauthorized}
@@ -335,7 +347,7 @@ export function Shell({
               aria-label="Jump to latest"
               onMouseDown={(event) => event.preventDefault()}
               onClick={jumpToLatest}
-              className="touch-target state-transition absolute bottom-3 right-3 z-10 flex items-center justify-center rounded-full bg-[var(--surface-composer)] text-[var(--text-primary)] [box-shadow:var(--shadow-float)] hover:bg-[var(--surface-subtle)]"
+              className="touch-target state-transition absolute bottom-3 left-1/2 z-10 flex -translate-x-1/2 items-center justify-center rounded-full bg-[var(--surface-composer)] text-[var(--text-primary)] [box-shadow:var(--shadow-float)] hover:bg-[var(--surface-subtle)]"
             >
               <ArrowDownIcon size={20} />
             </button>
@@ -391,12 +403,17 @@ export function Shell({
         </div>
       </div>
 
-      <ArtifactViewer
-        backendId={backend.backendId}
-        origin={backend.origin}
-        artifact={openArtifact}
-        onClose={handleCloseArtifact}
-      />
+      {openArtifact ? (
+        <Suspense fallback={null}>
+          <ArtifactViewer
+            backendId={backend.backendId}
+            origin={backend.origin}
+            artifact={openArtifact.artifact}
+            initialFullscreen={openArtifact.fullscreen}
+            onClose={handleCloseArtifact}
+          />
+        </Suspense>
+      ) : null}
 
       {settingsOpen ? (
         <Suspense fallback={null}>
