@@ -1,0 +1,22 @@
+{"id":"ep_offline_resume:1","event":"message.created","data":{"message_id":"msg_or_u_01","role":"user","origin":"user","disposition":"started","parts":[{"type":"text","text":"Offline checkpoint prompt #1"}],"seq":1,"ts":"2026-12-14T15:00:01.000Z"}}
+{"id":"ep_offline_resume:2","event":"run.started","data":{"run_id":"run_or_01","trigger":"user","model":"reference-sim-v0","seq":2,"ts":"2026-12-14T15:00:02.000Z"}}
+{"id":"ep_offline_resume:3","event":"message.created","data":{"message_id":"msg_or_a_01","role":"assistant","origin":"user","parts":[{"type":"text","text":"Checkpoint #1 recorded cleanly."}],"seq":3,"ts":"2026-12-14T15:00:03.000Z"}}
+{"id":"ep_offline_resume:4","event":"run.finished","data":{"run_id":"run_or_01","status":"completed","seq":4,"ts":"2026-12-14T15:00:04.000Z"}}
+{"id":"ep_offline_resume:5","event":"message.created","data":{"message_id":"msg_or_u_02","role":"user","origin":"user","disposition":"started","parts":[{"type":"text","text":"Offline checkpoint prompt #2"}],"seq":5,"ts":"2026-12-14T15:00:05.000Z"}}
+{"id":"ep_offline_resume:6","event":"run.started","data":{"run_id":"run_or_02","trigger":"user","model":"reference-sim-v0","seq":6,"ts":"2026-12-14T15:00:06.000Z"}}
+{"id":"ep_offline_resume:7","event":"message.created","data":{"message_id":"msg_or_a_02","role":"assistant","origin":"user","parts":[{"type":"text","text":"Checkpoint #2 recorded cleanly."}],"seq":7,"ts":"2026-12-14T15:00:07.000Z"}}
+{"id":"ep_offline_resume:8","event":"run.finished","data":{"run_id":"run_or_02","status":"completed","seq":8,"ts":"2026-12-14T15:00:08.000Z"}}
+{"id":"ep_offline_resume:9","event":"message.created","data":{"message_id":"msg_or_u_03","role":"user","origin":"user","disposition":"started","parts":[{"type":"text","text":"Offline checkpoint prompt #3"}],"seq":9,"ts":"2026-12-14T15:00:09.000Z"}}
+{"id":"ep_offline_resume:10","event":"run.started","data":{"run_id":"run_or_03","trigger":"user","model":"reference-sim-v0","seq":10,"ts":"2026-12-14T15:00:10.000Z"}}
+{"id":"ep_offline_resume:11","event":"message.created","data":{"message_id":"msg_or_a_03","role":"assistant","origin":"user","parts":[{"type":"text","text":"Checkpoint #3 recorded cleanly."}],"seq":11,"ts":"2026-12-14T15:00:11.000Z"}}
+{"id":"ep_offline_resume:12","event":"run.finished","data":{"run_id":"run_or_03","status":"completed","seq":12,"ts":"2026-12-14T15:00:12.000Z"}}
+{"id":"ep_offline_resume:13","event":"message.created","data":{"message_id":"msg_or_u_04","role":"user","origin":"user","disposition":"started","parts":[{"type":"text","text":"Offline checkpoint prompt #4"}],"seq":13,"ts":"2026-12-14T15:00:13.000Z"}}
+{"id":"ep_offline_resume:14","event":"run.started","data":{"run_id":"run_or_04","trigger":"user","model":"reference-sim-v0","seq":14,"ts":"2026-12-14T15:00:14.000Z"}}
+{"id":"ep_offline_resume:15","event":"message.created","data":{"message_id":"msg_or_a_04","role":"assistant","origin":"user","parts":[{"type":"text","text":"Checkpoint #4 recorded cleanly."}],"seq":15,"ts":"2026-12-14T15:00:15.000Z"}}
+{"id":"ep_offline_resume:16","event":"run.finished","data":{"run_id":"run_or_04","status":"completed","seq":16,"ts":"2026-12-14T15:00:16.000Z"}}
+{"id":"ep_offline_resume:17","event":"message.created","data":{"message_id":"msg_or_u_05","role":"user","origin":"user","disposition":"started","parts":[{"type":"text","text":"Continue syncing while my phone is offline."}],"seq":17,"ts":"2026-12-14T15:00:17.000Z"}}
+{"id":"ep_offline_resume:18","event":"run.started","data":{"run_id":"run_or_05","trigger":"user","model":"reference-sim-v0","seq":18,"ts":"2026-12-14T15:00:18.000Z"}}
+{"id":"ep_offline_resume:19","event":"tool.started","data":{"tool_call_id":"tool_or_05","run_id":"run_or_05","name":"sync_notes","label":"Sync offline notes","args_preview":"{\"since_seq\":10}","seq":19,"ts":"2026-12-14T15:00:19.000Z"}}
+{"event":"message.partial","data":{"run_id":"run_or_05","message_id":"msg_or_a_05","parts":[{"type":"thinking","text":"Reconciling missed offline updates."},{"type":"text","text":"Syncing notes while offline: 3 of 5 folders processed..."}]}}
+{"event":"tool.progress","data":{"run_id":"run_or_05","tool_call_id":"tool_or_05","text":"Processed 3/5 note folders"}}
+{"event":"replay.complete","data":{"last_seq":19}}

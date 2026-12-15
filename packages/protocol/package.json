@@ -1,16 +1,18 @@
 {
   "name": "@unharness/protocol",
   "version": "0.0.0",
-  "license": "MIT",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./server": "./src/server/index.ts"
+    "./server": "./src/server/index.ts",
+    "./conformance": "./src/conformance/index.ts"
   },
   "scripts": {
-    "generate:contract": "bun run src/generate-contract.ts",
     "check:contract": "bun run src/generate-contract.ts --check",
+    "conformance": "bun run src/conformance/cli.ts",
+    "generate:contract": "bun run src/generate-contract.ts",
     "test": "bun test --pass-with-no-tests",
     "typecheck": "tsc --noEmit"
   },

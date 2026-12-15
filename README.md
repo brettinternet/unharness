@@ -86,6 +86,24 @@ bun run --cwd packages/reference-server devices list
 bun run --cwd packages/reference-server devices revoke <device_id>
 ```
 
+## Conformance suite (`packages/protocol`)
+
+Run the executable USP (`usp/0`) conformance suite against any backend URL and pairing link:
+
+```sh
+# Human-readable or machine-readable JSON report
+bun run --cwd packages/protocol conformance --url http://127.0.0.1:4174 --pair 'http://127.0.0.1:4174/#pair=<code>' --json
+```
+
+Optional flags (`--cookie-pair`, `--read-only-pair`, `--send-only-pair`, `--expired-pair`) enable
+cookie same-site `Origin` CSRF, scope-boundary (`403 forbidden`), and pairing-expiry checks;
+`https://` targets are also probed over native TCP for TLS 1.3 `X25519MLKEM768` (`0x11ec`).
+
+Deterministic golden JSONL streams for all five named scenarios are published in
+`packages/protocol/golden/` (`fast-stream.jsonl`, `long-thread.jsonl`, `approval-race.jsonl`,
+`proactive-briefing.jsonl`, `offline-resume.jsonl`) for adapter authors. Regenerate or check drift
+with `bun run --cwd packages/reference-server generate:golden` / `check:golden`.
+
 ## Fast feedback & checks
 
 ```sh

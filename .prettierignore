@@ -5,6 +5,7 @@
 *.tsx
 *.json
 *.jsonc
+*.jsonl
 backlog/
 .worktrees/
 dist/
