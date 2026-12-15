@@ -25,7 +25,15 @@ import { generateUuidV7 } from "../lib/uuidv7";
 import { mergeTranscriptIntoDraft } from "../lib/voice";
 import { type BackendState, useAppStore } from "../state/store";
 import { AttachmentChips } from "./AttachmentChips";
-import { CloseIcon } from "./Icons";
+import {
+  ArrowUpIcon,
+  CameraIcon,
+  CloseIcon,
+  PaperclipIcon,
+  PlusIcon,
+  SlashIcon,
+  StopSquareIcon,
+} from "./Icons";
 import { VoiceRecorder } from "./VoiceRecorder";
 
 const LONG_PRESS_MS = 450;
@@ -54,6 +62,8 @@ export function Composer({
   onUnauthorized,
 }: ComposerProps) {
   const footerRef = useRef<HTMLElement | null>(null);
+  const menuWrapRef = useRef<HTMLDivElement | null>(null);
+  const plusButtonRef = useRef<HTMLButtonElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
@@ -70,6 +80,8 @@ export function Composer({
   const [selectedCommandIdx, setSelectedCommandIdx] = useState(0);
   const [voiceActive, setVoiceActive] = useState(false);
   const [draftInput, setDraftInput] = useState<ClientContext["input"]>("text");
+  const [focused, setFocused] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
 
   const setComposerDraft = useAppStore((state) => state.setComposerDraft);
   const addComposerAttachments = useAppStore((state) => state.addComposerAttachments);
@@ -112,7 +124,7 @@ export function Composer({
     const el = textareaRef.current;
     if (!el) return;
     el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
+    el.style.height = `${Math.min(el.scrollHeight, 192)}px`;
   }, [draft]);
 
   // Reset palette, voice, input-source, and drop state when switching sessions.
@@ -121,9 +133,35 @@ export function Composer({
     setSelectedCommandIdx(0);
     setVoiceActive(false);
     setDraftInput("text");
+    setMenuOpen(false);
     dragDepthRef.current = 0;
     setDropActive(false);
   }, [sessionId]);
+
+  // `+` menu: Esc and outside press close it (Esc never stops a run); focus lands on the first item.
+  useEffect(() => {
+    if (!menuOpen) return;
+    menuWrapRef.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        setMenuOpen(false);
+        plusButtonRef.current?.focus();
+      }
+    };
+    const onPointerDown = (event: globalThis.PointerEvent) => {
+      if (!menuWrapRef.current?.contains(event.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    window.addEventListener("pointerdown", onPointerDown, true);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener("pointerdown", onPointerDown, true);
+    };
+  }, [menuOpen]);
 
   const handleFiles = useCallback(
     async (files: File[]) => {
@@ -530,19 +568,35 @@ export function Composer({
   }
 
   const showStop = !hasContent && isRunActive && canStop;
+  const showAction = hasContent || showStop;
+  // Mobile idle pill collapses to one row; desktop (md:) is always the expanded card.
+  const expanded = focused || hasContent || isRunActive || voiceActive || menuOpen || showStop;
+
+  const plusCls = expanded ? "col-start-1 row-start-2" : "col-start-1 row-start-1 md:row-start-2";
+  const inputCls = expanded
+    ? "col-span-2 col-start-1 row-start-1"
+    : "col-start-2 row-start-1 md:col-span-2 md:col-start-1";
+  const actionsCls = voiceActive
+    ? "col-span-full col-start-1 row-start-1"
+    : expanded
+      ? "col-start-2 row-start-2 justify-self-end"
+      : "col-start-3 row-start-1 md:col-start-2 md:row-start-2 md:justify-self-end";
+  const gridCls =
+    expanded || voiceActive
+      ? "grid-cols-[auto_1fr]"
+      : "grid-cols-[auto_1fr_auto] md:grid-cols-[auto_1fr]";
+
+  const menuItemCls =
+    "touch-target state-transition flex w-full items-center gap-3 rounded-xl px-3 text-left text-[var(--text-sm)] text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] focus-visible:bg-[var(--surface-subtle)]";
 
   return (
     <footer
       ref={footerRef}
       data-region="composer"
       data-drop-active={dropActive ? "true" : undefined}
-      className={`composer-footer relative shrink-0 border-t bg-[var(--surface-canvas)] ${
-        dropActive
-          ? "border-[var(--accent)] bg-[var(--accent-subtle)]/40"
-          : "border-[var(--border-subtle)]"
-      }`}
+      className="composer-footer relative shrink-0 bg-[var(--surface-canvas)]"
     >
-      <div className="relative mx-auto w-full max-w-[var(--column-max-width)] px-3 py-2.5 sm:px-4">
+      <div className="relative mx-auto w-full max-w-[var(--column-max-width)] px-3 pb-3 pt-1.5 sm:px-4">
         <input
           ref={fileInputRef}
           type="file"
@@ -583,7 +637,6 @@ export function Composer({
           </div>
         ) : null}
 
-        <AttachmentChips attachments={attachments} onRemove={handleRemoveAttachment} />
         {paletteOpen ? (
           <div
             role="listbox"
@@ -631,7 +684,7 @@ export function Composer({
           <div
             data-testid="composer-reply-bar"
             data-reply-to={replyTarget.question_id}
-            className="mb-2 flex items-center justify-between gap-2 rounded-xl border border-[var(--attention-border)] bg-[var(--attention-subtle)] px-3 py-1.5 text-[var(--text-xs)] text-[var(--attention-fg)]"
+            className="mb-2 flex items-center justify-between gap-2 rounded-xl border border-[var(--attention-border)] bg-[var(--attention-subtle)] py-1 pl-3 pr-1 text-[var(--text-xs)] text-[var(--attention-fg)]"
           >
             <span className="min-w-0 truncate">
               <span className="font-semibold">Answering:</span>{" "}
@@ -643,65 +696,96 @@ export function Composer({
               data-testid="dismiss-reply-target"
               aria-label="Dismiss reply target"
               onClick={onDismissReplyTarget}
-              className="state-transition flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[var(--attention-fg)] hover:bg-[var(--surface-canvas)]/50"
+              className="touch-target state-transition flex shrink-0 items-center justify-center rounded-lg text-[var(--attention-fg)] hover:bg-[var(--surface-canvas)]/50"
             >
               <CloseIcon />
             </button>
           </div>
         ) : null}
 
-        <div className="flex items-end gap-2">
-          {!voiceActive && canSend ? (
-            <div className="flex shrink-0 items-center gap-1">
-              <button
-                type="button"
-                data-testid="attach-file-button"
-                aria-label="Attach file"
-                onClick={() => fileInputRef.current?.click()}
-                className="touch-target state-transition flex w-11 items-center justify-center rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
-              >
-                <svg
-                  viewBox="0 0 20 20"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.7"
-                  className="h-5 w-5"
-                  aria-hidden="true"
-                >
-                  <path
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    d="M14.75 9.25 8.56 15.44a3.25 3.25 0 0 1-4.6-4.6l6.72-6.72a2.15 2.15 0 0 1 3.04 3.04l-6.5 6.5a1.05 1.05 0 0 1-1.48-1.48l5.8-5.8"
-                  />
-                </svg>
-              </button>
-              <button
-                type="button"
-                data-testid="attach-camera-button"
-                aria-label="Take photo"
-                onClick={() => cameraInputRef.current?.click()}
-                className="touch-target state-transition flex w-11 items-center justify-center rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
-              >
-                <svg
-                  viewBox="0 0 20 20"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.7"
-                  className="h-5 w-5"
-                  aria-hidden="true"
-                >
-                  <path
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    d="M3.25 6.75A1.75 1.75 0 0 1 5 5h1.6l1.05-1.5h4.7L13.4 5H15a1.75 1.75 0 0 1 1.75 1.75v7.5A1.75 1.75 0 0 1 15 16H5a1.75 1.75 0 0 1-1.75-1.75v-7.5Z"
-                  />
-                  <circle cx="10" cy="10.5" r="2.6" />
-                </svg>
-              </button>
-            </div>
-          ) : null}
+        <div
+          data-testid="composer-card"
+          data-expanded={expanded ? "true" : "false"}
+          className={`rounded-[1.625rem] bg-[var(--surface-composer)] px-2 py-1.5 [box-shadow:var(--shadow-composer)] ${
+            dropActive ? "ring-2 ring-[var(--accent)]" : ""
+          }`}
+        >
+          <div className="px-1 empty:hidden">
+            <AttachmentChips attachments={attachments} onRemove={handleRemoveAttachment} />
+          </div>
 
-          {!voiceActive ? (
+          <div className={`grid items-end gap-x-1 ${gridCls}`}>
+            {canSend ? (
+              <div
+                ref={menuWrapRef}
+                className={`relative ${voiceActive ? "hidden" : ""} ${plusCls}`}
+              >
+                <button
+                  ref={plusButtonRef}
+                  type="button"
+                  data-testid="composer-plus-button"
+                  aria-label="Add"
+                  aria-haspopup="menu"
+                  aria-expanded={menuOpen}
+                  onClick={() => setMenuOpen((open) => !open)}
+                  className="touch-target state-transition flex items-center justify-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
+                >
+                  <PlusIcon size={22} />
+                </button>
+                {menuOpen ? (
+                  <div
+                    role="menu"
+                    aria-label="Add to message"
+                    data-testid="composer-plus-menu"
+                    className="absolute bottom-full left-0 z-30 mb-2 w-60 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-composer)] p-1.5 [box-shadow:var(--shadow-float)]"
+                  >
+                    <button
+                      type="button"
+                      role="menuitem"
+                      data-testid="attach-camera-button"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        cameraInputRef.current?.click();
+                      }}
+                      className={menuItemCls}
+                    >
+                      <CameraIcon size={20} />
+                      Take photo
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      data-testid="attach-file-button"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        fileInputRef.current?.click();
+                      }}
+                      className={menuItemCls}
+                    >
+                      <PaperclipIcon size={20} />
+                      Attach file or photo
+                    </button>
+                    {backend.commands.length > 0 ? (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        data-testid="attach-commands-button"
+                        onClick={() => {
+                          setMenuOpen(false);
+                          updateDraft(`${draft}/`);
+                          textareaRef.current?.focus();
+                        }}
+                        className={menuItemCls}
+                      >
+                        <SlashIcon size={20} />
+                        Commands
+                      </button>
+                    ) : null}
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+
             <textarea
               ref={textareaRef}
               id="composer-input"
@@ -714,63 +798,69 @@ export function Composer({
               onChange={(event) => updateDraft(event.target.value)}
               onKeyDown={handleComposerKeyDown}
               onPaste={handlePaste}
-              className="min-h-[var(--touch-target-min)] max-h-40 flex-1 resize-none rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-3.5 py-2.5 text-[var(--text-base)] leading-[var(--leading-ui)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
-            />
-          ) : null}
-
-          {canVoice ? (
-            <VoiceRecorder
-              key={sessionId}
-              origin={backend.origin}
-              disabled={!canSend}
-              onTranscript={handleVoiceTranscript}
-              onActiveChange={setVoiceActive}
-              onUnauthorized={onUnauthorized}
-            />
-          ) : null}
-
-          {voiceActive ? null : showStop ? (
-            <button
-              type="button"
-              data-testid="composer-action-button"
-              data-action="stop"
-              disabled={stopBusy}
-              aria-label="Stop"
-              onClick={handleStop}
-              className="touch-target state-transition shrink-0 rounded-2xl border border-[var(--attention-border)] bg-[var(--attention-subtle)] px-4 text-[var(--text-sm)] font-medium text-[var(--attention-fg)] hover:opacity-90 disabled:opacity-50"
-            >
-              Stop
-            </button>
-          ) : (
-            <button
-              type="button"
-              data-testid="composer-action-button"
-              data-action="send"
-              disabled={!hasContent || !canSend}
-              aria-label="Send"
-              title={
-                isRunActive && canFollowUp && hasContent
-                  ? "Send (Enter) · Hold or Opt+Enter to queue"
-                  : undefined
-              }
-              onClick={handleSendClick}
-              onPointerDown={handleSendPointerDown}
-              onPointerMove={handleSendPointerMove}
-              onPointerUp={cancelLongPress}
-              onPointerCancel={cancelLongPress}
-              onPointerLeave={cancelLongPress}
-              onContextMenu={(event) => {
-                if (longPressTimerRef.current !== null || longPressing) {
-                  event.preventDefault();
-                }
-              }}
-              className={`touch-target state-transition shrink-0 select-none rounded-2xl bg-[var(--accent)] px-4 text-[var(--text-sm)] font-medium text-[var(--accent-fg)] hover:bg-[var(--accent-hover)] disabled:opacity-40 ${
-                longPressing ? "scale-95 opacity-90" : ""
+              onFocus={() => setFocused(true)}
+              onBlur={() => setFocused(false)}
+              className={`min-h-[var(--touch-target-min)] max-h-48 w-full resize-none bg-transparent px-2.5 py-2.5 text-[var(--text-base)] leading-[var(--leading-ui)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus-visible:outline-none ${
+                voiceActive ? "hidden" : inputCls
               }`}
-            >
-              Send
-            </button>
-          )}
+            />
+
+            <div className={`flex items-center gap-1 ${actionsCls}`}>
+              {canVoice ? (
+                <VoiceRecorder
+                  key={sessionId}
+                  origin={backend.origin}
+                  disabled={!canSend}
+                  onTranscript={handleVoiceTranscript}
+                  onActiveChange={setVoiceActive}
+                  onUnauthorized={onUnauthorized}
+                />
+              ) : null}
+
+              {voiceActive || !showAction ? null : showStop ? (
+                <button
+                  type="button"
+                  data-testid="composer-action-button"
+                  data-action="stop"
+                  disabled={stopBusy}
+                  aria-label="Stop"
+                  onClick={handleStop}
+                  className="touch-target state-transition flex shrink-0 items-center justify-center rounded-full border border-[var(--attention-border)] bg-[var(--attention-subtle)] text-[var(--attention-fg)] hover:opacity-90 disabled:opacity-50"
+                >
+                  <StopSquareIcon size={20} />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  data-testid="composer-action-button"
+                  data-action="send"
+                  disabled={!canSend}
+                  aria-label="Send"
+                  title={
+                    isRunActive && canFollowUp
+                      ? "Send (Enter) · Hold or Opt+Enter to queue"
+                      : undefined
+                  }
+                  onClick={handleSendClick}
+                  onPointerDown={handleSendPointerDown}
+                  onPointerMove={handleSendPointerMove}
+                  onPointerUp={cancelLongPress}
+                  onPointerCancel={cancelLongPress}
+                  onPointerLeave={cancelLongPress}
+                  onContextMenu={(event) => {
+                    if (longPressTimerRef.current !== null || longPressing) {
+                      event.preventDefault();
+                    }
+                  }}
+                  className={`touch-target state-transition flex shrink-0 select-none items-center justify-center rounded-full bg-[var(--action-primary-bg)] text-[var(--action-primary-fg)] hover:opacity-90 disabled:opacity-40 ${
+                    longPressing ? "scale-95 opacity-90" : ""
+                  }`}
+                >
+                  <ArrowUpIcon size={20} />
+                </button>
+              )}
+            </div>
+          </div>
         </div>
       </div>
     </footer>

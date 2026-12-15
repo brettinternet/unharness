@@ -7,7 +7,7 @@ import { type BackendState, toPersistedBackendRecord, useAppStore } from "../sta
 import { ArtifactViewer } from "./ArtifactViewer";
 import { Composer } from "./Composer";
 import { Dock } from "./Dock";
-import { MenuIcon, SidebarIcon } from "./Icons";
+import { ArrowDownIcon, MenuIcon, SidebarIcon } from "./Icons";
 import { SessionDrawer, SessionPalette, SessionSidebar } from "./SessionSwitcher";
 import { ThreadView } from "./ThreadView";
 
@@ -40,6 +40,10 @@ export function Shell({
   const [dismissedQuestionIds, setDismissedQuestionIds] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
+  const [jumpToLatest, setJumpToLatest] = useState<(() => void) | null>(null);
+  const handleJumpToLatestChange = useCallback((jump: (() => void) | null) => {
+    setJumpToLatest(() => jump);
+  }, []);
   const scrollContainerRef = useRef<HTMLElement | null>(null);
   const liveAnnouncement = useAppStore((state) => state.liveAnnouncement);
   const pendingOpenTarget = useAppStore((state) => state.pendingOpenTarget);
@@ -148,6 +152,8 @@ export function Shell({
         "--app-viewport-offset-top",
         `${Math.max(0, vv.offsetTop)}px`,
       );
+      const isKeyboardOpen = window.innerHeight - vv.height > 120;
+      document.documentElement.dataset.keyboardOpen = isKeyboardOpen ? "true" : "false";
     };
     syncViewport();
     vv.addEventListener("resize", syncViewport);
@@ -157,6 +163,7 @@ export function Shell({
       vv.removeEventListener("scroll", syncViewport);
       document.documentElement.style.removeProperty("--app-viewport-height");
       document.documentElement.style.removeProperty("--app-viewport-offset-top");
+      delete document.documentElement.dataset.keyboardOpen;
     };
   }, []);
 
@@ -292,33 +299,48 @@ export function Shell({
         </header>
 
         {/* Region 1: Thread (fills viewport above dock & composer; empty thread carries no copy) */}
-        <main
-          ref={scrollContainerRef}
-          data-region="thread"
-          role="log"
-          aria-label="Thread"
-          aria-live="off"
-          className="thread-scroll-container min-h-0 flex-1 overflow-y-auto overscroll-contain"
-        >
-          <div className="mx-auto flex min-h-full w-full max-w-[var(--column-max-width)] flex-col px-3 py-4 sm:px-4">
-            <ThreadView
-              backendId={backend.backendId}
-              origin={backend.origin}
-              sessionId={sessionId}
-              session={activeSession}
-              thread={activeThread}
-              pendingApprovals={backend.pendingApprovals}
-              openQuestions={backend.openQuestions}
-              canApprove={canApprove}
-              canSend={canSend}
-              replyTargetQuestionId={replyTarget?.question_id ?? null}
-              scrollContainerRef={scrollContainerRef}
-              onOpenArtifact={setOpenArtifact}
-              onBindQuestionToComposer={handleBindQuestionToComposer}
-              onUnauthorized={onUnauthorized}
-            />
-          </div>
-        </main>
+        <div className="relative flex min-h-0 flex-1 flex-col">
+          <main
+            ref={scrollContainerRef}
+            data-region="thread"
+            role="log"
+            aria-label="Thread"
+            aria-live="off"
+            className="thread-scroll-container min-h-0 flex-1 overflow-y-auto overscroll-contain"
+          >
+            <div className="mx-auto flex min-h-full w-full max-w-[var(--column-max-width)] flex-col px-3 py-4 sm:px-4">
+              <ThreadView
+                backendId={backend.backendId}
+                origin={backend.origin}
+                sessionId={sessionId}
+                session={activeSession}
+                thread={activeThread}
+                pendingApprovals={backend.pendingApprovals}
+                openQuestions={backend.openQuestions}
+                canApprove={canApprove}
+                canSend={canSend}
+                replyTargetQuestionId={replyTarget?.question_id ?? null}
+                scrollContainerRef={scrollContainerRef}
+                onOpenArtifact={setOpenArtifact}
+                onBindQuestionToComposer={handleBindQuestionToComposer}
+                onJumpToLatestChange={handleJumpToLatestChange}
+                onUnauthorized={onUnauthorized}
+              />
+            </div>
+          </main>
+          {jumpToLatest ? (
+            <button
+              type="button"
+              data-testid="jump-to-latest"
+              aria-label="Jump to latest"
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={jumpToLatest}
+              className="touch-target state-transition absolute bottom-3 right-3 z-10 flex items-center justify-center rounded-full bg-[var(--surface-composer)] text-[var(--text-primary)] [box-shadow:var(--shadow-float)] hover:bg-[var(--surface-subtle)]"
+            >
+              <ArrowDownIcon size={20} />
+            </button>
+          ) : null}
+        </div>
 
         {/* Connection unreachable bar: one line above the dock (`docs/design.md` §7) */}
         {backend.connectionState === "unreachable" ? (

@@ -226,6 +226,10 @@
   padding-bottom: env(safe-area-inset-bottom, 0px);
 }
 
+:root[data-keyboard-open="true"] .app-shell {
+  padding-bottom: 0px;
+}
+
 .thread-scroll-container {
   overflow-anchor: none;
 }
