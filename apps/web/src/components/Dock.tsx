@@ -15,6 +15,7 @@ import {
 import { generateUuidV7 } from "../lib/uuidv7";
 import { type BackendState, useAppStore } from "../state/store";
 import { ApprovalCard } from "./ApprovalCard";
+import { CloseIcon } from "./Icons";
 import { QuestionCard } from "./QuestionCard";
 
 const MAX_INLINE_NEEDS_YOU = 3;
@@ -558,7 +559,7 @@ export const Dock = memo(function Dock({
                 onClick={() => setBatchFailures([])}
                 className="shrink-0 px-1.5 text-[var(--attention-fg)] hover:opacity-75"
               >
-                ×
+                <CloseIcon />
               </button>
             </div>
           ) : null}
@@ -575,7 +576,7 @@ export const Dock = memo(function Dock({
                 onClick={() => setBatchError(null)}
                 className="shrink-0 px-1.5"
               >
-                ×
+                <CloseIcon />
               </button>
             </div>
           ) : null}
@@ -718,7 +719,7 @@ export const Dock = memo(function Dock({
                   aria-label="Close"
                   className="touch-target state-transition flex items-center justify-center rounded-xl text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)]"
                 >
-                  ×
+                  <CloseIcon />
                 </Dialog.Close>
               </div>
             </div>

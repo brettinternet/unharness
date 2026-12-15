@@ -8,6 +8,7 @@ import {
   setPushPreviewsEnabled,
 } from "../lib/push";
 import type { BackendState } from "../state/store";
+import { CloseIcon } from "./Icons";
 
 export interface ReplaceCredentialDialogProps {
   open: boolean;
@@ -172,7 +173,7 @@ export function DeviceDialog({
               aria-label="Close"
               className="touch-target state-transition flex items-center justify-center rounded-xl text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)]"
             >
-              ×
+              <CloseIcon />
             </Dialog.Close>
           </div>
 

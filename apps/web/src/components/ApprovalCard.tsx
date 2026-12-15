@@ -24,6 +24,7 @@ import {
 } from "../lib/approvals";
 import type { ApprovalRow } from "../lib/timeline";
 import { generateUuidV7 } from "../lib/uuidv7";
+import { CloseIcon } from "./Icons";
 
 export type HashVerificationState = "verifying" | "verified" | "mismatch";
 
@@ -341,7 +342,7 @@ export const ApprovalCard = memo(function ApprovalCard({
               onClick={onClose}
               className="touch-target state-transition flex items-center justify-center rounded-xl px-2 text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)]"
             >
-              ×
+              <CloseIcon />
             </button>
           ) : null}
         </div>
