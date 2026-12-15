@@ -1,11 +1,15 @@
 import {
   assertSecureUspUrl,
+  type HistoryResponse,
+  HistoryResponseSchema,
   type InfoResponse,
   InfoResponseSchema,
   type PairResponse,
   PairResponseSchema,
   type ProblemDetails,
   ProblemDetailsSchema,
+  type ReadCursorResponse,
+  ReadCursorResponseSchema,
   USP_BASE_PATH,
 } from "@unharness/protocol";
 
@@ -148,4 +152,80 @@ export async function unpairHomeBackend(
   }
 
   return "revoked";
+}
+
+export async function fetchSessionHistory(
+  origin: string,
+  sessionId: string,
+  options: { beforeSeq?: number; limit?: number } = {},
+  fetchFn: FetchLike = fetch,
+): Promise<HistoryResponse> {
+  const params = new URLSearchParams();
+  if (options.beforeSeq !== undefined) {
+    params.set("before_seq", String(options.beforeSeq));
+  }
+  if (options.limit !== undefined) {
+    params.set("limit", String(options.limit));
+  }
+  const query = params.toString();
+  const path = `/sessions/${encodeURIComponent(sessionId)}/history${query ? `?${query}` : ""}`;
+  const url = buildHomeEndpoint(origin, path);
+
+  const response = await fetchFn(url, {
+    method: "GET",
+    credentials: "same-origin",
+    headers: { Accept: "application/json" },
+  });
+
+  if (!response.ok) {
+    const problem = await readProblem(response);
+    throw new UspApiError(
+      response.status,
+      problem?.code ?? "history_failed",
+      problem?.detail ?? problem?.title ?? `History fetch failed (HTTP ${response.status})`,
+      problem,
+    );
+  }
+
+  const json: unknown = await response.json();
+  const parsed = HistoryResponseSchema.safeParse(json);
+  if (!parsed.success) {
+    throw new UspApiError(502, "invalid_response", "Invalid /history payload from backend");
+  }
+  return parsed.data;
+}
+
+export async function advanceSessionReadCursor(
+  origin: string,
+  sessionId: string,
+  seq: number,
+  fetchFn: FetchLike = fetch,
+): Promise<ReadCursorResponse> {
+  const url = buildHomeEndpoint(origin, `/sessions/${encodeURIComponent(sessionId)}/read`);
+  const response = await fetchFn(url, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "application/json",
+    },
+    body: JSON.stringify({ seq }),
+  });
+
+  if (!response.ok) {
+    const problem = await readProblem(response);
+    throw new UspApiError(
+      response.status,
+      problem?.code ?? "read_cursor_failed",
+      problem?.detail ?? problem?.title ?? `Read cursor update failed (HTTP ${response.status})`,
+      problem,
+    );
+  }
+
+  const json: unknown = await response.json();
+  const parsed = ReadCursorResponseSchema.safeParse(json);
+  if (!parsed.success) {
+    throw new UspApiError(502, "invalid_response", "Invalid /read payload from backend");
+  }
+  return parsed.data;
 }

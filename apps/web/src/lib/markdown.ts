@@ -1,0 +1,600 @@
+/**
+ * Lean, zero-raw-HTML Markdown parser and URL sanitizer for Unharness.
+ *
+ * Security invariants (`docs/security.md` §5):
+ * - Zero raw HTML pass-through (raw HTML tags, comments, <script>, <style> are stripped).
+ * - Only `https:`, `http:`, and `mailto:` URL schemes are linkified.
+ * - `javascript:`, `data:`, `vbscript:`, and all other schemes are stripped.
+ * - Remote images (`![alt](url)`) are NEVER rendered as `<img>`; they become inert links
+ *   (or plain text when the URL scheme is unsafe) so rendering makes zero remote requests.
+ */
+
+export interface SafeUrl {
+  href: string;
+  host: string;
+  protocol: "http:" | "https:" | "mailto:";
+}
+
+export type InlineNode =
+  | { type: "text"; text: string }
+  | { type: "code"; text: string }
+  | { type: "strong"; children: InlineNode[] }
+  | { type: "em"; children: InlineNode[] }
+  | { type: "del"; children: InlineNode[] }
+  | { type: "link"; href: string; host: string; children: InlineNode[] }
+  | { type: "inert_image"; alt: string; href: string | null; host: string | null };
+
+export type MarkdownBlock =
+  | { type: "heading"; level: 1 | 2 | 3 | 4 | 5 | 6; inlines: InlineNode[] }
+  | { type: "code"; lang: string; code: string }
+  | { type: "blockquote"; blocks: MarkdownBlock[] }
+  | { type: "list"; ordered: boolean; start: number; items: InlineNode[][] }
+  | { type: "hr" }
+  | { type: "table"; headers: InlineNode[][]; rows: InlineNode[][][] }
+  | { type: "paragraph"; inlines: InlineNode[] };
+
+const ALLOWED_PROTOCOLS = new Set(["http:", "https:", "mailto:"]);
+
+// Strip ASCII control characters, whitespace, and zero-width characters used to obfuscate schemes.
+// biome-ignore lint/suspicious/noControlCharactersInRegex: intentional stripping of control characters for URL scheme sanitization
+const SCHEME_OBFUSCATION_RE = /[\u0000-\u0020\u007f-\u009f\u200b-\u200d\ufeff]+/g;
+
+function decodeBasicHtmlEntities(value: string): string {
+  return value
+    .replace(/&#x([0-9a-f]+);?/gi, (_, hex: string) => {
+      const code = Number.parseInt(hex, 16);
+      return Number.isFinite(code) && code >= 0 && code <= 0x10ffff
+        ? String.fromCodePoint(code)
+        : "";
+    })
+    .replace(/&#([0-9]+);?/g, (_, dec: string) => {
+      const code = Number.parseInt(dec, 10);
+      return Number.isFinite(code) && code >= 0 && code <= 0x10ffff
+        ? String.fromCodePoint(code)
+        : "";
+    })
+    .replace(/&colon;/gi, ":")
+    .replace(/&tab;/gi, "\t")
+    .replace(/&newline;/gi, "\n");
+}
+
+/**
+ * Validate and normalize a URL to one of `https:`, `http:`, or `mailto:`.
+ * Returns `null` for `javascript:`, `data:`, `vbscript:`, relative URLs, or malformed inputs.
+ */
+export function sanitizeLinkUrl(raw: string): SafeUrl | null {
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) return null;
+
+  // Decode entity-obfuscated characters and strip control/zero-width chars before scheme inspection.
+  const deobfuscated = decodeBasicHtmlEntities(trimmed).replace(SCHEME_OBFUSCATION_RE, "");
+  if (deobfuscated.length === 0) return null;
+
+  // Reject protocol-relative URLs (`//example.com`) and relative paths.
+  if (!/^[a-z][a-z0-9+.-]*:/i.test(deobfuscated)) {
+    return null;
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(deobfuscated);
+  } catch {
+    return null;
+  }
+
+  if (!ALLOWED_PROTOCOLS.has(parsed.protocol)) {
+    return null;
+  }
+
+  if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+    if (!parsed.host) return null;
+    return {
+      href: parsed.toString(),
+      host: parsed.host,
+      protocol: parsed.protocol,
+    };
+  }
+
+  // mailto:
+  const address = parsed.pathname.trim();
+  if (address.length === 0) return null;
+  return {
+    href: parsed.toString(),
+    host: address,
+    protocol: "mailto:",
+  };
+}
+
+/**
+ * Strip raw HTML from non-code Markdown text while preserving safe autolinks
+ * (`<https://...>`, `<http://...>`, `<mailto:...>`) and math comparisons (`a < b`).
+ */
+export function stripRawHtml(input: string): string {
+  if (!input.includes("<")) return input;
+
+  // Remove <script> and <style> elements along with their body content.
+  let out = input
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script\s*>/gi, "")
+    .replace(/<style\b[^>]*>[\s\S]*?<\/style\s*>/gi, "")
+    .replace(/<!--[\s\S]*?-->/g, "");
+
+  // Strip remaining HTML tags (`<tag ...>`, `</tag>`, `<tag/>`, `<!DOCTYPE ...>`),
+  // but keep autolinks like `<https://example.com>` and `<mailto:a@b.com>`.
+  out = out.replace(/<\/?([a-zA-Z][a-zA-Z0-9:-]*)(?:\s[^<>]*)?\/?>|<!([^<>]*)>/g, (match, tag) => {
+    if (typeof tag === "string") {
+      const lower = tag.toLowerCase();
+      if (
+        (lower === "http" || lower === "https" || lower === "mailto") &&
+        /^<(?:https?|mailto):[^\s<>]+>$/i.test(match)
+      ) {
+        return match;
+      }
+    }
+    return "";
+  });
+
+  // Also strip unclosed `<script` / `<style` / `<iframe` / `<svg` / `<img` fragments.
+  out = out.replace(/<(?:script|style|iframe|object|embed|svg|img|form)\b[^<>]*$/gi, "");
+
+  return out;
+}
+
+/**
+ * Split a Markdown document into independent top-level block strings so finished blocks
+ * can be memoized while streaming (`docs/architecture.md` §4).
+ */
+export function splitMarkdownBlocks(markdown: string): string[] {
+  if (markdown.length === 0) return [];
+  const lines = markdown.replace(/\r\n?/g, "\n").split("\n");
+  const blocks: string[] = [];
+  let current: string[] = [];
+  let fenceChar: "`" | "~" | null = null;
+  let fenceLen = 0;
+
+  const flush = () => {
+    if (current.length === 0) return;
+    const text = current.join("\n").trim();
+    if (text.length > 0) {
+      blocks.push(text);
+    }
+    current = [];
+  };
+
+  for (const line of lines) {
+    if (fenceChar !== null) {
+      current.push(line);
+      const closeMatch = new RegExp(`^ {0,3}${fenceChar}{${fenceLen},}\\s*$`).exec(line);
+      if (closeMatch) {
+        fenceChar = null;
+        fenceLen = 0;
+        flush();
+      }
+      continue;
+    }
+
+    const openFence = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    if (openFence?.[1]) {
+      flush();
+      fenceChar = openFence[1][0] as "`" | "~";
+      fenceLen = openFence[1].length;
+      current.push(line);
+      continue;
+    }
+
+    if (line.trim().length === 0) {
+      flush();
+      continue;
+    }
+
+    // ATX headings and horizontal rules form standalone blocks.
+    if (/^ {0,3}#{1,6}(?:\s|$)/.test(line) || /^ {0,3}(?:[-*_]\s*){3,}$/.test(line)) {
+      flush();
+      blocks.push(line.trim());
+      continue;
+    }
+
+    current.push(line);
+  }
+
+  flush();
+  return blocks;
+}
+
+function splitTableRow(line: string): string[] {
+  const trimmed = line.trim().replace(/^\|/, "").replace(/\|$/, "");
+  return trimmed.split("|").map((cell) => cell.trim());
+}
+
+function isTableSeparator(line: string): boolean {
+  const trimmed = line.trim();
+  if (!trimmed.includes("|") && !trimmed.includes("-")) return false;
+  const cells = splitTableRow(trimmed);
+  return cells.length > 0 && cells.every((c) => /^:?-{3,}:?$/.test(c));
+}
+
+/** Parse one block string (produced by `splitMarkdownBlocks`) into a `MarkdownBlock`. */
+export function parseMarkdownBlock(blockText: string): MarkdownBlock {
+  const lines = blockText.split("\n");
+  const first = lines[0] ?? "";
+
+  // 1. Fenced code block (safe literal text — no HTML stripping inside code)
+  const fenceOpen = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(first);
+  if (fenceOpen?.[1]) {
+    const markerChar = fenceOpen[1][0] as "`" | "~";
+    const markerLen = fenceOpen[1].length;
+    const lang = (fenceOpen[2] ?? "").trim().split(/\s+/)[0] ?? "";
+    const lastLine = lines.at(-1) ?? "";
+    const hasClosingFence =
+      lines.length > 1 && new RegExp(`^ {0,3}${markerChar}{${markerLen},}\\s*$`).test(lastLine);
+    const codeLines = hasClosingFence ? lines.slice(1, -1) : lines.slice(1);
+    return {
+      type: "code",
+      lang,
+      code: codeLines.join("\n"),
+    };
+  }
+
+  // 2. Horizontal rule
+  if (lines.length === 1 && /^ {0,3}(?:[-*_]\s*){3,}$/.test(first)) {
+    return { type: "hr" };
+  }
+
+  // 3. ATX Heading
+  const headingMatch = /^ {0,3}(#{1,6})(?:\s+(.*?))?\s*#*$/.exec(first);
+  if (lines.length === 1 && headingMatch?.[1]) {
+    const level = headingMatch[1].length as 1 | 2 | 3 | 4 | 5 | 6;
+    return {
+      type: "heading",
+      level,
+      inlines: parseInlineMarkdown(headingMatch[2] ?? ""),
+    };
+  }
+
+  // 4. Blockquote
+  if (lines.every((line) => /^ {0,3}>/.test(line))) {
+    const inner = lines.map((line) => line.replace(/^ {0,3}>\s?/, "")).join("\n");
+    const innerBlocks = splitMarkdownBlocks(inner).map(parseMarkdownBlock);
+    return {
+      type: "blockquote",
+      blocks: innerBlocks,
+    };
+  }
+
+  // 5. Unordered list
+  if (lines.every((line) => /^ {0,3}[-*+]\s+/.test(line) || /^ {2,}\S/.test(line))) {
+    const items: string[] = [];
+    for (const line of lines) {
+      const m = /^ {0,3}[-*+]\s+(.*)$/.exec(line);
+      if (m?.[1] !== undefined) {
+        items.push(m[1]);
+      } else if (items.length > 0) {
+        items[items.length - 1] += `\n${line.trim()}`;
+      }
+    }
+    if (items.length > 0) {
+      return {
+        type: "list",
+        ordered: false,
+        start: 1,
+        items: items.map((item) => parseInlineMarkdown(item)),
+      };
+    }
+  }
+
+  // 6. Ordered list
+  if (lines.every((line) => /^ {0,3}\d+[.)]\s+/.test(line) || /^ {2,}\S/.test(line))) {
+    const items: string[] = [];
+    let start = 1;
+    for (const line of lines) {
+      const m = /^ {0,3}(\d+)[.)]\s+(.*)$/.exec(line);
+      if (m?.[1] && m[2] !== undefined) {
+        if (items.length === 0) {
+          start = Number.parseInt(m[1], 10) || 1;
+        }
+        items.push(m[2]);
+      } else if (items.length > 0) {
+        items[items.length - 1] += `\n${line.trim()}`;
+      }
+    }
+    if (items.length > 0) {
+      return {
+        type: "list",
+        ordered: true,
+        start,
+        items: items.map((item) => parseInlineMarkdown(item)),
+      };
+    }
+  }
+
+  // 7. Pipe table
+  if (lines.length >= 2 && first.includes("|") && isTableSeparator(lines[1] ?? "")) {
+    const headers = splitTableRow(first).map((cell) => parseInlineMarkdown(cell));
+    const rows = lines
+      .slice(2)
+      .map((rowLine) => splitTableRow(rowLine).map((cell) => parseInlineMarkdown(cell)));
+    return {
+      type: "table",
+      headers,
+      rows,
+    };
+  }
+
+  // 8. Paragraph
+  return {
+    type: "paragraph",
+    inlines: parseInlineMarkdown(blockText),
+  };
+}
+
+/**
+ * Find the matching closing `)` for a Markdown link/image destination starting right after `(`.
+ * Supports one level of balanced parentheses inside URLs (e.g. Wikipedia links).
+ */
+function findClosingParen(text: string, openIndex: number): number {
+  let depth = 0;
+  for (let i = openIndex; i < text.length; i += 1) {
+    const ch = text[i];
+    if (ch === "\\" && i + 1 < text.length) {
+      i += 1;
+      continue;
+    }
+    if (ch === "(") {
+      depth += 1;
+    } else if (ch === ")") {
+      depth -= 1;
+      if (depth === 0) return i;
+    }
+  }
+  return -1;
+}
+
+function extractUrlFromDestination(rawDest: string): string {
+  const trimmed = rawDest.trim();
+  if (trimmed.startsWith("<")) {
+    const endAngle = trimmed.indexOf(">");
+    if (endAngle > 1) {
+      return trimmed.slice(1, endAngle);
+    }
+  }
+  // Strip optional title after whitespace (`url "title"` or `url 'title'`)
+  const spaceIdx = trimmed.search(/\s/);
+  return spaceIdx === -1 ? trimmed : trimmed.slice(0, spaceIdx);
+}
+
+/** Parse inline Markdown into safe `InlineNode[]`. */
+export function parseInlineMarkdown(rawText: string, depth = 0): InlineNode[] {
+  if (rawText.length === 0) return [];
+
+  // Preserve inline code spans verbatim before stripping raw HTML from surrounding text.
+  const nodes: InlineNode[] = [];
+  let cursor = 0;
+
+  const pushPlainSegment = (segment: string) => {
+    if (segment.length === 0) return;
+    const cleaned = stripRawHtml(segment);
+    if (cleaned.length === 0) return;
+    nodes.push(...parseInlineNoCode(cleaned, depth));
+  };
+
+  while (cursor < rawText.length) {
+    const tickStart = rawText.indexOf("`", cursor);
+    if (tickStart === -1) {
+      pushPlainSegment(rawText.slice(cursor));
+      break;
+    }
+
+    let tickCount = 1;
+    while (rawText[tickStart + tickCount] === "`") {
+      tickCount += 1;
+    }
+    const delimiter = "`".repeat(tickCount);
+    const closeIdx = rawText.indexOf(delimiter, tickStart + tickCount);
+    if (closeIdx === -1) {
+      pushPlainSegment(rawText.slice(cursor));
+      break;
+    }
+
+    if (tickStart > cursor) {
+      pushPlainSegment(rawText.slice(cursor, tickStart));
+    }
+
+    let codeContent = rawText.slice(tickStart + tickCount, closeIdx);
+    if (
+      codeContent.length >= 2 &&
+      codeContent.startsWith(" ") &&
+      codeContent.endsWith(" ") &&
+      codeContent.trim().length > 0
+    ) {
+      codeContent = codeContent.slice(1, -1);
+    }
+    nodes.push({ type: "code", text: codeContent });
+    cursor = closeIdx + tickCount;
+  }
+
+  return nodes;
+}
+
+function parseInlineNoCode(text: string, depth: number): InlineNode[] {
+  if (text.length === 0) return [];
+  if (depth > 6) {
+    return [{ type: "text", text }];
+  }
+
+  const nodes: InlineNode[] = [];
+  let textBuf = "";
+  let i = 0;
+
+  const flushText = () => {
+    if (textBuf.length > 0) {
+      nodes.push({ type: "text", text: textBuf });
+      textBuf = "";
+    }
+  };
+
+  while (i < text.length) {
+    const ch = text[i];
+
+    // Backslash escape for punctuation
+    if (ch === "\\" && i + 1 < text.length && /[\\`*_{}[\]()#+\-.!~<>]/.test(text[i + 1] ?? "")) {
+      textBuf += text[i + 1];
+      i += 2;
+      continue;
+    }
+
+    // Remote image: `![alt](url)` -> ALWAYS inert link (never `<img>`)
+    if (ch === "!" && text[i + 1] === "[") {
+      const closeBracket = text.indexOf("]", i + 2);
+      if (closeBracket !== -1 && text[closeBracket + 1] === "(") {
+        const closeParen = findClosingParen(text, closeBracket + 1);
+        if (closeParen !== -1) {
+          flushText();
+          const alt = stripRawHtml(text.slice(i + 2, closeBracket)).trim();
+          const rawUrl = extractUrlFromDestination(text.slice(closeBracket + 2, closeParen));
+          const safe = sanitizeLinkUrl(rawUrl);
+          nodes.push({
+            type: "inert_image",
+            alt,
+            href: safe?.href ?? null,
+            host: safe?.host ?? null,
+          });
+          i = closeParen + 1;
+          continue;
+        }
+      }
+    }
+
+    // Link: `[label](url)`
+    if (ch === "[") {
+      const closeBracket = text.indexOf("]", i + 1);
+      if (closeBracket !== -1 && text[closeBracket + 1] === "(") {
+        const closeParen = findClosingParen(text, closeBracket + 1);
+        if (closeParen !== -1) {
+          flushText();
+          const label = text.slice(i + 1, closeBracket);
+          const rawUrl = extractUrlFromDestination(text.slice(closeBracket + 2, closeParen));
+          const safe = sanitizeLinkUrl(rawUrl);
+          const children = parseInlineNoCode(label, depth + 1);
+          if (safe) {
+            nodes.push({
+              type: "link",
+              href: safe.href,
+              host: safe.host,
+              children: children.length > 0 ? children : [{ type: "text", text: safe.host }],
+            });
+          } else {
+            // Strip unsafe URL scheme; preserve visible label text only.
+            nodes.push(...children);
+          }
+          i = closeParen + 1;
+          continue;
+        }
+      }
+    }
+
+    // Angle-bracket autolink: `<https://example.com>` or `<mailto:a@b.com>`
+    if (ch === "<") {
+      const closeAngle = text.indexOf(">", i + 1);
+      if (closeAngle !== -1) {
+        const candidate = text.slice(i + 1, closeAngle);
+        const safe = sanitizeLinkUrl(candidate);
+        if (safe) {
+          flushText();
+          nodes.push({
+            type: "link",
+            href: safe.href,
+            host: safe.host,
+            children: [{ type: "text", text: candidate }],
+          });
+          i = closeAngle + 1;
+          continue;
+        }
+      }
+    }
+
+    // Bare http(s) autolink
+    if (
+      (ch === "h" || ch === "H") &&
+      (text.slice(i, i + 8).toLowerCase() === "https://" ||
+        text.slice(i, i + 7).toLowerCase() === "http://")
+    ) {
+      const match = /^https?:\/\/[^\s<>()]+/i.exec(text.slice(i));
+      if (match?.[0]) {
+        const raw = match[0].replace(/[.,;:!?]+$/, "");
+        const safe = sanitizeLinkUrl(raw);
+        if (safe) {
+          flushText();
+          nodes.push({
+            type: "link",
+            href: safe.href,
+            host: safe.host,
+            children: [{ type: "text", text: raw }],
+          });
+          i += raw.length;
+          continue;
+        }
+      }
+    }
+
+    // Strong: `**...**` or `__...__`
+    if ((ch === "*" && text[i + 1] === "*") || (ch === "_" && text[i + 1] === "_")) {
+      const marker = ch + ch;
+      const closeIdx = text.indexOf(marker, i + 2);
+      if (closeIdx !== -1 && closeIdx > i + 2) {
+        flushText();
+        nodes.push({
+          type: "strong",
+          children: parseInlineNoCode(text.slice(i + 2, closeIdx), depth + 1),
+        });
+        i = closeIdx + 2;
+        continue;
+      }
+    }
+
+    // Strikethrough: `~~...~~`
+    if (ch === "~" && text[i + 1] === "~") {
+      const closeIdx = text.indexOf("~~", i + 2);
+      if (closeIdx !== -1 && closeIdx > i + 2) {
+        flushText();
+        nodes.push({
+          type: "del",
+          children: parseInlineNoCode(text.slice(i + 2, closeIdx), depth + 1),
+        });
+        i = closeIdx + 2;
+        continue;
+      }
+    }
+
+    // Emphasis: `*...*` or `_..._`
+    if (ch === "*" || ch === "_") {
+      const prevChar = i > 0 ? text[i - 1] : " ";
+      const nextChar = text[i + 1] ?? "";
+      const canOpen =
+        nextChar.length > 0 &&
+        !/\s/.test(nextChar) &&
+        (ch === "*" || !/[a-zA-Z0-9]/.test(prevChar ?? ""));
+      if (canOpen) {
+        const closeIdx = text.indexOf(ch, i + 1);
+        if (
+          closeIdx !== -1 &&
+          closeIdx > i + 1 &&
+          !/\s/.test(text[closeIdx - 1] ?? "") &&
+          (ch === "*" || !/[a-zA-Z0-9]/.test(text[closeIdx + 1] ?? ""))
+        ) {
+          flushText();
+          nodes.push({
+            type: "em",
+            children: parseInlineNoCode(text.slice(i + 1, closeIdx), depth + 1),
+          });
+          i = closeIdx + 1;
+          continue;
+        }
+      }
+    }
+
+    textBuf += ch;
+    i += 1;
+  }
+
+  flushText();
+  return nodes;
+}
