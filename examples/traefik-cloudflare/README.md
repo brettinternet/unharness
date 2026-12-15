@@ -77,3 +77,6 @@ Basic Auth or interactive SSO login wall:
 Never share one agent container across household members. Run **one container per person** (see the
 commented `agent-member-b` service in `docker-compose.yml`) with its own subdomain, `.state/`
 volume, secrets, and scoped MCP endpoints.
+
+For full household hardening, Tailscale Serve HTTPS, hybrid post-quantum TLS/SSH verification, and
+iPhone PWA + sealed-preview setup, see [`docs/deployment.md`](../../docs/deployment.md).
