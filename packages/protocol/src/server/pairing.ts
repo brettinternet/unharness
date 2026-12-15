@@ -1,0 +1,649 @@
+import { type ProblemDetails, type Scope, ScopeSchema } from "../schemas/common";
+import {
+  type CredentialKind,
+  type PairRequest,
+  PairRequestSchema,
+  type PairResponse,
+} from "../schemas/pairing";
+import { constantTimeEqual, randomBase64Url, sha256Hex } from "./crypto";
+import { problemDetails, problemResponse } from "./problem";
+
+/** Default pairing code lifetime (90 seconds per USP §2.1). */
+export const DEFAULT_PAIRING_CODE_TTL_MS = 90_000;
+
+/** Default cookie name for same-origin home backend credentials. */
+export const DEFAULT_SESSION_COOKIE_NAME = "usp_session";
+
+/** All defined USP credential scopes. */
+export const ALL_SCOPES: readonly Scope[] = ["read", "send", "approve"] as const;
+
+const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
+
+/** Persisted device record. Never contains the plaintext device token. */
+export interface DeviceRecord {
+  device_id: string;
+  device_name: string;
+  /** `SHA-256(token)` encoded as 64 lowercase hex characters. */
+  token_hash: string;
+  scopes: readonly Scope[];
+  credential: CredentialKind;
+  created_at: string;
+  last_seen_at?: string;
+  revoked_at: string | null;
+}
+
+/** Public/admin-visible device metadata (never includes `token_hash`). */
+export type PublicDeviceInfo = Omit<DeviceRecord, "token_hash">;
+
+export interface AuthenticatedDevice extends PublicDeviceInfo {
+  readonly scopes: readonly Scope[];
+}
+
+export interface DeviceStore {
+  save(record: DeviceRecord): void;
+  get(deviceId: string): DeviceRecord | null;
+  list(includeRevoked?: boolean): DeviceRecord[];
+  revoke(deviceId: string, revokedAt: string): boolean;
+  touchLastSeen?(deviceId: string, lastSeenAt: string): void;
+}
+
+/** Simple in-memory `DeviceStore` implementation (also suitable for tests and ephemeral servers). */
+export class InMemoryDeviceStore implements DeviceStore {
+  private readonly devices = new Map<string, DeviceRecord>();
+
+  save(record: DeviceRecord): void {
+    this.devices.set(record.device_id, {
+      ...record,
+      scopes: [...record.scopes],
+    });
+  }
+
+  get(deviceId: string): DeviceRecord | null {
+    const found = this.devices.get(deviceId);
+    if (found === undefined) {
+      return null;
+    }
+    return { ...found, scopes: [...found.scopes] };
+  }
+
+  list(includeRevoked = false): DeviceRecord[] {
+    const result: DeviceRecord[] = [];
+    for (const record of this.devices.values()) {
+      if (!includeRevoked && record.revoked_at !== null) {
+        continue;
+      }
+      result.push({ ...record, scopes: [...record.scopes] });
+    }
+    return result;
+  }
+
+  revoke(deviceId: string, revokedAt: string): boolean {
+    const found = this.devices.get(deviceId);
+    if (found === undefined || found.revoked_at !== null) {
+      return false;
+    }
+    found.revoked_at = revokedAt;
+    return true;
+  }
+
+  touchLastSeen(deviceId: string, lastSeenAt: string): void {
+    const found = this.devices.get(deviceId);
+    if (found !== undefined && found.revoked_at === null) {
+      found.last_seen_at = lastSeenAt;
+    }
+  }
+}
+
+export interface MintedPairingCode {
+  code: string;
+  scopes: readonly Scope[];
+  expires_at: string;
+  expires_at_ms: number;
+  pair_fragment: string;
+}
+
+export interface MintPairingCodeOptions {
+  scopes?: readonly Scope[];
+  ttlMs?: number;
+  now?: number;
+}
+
+export interface CookieOptions {
+  name?: string;
+  path?: string;
+  /** Defaults to `true` (`Secure` attribute). Set `false` only for explicit loopback HTTP dev. */
+  secure?: boolean;
+  maxAgeSeconds?: number;
+}
+
+export type PairExchangeResult =
+  | {
+      ok: true;
+      device: PublicDeviceInfo;
+      /** Plaintext 256-bit token (returned once; never stored by the registry). */
+      token: string;
+      /** JSON response body for `POST /usp/v0/pair` (`token` omitted when `credential: "cookie"`). */
+      response: PairResponse;
+      /** `Set-Cookie` header value when `credential === "cookie"`. */
+      setCookieHeader?: string;
+    }
+  | {
+      ok: false;
+      status: 400 | 401;
+      problem: ProblemDetails;
+    };
+
+export type OriginCheckResult =
+  | { ok: true; origin: string | null }
+  | { ok: false; reason: string; problem: ProblemDetails };
+
+export type AuthResult =
+  | {
+      ok: true;
+      device: AuthenticatedDevice;
+      authMode: CredentialKind;
+    }
+  | {
+      ok: false;
+      status: 401 | 403;
+      problem: ProblemDetails;
+      response: () => Response;
+    };
+
+export interface AuthenticateRequestOptions {
+  /** Required scope for this endpoint, or `null`/`undefined` if any valid credential suffices. */
+  requiredScope?: Scope | null;
+  /** Exact allowed origins for cookie-authenticated requests (e.g. `["https://agent.example.ts.net"]`). */
+  allowedOrigins?: readonly string[];
+  /** Session cookie name (default: `"usp_session"`). */
+  cookieName?: string;
+  now?: number;
+}
+
+export interface DeviceRegistryOptions {
+  store?: DeviceStore;
+  cookie?: CookieOptions;
+  defaultPairingTtlMs?: number;
+  now?: () => number;
+}
+
+interface StoredPairingCode {
+  codeHash: string;
+  scopes: readonly Scope[];
+  expiresAtMs: number;
+}
+
+function toPublicDevice(record: DeviceRecord): PublicDeviceInfo {
+  const { token_hash: _omitted, ...pub } = record;
+  return {
+    ...pub,
+    scopes: [...pub.scopes],
+  };
+}
+
+function normalizeOrigin(origin: string, strict = false): string | null {
+  const trimmed = origin.trim();
+  if (trimmed === "" || trimmed === "*" || trimmed.toLowerCase() === "null") {
+    return null;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+      return null;
+    }
+    if (strict && parsed.origin !== trimmed) {
+      return null;
+    }
+    return parsed.origin;
+  } catch {
+    return null;
+  }
+}
+
+/** Build a pairing link whose secret stays in the URL fragment (`#pair=<code>`). */
+export function formatPairingUrl(baseUrl: string | URL, code: string): string {
+  const url = baseUrl instanceof URL ? new URL(baseUrl.toString()) : new URL(baseUrl);
+  url.hash = `pair=${code}`;
+  return url.toString();
+}
+
+/** Parse an HTTP `Cookie` header into a name->value map. */
+export function parseCookieHeader(header: string | null): Map<string, string> {
+  const cookies = new Map<string, string>();
+  if (header === null || header.trim() === "") {
+    return cookies;
+  }
+  for (const part of header.split(";")) {
+    const eq = part.indexOf("=");
+    if (eq <= 0) {
+      continue;
+    }
+    const name = part.slice(0, eq).trim();
+    const value = part.slice(eq + 1).trim();
+    if (name.length > 0 && !cookies.has(name)) {
+      cookies.set(name, value);
+    }
+  }
+  return cookies;
+}
+
+/** Build the `HttpOnly; SameSite=Strict` session `Set-Cookie` header value. */
+export function buildSessionCookieHeader(token: string, options: CookieOptions = {}): string {
+  const name = options.name ?? DEFAULT_SESSION_COOKIE_NAME;
+  const path = options.path ?? "/usp/v0";
+  const secure = options.secure ?? true;
+  const parts = [`${name}=${token}`, `Path=${path}`, "HttpOnly", "SameSite=Strict"];
+  if (secure) {
+    parts.push("Secure");
+  }
+  if (options.maxAgeSeconds !== undefined) {
+    parts.push(`Max-Age=${Math.max(0, Math.floor(options.maxAgeSeconds))}`);
+  }
+  return parts.join("; ");
+}
+
+/** Build a `Set-Cookie` header that clears the session cookie on `DELETE /devices/current`. */
+export function buildClearCookieHeader(options: CookieOptions = {}): string {
+  return buildSessionCookieHeader("", { ...options, maxAgeSeconds: 0 });
+}
+
+/** Check whether an authenticated device holds the requested scope. */
+export function hasScope(device: Pick<AuthenticatedDevice, "scopes">, scope: Scope): boolean {
+  return device.scopes.includes(scope);
+}
+
+/**
+ * Validate `Origin` and `Sec-Fetch-Site` on cookie-authenticated requests per USP §1 and
+ * `docs/security.md` §3 (same-site CSRF defense across sibling hosts such as `*.ts.net`).
+ *
+ * Fails closed when:
+ * - `allowedOrigins` contains no valid origins;
+ * - `Sec-Fetch-Site` is present and not `"same-origin"`;
+ * - `Origin` is present and does not exactly match an allowed origin;
+ * - `Origin` is absent on a mutating request (method other than `GET`/`HEAD`/`OPTIONS`).
+ */
+export function validateCookieOrigin(
+  request: Request,
+  allowedOrigins: readonly string[],
+): OriginCheckResult {
+  const normalizedAllowed = new Set<string>();
+  for (const candidate of allowedOrigins) {
+    const normalized = normalizeOrigin(candidate);
+    if (normalized !== null) {
+      normalizedAllowed.add(normalized);
+    }
+  }
+
+  if (normalizedAllowed.size === 0) {
+    return {
+      ok: false,
+      reason: "no_allowed_origins",
+      problem: problemDetails(403, "forbidden", {
+        title: "Origin Rejected",
+        detail: "Cookie-authenticated requests require at least one configured allowed origin",
+      }),
+    };
+  }
+
+  const secFetchSite = request.headers.get("sec-fetch-site");
+  if (secFetchSite !== null && secFetchSite.trim().toLowerCase() !== "same-origin") {
+    return {
+      ok: false,
+      reason: "sec_fetch_site_mismatch",
+      problem: problemDetails(403, "forbidden", {
+        title: "Cross-Origin Request Rejected",
+        detail: `Sec-Fetch-Site "${secFetchSite}" is not same-origin`,
+      }),
+    };
+  }
+
+  const originHeader = request.headers.get("origin");
+  if (originHeader !== null) {
+    const normalizedOrigin = normalizeOrigin(originHeader, true);
+    if (normalizedOrigin === null || !normalizedAllowed.has(normalizedOrigin)) {
+      return {
+        ok: false,
+        reason: "origin_mismatch",
+        problem: problemDetails(403, "forbidden", {
+          title: "Origin Mismatch",
+          detail: "Request Origin does not match the backend origin",
+        }),
+      };
+    }
+    return { ok: true, origin: normalizedOrigin };
+  }
+
+  const method = request.method.toUpperCase();
+  if (!SAFE_METHODS.has(method)) {
+    return {
+      ok: false,
+      reason: "missing_origin",
+      problem: problemDetails(403, "forbidden", {
+        title: "Missing Origin Header",
+        detail: "Mutating cookie-authenticated requests must include an Origin header",
+      }),
+    };
+  }
+
+  return { ok: true, origin: null };
+}
+
+/**
+ * Pairing code minter and device credential registry for USP backends.
+ *
+ * - Pairing codes are 256-bit random, single-use, scoped, expiring (90s default), and stored hashed.
+ * - Device tokens are 256-bit random, stored strictly as `SHA-256(token)`, and verified in
+ *   constant time across active devices without early exit.
+ * - Admin methods (`listDevices`, `revokeDevice`, `getDevice`) never expose `token_hash`.
+ */
+export class DeviceRegistry {
+  private readonly store: DeviceStore;
+  private readonly cookieOptions: CookieOptions;
+  private readonly defaultPairingTtlMs: number;
+  private readonly now: () => number;
+  private readonly pendingCodes = new Map<string, StoredPairingCode>();
+
+  constructor(options: DeviceRegistryOptions = {}) {
+    this.store = options.store ?? new InMemoryDeviceStore();
+    this.cookieOptions = options.cookie ?? {};
+    this.defaultPairingTtlMs = options.defaultPairingTtlMs ?? DEFAULT_PAIRING_CODE_TTL_MS;
+    this.now = options.now ?? Date.now;
+  }
+
+  /** Mint a single-use, expiring 256-bit pairing code carrying the given scopes. */
+  async mintPairingCode(options: MintPairingCodeOptions = {}): Promise<MintedPairingCode> {
+    const rawScopes = options.scopes ?? ALL_SCOPES;
+    if (rawScopes.length === 0) {
+      throw new TypeError("Pairing code must carry at least one scope");
+    }
+    const uniqueScopes: Scope[] = [];
+    for (const scope of rawScopes) {
+      const parsed = ScopeSchema.safeParse(scope);
+      if (!parsed.success) {
+        throw new TypeError(`Invalid USP scope: ${String(scope)}`);
+      }
+      if (!uniqueScopes.includes(parsed.data)) {
+        uniqueScopes.push(parsed.data);
+      }
+    }
+
+    const ttlMs = options.ttlMs ?? this.defaultPairingTtlMs;
+    if (!Number.isFinite(ttlMs) || ttlMs <= 0) {
+      throw new RangeError(`ttlMs must be > 0, got ${String(ttlMs)}`);
+    }
+
+    const nowMs = options.now ?? this.now();
+    this.pruneExpiredCodes(nowMs);
+
+    const code = randomBase64Url(32);
+    const codeHash = await sha256Hex(code);
+    const expiresAtMs = nowMs + ttlMs;
+
+    this.pendingCodes.set(codeHash, {
+      codeHash,
+      scopes: uniqueScopes,
+      expiresAtMs,
+    });
+
+    return {
+      code,
+      scopes: uniqueScopes,
+      expires_at: new Date(expiresAtMs).toISOString(),
+      expires_at_ms: expiresAtMs,
+      pair_fragment: `#pair=${code}`,
+    };
+  }
+
+  /** Consume a pairing code in constant time and issue a scoped device credential. */
+  async exchangePairingCode(
+    input: PairRequest | unknown,
+    options: { now?: number } = {},
+  ): Promise<PairExchangeResult> {
+    const parsed = PairRequestSchema.safeParse(input);
+    if (!parsed.success) {
+      return {
+        ok: false,
+        status: 400,
+        problem: problemDetails(400, "invalid_request", {
+          title: "Invalid Pairing Request",
+          detail: "Request must include code, device_name, and credential ('cookie' or 'bearer')",
+        }),
+      };
+    }
+
+    const req = parsed.data;
+    const candidateHash = await sha256Hex(req.code);
+    const nowMs = options.now ?? this.now();
+
+    // Synchronously locate and atomically consume the matching pairing code in constant time
+    // with no `await` between match and deletion so concurrent exchanges cannot both succeed.
+    let matchedKey: string | null = null;
+    let matchedCode: StoredPairingCode | null = null;
+    for (const [key, entry] of this.pendingCodes) {
+      if (constantTimeEqual(entry.codeHash, candidateHash)) {
+        matchedKey = key;
+        matchedCode = entry;
+      }
+    }
+
+    if (matchedKey !== null) {
+      this.pendingCodes.delete(matchedKey);
+    }
+
+    if (matchedCode === null || nowMs >= matchedCode.expiresAtMs) {
+      return {
+        ok: false,
+        status: 401,
+        problem: problemDetails(401, "pairing_invalid", {
+          title: "Invalid or Expired Pairing Code",
+          detail: "The pairing code is unknown, expired, or has already been used",
+        }),
+      };
+    }
+
+    const token = randomBase64Url(32);
+    const tokenHash = await sha256Hex(token);
+    const deviceId = `dev_${randomBase64Url(12)}`;
+    const createdAt = new Date(nowMs).toISOString();
+
+    const record: DeviceRecord = {
+      device_id: deviceId,
+      device_name: req.device_name,
+      token_hash: tokenHash,
+      scopes: [...matchedCode.scopes],
+      credential: req.credential,
+      created_at: createdAt,
+      revoked_at: null,
+    };
+    this.store.save(record);
+
+    const pub = toPublicDevice(record);
+    if (req.credential === "cookie") {
+      return {
+        ok: true,
+        device: pub,
+        token,
+        response: {
+          device_id: deviceId,
+          scopes: [...matchedCode.scopes],
+        },
+        setCookieHeader: buildSessionCookieHeader(token, this.cookieOptions),
+      };
+    }
+
+    return {
+      ok: true,
+      device: pub,
+      token,
+      response: {
+        device_id: deviceId,
+        token,
+        scopes: [...matchedCode.scopes],
+      },
+    };
+  }
+
+  /**
+   * Verify a plaintext device token against stored `SHA-256(token)` hashes in constant time.
+   * Scans all active devices without early exit so lookup timing does not leak device presence.
+   */
+  async authenticateToken(
+    token: string,
+    options: { now?: number } = {},
+  ): Promise<AuthenticatedDevice | null> {
+    if (token.length === 0) {
+      return null;
+    }
+    const candidateHash = await sha256Hex(token);
+    const activeDevices = this.store.list(false);
+
+    let matched: DeviceRecord | null = null;
+    for (const record of activeDevices) {
+      if (constantTimeEqual(record.token_hash, candidateHash)) {
+        matched = record;
+      }
+    }
+
+    if (matched === null) {
+      return null;
+    }
+
+    const seenAt = new Date(options.now ?? this.now()).toISOString();
+    this.store.touchLastSeen?.(matched.device_id, seenAt);
+    return toPublicDevice({ ...matched, last_seen_at: seenAt });
+  }
+
+  /**
+   * Authenticate an HTTP `Request` via `Authorization: Bearer` header or same-origin `HttpOnly`
+   * cookie (never URL query strings), enforce cookie `Origin`/`Sec-Fetch-Site` CSRF checks,
+   * and enforce the endpoint's required scope with `403 forbidden`.
+   */
+  async authenticateRequest(
+    request: Request,
+    options: AuthenticateRequestOptions = {},
+  ): Promise<AuthResult> {
+    const authHeader = request.headers.get("authorization");
+    let token: string | null = null;
+    let authMode: CredentialKind | null = null;
+
+    if (authHeader !== null) {
+      const match = /^Bearer\s+(\S+)$/i.exec(authHeader.trim());
+      if (match?.[1] !== undefined) {
+        token = match[1];
+        authMode = "bearer";
+      } else {
+        const problem = problemDetails(401, "unauthorized", {
+          detail: "Malformed Authorization header",
+        });
+        return {
+          ok: false,
+          status: 401,
+          problem,
+          response: () => problemResponse(401, "unauthorized", { detail: problem.detail }),
+        };
+      }
+    } else {
+      const cookieName =
+        options.cookieName ?? this.cookieOptions.name ?? DEFAULT_SESSION_COOKIE_NAME;
+      const cookies = parseCookieHeader(request.headers.get("cookie"));
+      const cookieToken = cookies.get(cookieName);
+      if (cookieToken !== undefined && cookieToken.length > 0) {
+        token = cookieToken;
+        authMode = "cookie";
+      }
+    }
+
+    if (token === null || authMode === null) {
+      const problem = problemDetails(401, "unauthorized", {
+        detail: "Missing device credential",
+      });
+      return {
+        ok: false,
+        status: 401,
+        problem,
+        response: () => problemResponse(401, "unauthorized", { detail: problem.detail }),
+      };
+    }
+
+    if (authMode === "cookie") {
+      const originCheck = validateCookieOrigin(request, options.allowedOrigins ?? []);
+      if (!originCheck.ok) {
+        return {
+          ok: false,
+          status: 403,
+          problem: originCheck.problem,
+          response: () =>
+            problemResponse(403, "forbidden", {
+              title: originCheck.problem.title,
+              detail: originCheck.problem.detail,
+            }),
+        };
+      }
+    }
+
+    const device = await this.authenticateToken(token, { now: options.now });
+    if (device === null) {
+      const problem = problemDetails(401, "unauthorized", {
+        detail: "Invalid or revoked device credential",
+      });
+      return {
+        ok: false,
+        status: 401,
+        problem,
+        response: () => problemResponse(401, "unauthorized", { detail: problem.detail }),
+      };
+    }
+
+    if (
+      options.requiredScope !== undefined &&
+      options.requiredScope !== null &&
+      !hasScope(device, options.requiredScope)
+    ) {
+      const problem = problemDetails(403, "forbidden", {
+        title: "Insufficient Scope",
+        detail: `Credential is missing required scope "${options.requiredScope}"`,
+      });
+      return {
+        ok: false,
+        status: 403,
+        problem,
+        response: () =>
+          problemResponse(403, "forbidden", {
+            title: problem.title,
+            detail: problem.detail,
+          }),
+      };
+    }
+
+    return { ok: true, device, authMode };
+  }
+
+  /** Admin helper: list paired devices (omits `token_hash`). */
+  listDevices(options: { includeRevoked?: boolean } = {}): PublicDeviceInfo[] {
+    return this.store.list(options.includeRevoked ?? false).map(toPublicDevice);
+  }
+
+  /** Admin helper: inspect one paired device by ID (omits `token_hash`). */
+  getDevice(deviceId: string): PublicDeviceInfo | null {
+    const record = this.store.get(deviceId);
+    return record === null ? null : toPublicDevice(record);
+  }
+
+  /** Admin & `DELETE /devices/current` helper: revoke a device credential by ID. */
+  revokeDevice(deviceId: string, options: { now?: number } = {}): boolean {
+    const revokedAt = new Date(options.now ?? this.now()).toISOString();
+    return this.store.revoke(deviceId, revokedAt);
+  }
+
+  /** Prune expired unused pairing codes. */
+  pruneExpiredCodes(nowMs = this.now()): number {
+    let removed = 0;
+    for (const [key, entry] of this.pendingCodes) {
+      if (nowMs >= entry.expiresAtMs) {
+        this.pendingCodes.delete(key);
+        removed += 1;
+      }
+    }
+    return removed;
+  }
+}
