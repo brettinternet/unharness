@@ -37,5 +37,8 @@ jobs:
       - name: Initialize local environment files
         run: task setup:env:init
 
+      - name: Install Playwright Chromium
+        run: mise exec bun -- bunx playwright install --with-deps chromium
+
       - name: Run CI gate
         run: task ci

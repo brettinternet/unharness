@@ -58,9 +58,10 @@ tasks:
       - mise exec bun -- bun run --cwd apps/web check:bundle
 
   typecheck:
-    desc: Type-check scripts and all workspace packages
+    desc: Type-check scripts, E2E checks, and all workspace packages
     cmds:
       - mise exec bun -- bunx tsc --noEmit
+      - mise exec bun -- bunx tsc --noEmit -p e2e/tsconfig.json
       - mise exec bun -- bun run --filter '*' typecheck
 
   check:
@@ -97,9 +98,16 @@ tasks:
     desc: Run tests across all workspace packages
     cmd: mise exec bun -- bun run --filter '*' test
 
+  e2e:
+    desc: Build apps/web and run Playwright scenario and performance checks against reference-server
+    cmds:
+      - mise exec bun -- bun run --cwd apps/web build
+      - mise exec bun -- bun test e2e
+
   ci:
-    desc: Full local and CI gate (security, static checks, and tests)
+    desc: Full local and CI gate (security, static checks, tests, and E2E)
     cmds:
       - task: security
       - task: check
       - task: test
+      - task: e2e
