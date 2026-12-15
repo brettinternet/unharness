@@ -1,15 +1,19 @@
 import type { QuestionRequest } from "@unharness/protocol";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { countNeedsYouBySession, orderSessions } from "../lib/sessions";
 import { savePersistedBackend } from "../lib/storage";
 import type { ArtifactRef } from "../lib/timeline";
 import { type BackendState, toPersistedBackendRecord, useAppStore } from "../state/store";
 import { ArtifactViewer } from "./ArtifactViewer";
 import { Composer } from "./Composer";
-import { DeviceDialog } from "./Dialogs";
 import { Dock } from "./Dock";
+import { MenuIcon, SidebarIcon } from "./Icons";
 import { SessionDrawer, SessionPalette, SessionSidebar } from "./SessionSwitcher";
 import { ThreadView } from "./ThreadView";
+
+const SettingsView = lazy(() =>
+  import("./SettingsView").then((m) => ({ default: m.SettingsView })),
+);
 
 export interface ShellProps {
   backend: BackendState;
@@ -28,7 +32,7 @@ export function Shell({
   onUnauthorized,
   onUnpair,
 }: ShellProps) {
-  const [deviceDialogOpen, setDeviceDialogOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [openArtifact, setOpenArtifact] = useState<ArtifactRef | null>(null);
@@ -43,6 +47,12 @@ export function Shell({
   const sessionId = backend.activeSessionId;
   const sessionCount = Object.keys(backend.sessions).length;
   const hasMultipleSessions = sessionCount > 1;
+  const [sidebarOpen, setSidebarOpen] = useState(hasMultipleSessions);
+
+  // Sidebar opens itself the moment a second session appears; the user can still collapse it.
+  useEffect(() => {
+    if (hasMultipleSessions) setSidebarOpen(true);
+  }, [hasMultipleSessions]);
 
   const needsYouBySession = useMemo(
     () => countNeedsYouBySession(backend.pendingApprovals, backend.openQuestions),
@@ -96,7 +106,6 @@ export function Shell({
   // `Cmd+K` / `Ctrl+K` switcher only when the backend exposes multiple sessions (`docs/design.md` §2).
   useEffect(() => {
     if (!hasMultipleSessions) {
-      setDrawerOpen(false);
       setPaletteOpen(false);
       return;
     }
@@ -204,6 +213,28 @@ export function Shell({
     setExplicitReplyQuestionId((prev) => (prev === questionId ? null : prev));
   }, []);
 
+  const handleNavButton = useCallback(() => {
+    if (window.matchMedia("(min-width: 768px)").matches) {
+      setSidebarOpen((prev) => !prev);
+    } else {
+      setDrawerOpen(true);
+    }
+  }, []);
+
+  const handleCloseSettings = useCallback(() => setSettingsOpen(false), []);
+
+  const navProps = {
+    displayName: backend.displayName,
+    hasMultipleSessions,
+    status: backend.connectionState,
+    ordered: orderedSessions,
+    activeSessionId: sessionId,
+    onSelect: handleSelectSession,
+    onTogglePin: handleTogglePin,
+    onOpenPalette: () => setPaletteOpen(true),
+    onOpenSettings: () => setSettingsOpen(true),
+  };
+
   const handleCloseArtifact = useCallback(() => {
     setOpenArtifact(null);
   }, []);
@@ -215,48 +246,27 @@ export function Shell({
 
   return (
     <div className="app-shell flex overflow-hidden bg-[var(--surface-canvas)] text-[var(--text-primary)]">
-      {hasMultipleSessions ? (
-        <SessionSidebar
-          ordered={orderedSessions}
-          activeSessionId={sessionId}
-          onSelect={handleSelectSession}
-          onTogglePin={handleTogglePin}
-          onOpenPalette={() => setPaletteOpen(true)}
-        />
-      ) : null}
+      {sidebarOpen ? <SessionSidebar {...navProps} /> : null}
 
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-        {/* Minimal header: title + quiet reconnecting dot + device control */}
-        <header className="shrink-0 border-b border-[var(--border-subtle)] bg-[var(--surface-canvas)]">
-          <div className="mx-auto flex h-12 w-full max-w-[var(--column-max-width)] items-center justify-between gap-2 px-3 sm:px-4">
-            <div className="flex min-w-0 items-center gap-2" data-unread-count={unreadCount}>
-              {hasMultipleSessions ? (
-                <button
-                  type="button"
-                  data-testid="mobile-sessions-button"
-                  aria-label="Sessions"
-                  onClick={() => setDrawerOpen(true)}
-                  className="touch-target relative -ml-2 flex items-center justify-center rounded-xl px-2 text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)] md:hidden"
-                >
-                  <svg
-                    width="20"
-                    height="20"
-                    viewBox="0 0 20 20"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="1.75"
-                    strokeLinecap="round"
-                    aria-hidden="true"
-                  >
-                    <path d="M3 5.5H17M3 10H17M3 14.5H17" />
-                  </svg>
-                  {otherSessionAttention.attention > 0 ? (
-                    <span className="absolute right-1.5 top-2 h-2 w-2 rounded-full bg-[var(--attention)]" />
-                  ) : otherSessionAttention.unread > 0 ? (
-                    <span className="absolute right-1.5 top-2 h-2 w-2 rounded-full bg-[var(--accent)]" />
-                  ) : null}
-                </button>
+        <header className="shrink-0 border-b border-[var(--border-subtle)] bg-[var(--surface-header-glass)] backdrop-blur-md">
+          <div className="mx-auto flex h-12 w-full max-w-[var(--column-max-width)] items-center gap-2 px-3 sm:px-4">
+            <button
+              type="button"
+              data-testid="nav-drawer-button"
+              aria-label="Open menu"
+              onClick={handleNavButton}
+              className="touch-target state-transition relative -ml-2 flex shrink-0 items-center justify-center rounded-xl px-2 text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
+            >
+              <MenuIcon size={20} className="md:hidden" />
+              <SidebarIcon size={20} className="hidden md:block" />
+              {otherSessionAttention.attention > 0 ? (
+                <span className="absolute right-1.5 top-2 h-2 w-2 rounded-full bg-[var(--attention)] md:hidden" />
+              ) : otherSessionAttention.unread > 0 ? (
+                <span className="absolute right-1.5 top-2 h-2 w-2 rounded-full bg-[var(--accent)] md:hidden" />
               ) : null}
+            </button>
+            <div className="flex min-w-0 items-center gap-2" data-unread-count={unreadCount}>
               <h1 className="truncate text-[var(--text-base)] font-semibold leading-[var(--leading-ui)]">
                 {headerTitle}
               </h1>
@@ -278,15 +288,6 @@ export function Shell({
                 />
               ) : null}
             </div>
-
-            <button
-              type="button"
-              aria-label="Device settings"
-              onClick={() => setDeviceDialogOpen(true)}
-              className="touch-target state-transition flex items-center justify-center rounded-xl px-3 text-[var(--text-sm)] font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
-            >
-              Device
-            </button>
           </div>
         </header>
 
@@ -375,33 +376,27 @@ export function Shell({
         onClose={handleCloseArtifact}
       />
 
-      <DeviceDialog
-        open={deviceDialogOpen}
-        onOpenChange={setDeviceDialogOpen}
-        backend={backend}
-        unpairBusy={unpairBusy}
-        unpairError={unpairError}
-        onUnpair={onUnpair}
-      />
+      {settingsOpen ? (
+        <Suspense fallback={null}>
+          <SettingsView
+            backend={backend}
+            unpairBusy={unpairBusy}
+            unpairError={unpairError}
+            onUnpair={onUnpair}
+            onClose={handleCloseSettings}
+          />
+        </Suspense>
+      ) : null}
 
+      <SessionDrawer {...navProps} open={drawerOpen} onClose={() => setDrawerOpen(false)} />
       {hasMultipleSessions ? (
-        <>
-          <SessionDrawer
-            open={drawerOpen}
-            ordered={orderedSessions}
-            activeSessionId={sessionId}
-            onSelect={handleSelectSession}
-            onTogglePin={handleTogglePin}
-            onClose={() => setDrawerOpen(false)}
-          />
-          <SessionPalette
-            open={paletteOpen}
-            ordered={orderedSessions}
-            activeSessionId={sessionId}
-            onSelect={handleSelectSession}
-            onClose={() => setPaletteOpen(false)}
-          />
-        </>
+        <SessionPalette
+          open={paletteOpen}
+          ordered={orderedSessions}
+          activeSessionId={sessionId}
+          onSelect={handleSelectSession}
+          onClose={() => setPaletteOpen(false)}
+        />
       ) : null}
     </div>
   );

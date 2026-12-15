@@ -1,5 +1,7 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { filterSessions, type OrderedSessions, type SessionListItem } from "../lib/sessions";
+import type { ConnectionState } from "../state/reducer";
+import { CloseIcon, SettingsIcon } from "./Icons";
 
 interface SessionListProps {
   ordered: OrderedSessions;
@@ -155,61 +157,121 @@ function SessionGroups({ ordered, activeSessionId, onSelect, onTogglePin }: Sess
   );
 }
 
-export interface SessionSidebarProps extends SessionListProps {
+interface NavContentProps extends SessionListProps {
+  displayName: string;
+  hasMultipleSessions: boolean;
+  status: ConnectionState;
   onOpenPalette: () => void;
+  onOpenSettings: () => void;
+  /** Present only in the mobile drawer. */
+  onClose?: () => void;
 }
 
-export function SessionSidebar({
+export const CONNECTION_LABEL: Record<ConnectionState, string> = {
+  live: "Live",
+  reconnecting: "Reconnecting",
+  unreachable: "Offline",
+};
+
+function NavContent({
+  displayName,
+  hasMultipleSessions,
+  status,
   ordered,
   activeSessionId,
   onSelect,
   onTogglePin,
   onOpenPalette,
-}: SessionSidebarProps) {
+  onOpenSettings,
+  onClose,
+}: NavContentProps) {
+  return (
+    <>
+      <div className="flex h-12 shrink-0 items-center gap-2 border-b border-[var(--border-subtle)] px-3">
+        <img src="/icons/icon.svg" alt="" className="h-6 w-6 rounded-md" />
+        <span className="min-w-0 flex-1 truncate text-[var(--text-sm)] font-semibold text-[var(--text-primary)]">
+          {displayName}
+        </span>
+        {hasMultipleSessions ? (
+          <button
+            type="button"
+            data-testid="open-cmd-k"
+            aria-label="Switch session"
+            onClick={onOpenPalette}
+            className="rounded-lg border border-[var(--border-subtle)] px-2 py-0.5 font-mono text-[var(--text-xs)] text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
+          >
+            ⌘K
+          </button>
+        ) : null}
+        {onClose ? (
+          <button
+            type="button"
+            aria-label="Close menu"
+            onClick={onClose}
+            className="touch-target state-transition -mr-2 flex items-center justify-center rounded-xl text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)]"
+          >
+            <CloseIcon />
+          </button>
+        ) : null}
+      </div>
+      <nav aria-label="Sessions" className="min-h-0 flex-1 overflow-y-auto p-2">
+        {hasMultipleSessions ? (
+          <SessionGroups
+            ordered={ordered}
+            activeSessionId={activeSessionId}
+            onSelect={onSelect}
+            onTogglePin={onTogglePin}
+          />
+        ) : null}
+      </nav>
+      <div className="sticky bottom-0 shrink-0 border-t border-[var(--border-subtle)] bg-[var(--surface-canvas)] p-2">
+        <button
+          type="button"
+          data-testid="open-settings-button"
+          aria-label="Settings"
+          onClick={onOpenSettings}
+          className="touch-target state-transition flex w-full items-center gap-2 rounded-xl px-2.5 text-left text-[var(--text-sm)] font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
+        >
+          <SettingsIcon size={18} />
+          <span className="flex-1">Settings</span>
+          <span
+            data-testid="nav-connection-status"
+            className="text-[var(--text-xs)] font-normal text-[var(--text-muted)]"
+          >
+            {CONNECTION_LABEL[status]}
+          </span>
+        </button>
+      </div>
+    </>
+  );
+}
+
+export interface SessionSidebarProps extends Omit<NavContentProps, "onClose"> {}
+
+/** Collapsible desktop sidebar; the caller renders it only while open. */
+export function SessionSidebar(props: SessionSidebarProps) {
   return (
     <aside
       data-region="session-sidebar"
-      aria-label="Sessions"
+      aria-label="Navigation"
       className="hidden md:flex md:w-60 md:shrink-0 md:flex-col border-r border-[var(--border-subtle)] bg-[var(--surface-canvas)]"
     >
-      <div className="flex h-12 shrink-0 items-center justify-between border-b border-[var(--border-subtle)] px-3">
-        <span className="text-[var(--text-sm)] font-semibold text-[var(--text-primary)]">
-          Sessions
-        </span>
-        <button
-          type="button"
-          data-testid="open-cmd-k"
-          aria-label="Switch session"
-          onClick={onOpenPalette}
-          className="rounded-lg border border-[var(--border-subtle)] px-2 py-0.5 font-mono text-[var(--text-xs)] text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
-        >
-          ⌘K
-        </button>
-      </div>
-      <nav className="min-h-0 flex-1 overflow-y-auto p-2">
-        <SessionGroups
-          ordered={ordered}
-          activeSessionId={activeSessionId}
-          onSelect={onSelect}
-          onTogglePin={onTogglePin}
-        />
-      </nav>
+      <NavContent {...props} />
     </aside>
   );
 }
 
-export interface SessionDrawerProps extends SessionListProps {
+export interface SessionDrawerProps extends Omit<NavContentProps, "onClose"> {
   open: boolean;
   onClose: () => void;
 }
 
 export function SessionDrawer({
   open,
-  ordered,
-  activeSessionId,
-  onSelect,
-  onTogglePin,
   onClose,
+  onSelect,
+  onOpenSettings,
+  ...rest
 }: SessionDrawerProps) {
   useEffect(() => {
     if (!open) return;
@@ -228,15 +290,15 @@ export function SessionDrawer({
 
   return (
     <div
-      data-region="session-drawer"
+      data-region="nav-drawer"
       role="dialog"
       aria-modal="true"
-      aria-label="Sessions"
+      aria-label="Menu"
       className="fixed inset-0 z-40 flex md:hidden"
     >
       <button
         type="button"
-        aria-label="Close sessions"
+        aria-label="Close menu"
         onClick={onClose}
         className="fixed inset-0 bg-black/40"
       />
@@ -248,30 +310,18 @@ export function SessionDrawer({
           paddingLeft: "env(safe-area-inset-left)",
         }}
       >
-        <div className="flex h-12 shrink-0 items-center justify-between border-b border-[var(--border-subtle)] px-3">
-          <span className="text-[var(--text-sm)] font-semibold text-[var(--text-primary)]">
-            Sessions
-          </span>
-          <button
-            type="button"
-            aria-label="Close sessions"
-            onClick={onClose}
-            className="touch-target flex items-center justify-center rounded-xl px-3 text-[var(--text-sm)] text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)]"
-          >
-            Done
-          </button>
-        </div>
-        <nav className="min-h-0 flex-1 overflow-y-auto p-2">
-          <SessionGroups
-            ordered={ordered}
-            activeSessionId={activeSessionId}
-            onSelect={(id) => {
-              onSelect(id);
-              onClose();
-            }}
-            onTogglePin={onTogglePin}
-          />
-        </nav>
+        <NavContent
+          {...rest}
+          onClose={onClose}
+          onSelect={(id) => {
+            onSelect(id);
+            onClose();
+          }}
+          onOpenSettings={() => {
+            onOpenSettings();
+            onClose();
+          }}
+        />
       </div>
     </div>
   );

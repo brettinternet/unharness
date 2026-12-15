@@ -16,10 +16,39 @@ describe("E2E: multi-session switcher, pins, Cmd+K, mobile drawer, and single ba
   test("hides switcher completely when backend lists only one session", async () => {
     await withScenario(browser, { scenario: "fast-stream" }, async ({ page }) => {
       await expect(page.locator('[data-region="session-sidebar"]').count()).resolves.toBe(0);
-      await expect(page.locator('[data-testid="mobile-sessions-button"]').count()).resolves.toBe(0);
       await page.keyboard.press("Meta+k");
       await page.keyboard.press("Control+k");
       await expect(page.locator('[data-testid="session-palette"]').count()).resolves.toBe(0);
+
+      // Menu still opens the sidebar: zero session rows, no ⌘K, working Settings.
+      await page.locator('[data-testid="nav-drawer-button"]').click();
+      const sidebar = page.locator('[data-region="session-sidebar"]');
+      await sidebar.waitFor({ state: "visible", timeout: 5000 });
+      await expect(sidebar.locator('[data-testid="session-row"]').count()).resolves.toBe(0);
+      await expect(sidebar.locator('[data-testid="open-cmd-k"]').count()).resolves.toBe(0);
+      await sidebar.locator('[data-testid="open-settings-button"]').click();
+      const settings = page.locator('[data-region="settings"]');
+      await settings.waitFor({ state: "visible", timeout: 5000 });
+
+      // Theme override persists across reload.
+      await settings.locator('[data-theme-option="dark"]').click();
+      await page.waitForFunction(() => document.documentElement.dataset.theme === "dark");
+      await page.reload({ waitUntil: "domcontentloaded" });
+      await page.waitForFunction(() => document.documentElement.dataset.theme === "dark");
+      expect(await page.evaluate(() => localStorage.getItem("unharness:theme"))).toBe("dark");
+
+      // Unpair requires confirmation; Cancel stays paired; Esc closes Settings.
+      await page.locator('[data-testid="nav-drawer-button"]').click();
+      await page.locator('[data-testid="open-settings-button"]').click();
+      await page.locator('[data-testid="unpair-device-button"]').click();
+      const confirm = page.locator('[data-testid="unpair-confirm-dialog"]');
+      await confirm.waitFor({ state: "visible", timeout: 5000 });
+      await confirm.getByRole("button", { name: "Cancel" }).click();
+      await confirm.waitFor({ state: "detached", timeout: 5000 });
+      await expect(page.locator('[data-region="settings"]').count()).resolves.toBe(1);
+      await page.keyboard.press("Escape");
+      await page.locator('[data-region="settings"]').waitFor({ state: "detached", timeout: 5000 });
+      await expect(page.locator("header h1").count()).resolves.toBe(1);
     });
   });
 
@@ -188,16 +217,23 @@ describe("E2E: multi-session switcher, pins, Cmd+K, mobile drawer, and single ba
         );
         expect(await rowIds()).toEqual(pinnedOrder);
 
-        // 6. Mobile viewport (`390x844`): sidebar hidden, drawer button meets >=44px touch target, drawer switches session.
+        // 6. Desktop menu button collapses and re-opens the sidebar.
+        const navBtn = page.locator('[data-testid="nav-drawer-button"]');
+        await navBtn.click();
+        await sidebar.waitFor({ state: "detached", timeout: 5000 });
+        await navBtn.click();
+        await sidebar.waitFor({ state: "visible", timeout: 5000 });
+
+        // 7. Mobile viewport (`390x844`): sidebar hidden, menu button meets >=44px touch target, drawer switches session.
         await page.setViewportSize({ width: 390, height: 844 });
-        const mobileBtn = page.locator('[data-testid="mobile-sessions-button"]');
+        const mobileBtn = navBtn;
         await mobileBtn.waitFor({ state: "visible", timeout: 5000 });
         const btnBox = await mobileBtn.boundingBox();
         expect(btnBox?.height ?? 0).toBeGreaterThanOrEqual(44);
         expect(btnBox?.width ?? 0).toBeGreaterThanOrEqual(44);
 
         await mobileBtn.click();
-        const drawer = page.locator('[data-region="session-drawer"]');
+        const drawer = page.locator('[data-region="nav-drawer"]');
         await drawer.waitFor({ state: "visible", timeout: 5000 });
         await drawer
           .locator('[data-testid="session-row"][data-session-id="research"] button')
