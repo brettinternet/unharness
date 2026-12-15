@@ -1,5 +1,10 @@
 import { memo, useState } from "react";
-import { type ActivityRow, type ActivityStep, formatDurationMs } from "../lib/timeline";
+import {
+  type ActivityRow,
+  type ActivityStep,
+  type ArtifactRef,
+  formatDurationMs,
+} from "../lib/timeline";
 
 function getStepDuration(step: ActivityStep): string | null {
   if (!step.startedAt || !step.completedAt) return null;
@@ -13,11 +18,26 @@ function hasStepDetail(step: ActivityStep): boolean {
   const d = step.detail;
   if (!d) return false;
   return Boolean(
-    d.thinkingText || d.argsPreview || d.progress || d.summary || d.name || d.model || d.tier,
+    d.thinkingText ||
+      d.argsPreview ||
+      d.progress ||
+      d.summary ||
+      d.name ||
+      d.model ||
+      d.tier ||
+      d.artifactId,
   );
 }
 
-const ActivityStepItem = memo(function ActivityStepItem({ step }: { step: ActivityStep }) {
+const ActivityStepItem = memo(function ActivityStepItem({
+  step,
+  artifacts,
+  onOpenArtifact,
+}: {
+  step: ActivityStep;
+  artifacts?: Record<string, ArtifactRef>;
+  onOpenArtifact?: (artifact: ArtifactRef) => void;
+}) {
   const [open, setOpen] = useState(false);
   const expandable = hasStepDetail(step);
   const duration = getStepDuration(step);
@@ -95,6 +115,28 @@ const ActivityStepItem = memo(function ActivityStepItem({ step }: { step: Activi
               {step.detail.summary}
             </div>
           ) : null}
+          {step.detail.artifactId && onOpenArtifact ? (
+            <div>
+              <button
+                type="button"
+                onClick={() => {
+                  const id = step.detail?.artifactId;
+                  if (!id) return;
+                  const ref = artifacts?.[id] ?? {
+                    artifactId: id,
+                    title: id,
+                    kind: "text" as const,
+                    mimeType: "text/plain; charset=utf-8",
+                    byteSize: 0,
+                  };
+                  onOpenArtifact(ref);
+                }}
+                className="touch-target state-transition inline-flex items-center rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-2.5 text-[var(--text-xs)] font-medium text-[var(--accent)] hover:bg-[var(--accent-subtle)]"
+              >
+                Open {artifacts?.[step.detail.artifactId]?.title ?? step.detail.artifactId}
+              </button>
+            </div>
+          ) : null}
         </div>
       ) : null}
     </li>
@@ -103,9 +145,15 @@ const ActivityStepItem = memo(function ActivityStepItem({ step }: { step: Activi
 
 export interface ActivityLineProps {
   row: ActivityRow;
+  artifacts?: Record<string, ArtifactRef>;
+  onOpenArtifact?: (artifact: ArtifactRef) => void;
 }
 
-export const ActivityLine = memo(function ActivityLine({ row }: ActivityLineProps) {
+export const ActivityLine = memo(function ActivityLine({
+  row,
+  artifacts,
+  onOpenArtifact,
+}: ActivityLineProps) {
   const [expanded, setExpanded] = useState(false);
 
   return (
@@ -142,7 +190,12 @@ export const ActivityLine = memo(function ActivityLine({ row }: ActivityLineProp
           className="mt-1 overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-canvas)]"
         >
           {row.steps.map((step) => (
-            <ActivityStepItem key={step.id} step={step} />
+            <ActivityStepItem
+              key={step.id}
+              step={step}
+              artifacts={artifacts}
+              onOpenArtifact={onOpenArtifact}
+            />
           ))}
         </ul>
       ) : null}

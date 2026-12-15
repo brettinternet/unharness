@@ -13,6 +13,7 @@ import {
 import { advanceSessionReadCursor, fetchSessionHistory } from "../lib/api";
 import {
   type ActivityRow,
+  type ArtifactRef,
   buildLiveTail,
   buildSettledTimeline,
   type MarkerRow,
@@ -22,6 +23,8 @@ import {
 import type { ThreadState } from "../state/reducer";
 import { useAppStore } from "../state/store";
 import { ActivityLine } from "./ActivityLine";
+import { ArtifactChip } from "./ArtifactChip";
+import { DraftCard } from "./DraftCard";
 import { MarkdownContent } from "./MarkdownContent";
 
 export const SCRIPT_START_MARK = "unharness:script-start";
@@ -46,6 +49,7 @@ export interface ThreadViewProps {
   session: SessionSummary | undefined;
   thread: ThreadState | undefined;
   scrollContainerRef: RefObject<HTMLElement | null>;
+  onOpenArtifact?: (artifact: ArtifactRef) => void;
 }
 
 interface ScrollAnchor {
@@ -81,7 +85,17 @@ const MarkerRowView = memo(function MarkerRowView({ row }: { row: MarkerRow }) {
   );
 });
 
-const MessageRowView = memo(function MessageRowView({ row }: { row: MessageRow }) {
+const MessageRowView = memo(function MessageRowView({
+  row,
+  backendId,
+  origin,
+  onOpenArtifact,
+}: {
+  row: MessageRow;
+  backendId: string;
+  origin: string;
+  onOpenArtifact?: (artifact: ArtifactRef) => void;
+}) {
   const seqEnd = Number.isFinite(row.endSeq) ? row.endSeq : undefined;
 
   if (row.role === "user") {
@@ -153,16 +167,30 @@ const MessageRowView = memo(function MessageRowView({ row }: { row: MessageRow }
         />
       ) : null}
       {row.artifactRefs.length > 0 ? (
-        <div className="mt-1 flex flex-wrap gap-1.5">
-          {row.artifactRefs.map((ref) => (
-            <span
-              key={ref.artifactId}
-              data-artifact-ref={ref.artifactId}
-              className="inline-flex items-center rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-elevated)] px-2.5 py-1 text-[var(--text-xs)] text-[var(--text-secondary)]"
-            >
-              {ref.title}
-            </span>
-          ))}
+        <div className="mt-1 flex flex-col gap-2">
+          {row.artifactRefs.some((ref) => ref.kind !== "draft") ? (
+            <div className="flex flex-wrap gap-2">
+              {row.artifactRefs
+                .filter((ref) => ref.kind !== "draft")
+                .map((ref) => (
+                  <ArtifactChip
+                    key={ref.artifactId}
+                    artifact={ref}
+                    onOpen={(art) => onOpenArtifact?.(art)}
+                  />
+                ))}
+            </div>
+          ) : null}
+          {row.artifactRefs
+            .filter((ref) => ref.kind === "draft")
+            .map((ref) => (
+              <DraftCard
+                key={ref.artifactId}
+                backendId={backendId}
+                origin={origin}
+                artifact={ref}
+              />
+            ))}
         </div>
       ) : null}
     </article>
@@ -172,9 +200,17 @@ const MessageRowView = memo(function MessageRowView({ row }: { row: MessageRow }
 const SettledRowList = memo(function SettledRowList({
   rows,
   unreadDividerRowKey,
+  backendId,
+  origin,
+  artifacts,
+  onOpenArtifact,
 }: {
   rows: readonly TimelineRow[];
   unreadDividerRowKey: string | null;
+  backendId: string;
+  origin: string;
+  artifacts: Record<string, ArtifactRef>;
+  onOpenArtifact?: (artifact: ArtifactRef) => void;
 }) {
   return (
     <>
@@ -193,9 +229,14 @@ const SettledRowList = memo(function SettledRowList({
           {row.kind === "marker" ? (
             <MarkerRowView row={row} />
           ) : row.kind === "activity" ? (
-            <ActivityLine row={row} />
+            <ActivityLine row={row} artifacts={artifacts} onOpenArtifact={onOpenArtifact} />
           ) : (
-            <MessageRowView row={row} />
+            <MessageRowView
+              row={row}
+              backendId={backendId}
+              origin={origin}
+              onOpenArtifact={onOpenArtifact}
+            />
           )}
         </Fragment>
       ))}
@@ -232,6 +273,7 @@ export const ThreadView = memo(function ThreadView({
   session,
   thread,
   scrollContainerRef,
+  onOpenArtifact,
 }: ThreadViewProps) {
   const prependThreadHistory = useAppStore((s) => s.prependThreadHistory);
 
@@ -749,14 +791,33 @@ export const ThreadView = memo(function ThreadView({
       data-has-more-history={thread?.hasMoreHistory ? "true" : "false"}
       className="relative flex flex-col gap-3"
     >
-      <SettledRowList rows={visibleSettledRows} unreadDividerRowKey={unreadDividerRowKey} />
+      <SettledRowList
+        rows={visibleSettledRows}
+        unreadDividerRowKey={unreadDividerRowKey}
+        backendId={backendId}
+        origin={origin}
+        artifacts={settledResult.artifacts}
+        onOpenArtifact={onOpenArtifact}
+      />
 
       {atLiveTail && liveTail.mergedActivity ? (
-        <ActivityLine row={liveTail.mergedActivity} />
+        <ActivityLine
+          row={liveTail.mergedActivity}
+          artifacts={settledResult.artifacts}
+          onOpenArtifact={onOpenArtifact}
+        />
       ) : null}
 
       {atLiveTail
-        ? liveTail.draftRows.map((draftRow) => <MessageRowView key={draftRow.key} row={draftRow} />)
+        ? liveTail.draftRows.map((draftRow) => (
+            <MessageRowView
+              key={draftRow.key}
+              row={draftRow}
+              backendId={backendId}
+              origin={origin}
+              onOpenArtifact={onOpenArtifact}
+            />
+          ))
         : null}
 
       {showJumpToLatest ? (
