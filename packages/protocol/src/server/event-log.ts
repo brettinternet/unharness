@@ -1,0 +1,701 @@
+import type { ApprovalRequest } from "../schemas/approvals";
+import { formatEventId, parseEventId } from "../schemas/common";
+import type {
+  ActiveRun,
+  ApprovalResolvedPayload,
+  DurableEventDataMap,
+  DurableEventEnvelope,
+  DurableEventType,
+  HistoryResponse,
+  KnownDurableEventEnvelope,
+  MessagePartialEvent,
+  QuestionResolvedPayload,
+  SessionSnapshotEvent,
+  SessionsSnapshotEvent,
+  TextDeltaEvent,
+  ThinkingDeltaEvent,
+  ToolProgressEvent,
+} from "../schemas/events";
+import type { MessagePart } from "../schemas/messages";
+import type { QuestionRequest } from "../schemas/questions";
+import type {
+  AttentionResponse,
+  HistoryQuery,
+  SessionStatus,
+  SessionSummary,
+} from "../schemas/sessions";
+import { ApprovalManager, type CreateApprovalInput } from "./approvals";
+import { randomBase64Url } from "./crypto";
+import type { ExtraHeaders } from "./problem";
+import { createSseStream, type SseStreamHandle, type SseStreamOptions } from "./sse";
+
+export type DurableEventPayload<T extends DurableEventType> = Omit<
+  DurableEventDataMap[T],
+  "seq" | "ts"
+>;
+
+export interface SessionEventLogOptions {
+  id: string;
+  title: string;
+  status?: SessionStatus;
+  default?: boolean;
+  /** Optional initial epoch (defaults to a random 96-bit base64url token). */
+  epoch?: string;
+  /** Maximum durable events retained in memory before oldest are pruned (default: unlimited). */
+  maxRetainedEvents?: number;
+  /** Maximum durable events included in `session.snapshot` (default: 100). */
+  snapshotEventLimit?: number;
+  /** Clock function for deterministic testing (default: `Date.now`). */
+  now?: () => number;
+  /** Internal/hub hooks for non-durable summary and attention broadcasts. */
+  onSummaryChange?: (summary: SessionSummary) => void;
+  onAttentionEvent?: (
+    event:
+      | { event: "approval.requested"; data: ApprovalRequest }
+      | { event: "approval.resolved"; data: ApprovalResolvedPayload }
+      | { event: "question.requested"; data: QuestionRequest }
+      | { event: "question.resolved"; data: QuestionResolvedPayload },
+  ) => void;
+}
+
+export interface StreamOpenOptions {
+  keepaliveIntervalMs?: number;
+  signal?: AbortSignal;
+  extraHeaders?: ExtraHeaders;
+}
+
+function stripDurableFields<T extends { seq: number; ts: string }>(data: T): Omit<T, "seq" | "ts"> {
+  const { seq: _seq, ts: _ts, ...rest } = data;
+  return rest;
+}
+
+function cloneParts(parts: readonly MessagePart[]): MessagePart[] {
+  return parts.map((part) => ({ ...part }));
+}
+
+/**
+ * Per-session durable event log + live progress state + resumable SSE stream host.
+ *
+ * Enforces USP §3 invariants:
+ * - Durable events receive strictly increasing `seq` and SSE `id: <epoch>:<seq>`.
+ * - Live events (`message.partial`, `text.delta`, `thinking.delta`, `tool.progress`,
+ *   `session.updated`, `replay.complete`) never allocate a `seq` or advance `last_seq`.
+ * - Reconnecting clients replay missed durable events or receive `session.snapshot`
+ *   (with SSE `id: <epoch>:<last_seq>`) on missing/malformed ID, epoch mismatch,
+ *   ahead-of-log cursor, or eviction past retention, followed by active `message.partial`
+ *   and latest `tool.progress`, then `replay.complete`.
+ * - Advancing `read_seq` broadcasts non-durable `session.updated` and never mutates `last_seq`.
+ */
+export class SessionEventLog {
+  readonly id: string;
+  private title: string;
+  private status: SessionStatus;
+  private readonly isDefault: boolean;
+  private epoch: string;
+  private lastSeq = 0;
+  private readSeq = 0;
+  private updatedAt: string;
+  private readonly maxRetainedEvents: number | null;
+  private readonly snapshotEventLimit: number;
+  private readonly now: () => number;
+  private readonly onSummaryChange?: (summary: SessionSummary) => void;
+  private readonly onAttentionEvent?: SessionEventLogOptions["onAttentionEvent"];
+
+  private readonly events: KnownDurableEventEnvelope[] = [];
+  private readonly activeRuns = new Map<string, ActiveRun>();
+  private readonly messagePartials = new Map<string, MessagePartialEvent>();
+  private readonly toolProgress = new Map<string, ToolProgressEvent>();
+  private readonly pendingApprovals = new Map<string, ApprovalRequest>();
+  private readonly openQuestions = new Map<string, QuestionRequest>();
+  private readonly subscribers = new Set<SseStreamHandle>();
+
+  constructor(options: SessionEventLogOptions) {
+    this.id = options.id;
+    this.title = options.title;
+    this.status = options.status ?? "idle";
+    this.isDefault = options.default ?? false;
+    this.epoch = options.epoch ?? randomBase64Url(12);
+    this.maxRetainedEvents = options.maxRetainedEvents ?? null;
+    this.snapshotEventLimit = options.snapshotEventLimit ?? 100;
+    this.now = options.now ?? Date.now;
+    this.updatedAt = new Date(this.now()).toISOString();
+    this.onSummaryChange = options.onSummaryChange;
+    this.onAttentionEvent = options.onAttentionEvent;
+  }
+
+  getEpoch(): string {
+    return this.epoch;
+  }
+
+  getLastSeq(): number {
+    return this.lastSeq;
+  }
+
+  getReadSeq(): number {
+    return this.readSeq;
+  }
+
+  getMinRetainedSeq(): number | null {
+    const first = this.events[0];
+    return first === undefined ? null : first.data.seq;
+  }
+
+  getSummary(): SessionSummary {
+    const summary: SessionSummary = {
+      id: this.id,
+      title: this.title,
+      status: this.status,
+      unread_count: Math.max(0, this.lastSeq - this.readSeq),
+      pending_approvals: this.pendingApprovals.size,
+      open_questions: this.openQuestions.size,
+      updated_at: this.updatedAt,
+      epoch: this.epoch,
+      last_seq: this.lastSeq,
+      read_seq: this.readSeq,
+    };
+    if (this.isDefault) {
+      summary.default = true;
+    }
+    return summary;
+  }
+
+  getPendingApprovals(): ApprovalRequest[] {
+    return Array.from(this.pendingApprovals.values(), (item) => structuredClone(item));
+  }
+
+  getOpenQuestions(): QuestionRequest[] {
+    return Array.from(this.openQuestions.values(), (item) => structuredClone(item));
+  }
+
+  getActiveRuns(): ActiveRun[] {
+    return Array.from(this.activeRuns.values(), (run) => ({ ...run }));
+  }
+
+  /** Update mutable session metadata (title/status) and broadcast non-durable `session.updated`. */
+  updateMetadata(patch: { title?: string; status?: SessionStatus }): SessionSummary {
+    if (patch.title !== undefined) {
+      this.title = patch.title;
+    }
+    if (patch.status !== undefined) {
+      this.status = patch.status;
+    }
+    this.updatedAt = new Date(this.now()).toISOString();
+    const summary = this.getSummary();
+    this.broadcastSessionUpdated(summary, true);
+    return summary;
+  }
+
+  /**
+   * Append a durable event to the session log, allocate the next `seq`, update derived state,
+   * and broadcast to session and backend stream subscribers.
+   */
+  appendDurable<T extends DurableEventType>(
+    eventType: T,
+    payload: DurableEventPayload<T>,
+    options: { ts?: string } = {},
+  ): { event: T; data: DurableEventDataMap[T]; id: string } {
+    const seq = this.lastSeq + 1;
+    const ts = options.ts ?? new Date(this.now()).toISOString();
+    this.lastSeq = seq;
+    this.updatedAt = ts;
+
+    const data = {
+      ...payload,
+      seq,
+      ts,
+    } as DurableEventDataMap[T];
+    const envelope = {
+      event: eventType,
+      data,
+    } as KnownDurableEventEnvelope;
+
+    this.events.push(envelope);
+    if (this.maxRetainedEvents !== null && this.events.length > this.maxRetainedEvents) {
+      this.events.splice(0, this.events.length - this.maxRetainedEvents);
+    }
+
+    this.applyDurableSideEffects(envelope);
+
+    const eventId = formatEventId(this.epoch, seq);
+    for (const sub of this.subscribers) {
+      sub.send(eventType, data, eventId);
+    }
+
+    this.onSummaryChange?.(this.getSummary());
+    return { event: eventType, data, id: eventId };
+  }
+
+  private applyDurableSideEffects(envelope: KnownDurableEventEnvelope): void {
+    switch (envelope.event) {
+      case "run.started": {
+        const activeRun: ActiveRun = {
+          run_id: envelope.data.run_id,
+          trigger: envelope.data.trigger,
+          started_at: envelope.data.ts,
+        };
+        if (envelope.data.model !== undefined) {
+          activeRun.model = envelope.data.model;
+        }
+        this.activeRuns.set(envelope.data.run_id, activeRun);
+        this.status = "working";
+        break;
+      }
+      case "run.finished": {
+        this.activeRuns.delete(envelope.data.run_id);
+        for (const [messageId, partial] of this.messagePartials) {
+          if (partial.run_id === envelope.data.run_id) {
+            this.messagePartials.delete(messageId);
+          }
+        }
+        for (const [toolCallId, progress] of this.toolProgress) {
+          if (progress.run_id === envelope.data.run_id) {
+            this.toolProgress.delete(toolCallId);
+          }
+        }
+        if (envelope.data.status === "failed") {
+          this.status = "error";
+        } else {
+          this.status = this.activeRuns.size > 0 ? "working" : "idle";
+        }
+        break;
+      }
+      case "message.created": {
+        this.messagePartials.delete(envelope.data.message_id);
+        break;
+      }
+      case "tool.completed": {
+        this.toolProgress.delete(envelope.data.tool_call_id);
+        break;
+      }
+      case "approval.requested": {
+        const req = stripDurableFields(envelope.data) as ApprovalRequest;
+        this.pendingApprovals.set(req.approval_id, structuredClone(req));
+        this.onAttentionEvent?.({ event: "approval.requested", data: structuredClone(req) });
+        break;
+      }
+      case "approval.resolved": {
+        this.pendingApprovals.delete(envelope.data.approval_id);
+        const resolved = stripDurableFields(envelope.data) as ApprovalResolvedPayload;
+        this.onAttentionEvent?.({ event: "approval.resolved", data: { ...resolved } });
+        break;
+      }
+      case "question.requested": {
+        const req = stripDurableFields(envelope.data) as QuestionRequest;
+        this.openQuestions.set(req.question_id, structuredClone(req));
+        this.onAttentionEvent?.({ event: "question.requested", data: structuredClone(req) });
+        break;
+      }
+      case "question.resolved": {
+        this.openQuestions.delete(envelope.data.question_id);
+        const resolved = stripDurableFields(envelope.data) as QuestionResolvedPayload;
+        this.onAttentionEvent?.({ event: "question.resolved", data: { ...resolved } });
+        break;
+      }
+      default:
+        break;
+    }
+  }
+
+  /** Emit a live `text.delta` (never persisted, no SSE `id`, updates resume `message.partial`). */
+  emitTextDelta(event: TextDeltaEvent): void {
+    const existing = this.messagePartials.get(event.message_id);
+    if (existing === undefined) {
+      this.messagePartials.set(event.message_id, {
+        run_id: event.run_id,
+        message_id: event.message_id,
+        parts: [{ type: "text", text: event.delta }],
+      });
+    } else {
+      const last = existing.parts[existing.parts.length - 1];
+      if (last !== undefined && last.type === "text" && typeof last.text === "string") {
+        last.text += event.delta;
+      } else {
+        existing.parts.push({ type: "text", text: event.delta });
+      }
+    }
+    this.broadcastLive("text.delta", event);
+  }
+
+  /** Emit a live `thinking.delta` (never persisted, no SSE `id`, updates resume `message.partial`). */
+  emitThinkingDelta(event: ThinkingDeltaEvent): void {
+    const existing = this.messagePartials.get(event.message_id);
+    if (existing === undefined) {
+      this.messagePartials.set(event.message_id, {
+        run_id: event.run_id,
+        message_id: event.message_id,
+        parts: [{ type: "thinking", text: event.delta }],
+      });
+    } else {
+      const last = existing.parts[existing.parts.length - 1];
+      if (last !== undefined && last.type === "thinking" && typeof last.text === "string") {
+        last.text += event.delta;
+      } else {
+        existing.parts.push({ type: "thinking", text: event.delta });
+      }
+    }
+    this.broadcastLive("thinking.delta", event);
+  }
+
+  /** Emit a live `message.partial` (never persisted, no SSE `id`, replaces resume partial). */
+  emitMessagePartial(event: MessagePartialEvent): void {
+    const stored: MessagePartialEvent = {
+      run_id: event.run_id,
+      message_id: event.message_id,
+      parts: cloneParts(event.parts),
+    };
+    this.messagePartials.set(event.message_id, stored);
+    this.broadcastLive("message.partial", stored);
+  }
+
+  /** Emit a live `tool.progress` (never persisted, no SSE `id`, retains only latest per tool). */
+  emitToolProgress(event: ToolProgressEvent): void {
+    const stored: ToolProgressEvent = { ...event };
+    this.toolProgress.set(event.tool_call_id, stored);
+    this.broadcastLive("tool.progress", stored);
+  }
+
+  /**
+   * Advance the device-independent read cursor (`POST /sessions/:id/read`).
+   *
+   * - Lower or equal values are ignored.
+   * - Never mutates the durable log or advances `last_seq`.
+   * - Broadcasts non-durable `session.updated` on both the session stream and backend stream.
+   */
+  advanceReadCursor(seq: number): number {
+    if (!Number.isSafeInteger(seq) || seq < 0) {
+      throw new TypeError(`Invalid read cursor seq: ${String(seq)}`);
+    }
+    const clamped = Math.min(seq, this.lastSeq);
+    if (clamped <= this.readSeq) {
+      return this.readSeq;
+    }
+    this.readSeq = clamped;
+    const summary = this.getSummary();
+    this.broadcastSessionUpdated(summary, true);
+    return this.readSeq;
+  }
+
+  /** Page older durable events (`GET /sessions/:id/history?before_seq=N&limit=50`). */
+  getHistory(query: HistoryQuery = {}): HistoryResponse {
+    const limit = Math.max(1, Math.min(200, query.limit ?? 50));
+    const beforeSeq = query.before_seq;
+    const filtered =
+      beforeSeq === undefined ? this.events : this.events.filter((ev) => ev.data.seq < beforeSeq);
+
+    if (filtered.length <= limit) {
+      return {
+        events: filtered.map((ev) => structuredClone(ev) as DurableEventEnvelope),
+        has_more: false,
+      };
+    }
+
+    const start = filtered.length - limit;
+    return {
+      events: filtered.slice(start).map((ev) => structuredClone(ev) as DurableEventEnvelope),
+      has_more: true,
+    };
+  }
+
+  /** Synthesize a `session.snapshot` payload as of `last_seq` without mutating the durable log. */
+  buildSnapshot(eventLimit = this.snapshotEventLimit): SessionSnapshotEvent {
+    const recentEvents =
+      this.events.length <= eventLimit
+        ? this.events
+        : this.events.slice(this.events.length - eventLimit);
+
+    return {
+      epoch: this.epoch,
+      last_seq: this.lastSeq,
+      session: this.getSummary(),
+      events: recentEvents.map((ev) => structuredClone(ev) as DurableEventEnvelope),
+      pending_approvals: this.getPendingApprovals(),
+      open_questions: this.getOpenQuestions(),
+      active_runs: this.getActiveRuns(),
+    };
+  }
+
+  /**
+   * Reset the session's event log with a fresh random `epoch` (e.g. backup restore or log reset).
+   * Clients reconnecting with the old epoch automatically receive `session.snapshot`.
+   */
+  resetEpoch(newEpoch = randomBase64Url(12)): string {
+    this.epoch = newEpoch;
+    this.lastSeq = 0;
+    this.readSeq = 0;
+    this.events.length = 0;
+    this.activeRuns.clear();
+    this.messagePartials.clear();
+    this.toolProgress.clear();
+    this.pendingApprovals.clear();
+    this.openQuestions.clear();
+    this.status = "idle";
+    this.updatedAt = new Date(this.now()).toISOString();
+    const summary = this.getSummary();
+    this.broadcastSessionUpdated(summary, true);
+    return this.epoch;
+  }
+
+  /** Determine whether a client cursor `<epoch>:<seq>` can replay without snapshot fallback. */
+  canReplay(lastEventId: string | null | undefined): { ok: true; seq: number } | { ok: false } {
+    if (lastEventId === null || lastEventId === undefined || lastEventId.trim() === "") {
+      return { ok: false };
+    }
+    const parsed = parseEventId(lastEventId.trim());
+    if (parsed === null) {
+      return { ok: false };
+    }
+    if (parsed.epoch !== this.epoch) {
+      return { ok: false };
+    }
+    if (parsed.seq > this.lastSeq) {
+      return { ok: false };
+    }
+    if (parsed.seq === this.lastSeq) {
+      return { ok: true, seq: parsed.seq };
+    }
+    const minRetained = this.getMinRetainedSeq();
+    if (minRetained === null || parsed.seq < minRetained - 1) {
+      return { ok: false };
+    }
+    return { ok: true, seq: parsed.seq };
+  }
+
+  /**
+   * Open a resumable session SSE stream (`GET /usp/v0/sessions/:id/events`).
+   *
+   * Replays missed durable events or falls back to `session.snapshot`, then sends active
+   * `message.partial` and latest `tool.progress` frames, then `replay.complete`, and stays
+   * open for live updates and `: ping` keepalives.
+   */
+  openStream(lastEventId: string | null | undefined, options: StreamOpenOptions = {}): Response {
+    const sseOptions: SseStreamOptions = {
+      keepaliveIntervalMs: options.keepaliveIntervalMs,
+      signal: options.signal,
+      onClose: () => {
+        this.subscribers.delete(handle);
+      },
+    };
+    const handle = createSseStream(sseOptions);
+
+    const replay = this.canReplay(lastEventId);
+    if (replay.ok) {
+      for (const envelope of this.events) {
+        if (envelope.data.seq > replay.seq) {
+          handle.send(envelope.event, envelope.data, formatEventId(this.epoch, envelope.data.seq));
+        }
+      }
+    } else {
+      const snapshot = this.buildSnapshot();
+      handle.send("session.snapshot", snapshot, formatEventId(this.epoch, this.lastSeq));
+    }
+
+    for (const partial of this.messagePartials.values()) {
+      handle.send("message.partial", {
+        run_id: partial.run_id,
+        message_id: partial.message_id,
+        parts: cloneParts(partial.parts),
+      });
+    }
+
+    for (const progress of this.toolProgress.values()) {
+      handle.send("tool.progress", { ...progress });
+    }
+
+    handle.send("replay.complete", { last_seq: this.lastSeq });
+
+    if (!handle.isClosed()) {
+      this.subscribers.add(handle);
+    }
+
+    return handle.response(options.extraHeaders);
+  }
+
+  /** Close all active session SSE subscribers. */
+  closeAllStreams(): void {
+    for (const sub of Array.from(this.subscribers)) {
+      sub.close();
+    }
+  }
+
+  private broadcastLive(event: string, data: unknown): void {
+    for (const sub of this.subscribers) {
+      sub.send(event, data);
+    }
+  }
+
+  private broadcastSessionUpdated(summary: SessionSummary, includeSessionStream: boolean): void {
+    if (includeSessionStream) {
+      this.broadcastLive("session.updated", summary);
+    }
+    this.onSummaryChange?.(summary);
+  }
+}
+
+export interface CreateSessionOptions {
+  id: string;
+  title: string;
+  status?: SessionStatus;
+  default?: boolean;
+  epoch?: string;
+  maxRetainedEvents?: number;
+  snapshotEventLimit?: number;
+}
+
+export interface UspSessionHubOptions {
+  now?: () => number;
+  defaultMaxRetainedEvents?: number;
+  defaultSnapshotEventLimit?: number;
+  approvals?: ApprovalManager;
+}
+
+/**
+ * Multi-session coordinator for a USP backend.
+ *
+ * Manages per-session `SessionEventLog` instances, `GET /sessions`, `GET /attention`,
+ * the backend stream (`GET /events` with `sessions.snapshot`, `session.updated`, and
+ * attention events), and integrates cleanly with `ApprovalManager`.
+ */
+export class UspSessionHub {
+  readonly approvals: ApprovalManager;
+  private readonly now: () => number;
+  private readonly defaultMaxRetainedEvents?: number;
+  private readonly defaultSnapshotEventLimit?: number;
+  private readonly sessions = new Map<string, SessionEventLog>();
+  private readonly backendSubscribers = new Set<SseStreamHandle>();
+
+  constructor(options: UspSessionHubOptions = {}) {
+    this.now = options.now ?? Date.now;
+    this.defaultMaxRetainedEvents = options.defaultMaxRetainedEvents;
+    this.defaultSnapshotEventLimit = options.defaultSnapshotEventLimit;
+    this.approvals =
+      options.approvals ??
+      new ApprovalManager({
+        now: this.now,
+        onRequested: (approval) => {
+          const session = this.sessions.get(approval.session_id);
+          session?.appendDurable("approval.requested", approval);
+        },
+        onResolved: (resolvedEvent) => {
+          const session = this.sessions.get(resolvedEvent.session_id);
+          session?.appendDurable("approval.resolved", resolvedEvent);
+        },
+      });
+  }
+
+  createSession(options: CreateSessionOptions): SessionEventLog {
+    if (this.sessions.has(options.id)) {
+      throw new Error(`Session "${options.id}" already exists`);
+    }
+    const log = new SessionEventLog({
+      id: options.id,
+      title: options.title,
+      status: options.status,
+      default: options.default,
+      epoch: options.epoch,
+      maxRetainedEvents: options.maxRetainedEvents ?? this.defaultMaxRetainedEvents,
+      snapshotEventLimit: options.snapshotEventLimit ?? this.defaultSnapshotEventLimit,
+      now: this.now,
+      onSummaryChange: (summary) => {
+        this.broadcastBackendEvent("session.updated", summary);
+      },
+      onAttentionEvent: (attention) => {
+        this.broadcastBackendEvent(attention.event, attention.data);
+      },
+    });
+    this.sessions.set(options.id, log);
+    this.broadcastBackendEvent("session.updated", log.getSummary());
+    return log;
+  }
+
+  getSession(sessionId: string): SessionEventLog | null {
+    return this.sessions.get(sessionId) ?? null;
+  }
+
+  listSessions(): SessionSummary[] {
+    return Array.from(this.sessions.values(), (session) => session.getSummary());
+  }
+
+  getAttention(): AttentionResponse {
+    const pending_approvals: ApprovalRequest[] = [];
+    const open_questions: QuestionRequest[] = [];
+    for (const session of this.sessions.values()) {
+      pending_approvals.push(...session.getPendingApprovals());
+      open_questions.push(...session.getOpenQuestions());
+    }
+    return { pending_approvals, open_questions };
+  }
+
+  /** Convenience helper: create a content-bound approval via `this.approvals`. */
+  async requestApproval(input: CreateApprovalInput): Promise<ApprovalRequest> {
+    if (!this.sessions.has(input.session_id)) {
+      throw new Error(`Unknown session "${input.session_id}"`);
+    }
+    return this.approvals.createApproval(input);
+  }
+
+  /** Open `GET /usp/v0/sessions/:id/events`, reading `Last-Event-ID` from a `Request` or string. */
+  openSessionStream(
+    sessionId: string,
+    requestOrLastEventId?: Request | string | null,
+    options: StreamOpenOptions = {},
+  ): Response | null {
+    const session = this.sessions.get(sessionId);
+    if (session === undefined) {
+      return null;
+    }
+    const lastEventId =
+      requestOrLastEventId instanceof Request
+        ? requestOrLastEventId.headers.get("last-event-id")
+        : requestOrLastEventId;
+    const signal =
+      options.signal ??
+      (requestOrLastEventId instanceof Request ? requestOrLastEventId.signal : undefined);
+    return session.openStream(lastEventId, { ...options, signal });
+  }
+
+  /**
+   * Open the backend stream (`GET /usp/v0/events`).
+   *
+   * Sends an immediate non-durable `sessions.snapshot`, then streams `session.updated` and
+   * cross-session attention events (`approval.*`, `question.*`) with `: ping` keepalives.
+   */
+  openBackendStream(options: StreamOpenOptions = {}): Response {
+    const handle = createSseStream({
+      keepaliveIntervalMs: options.keepaliveIntervalMs,
+      signal: options.signal,
+      onClose: () => {
+        this.backendSubscribers.delete(handle);
+      },
+    });
+
+    const attention = this.getAttention();
+    const snapshot: SessionsSnapshotEvent = {
+      sessions: this.listSessions(),
+      pending_approvals: attention.pending_approvals,
+      open_questions: attention.open_questions,
+    };
+    handle.send("sessions.snapshot", snapshot);
+
+    if (!handle.isClosed()) {
+      this.backendSubscribers.add(handle);
+    }
+
+    return handle.response(options.extraHeaders);
+  }
+
+  /** Close all backend and session SSE subscribers. */
+  closeAllStreams(): void {
+    for (const sub of Array.from(this.backendSubscribers)) {
+      sub.close();
+    }
+    for (const session of this.sessions.values()) {
+      session.closeAllStreams();
+    }
+  }
+
+  private broadcastBackendEvent(event: string, data: unknown): void {
+    for (const sub of this.backendSubscribers) {
+      sub.send(event, data);
+    }
+  }
+}

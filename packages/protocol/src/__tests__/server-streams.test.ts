@@ -1,0 +1,278 @@
+import { describe, expect, test } from "bun:test";
+import { createSseStream, SessionEventLog, UspSessionHub } from "../server/index";
+import { parseSseStream, type RawSseFrame } from "../sse-client";
+
+async function collectFrames(
+  response: Response,
+  count: number,
+  timeoutMs = 1500,
+): Promise<RawSseFrame[]> {
+  if (response.body === null) {
+    throw new Error("Expected SSE response body");
+  }
+  const frames: RawSseFrame[] = [];
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), timeoutMs);
+
+  try {
+    await parseSseStream(
+      response.body,
+      (frame) => {
+        frames.push(frame);
+        if (frames.length >= count) {
+          abort.abort();
+        }
+      },
+      undefined,
+      abort.signal,
+    );
+  } finally {
+    clearTimeout(timer);
+  }
+  return frames;
+}
+
+function parseFrameJson(frame: RawSseFrame | undefined): Record<string, unknown> {
+  if (frame === undefined) {
+    throw new Error("Expected SSE frame");
+  }
+  return JSON.parse(frame.data) as Record<string, unknown>;
+}
+
+describe("SSE writer with keepalives", () => {
+  test("emits : ping keepalives and formats frames cleanly", async () => {
+    let closedCount = 0;
+    const handle = createSseStream({
+      keepaliveIntervalMs: 15,
+      onClose: () => {
+        closedCount += 1;
+      },
+    });
+    const response = handle.response();
+    expect(response.headers.get("content-type")).toBe("text/event-stream; charset=utf-8");
+
+    handle.send("replay.complete", { last_seq: 0 });
+
+    if (response.body === null) {
+      throw new Error("Expected SSE stream body");
+    }
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let collected = "";
+    const deadline = Date.now() + 1000;
+
+    while (!collected.includes(": ping") && Date.now() < deadline) {
+      const { value, done } = await reader.read();
+      if (done) {
+        break;
+      }
+      collected += decoder.decode(value, { stream: true });
+    }
+
+    handle.close();
+    await reader.cancel();
+
+    expect(collected).toContain("event: replay.complete\n");
+    expect(collected).toContain(": ping\n\n");
+    expect(closedCount).toBe(1);
+    expect(handle.send("replay.complete", { last_seq: 1 })).toBe(false);
+  });
+});
+
+describe("SessionEventLog durable/live split, replay, snapshot fallback, resume partials, and read cursors", () => {
+  test("replays durable events after <epoch>:<seq>, includes message.partial + latest tool.progress on resume, and falls back to snapshot", async () => {
+    let now = Date.parse("2026-12-14T15:04:05.000Z");
+    const log = new SessionEventLog({
+      id: "main",
+      title: "Personal Assistant",
+      default: true,
+      epoch: "ep_alpha",
+      maxRetainedEvents: 3,
+      now: () => now,
+    });
+
+    log.appendDurable("run.started", { run_id: "run_1", trigger: "user" });
+    log.appendDurable("tool.started", {
+      tool_call_id: "tc_1",
+      name: "search",
+      label: "Searching",
+      args_preview: "q=weather",
+      run_id: "run_1",
+    });
+
+    // Live events never allocate seq or advance last_seq.
+    log.emitThinkingDelta({ run_id: "run_1", message_id: "msg_1", delta: "Checking " });
+    log.emitThinkingDelta({ run_id: "run_1", message_id: "msg_1", delta: "forecast..." });
+    log.emitTextDelta({ run_id: "run_1", message_id: "msg_1", delta: "It is " });
+    log.emitTextDelta({ run_id: "run_1", message_id: "msg_1", delta: "sunny." });
+    log.emitToolProgress({ tool_call_id: "tc_1", run_id: "run_1", text: "10%" });
+    log.emitToolProgress({ tool_call_id: "tc_1", run_id: "run_1", text: "80%" });
+
+    expect(log.getLastSeq()).toBe(2);
+
+    // 1. Valid Last-Event-ID replays seq 2, then sends accumulated message.partial, latest tool.progress ("80%"), and replay.complete.
+    const resumeResp = log.openStream("ep_alpha:1", { keepaliveIntervalMs: 0 });
+    const resumeFrames = await collectFrames(resumeResp, 4);
+    expect(resumeFrames.map((f) => f.event)).toEqual([
+      "tool.started",
+      "message.partial",
+      "tool.progress",
+      "replay.complete",
+    ]);
+    expect(resumeFrames[0]?.id).toBe("ep_alpha:2");
+    expect(resumeFrames[1]?.id).toBeUndefined();
+    expect(parseFrameJson(resumeFrames[1])).toEqual({
+      run_id: "run_1",
+      message_id: "msg_1",
+      parts: [
+        { type: "thinking", text: "Checking forecast..." },
+        { type: "text", text: "It is sunny." },
+      ],
+    });
+    expect(resumeFrames[2]?.id).toBeUndefined();
+    expect(parseFrameJson(resumeFrames[2])).toEqual({
+      tool_call_id: "tc_1",
+      run_id: "run_1",
+      text: "80%",
+    });
+    expect(resumeFrames[3]?.id).toBeUndefined();
+    expect(parseFrameJson(resumeFrames[3])).toEqual({ last_seq: 2 });
+
+    // Completing tool & creating durable message clears live resume partials/progress.
+    log.appendDurable("tool.completed", {
+      tool_call_id: "tc_1",
+      run_id: "run_1",
+      status: "ok",
+      summary: "Sunny",
+    });
+    log.appendDurable("message.created", {
+      message_id: "msg_1",
+      role: "assistant",
+      origin: "user",
+      parts: [{ type: "text", text: "It is sunny." }],
+    });
+    // Now last_seq = 4, maxRetainedEvents = 3 => retained seqs are [2, 3, 4] (minRetainedSeq = 2).
+    expect(log.getLastSeq()).toBe(4);
+    expect(log.getMinRetainedSeq()).toBe(2);
+
+    // 2. Cold start (no Last-Event-ID) -> session.snapshot (with SSE id <epoch>:<last_seq>) + replay.complete.
+    const coldResp = log.openStream(null, { keepaliveIntervalMs: 0 });
+    const coldFrames = await collectFrames(coldResp, 2);
+    expect(coldFrames.map((f) => f.event)).toEqual(["session.snapshot", "replay.complete"]);
+    expect(coldFrames[0]?.id).toBe("ep_alpha:4");
+    const coldSnap = parseFrameJson(coldFrames[0]);
+    expect(coldSnap.epoch).toBe("ep_alpha");
+    expect(coldSnap.last_seq).toBe(4);
+    expect((coldSnap.events as Array<{ data: { seq: number } }>).map((e) => e.data.seq)).toEqual([
+      2, 3, 4,
+    ]);
+
+    // 3. Cursor older than retention (seq 0 when minRetainedSeq = 2, so seq 1 was evicted) -> snapshot fallback.
+    const evictedResp = log.openStream("ep_alpha:0", { keepaliveIntervalMs: 0 });
+    const evictedFrames = await collectFrames(evictedResp, 2);
+    expect(evictedFrames[0]?.event).toBe("session.snapshot");
+
+    // Cursor right before minRetainedSeq (seq 1 when retained is [2,3,4]) CAN replay cleanly.
+    const boundaryResp = log.openStream("ep_alpha:1", { keepaliveIntervalMs: 0 });
+    const boundaryFrames = await collectFrames(boundaryResp, 4);
+    expect(boundaryFrames.map((f) => f.event)).toEqual([
+      "tool.started",
+      "tool.completed",
+      "message.created",
+      "replay.complete",
+    ]);
+
+    // 4. Cursor ahead of log -> snapshot fallback.
+    const aheadResp = log.openStream("ep_alpha:999", { keepaliveIntervalMs: 0 });
+    const aheadFrames = await collectFrames(aheadResp, 2);
+    expect(aheadFrames[0]?.event).toBe("session.snapshot");
+
+    // 5. History paging.
+    const page1 = log.getHistory({ limit: 2 });
+    expect(page1.events.map((e) => e.data.seq)).toEqual([3, 4]);
+    expect(page1.has_more).toBe(true);
+    const page2 = log.getHistory({ before_seq: 3, limit: 2 });
+    expect(page2.events.map((e) => e.data.seq)).toEqual([2]);
+    expect(page2.has_more).toBe(false);
+
+    // 6. Epoch reset -> old epoch triggers snapshot fallback with new epoch.
+    now += 1000;
+    const newEpoch = log.resetEpoch("ep_beta");
+    expect(newEpoch).toBe("ep_beta");
+    const epochMismatchResp = log.openStream("ep_alpha:4", { keepaliveIntervalMs: 0 });
+    const epochMismatchFrames = await collectFrames(epochMismatchResp, 2);
+    expect(epochMismatchFrames[0]?.event).toBe("session.snapshot");
+    expect(epochMismatchFrames[0]?.id).toBe("ep_beta:0");
+
+    log.closeAllStreams();
+  });
+
+  test("read cursors never advance last_seq and broadcast non-durable session.updated on both streams", async () => {
+    const hub = new UspSessionHub();
+    const session = hub.createSession({ id: "main", title: "Assistant", default: true });
+
+    session.appendDurable("marker.created", { marker_id: "m1", kind: "context_compacted" });
+    session.appendDurable("marker.created", { marker_id: "m2", kind: "context_reset" });
+    expect(session.getLastSeq()).toBe(2);
+    expect(session.getSummary().unread_count).toBe(2);
+
+    // Open both backend stream and session stream.
+    const backendResp = hub.openBackendStream({ keepaliveIntervalMs: 0 });
+    const sessionResp = hub.openSessionStream("main", `${session.getEpoch()}:2`, {
+      keepaliveIntervalMs: 0,
+    });
+    if (sessionResp === null) {
+      throw new Error("Expected session stream response");
+    }
+
+    const backendPromise = collectFrames(backendResp, 4);
+    const sessionPromise = collectFrames(sessionResp, 3);
+
+    // Advance read cursor to 2; lower value (1) is ignored.
+    expect(session.advanceReadCursor(2)).toBe(2);
+    expect(session.advanceReadCursor(1)).toBe(2);
+    expect(session.getLastSeq()).toBe(2);
+    expect(session.getSummary().unread_count).toBe(0);
+
+    // Emit a question to verify attention streaming on GET /events.
+    session.appendDurable("question.requested", {
+      session_id: "main",
+      question_id: "q_1",
+      prompt: "Deploy now?",
+      options: [
+        { id: "yes", label: "Yes" },
+        { id: "no", label: "No" },
+      ],
+      allow_text: false,
+    });
+
+    const [backendFrames, sessionFrames] = await Promise.all([backendPromise, sessionPromise]);
+
+    // Backend stream: sessions.snapshot -> session.updated (read cursor) -> question.requested -> session.updated.
+    expect(backendFrames.map((f) => f.event)).toEqual([
+      "sessions.snapshot",
+      "session.updated",
+      "question.requested",
+      "session.updated",
+    ]);
+    for (const frame of backendFrames) {
+      expect(frame.id).toBeUndefined();
+    }
+    const readCursorUpdate = parseFrameJson(backendFrames[1]);
+    expect(readCursorUpdate.read_seq).toBe(2);
+    expect(readCursorUpdate.last_seq).toBe(2);
+    expect(readCursorUpdate.unread_count).toBe(0);
+
+    // Session stream: replay.complete -> session.updated (no id, last_seq still 2) -> question.requested (durable id seq 3).
+    expect(sessionFrames.map((f) => f.event)).toEqual([
+      "replay.complete",
+      "session.updated",
+      "question.requested",
+    ]);
+    expect(sessionFrames[1]?.id).toBeUndefined();
+    expect(parseFrameJson(sessionFrames[1]).last_seq).toBe(2);
+    expect(sessionFrames[2]?.id).toBe(`${session.getEpoch()}:3`);
+
+    hub.closeAllStreams();
+  });
+});
