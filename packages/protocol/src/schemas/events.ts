@@ -98,7 +98,7 @@ export type SubagentTier = z.infer<typeof SubagentTierSchema>;
 
 export const SubagentStartedEventSchema = z.looseObject({
   ...durableFields,
-  run_id: NonEmptyStringSchema,
+  run_id: z.optional(NonEmptyStringSchema),
   subagent_id: NonEmptyStringSchema,
   label: z.string(),
   tier: z.optional(SubagentTierSchema),
@@ -111,7 +111,7 @@ export type SubagentCompletedStatus = z.infer<typeof SubagentCompletedStatusSche
 
 export const SubagentCompletedEventSchema = z.looseObject({
   ...durableFields,
-  run_id: NonEmptyStringSchema,
+  run_id: z.optional(NonEmptyStringSchema),
   subagent_id: NonEmptyStringSchema,
   status: SubagentCompletedStatusSchema,
   summary: z.string(),

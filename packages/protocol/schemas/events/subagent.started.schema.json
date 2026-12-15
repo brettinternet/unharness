@@ -40,7 +40,6 @@
   "required": [
     "seq",
     "ts",
-    "run_id",
     "subagent_id",
     "label"
   ],

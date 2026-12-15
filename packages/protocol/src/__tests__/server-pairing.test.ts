@@ -6,6 +6,7 @@ import {
   DeviceRegistry,
   formatPairingUrl,
   InMemoryDeviceStore,
+  InMemoryPairingCodeStore,
   sha256Hex,
   validateCookieOrigin,
 } from "../server/index";
@@ -318,5 +319,37 @@ describe("cookie-authenticated Origin CSRF validation", () => {
       },
     });
     expect(validateCookieOrigin(pathOrigin, ALLOWED).ok).toBe(false);
+  });
+
+  test("shares single-use pairing codes across processes via pluggable PairingCodeStore", async () => {
+    const sharedPairingStore = new InMemoryPairingCodeStore();
+    const sharedDevices = new InMemoryDeviceStore();
+    const cliRegistry = new DeviceRegistry({
+      store: sharedDevices,
+      pairingStore: sharedPairingStore,
+    });
+    const daemonRegistry = new DeviceRegistry({
+      store: sharedDevices,
+      pairingStore: sharedPairingStore,
+    });
+
+    const minted = await cliRegistry.mintPairingCode({ scopes: ["read", "send"] });
+    const exchanged = await daemonRegistry.exchangePairingCode({
+      code: minted.code,
+      device_name: "Out-of-band CLI phone",
+      credential: "bearer",
+    });
+    expect(exchanged.ok).toBe(true);
+    if (exchanged.ok) {
+      expect(exchanged.device.scopes).toEqual(["read", "send"]);
+    }
+
+    // Replaying the same code fails closed even through the original minter.
+    const replay = await cliRegistry.exchangePairingCode({
+      code: minted.code,
+      device_name: "Replay",
+      credential: "bearer",
+    });
+    expect(replay.ok).toBe(false);
   });
 });

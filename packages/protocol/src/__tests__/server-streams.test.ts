@@ -275,4 +275,39 @@ describe("SessionEventLog durable/live split, replay, snapshot fallback, resume 
 
     hub.closeAllStreams();
   });
+
+  test("hydrates pruned sequence numbers with initialLastSeq/explicit seq and allows background subagents without run_id", () => {
+    const log = new SessionEventLog({
+      id: "main",
+      title: "Main",
+      epoch: "ep_hydrated",
+      initialLastSeq: 40,
+      initialReadSeq: 38,
+    });
+    expect(log.getLastSeq()).toBe(40);
+    expect(log.getReadSeq()).toBe(38);
+
+    const started = log.appendDurable(
+      "subagent.started",
+      { subagent_id: "sub_bg_1", label: "Deep worker", tier: "deep" },
+      { seq: 42 },
+    );
+    expect(started.data.seq).toBe(42);
+    expect(started.data.run_id).toBeUndefined();
+
+    const completed = log.appendDurable("subagent.completed", {
+      subagent_id: "sub_bg_1",
+      status: "ok",
+      summary: "Finished background research",
+    });
+    expect(completed.data.seq).toBe(43);
+
+    expect(() =>
+      log.appendDurable(
+        "marker.created",
+        { marker_id: "m_bad", kind: "context_compacted" },
+        { seq: 43 },
+      ),
+    ).toThrow(RangeError);
+  });
 });

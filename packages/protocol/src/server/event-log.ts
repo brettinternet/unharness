@@ -41,6 +41,10 @@ export interface SessionEventLogOptions {
   default?: boolean;
   /** Optional initial epoch (defaults to a random 96-bit base64url token). */
   epoch?: string;
+  /** Optional initial last_seq when hydrating from an external durable store after pruning (default: 0). */
+  initialLastSeq?: number;
+  /** Optional initial read_seq when hydrating from an external durable store (default: 0). */
+  initialReadSeq?: number;
   /** Maximum durable events retained in memory before oldest are pruned (default: unlimited). */
   maxRetainedEvents?: number;
   /** Maximum durable events included in `session.snapshot` (default: 100). */
@@ -115,6 +119,22 @@ export class SessionEventLog {
     this.status = options.status ?? "idle";
     this.isDefault = options.default ?? false;
     this.epoch = options.epoch ?? randomBase64Url(12);
+    if (options.initialLastSeq !== undefined) {
+      if (!Number.isInteger(options.initialLastSeq) || options.initialLastSeq < 0) {
+        throw new RangeError(
+          `initialLastSeq must be a non-negative integer, got ${String(options.initialLastSeq)}`,
+        );
+      }
+      this.lastSeq = options.initialLastSeq;
+    }
+    if (options.initialReadSeq !== undefined) {
+      if (!Number.isInteger(options.initialReadSeq) || options.initialReadSeq < 0) {
+        throw new RangeError(
+          `initialReadSeq must be a non-negative integer, got ${String(options.initialReadSeq)}`,
+        );
+      }
+      this.readSeq = Math.min(options.initialReadSeq, this.lastSeq);
+    }
     this.maxRetainedEvents = options.maxRetainedEvents ?? null;
     this.snapshotEventLimit = options.snapshotEventLimit ?? 100;
     this.now = options.now ?? Date.now;
@@ -192,9 +212,14 @@ export class SessionEventLog {
   appendDurable<T extends DurableEventType>(
     eventType: T,
     payload: DurableEventPayload<T>,
-    options: { ts?: string } = {},
+    options: { ts?: string; seq?: number } = {},
   ): { event: T; data: DurableEventDataMap[T]; id: string } {
-    const seq = this.lastSeq + 1;
+    const seq = options.seq ?? this.lastSeq + 1;
+    if (!Number.isInteger(seq) || seq <= this.lastSeq) {
+      throw new RangeError(
+        `Durable event seq must be an integer > lastSeq (${String(this.lastSeq)}), got ${String(seq)}`,
+      );
+    }
     const ts = options.ts ?? new Date(this.now()).toISOString();
     this.lastSeq = seq;
     this.updatedAt = ts;
