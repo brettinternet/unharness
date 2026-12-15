@@ -2810,7 +2810,6 @@
                           "required": [
                             "seq",
                             "ts",
-                            "run_id",
                             "subagent_id",
                             "label"
                           ],
@@ -2870,7 +2869,6 @@
                           "required": [
                             "seq",
                             "ts",
-                            "run_id",
                             "subagent_id",
                             "status",
                             "summary"
@@ -4969,7 +4967,6 @@
                     "required": [
                       "seq",
                       "ts",
-                      "run_id",
                       "subagent_id",
                       "label"
                     ],
@@ -5029,7 +5026,6 @@
                     "required": [
                       "seq",
                       "ts",
-                      "run_id",
                       "subagent_id",
                       "status",
                       "summary"
@@ -6967,7 +6963,6 @@
                           "required": [
                             "seq",
                             "ts",
-                            "run_id",
                             "subagent_id",
                             "label"
                           ],
@@ -7027,7 +7022,6 @@
                           "required": [
                             "seq",
                             "ts",
-                            "run_id",
                             "subagent_id",
                             "status",
                             "summary"
@@ -8228,7 +8222,6 @@
         "required": [
           "seq",
           "ts",
-          "run_id",
           "subagent_id",
           "status",
           "summary"
@@ -8274,7 +8267,6 @@
         "required": [
           "seq",
           "ts",
-          "run_id",
           "subagent_id",
           "label"
         ],

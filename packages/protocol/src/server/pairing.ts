@@ -160,17 +160,80 @@ export interface AuthenticateRequestOptions {
   now?: number;
 }
 
+/** Persisted single-use pairing code record (never contains the plaintext code). */
+export interface PairingCodeRecord {
+  /** `SHA-256(code)` encoded as 64 lowercase hex characters. */
+  code_hash: string;
+  scopes: readonly Scope[];
+  expires_at_ms: number;
+}
+
+/**
+ * Pluggable persistence backend for single-use pairing codes (e.g. SQLite shared between
+ * an out-of-band CLI `task pair` command and a running daemon).
+ */
+export interface PairingCodeStore {
+  save(record: PairingCodeRecord): void;
+  /**
+   * Atomically locate and consume the pairing code matching `codeHash` in constant time.
+   * Returns the consumed record (even if expired; the registry rejects expired records) or `null`.
+   */
+  consume(codeHash: string): PairingCodeRecord | null;
+  pruneExpired?(nowMs: number): number;
+}
+
+/** Simple in-memory `PairingCodeStore` implementation. */
+export class InMemoryPairingCodeStore implements PairingCodeStore {
+  private readonly codes = new Map<string, PairingCodeRecord>();
+
+  save(record: PairingCodeRecord): void {
+    this.codes.set(record.code_hash, {
+      code_hash: record.code_hash,
+      scopes: [...record.scopes],
+      expires_at_ms: record.expires_at_ms,
+    });
+  }
+
+  consume(codeHash: string): PairingCodeRecord | null {
+    let matchedKey: string | null = null;
+    let matchedRecord: PairingCodeRecord | null = null;
+    for (const [key, entry] of this.codes) {
+      if (constantTimeEqual(entry.code_hash, codeHash)) {
+        matchedKey = key;
+        matchedRecord = entry;
+      }
+    }
+    if (matchedKey !== null) {
+      this.codes.delete(matchedKey);
+    }
+    if (matchedRecord === null) {
+      return null;
+    }
+    return {
+      code_hash: matchedRecord.code_hash,
+      scopes: [...matchedRecord.scopes],
+      expires_at_ms: matchedRecord.expires_at_ms,
+    };
+  }
+
+  pruneExpired(nowMs: number): number {
+    let removed = 0;
+    for (const [key, entry] of this.codes) {
+      if (nowMs >= entry.expires_at_ms) {
+        this.codes.delete(key);
+        removed += 1;
+      }
+    }
+    return removed;
+  }
+}
+
 export interface DeviceRegistryOptions {
   store?: DeviceStore;
+  pairingStore?: PairingCodeStore;
   cookie?: CookieOptions;
   defaultPairingTtlMs?: number;
   now?: () => number;
-}
-
-interface StoredPairingCode {
-  codeHash: string;
-  scopes: readonly Scope[];
-  expiresAtMs: number;
 }
 
 function toPublicDevice(record: DeviceRecord): PublicDeviceInfo {
@@ -338,13 +401,14 @@ export function validateCookieOrigin(
  */
 export class DeviceRegistry {
   private readonly store: DeviceStore;
+  private readonly pairingStore: PairingCodeStore;
   private readonly cookieOptions: CookieOptions;
   private readonly defaultPairingTtlMs: number;
   private readonly now: () => number;
-  private readonly pendingCodes = new Map<string, StoredPairingCode>();
 
   constructor(options: DeviceRegistryOptions = {}) {
     this.store = options.store ?? new InMemoryDeviceStore();
+    this.pairingStore = options.pairingStore ?? new InMemoryPairingCodeStore();
     this.cookieOptions = options.cookie ?? {};
     this.defaultPairingTtlMs = options.defaultPairingTtlMs ?? DEFAULT_PAIRING_CODE_TTL_MS;
     this.now = options.now ?? Date.now;
@@ -379,10 +443,10 @@ export class DeviceRegistry {
     const codeHash = await sha256Hex(code);
     const expiresAtMs = nowMs + ttlMs;
 
-    this.pendingCodes.set(codeHash, {
-      codeHash,
+    this.pairingStore.save({
+      code_hash: codeHash,
       scopes: uniqueScopes,
-      expiresAtMs,
+      expires_at_ms: expiresAtMs,
     });
 
     return {
@@ -415,22 +479,9 @@ export class DeviceRegistry {
     const candidateHash = await sha256Hex(req.code);
     const nowMs = options.now ?? this.now();
 
-    // Synchronously locate and atomically consume the matching pairing code in constant time
-    // with no `await` between match and deletion so concurrent exchanges cannot both succeed.
-    let matchedKey: string | null = null;
-    let matchedCode: StoredPairingCode | null = null;
-    for (const [key, entry] of this.pendingCodes) {
-      if (constantTimeEqual(entry.codeHash, candidateHash)) {
-        matchedKey = key;
-        matchedCode = entry;
-      }
-    }
+    const matchedCode = this.pairingStore.consume(candidateHash);
 
-    if (matchedKey !== null) {
-      this.pendingCodes.delete(matchedKey);
-    }
-
-    if (matchedCode === null || nowMs >= matchedCode.expiresAtMs) {
+    if (matchedCode === null || nowMs >= matchedCode.expires_at_ms) {
       return {
         ok: false,
         status: 401,
@@ -637,13 +688,6 @@ export class DeviceRegistry {
 
   /** Prune expired unused pairing codes. */
   pruneExpiredCodes(nowMs = this.now()): number {
-    let removed = 0;
-    for (const [key, entry] of this.pendingCodes) {
-      if (nowMs >= entry.expiresAtMs) {
-        this.pendingCodes.delete(key);
-        removed += 1;
-      }
-    }
-    return removed;
+    return this.pairingStore.pruneExpired?.(nowMs) ?? 0;
   }
 }

@@ -23,7 +23,7 @@ and nothing forks. Replying, approvals, and push move over next; Telegram is ret
 | Durable entry log                                             | Durable events with per-session `seq`; `epoch` regenerated when `.state/` is reset or restored                                                                                                                                                                                                         |
 | `text_delta` / `thinking_delta` harness events                | Live `text.delta` / `thinking.delta`, then a durable `message.created` with final `parts[]`                                                                                                                                                                                                            |
 | Narrow Tier-1 tools (`calendar_*`, `watch_*`)                 | `tool.started` / `tool.completed` with compact summary + optional lazy artifact                                                                                                                                                                                                                        |
-| Background deep worker (`run_deep_task`)                      | `subagent.started` / `subagent.completed` (a step in the activity line; in the dock while running)                                                                                                                                                                                                     |
+| Background deep worker (`run_deep_task`)                      | `subagent.started` / `subagent.completed` (`run_id` optional when running outside an active root turn; shown in the activity line and dock while running)                                                                                                                                              |
 | `when_busy: steer \| followUp`                                | `default_busy_mode`; per-message `mode: "steer" \| "follow_up"`                                                                                                                                                                                                                                        |
 | `/stop` command                                               | `POST /usp/v0/sessions/main/stop`                                                                                                                                                                                                                                                                      |
 | `PolicyGate` Tier-2 approvals                                 | `approval.requested` with full `args`; `hashToolInvocation` already computes `SHA-256(tool \0 canonicalJson(args))`                                                                                                                                                                                    |
@@ -50,6 +50,16 @@ the parsed JSON arguments (as stored in `argsJson`), never post-processed object
 
 The agent should also read `client_context`: a voice message from a phone wants a short answer, and
 `timezone` keeps scheduling correct while traveling.
+
+### Server-Helper Persistence Notes (`@unharness/protocol/server`)
+
+- **Out-of-band CLI pairing:** Pass a shared SQLite `pairingStore` (`PairingCodeStore`) alongside
+  `store` (`DeviceStore`) into `DeviceRegistry` so a separate `task pair` CLI process can mint
+  90-second single-use hashed pairing codes while the daemon is already running.
+- **SQLite replay hydration:** When rebuilding a `SessionEventLog` on startup from a pruned SQLite
+  `session_events` log, pass `initialLastSeq` / `initialReadSeq` (or append retained rows with
+  explicit `options.seq`) so SSE `Last-Event-ID` cursors keep exact durable sequence numbers without
+  forcing an epoch reset.
 
 ### Deferred `ask_user` Design (Optional Capability)
 
