@@ -1,8 +1,20 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
+import { SCRIPT_START_MARK } from "./components/ThreadView";
+import { preloadColdStartSnapshot } from "./lib/storage";
 import { registerAppShellServiceWorker } from "./lib/sw";
 import "./styles/tokens.css";
+
+try {
+  performance.mark(SCRIPT_START_MARK);
+} catch {
+  // Ignore if Performance API is unavailable.
+}
+
+if (typeof window !== "undefined") {
+  preloadColdStartSnapshot(window.location.origin);
+}
 
 const rootEl = document.getElementById("root");
 if (!rootEl) {

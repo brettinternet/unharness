@@ -1,15 +1,38 @@
-import type { BusyMode, Capabilities, CommandInfo, InfoResponse, Scope } from "@unharness/protocol";
+import type {
+  ActiveRun,
+  ApprovalRequest,
+  BusyMode,
+  Capabilities,
+  CommandInfo,
+  InfoResponse,
+  QuestionRequest,
+  Scope,
+  SessionSummary,
+} from "@unharness/protocol";
 import { create } from "zustand";
-import type { PersistedBackendRecord } from "../lib/storage";
+import type {
+  PersistedBackendCacheRecord,
+  PersistedBackendRecord,
+  PersistedThreadRecord,
+} from "../lib/storage";
+import {
+  type ConnectionState,
+  createEmptyThreadState,
+  type DockItem,
+  deriveDockItems,
+  reduceBackendEvent,
+  type StreamReducerAction,
+  type ThreadState,
+} from "./reducer";
 
-export type ConnectionState = "live" | "reconnecting" | "unreachable";
-
-export interface DockItem {
-  id: string;
-  group: "needs_you" | "background" | "queued";
-  title: string;
-  sessionTitle?: string;
-}
+export type {
+  ConnectionState,
+  DockItem,
+  LiveDraft,
+  LiveToolProgress,
+  StreamReducerAction,
+  ThreadState,
+} from "./reducer";
 
 export interface BackendState {
   backendId: string;
@@ -23,11 +46,21 @@ export interface BackendState {
   defaultBusyMode: BusyMode;
   connectionState: ConnectionState;
   activeSessionId: string;
+  sessions: Record<string, SessionSummary>;
+  threads: Record<string, ThreadState>;
+  pendingApprovals: Record<string, ApprovalRequest>;
+  openQuestions: Record<string, QuestionRequest>;
   composerDrafts: Record<string, string>;
   dockItems: DockItem[];
 }
 
 export type BootstrapPhase = "booting" | "ready" | "unpaired" | "insecure_transport";
+
+export interface HydrateBackendOptions {
+  cache?: PersistedBackendCacheRecord | null;
+  threads?: PersistedThreadRecord[];
+  connectionState?: ConnectionState;
+}
 
 export interface AppStoreState {
   phase: BootstrapPhase;
@@ -49,13 +82,16 @@ export interface AppStoreState {
   hydrateBackend: (
     record: PersistedBackendRecord,
     drafts: Record<string, string>,
-    connectionState?: ConnectionState,
+    options?: ConnectionState | HydrateBackendOptions,
   ) => void;
+  hydrateThread: (backendId: string, record: PersistedThreadRecord) => void;
   upsertHomeBackendFromInfo: (
     origin: string,
     info: InfoResponse,
     options?: { deviceId?: string | null; connectionState?: ConnectionState },
   ) => BackendState;
+  applyStreamEvent: (backendId: string, action: StreamReducerAction) => void;
+  setActiveSession: (backendId: string, sessionId: string) => void;
   setConnectionState: (backendId: string, connectionState: ConnectionState) => void;
   setComposerDraft: (backendId: string, sessionId: string, text: string) => void;
   setPendingPair: (code: string | null, requireConfirmation?: boolean) => void;
@@ -84,6 +120,22 @@ const INITIAL_STATE = {
   liveAnnouncement: "",
 };
 
+export function fromPersistedThreadRecord(record: PersistedThreadRecord): ThreadState {
+  const activeRuns: Record<string, ActiveRun> = {};
+  for (const run of record.activeRuns ?? []) {
+    activeRuns[run.run_id] = run;
+  }
+  return {
+    ...createEmptyThreadState(record.sessionId),
+    epoch: record.epoch,
+    lastSeq: record.lastSeq,
+    lastEventId: record.lastEventId,
+    events: record.events ?? [],
+    activeRuns,
+    messageStatuses: { ...(record.messageStatuses ?? {}) },
+  };
+}
+
 export const useAppStore = create<AppStoreState>((set, get) => ({
   ...INITIAL_STATE,
 
@@ -95,10 +147,43 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       phase: transportError ? "insecure_transport" : get().phase,
     }),
 
-  hydrateBackend: (record, drafts, connectionState = "reconnecting") =>
+  hydrateBackend: (record, drafts, options) =>
     set((state) => {
+      const normalized: HydrateBackendOptions =
+        typeof options === "string" ? { connectionState: options } : (options ?? {});
+      const connectionState = normalized.connectionState ?? "reconnecting";
       const existing = state.backends[record.backendId];
-      const nextBackend: BackendState = {
+
+      const sessions: Record<string, SessionSummary> = { ...(existing?.sessions ?? {}) };
+      for (const summary of normalized.cache?.sessions ?? []) {
+        sessions[summary.id] = summary;
+      }
+
+      const pendingApprovals: Record<string, ApprovalRequest> = {
+        ...(existing?.pendingApprovals ?? {}),
+      };
+      for (const appr of normalized.cache?.pendingApprovals ?? []) {
+        pendingApprovals[appr.approval_id] = appr;
+      }
+
+      const openQuestions: Record<string, QuestionRequest> = {
+        ...(existing?.openQuestions ?? {}),
+      };
+      for (const q of normalized.cache?.openQuestions ?? []) {
+        openQuestions[q.question_id] = q;
+      }
+
+      const threads: Record<string, ThreadState> = { ...(existing?.threads ?? {}) };
+      for (const threadRecord of normalized.threads ?? []) {
+        if (!(threadRecord.sessionId in threads)) {
+          threads[threadRecord.sessionId] = fromPersistedThreadRecord(threadRecord);
+        }
+      }
+
+      const activeSessionId =
+        record.activeSessionId ?? existing?.activeSessionId ?? DEFAULT_SESSION_ID;
+
+      const baseBackend: BackendState = {
         backendId: record.backendId,
         origin: record.origin,
         isHome: true,
@@ -109,15 +194,51 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         commands: record.commands,
         defaultBusyMode: record.defaultBusyMode,
         connectionState,
-        activeSessionId: record.activeSessionId ?? existing?.activeSessionId ?? DEFAULT_SESSION_ID,
+        activeSessionId,
+        sessions,
+        threads,
+        pendingApprovals,
+        openQuestions,
         composerDrafts: { ...drafts, ...(existing?.composerDrafts ?? {}) },
-        dockItems: existing?.dockItems ?? [],
+        dockItems: [],
       };
+
+      const nextBackend: BackendState = {
+        ...baseBackend,
+        dockItems: deriveDockItems(baseBackend),
+      };
+
       return {
         homeBackendId: record.backendId,
         backends: {
           ...state.backends,
           [record.backendId]: nextBackend,
+        },
+      };
+    }),
+
+  hydrateThread: (backendId, record) =>
+    set((state) => {
+      const existing = state.backends[backendId];
+      if (!existing) return state;
+      const currentThread = existing.threads[record.sessionId];
+      if (currentThread && currentThread.lastSeq >= record.lastSeq) {
+        return state;
+      }
+      const nextBackend: BackendState = {
+        ...existing,
+        threads: {
+          ...existing.threads,
+          [record.sessionId]: fromPersistedThreadRecord(record),
+        },
+      };
+      return {
+        backends: {
+          ...state.backends,
+          [backendId]: {
+            ...nextBackend,
+            dockItems: deriveDockItems(nextBackend),
+          },
         },
       };
     }),
@@ -134,8 +255,12 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       capabilities: info.capabilities,
       commands: info.commands ?? [],
       defaultBusyMode: info.default_busy_mode ?? "steer",
-      connectionState: options?.connectionState ?? "live",
+      connectionState: options?.connectionState ?? existing?.connectionState ?? "live",
       activeSessionId: existing?.activeSessionId ?? DEFAULT_SESSION_ID,
+      sessions: existing?.sessions ?? {},
+      threads: existing?.threads ?? {},
+      pendingApprovals: existing?.pendingApprovals ?? {},
+      openQuestions: existing?.openQuestions ?? {},
       composerDrafts: existing?.composerDrafts ?? {},
       dockItems: existing?.dockItems ?? [],
     };
@@ -151,10 +276,43 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     return nextBackend;
   },
 
-  setConnectionState: (backendId, connectionState) =>
+  applyStreamEvent: (backendId, action) =>
     set((state) => {
       const existing = state.backends[backendId];
       if (!existing) return state;
+      const updated = reduceBackendEvent(existing, action);
+      if (updated === existing) return state;
+      return {
+        backends: {
+          ...state.backends,
+          [backendId]: updated,
+        },
+      };
+    }),
+
+  setActiveSession: (backendId, sessionId) =>
+    set((state) => {
+      const existing = state.backends[backendId];
+      if (!existing || existing.activeSessionId === sessionId) return state;
+      const nextBackend: BackendState = {
+        ...existing,
+        activeSessionId: sessionId,
+      };
+      return {
+        backends: {
+          ...state.backends,
+          [backendId]: {
+            ...nextBackend,
+            dockItems: deriveDockItems(nextBackend),
+          },
+        },
+      };
+    }),
+
+  setConnectionState: (backendId, connectionState) =>
+    set((state) => {
+      const existing = state.backends[backendId];
+      if (!existing || existing.connectionState === connectionState) return state;
       return {
         backends: {
           ...state.backends,
@@ -223,6 +381,33 @@ export function toPersistedBackendRecord(backend: BackendState): PersistedBacken
     commands: backend.commands,
     defaultBusyMode: backend.defaultBusyMode,
     activeSessionId: backend.activeSessionId,
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+export function toPersistedBackendCacheRecord(backend: BackendState): PersistedBackendCacheRecord {
+  return {
+    backendId: backend.backendId,
+    sessions: Object.values(backend.sessions),
+    pendingApprovals: Object.values(backend.pendingApprovals),
+    openQuestions: Object.values(backend.openQuestions),
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+export function toPersistedThreadRecord(
+  backendId: string,
+  thread: ThreadState,
+): PersistedThreadRecord {
+  return {
+    backendId,
+    sessionId: thread.sessionId,
+    epoch: thread.epoch,
+    lastSeq: thread.lastSeq,
+    lastEventId: thread.lastEventId,
+    events: thread.events,
+    activeRuns: Object.values(thread.activeRuns),
+    messageStatuses: thread.messageStatuses,
     updatedAt: new Date().toISOString(),
   };
 }
