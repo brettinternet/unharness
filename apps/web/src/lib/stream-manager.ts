@@ -1,0 +1,406 @@
+import {
+  createBackendStream,
+  createSessionStream,
+  type FetchLike,
+  SseHttpError,
+  USP_BASE_PATH,
+  type UspAuth,
+  type UspBackendStream,
+  type UspSessionStream,
+} from "@unharness/protocol";
+import {
+  DEFAULT_SESSION_ID,
+  toPersistedBackendCacheRecord,
+  toPersistedBackendRecord,
+  toPersistedThreadRecord,
+  useAppStore,
+} from "../state/store";
+import {
+  loadPersistedThread,
+  savePersistedBackend,
+  savePersistedBackendCache,
+  savePersistedThread,
+} from "./storage";
+
+export interface StreamManagerOptions {
+  backendId: string;
+  origin: string;
+  auth?: UspAuth;
+  fetch?: FetchLike;
+  keepaliveTimeoutMs?: number;
+  reconnectBaseDelayMs?: number;
+  reconnectMaxDelayMs?: number;
+  persistDelayMs?: number;
+  /** Number of consecutive stream errors before transitioning from `reconnecting` to `unreachable`. */
+  unreachableThreshold?: number;
+  /** Attach `visibilitychange`, `online`, `offline`, and `pagehide` listeners (default: true). */
+  attachBrowserEvents?: boolean;
+  /** Invoked if either stream receives HTTP 401 (credential revoked). */
+  onUnauthorized?: () => void;
+}
+
+export class BackendStreamManager {
+  private readonly backendId: string;
+  private readonly origin: string;
+  private readonly auth: UspAuth;
+  private readonly fetchImpl?: FetchLike;
+  private readonly keepaliveTimeoutMs?: number;
+  private readonly reconnectBaseDelayMs?: number;
+  private readonly reconnectMaxDelayMs?: number;
+  private readonly persistDelayMs: number;
+  private readonly unreachableThreshold: number;
+  private readonly attachBrowserEvents: boolean;
+  private readonly onUnauthorized?: () => void;
+
+  private backendStream: UspBackendStream | null = null;
+  private sessionStream: UspSessionStream | null = null;
+  private activeSessionId: string | null = null;
+  private closed = false;
+  private started = false;
+  private consecutiveErrors = 0;
+
+  private unsubscribeStore: (() => void) | null = null;
+  private detachListeners: (() => void) | null = null;
+
+  private dirtyThreadIds = new Set<string>();
+  private dirtyBackendCache = false;
+  private dirtyBackendRecord = false;
+  private persistTimer: ReturnType<typeof setTimeout> | null = null;
+
+  constructor(options: StreamManagerOptions) {
+    this.backendId = options.backendId;
+    this.origin = options.origin;
+    this.auth = options.auth ?? { mode: "cookie" };
+    this.fetchImpl = options.fetch;
+    this.keepaliveTimeoutMs = options.keepaliveTimeoutMs;
+    this.reconnectBaseDelayMs = options.reconnectBaseDelayMs;
+    this.reconnectMaxDelayMs = options.reconnectMaxDelayMs;
+    this.persistDelayMs = options.persistDelayMs ?? 50;
+    this.unreachableThreshold = options.unreachableThreshold ?? 2;
+    this.attachBrowserEvents = options.attachBrowserEvents ?? true;
+    this.onUnauthorized = options.onUnauthorized;
+  }
+
+  start(): void {
+    if (this.started || this.closed) {
+      return;
+    }
+    this.started = true;
+
+    const backendEventsUrl = new URL(`${USP_BASE_PATH}/events`, this.origin).toString();
+    this.backendStream = createBackendStream({
+      url: backendEventsUrl,
+      auth: this.auth,
+      fetch: this.fetchImpl,
+      keepaliveTimeoutMs: this.keepaliveTimeoutMs,
+      reconnectBaseDelayMs: this.reconnectBaseDelayMs,
+      reconnectMaxDelayMs: this.reconnectMaxDelayMs,
+      onOpen: () => this.handleStreamOpen(),
+      onError: (err) => this.handleStreamError(err),
+      onKeepaliveTimeout: () => this.handleKeepaliveTimeout(),
+      onEvent: (event) => {
+        if (this.closed) return;
+        const prevActive = useAppStore.getState().backends[this.backendId]?.activeSessionId;
+        useAppStore.getState().applyStreamEvent(this.backendId, { stream: "backend", event });
+        const nextActive = useAppStore.getState().backends[this.backendId]?.activeSessionId;
+
+        this.dirtyBackendCache = true;
+        if (prevActive !== nextActive) {
+          this.dirtyBackendRecord = true;
+        }
+        this.schedulePersistence();
+        this.syncSessionStream();
+      },
+    });
+    this.backendStream.start();
+
+    this.syncSessionStream();
+
+    this.unsubscribeStore = useAppStore.subscribe((state) => {
+      if (this.closed) return;
+      const backend = state.backends[this.backendId];
+      if (!backend) {
+        this.close();
+        return;
+      }
+      if (backend.activeSessionId !== this.activeSessionId) {
+        this.syncSessionStream();
+      }
+    });
+
+    if (this.attachBrowserEvents) {
+      this.installBrowserListeners();
+    }
+  }
+
+  /** Force immediate reconnect on both streams (sending `Last-Event-ID` on the session stream). */
+  reconnectNow(): void {
+    if (this.closed) return;
+    if (!this.started) {
+      this.start();
+      return;
+    }
+    // Keep one attempt of grace so a single failed manual retry falls back to `unreachable` promptly.
+    this.consecutiveErrors = Math.max(0, this.unreachableThreshold - 1);
+    useAppStore.getState().setConnectionState(this.backendId, "reconnecting");
+    this.backendStream?.reconnectNow();
+    this.sessionStream?.reconnectNow();
+  }
+
+  markOffline(): void {
+    if (this.closed) return;
+    useAppStore.getState().setConnectionState(this.backendId, "unreachable");
+  }
+
+  flushPersistence(): void {
+    if (this.persistTimer !== null) {
+      clearTimeout(this.persistTimer);
+      this.persistTimer = null;
+    }
+    const backend = useAppStore.getState().backends[this.backendId];
+    if (!backend) {
+      this.dirtyThreadIds.clear();
+      this.dirtyBackendCache = false;
+      this.dirtyBackendRecord = false;
+      return;
+    }
+
+    if (this.dirtyBackendRecord) {
+      this.dirtyBackendRecord = false;
+      void savePersistedBackend(toPersistedBackendRecord(backend));
+    }
+
+    if (this.dirtyBackendCache) {
+      this.dirtyBackendCache = false;
+      void savePersistedBackendCache(toPersistedBackendCacheRecord(backend));
+    }
+
+    if (this.dirtyThreadIds.size > 0) {
+      const ids = Array.from(this.dirtyThreadIds);
+      this.dirtyThreadIds.clear();
+      for (const sessionId of ids) {
+        const thread = backend.threads[sessionId];
+        if (thread) {
+          void savePersistedThread(toPersistedThreadRecord(this.backendId, thread));
+        }
+      }
+    }
+  }
+
+  close(): void {
+    if (this.closed) return;
+    this.flushPersistence();
+    this.closed = true;
+
+    this.detachListeners?.();
+    this.detachListeners = null;
+
+    this.unsubscribeStore?.();
+    this.unsubscribeStore = null;
+
+    this.sessionStream?.close();
+    this.sessionStream = null;
+    this.activeSessionId = null;
+
+    this.backendStream?.close();
+    this.backendStream = null;
+  }
+
+  async waitUntilClosed(): Promise<void> {
+    await Promise.all([
+      this.backendStream?.waitUntilClosed(),
+      this.sessionStream?.waitUntilClosed(),
+    ]);
+  }
+
+  private resolveTargetSessionId(): string | null {
+    const backend = useAppStore.getState().backends[this.backendId];
+    if (!backend) return null;
+
+    const candidate = backend.activeSessionId;
+    if (
+      candidate in backend.sessions ||
+      candidate in backend.threads ||
+      candidate !== DEFAULT_SESSION_ID
+    ) {
+      return candidate;
+    }
+    return null;
+  }
+
+  private syncSessionStream(): void {
+    if (this.closed) return;
+    const targetSessionId = this.resolveTargetSessionId();
+    if (targetSessionId === null || targetSessionId === this.activeSessionId) {
+      return;
+    }
+
+    this.sessionStream?.close();
+    this.sessionStream = null;
+    this.activeSessionId = targetSessionId;
+
+    const backend = useAppStore.getState().backends[this.backendId];
+    const cachedThread = backend?.threads[targetSessionId];
+
+    if (cachedThread) {
+      this.openSessionStream(targetSessionId, cachedThread.lastEventId);
+      return;
+    }
+
+    // Check IndexedDB for a persisted thread for this session before opening the stream.
+    void loadPersistedThread(this.backendId, targetSessionId).then((record) => {
+      if (this.closed || this.activeSessionId !== targetSessionId) return;
+      if (record) {
+        useAppStore.getState().hydrateThread(this.backendId, record);
+      }
+      const latestThread =
+        useAppStore.getState().backends[this.backendId]?.threads[targetSessionId];
+      this.openSessionStream(targetSessionId, latestThread?.lastEventId ?? null);
+    });
+  }
+
+  private openSessionStream(sessionId: string, initialLastEventId: string | null): void {
+    if (this.closed || this.activeSessionId !== sessionId) return;
+
+    const url = new URL(
+      `${USP_BASE_PATH}/sessions/${encodeURIComponent(sessionId)}/events`,
+      this.origin,
+    ).toString();
+
+    const stream = createSessionStream({
+      url,
+      auth: this.auth,
+      fetch: this.fetchImpl,
+      keepaliveTimeoutMs: this.keepaliveTimeoutMs,
+      reconnectBaseDelayMs: this.reconnectBaseDelayMs,
+      reconnectMaxDelayMs: this.reconnectMaxDelayMs,
+      initialLastEventId,
+      onOpen: () => this.handleStreamOpen(),
+      onError: (err) => this.handleStreamError(err),
+      onKeepaliveTimeout: () => this.handleKeepaliveTimeout(),
+      onEvent: (event) => {
+        if (this.closed) return;
+        const epoch = stream.getState().epoch;
+        useAppStore.getState().applyStreamEvent(this.backendId, {
+          stream: "session",
+          sessionId,
+          event,
+          epoch,
+        });
+
+        if (!event.known) {
+          return;
+        }
+
+        if (event.event === "session.snapshot") {
+          this.dirtyThreadIds.add(sessionId);
+          this.dirtyBackendCache = true;
+          this.flushPersistence();
+        } else if (event.event === "replay.complete") {
+          this.dirtyThreadIds.add(sessionId);
+          this.flushPersistence();
+        } else if (event.durable) {
+          this.dirtyThreadIds.add(sessionId);
+          if (
+            event.event === "approval.requested" ||
+            event.event === "approval.resolved" ||
+            event.event === "question.requested" ||
+            event.event === "question.resolved"
+          ) {
+            this.dirtyBackendCache = true;
+          }
+          this.schedulePersistence();
+        } else if (event.event === "session.updated") {
+          this.dirtyBackendCache = true;
+          this.schedulePersistence();
+        }
+        // Live drafts (`message.partial`, `text.delta`, `thinking.delta`, `tool.progress`)
+        // intentionally never trigger IndexedDB persistence.
+      },
+    });
+
+    this.sessionStream = stream;
+    stream.start();
+  }
+
+  private handleStreamOpen(): void {
+    if (this.closed) return;
+    this.consecutiveErrors = 0;
+    useAppStore.getState().setConnectionState(this.backendId, "live");
+  }
+
+  private handleKeepaliveTimeout(): void {
+    if (this.closed) return;
+    useAppStore.getState().setConnectionState(this.backendId, "reconnecting");
+  }
+
+  private handleStreamError(error: Error): void {
+    if (this.closed) return;
+
+    if (error instanceof SseHttpError && error.status === 401) {
+      this.close();
+      this.onUnauthorized?.();
+      return;
+    }
+
+    this.consecutiveErrors += 1;
+    const isOffline = typeof navigator !== "undefined" && navigator.onLine === false;
+    const nextState =
+      isOffline || this.consecutiveErrors >= this.unreachableThreshold
+        ? "unreachable"
+        : "reconnecting";
+    useAppStore.getState().setConnectionState(this.backendId, nextState);
+  }
+
+  private schedulePersistence(): void {
+    if (this.persistDelayMs <= 0) {
+      this.flushPersistence();
+      return;
+    }
+    if (this.persistTimer !== null) {
+      return;
+    }
+    this.persistTimer = setTimeout(() => {
+      this.persistTimer = null;
+      this.flushPersistence();
+    }, this.persistDelayMs);
+  }
+
+  private installBrowserListeners(): void {
+    if (typeof window === "undefined" || typeof document === "undefined") {
+      return;
+    }
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        this.reconnectNow();
+      } else {
+        this.flushPersistence();
+      }
+    };
+
+    const onOnline = () => {
+      this.reconnectNow();
+    };
+
+    const onOffline = () => {
+      this.markOffline();
+    };
+
+    const onPageHide = () => {
+      this.flushPersistence();
+    };
+
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    window.addEventListener("online", onOnline);
+    window.addEventListener("offline", onOffline);
+    window.addEventListener("pagehide", onPageHide);
+
+    this.detachListeners = () => {
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("offline", onOffline);
+      window.removeEventListener("pagehide", onPageHide);
+    };
+  }
+}

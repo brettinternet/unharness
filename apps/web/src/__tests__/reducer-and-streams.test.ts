@@ -1,0 +1,666 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import {
+  type KnownSessionStreamEvent,
+  parseBackendStreamEvent,
+  parseSessionStreamEvent,
+  USP_BASE_PATH,
+} from "@unharness/protocol";
+import { UspSessionHub } from "@unharness/protocol/server";
+import { BackendStreamManager } from "../lib/stream-manager";
+import { createEmptyThreadState, reduceBackendEvent } from "../state/reducer";
+import {
+  type BackendState,
+  toPersistedBackendCacheRecord,
+  toPersistedBackendRecord,
+  toPersistedThreadRecord,
+  useAppStore,
+} from "../state/store";
+
+function makeBackendState(overrides: Partial<BackendState> = {}): BackendState {
+  return {
+    backendId: "test-backend",
+    origin: "http://127.0.0.1:4174",
+    isHome: true,
+    displayName: "Personal Assistant",
+    deviceId: "dev_01",
+    scopes: ["read", "send", "approve"],
+    capabilities: {
+      steer: true,
+      follow_up: true,
+      stop: true,
+      approvals: true,
+      questions: true,
+    },
+    commands: [],
+    defaultBusyMode: "steer",
+    connectionState: "live",
+    activeSessionId: "main",
+    sessions: {},
+    threads: {},
+    pendingApprovals: {},
+    openQuestions: {},
+    composerDrafts: {},
+    dockItems: [],
+    ...overrides,
+  };
+}
+
+function makeSessionEvent(
+  event: string,
+  data: unknown,
+): Extract<KnownSessionStreamEvent, { known: true }> {
+  const parsed = parseSessionStreamEvent(event, data);
+  if (!parsed.ok || !parsed.value.known) {
+    throw new Error(`Invalid test session event ${event}`);
+  }
+  return parsed.value;
+}
+
+function makeBackendEvent(event: string, data: unknown) {
+  const parsed = parseBackendStreamEvent(event, data);
+  if (!parsed.ok || !parsed.value.known) {
+    throw new Error(`Invalid test backend event ${event}`);
+  }
+  return parsed.value;
+}
+
+async function waitFor(predicate: () => boolean, timeoutMs = 3_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (predicate()) return;
+    await Bun.sleep(10);
+  }
+  throw new Error(`Condition not met within ${timeoutMs}ms`);
+}
+
+describe("client store reducer", () => {
+  test("snapshots and replayed events pass through the same reducer with replay deduplication", () => {
+    let state = makeBackendState();
+
+    const snapshot = makeSessionEvent("session.snapshot", {
+      epoch: "ep_1",
+      last_seq: 2,
+      session: {
+        id: "main",
+        title: "Personal Assistant",
+        status: "idle",
+        default: true,
+        unread_count: 0,
+        pending_approvals: 0,
+        open_questions: 0,
+        updated_at: "2026-12-14T15:00:02.000Z",
+        epoch: "ep_1",
+        last_seq: 2,
+        read_seq: 2,
+      },
+      events: [
+        {
+          event: "message.created",
+          data: {
+            seq: 1,
+            ts: "2026-12-14T15:00:01.000Z",
+            message_id: "msg_1",
+            role: "user",
+            origin: "user",
+            parts: [{ type: "text", text: "Hello" }],
+          },
+        },
+        {
+          event: "message.created",
+          data: {
+            seq: 2,
+            ts: "2026-12-14T15:00:02.000Z",
+            message_id: "msg_2",
+            role: "assistant",
+            origin: "user",
+            parts: [{ type: "text", text: "Hi there" }],
+          },
+        },
+      ],
+      pending_approvals: [],
+      open_questions: [],
+      active_runs: [],
+    });
+
+    state = reduceBackendEvent(state, { stream: "session", sessionId: "main", event: snapshot });
+    expect(state.threads.main?.events.map((e) => e.data.seq)).toEqual([1, 2]);
+    expect(state.threads.main?.lastEventId).toBe("ep_1:2");
+
+    // Replaying already-applied seqs 1 and 2 must be deduplicated without mutating state.
+    const dup1 = makeSessionEvent("message.created", {
+      seq: 1,
+      ts: "2026-12-14T15:00:01.000Z",
+      message_id: "msg_1",
+      role: "user",
+      origin: "user",
+      parts: [{ type: "text", text: "Hello" }],
+    });
+    const dup2 = makeSessionEvent("message.created", {
+      seq: 2,
+      ts: "2026-12-14T15:00:02.000Z",
+      message_id: "msg_2",
+      role: "assistant",
+      origin: "user",
+      parts: [{ type: "text", text: "Hi there" }],
+    });
+
+    const afterDup1 = reduceBackendEvent(state, {
+      stream: "session",
+      sessionId: "main",
+      event: dup1,
+      epoch: "ep_1",
+    });
+    expect(afterDup1).toBe(state);
+
+    const afterDup2 = reduceBackendEvent(afterDup1, {
+      stream: "session",
+      sessionId: "main",
+      event: dup2,
+      epoch: "ep_1",
+    });
+    expect(afterDup2).toBe(state);
+
+    // New event seq 3 appends cleanly and advances lastEventId.
+    const ev3 = makeSessionEvent("message.created", {
+      seq: 3,
+      ts: "2026-12-14T15:00:03.000Z",
+      message_id: "msg_3",
+      role: "user",
+      origin: "user",
+      parts: [{ type: "text", text: "Next" }],
+    });
+    state = reduceBackendEvent(afterDup2, {
+      stream: "session",
+      sessionId: "main",
+      event: ev3,
+      epoch: "ep_1",
+    });
+    expect(state.threads.main?.events.map((e) => e.data.seq)).toEqual([1, 2, 3]);
+    expect(state.threads.main?.lastSeq).toBe(3);
+    expect(state.threads.main?.lastEventId).toBe("ep_1:3");
+  });
+
+  test("epoch-change snapshot resets cached durable events, drafts, and active runs", () => {
+    let state = makeBackendState({
+      threads: {
+        main: {
+          ...createEmptyThreadState("main"),
+          epoch: "ep_old",
+          lastSeq: 5,
+          lastEventId: "ep_old:5",
+          events: [
+            {
+              event: "message.created",
+              data: {
+                seq: 5,
+                ts: "2026-12-14T15:00:05.000Z",
+                message_id: "msg_old",
+                role: "assistant",
+                origin: "user",
+                parts: [{ type: "text", text: "Old epoch message" }],
+              },
+            },
+          ],
+          drafts: {
+            msg_live: {
+              message_id: "msg_live",
+              run_id: "run_old",
+              parts: [{ type: "text", text: "stale draft" }],
+            },
+          },
+          toolProgress: {
+            tool_old: { tool_call_id: "tool_old", run_id: "run_old", text: "working..." },
+          },
+          activeRuns: {
+            run_old: {
+              run_id: "run_old",
+              trigger: "user",
+              started_at: "2026-12-14T15:00:04.000Z",
+            },
+          },
+        },
+      },
+    });
+
+    const newEpochSnapshot = makeSessionEvent("session.snapshot", {
+      epoch: "ep_new",
+      last_seq: 1,
+      session: {
+        id: "main",
+        title: "Personal Assistant",
+        status: "idle",
+        default: true,
+        unread_count: 1,
+        pending_approvals: 0,
+        open_questions: 0,
+        updated_at: "2026-12-14T16:00:01.000Z",
+        epoch: "ep_new",
+        last_seq: 1,
+        read_seq: 0,
+      },
+      events: [
+        {
+          event: "message.created",
+          data: {
+            seq: 1,
+            ts: "2026-12-14T16:00:01.000Z",
+            message_id: "msg_new_1",
+            role: "assistant",
+            origin: "proactive",
+            parts: [{ type: "text", text: "Fresh epoch" }],
+          },
+        },
+      ],
+      pending_approvals: [],
+      open_questions: [],
+      active_runs: [],
+    });
+
+    state = reduceBackendEvent(state, {
+      stream: "session",
+      sessionId: "main",
+      event: newEpochSnapshot,
+    });
+
+    const thread = state.threads.main;
+    expect(thread?.epoch).toBe("ep_new");
+    expect(thread?.lastSeq).toBe(1);
+    expect(thread?.lastEventId).toBe("ep_new:1");
+    expect(thread?.events).toHaveLength(1);
+    expect(thread?.events[0]?.event).toBe("message.created");
+    expect(thread?.drafts).toEqual({});
+    expect(thread?.toolProgress).toEqual({});
+    expect(thread?.activeRuns).toEqual({});
+  });
+
+  test("live draft accumulates partial/deltas and is replaced by its durable message.created", () => {
+    let state = makeBackendState();
+
+    state = reduceBackendEvent(state, {
+      stream: "session",
+      sessionId: "main",
+      event: makeSessionEvent("message.partial", {
+        run_id: "run_1",
+        message_id: "msg_a1",
+        parts: [{ type: "thinking", text: "Plan: " }],
+      }),
+    });
+    state = reduceBackendEvent(state, {
+      stream: "session",
+      sessionId: "main",
+      event: makeSessionEvent("thinking.delta", {
+        run_id: "run_1",
+        message_id: "msg_a1",
+        delta: "check inbox.",
+      }),
+    });
+    state = reduceBackendEvent(state, {
+      stream: "session",
+      sessionId: "main",
+      event: makeSessionEvent("text.delta", {
+        run_id: "run_1",
+        message_id: "msg_a1",
+        delta: "Hello ",
+      }),
+    });
+    state = reduceBackendEvent(state, {
+      stream: "session",
+      sessionId: "main",
+      event: makeSessionEvent("text.delta", {
+        run_id: "run_1",
+        message_id: "msg_a1",
+        delta: "world!",
+      }),
+    });
+
+    expect(state.threads.main?.drafts.msg_a1?.parts).toEqual([
+      { type: "thinking", text: "Plan: check inbox." },
+      { type: "text", text: "Hello world!" },
+    ]);
+    expect(state.threads.main?.events).toHaveLength(0);
+
+    // Durable message.created replaces the live draft cleanly.
+    state = reduceBackendEvent(state, {
+      stream: "session",
+      sessionId: "main",
+      epoch: "ep_1",
+      event: makeSessionEvent("message.created", {
+        seq: 1,
+        ts: "2026-12-14T15:00:05.000Z",
+        message_id: "msg_a1",
+        role: "assistant",
+        origin: "user",
+        parts: [
+          { type: "thinking", text: "Plan: check inbox." },
+          { type: "text", text: "Hello world!" },
+        ],
+      }),
+    });
+
+    expect(state.threads.main?.drafts.msg_a1).toBeUndefined();
+    expect(state.threads.main?.events).toHaveLength(1);
+    expect(state.threads.main?.events[0]?.data.seq).toBe(1);
+  });
+
+  test("backend stream sessions.snapshot selects default session and populates dock", () => {
+    let state = makeBackendState({ activeSessionId: "default" });
+
+    state = reduceBackendEvent(state, {
+      stream: "backend",
+      event: makeBackendEvent("sessions.snapshot", {
+        sessions: [
+          {
+            id: "main",
+            title: "Morning Briefing",
+            status: "idle",
+            default: true,
+            unread_count: 1,
+            pending_approvals: 0,
+            open_questions: 1,
+            updated_at: "2026-12-14T15:00:00.000Z",
+            epoch: "ep_pb",
+            last_seq: 10,
+            read_seq: 9,
+          },
+        ],
+        pending_approvals: [],
+        open_questions: [
+          {
+            session_id: "main",
+            question_id: "q_1",
+            prompt: "Move Pat's 1:1 to 15:30 UTC?",
+            options: [{ id: "yes", label: "Yes" }],
+            allow_text: true,
+          },
+        ],
+      }),
+    });
+
+    expect(state.activeSessionId).toBe("main");
+    expect(state.dockItems).toEqual([
+      {
+        id: "question:q_1",
+        group: "needs_you",
+        title: "Move Pat's 1:1 to 15:30 UTC?",
+        sessionTitle: undefined,
+      },
+    ]);
+  });
+});
+
+describe("BackendStreamManager resume and connection state transitions", () => {
+  let server: ReturnType<typeof Bun.serve> | null = null;
+  let manager: BackendStreamManager | null = null;
+
+  beforeEach(() => {
+    useAppStore.getState().resetAll();
+  });
+
+  afterEach(async () => {
+    if (manager) {
+      manager.close();
+      await manager.waitUntilClosed();
+      manager = null;
+    }
+    if (server) {
+      server.stop(true);
+      server = null;
+    }
+  });
+
+  test("kill and reopen mid-answer (offline-resume) converges without duplicate or missing events", async () => {
+    const hub = new UspSessionHub();
+    const session = hub.createSession({
+      id: "main",
+      title: "Offline Resume",
+      epoch: "ep_offline_resume",
+      default: true,
+    });
+
+    // Seed an active mid-answer state matching the offline-resume scenario.
+    session.appendDurable("message.created", {
+      message_id: "msg_or_u_01",
+      role: "user",
+      origin: "user",
+      disposition: "started",
+      parts: [{ type: "text", text: "Continue syncing while my phone is offline." }],
+    });
+    session.appendDurable("run.started", {
+      run_id: "run_or_05",
+      trigger: "user",
+      model: "reference-sim-v0",
+    });
+    session.appendDurable("tool.started", {
+      tool_call_id: "tool_or_05",
+      run_id: "run_or_05",
+      name: "sync_notes",
+      label: "Sync offline notes",
+      args_preview: '{"since_seq":1}',
+    });
+    session.emitMessagePartial({
+      run_id: "run_or_05",
+      message_id: "msg_or_a_05",
+      parts: [{ type: "text", text: "Syncing notes while offline: 3 of 5 folders..." }],
+    });
+    session.emitToolProgress({
+      run_id: "run_or_05",
+      tool_call_id: "tool_or_05",
+      text: "Processed 3/5 note folders",
+    });
+
+    const receivedLastEventIds: Array<string | null> = [];
+    server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch(request) {
+        const url = new URL(request.url);
+        if (url.pathname === `${USP_BASE_PATH}/events`) {
+          return hub.openBackendStream(request);
+        }
+        if (url.pathname === `${USP_BASE_PATH}/sessions/main/events`) {
+          receivedLastEventIds.push(request.headers.get("last-event-id"));
+          return (
+            hub.openSessionStream("main", request) ?? new Response("Not Found", { status: 404 })
+          );
+        }
+        return new Response("Not Found", { status: 404 });
+      },
+    });
+
+    const origin = `http://127.0.0.1:${server.port}`;
+    useAppStore.getState().upsertHomeBackendFromInfo(
+      origin,
+      {
+        protocol: "usp/0",
+        backend_id: "home-resume",
+        display_name: "Personal Assistant",
+        scopes: ["read", "send", "approve"],
+        capabilities: {},
+      },
+      { connectionState: "reconnecting" },
+    );
+
+    manager = new BackendStreamManager({
+      backendId: "home-resume",
+      origin,
+      auth: { mode: "cookie" },
+      attachBrowserEvents: false,
+      persistDelayMs: 0,
+      reconnectBaseDelayMs: 25,
+    });
+    manager.start();
+
+    await waitFor(() => {
+      const b = useAppStore.getState().backends["home-resume"];
+      return (
+        b?.connectionState === "live" &&
+        b.threads.main?.events.length === 3 &&
+        b.threads.main.drafts.msg_or_a_05 !== undefined &&
+        b.threads.main.toolProgress.tool_or_05 !== undefined
+      );
+    });
+
+    // Capture persisted state and simulate killing the app mid-answer.
+    const beforeKill = useAppStore.getState().backends["home-resume"];
+    expect(beforeKill).toBeDefined();
+    if (!beforeKill?.threads.main) return;
+
+    const persistedBackend = toPersistedBackendRecord(beforeKill);
+    const persistedCache = toPersistedBackendCacheRecord(beforeKill);
+    const persistedThread = toPersistedThreadRecord("home-resume", beforeKill.threads.main);
+
+    manager.close();
+    await manager.waitUntilClosed();
+    manager = null;
+    useAppStore.getState().resetAll();
+
+    // While app is killed, server completes the tool call and finishes the answer.
+    session.appendDurable("tool.completed", {
+      tool_call_id: "tool_or_05",
+      run_id: "run_or_05",
+      status: "ok",
+      summary: "Synced all 5 folders",
+    });
+    session.appendDurable("message.created", {
+      message_id: "msg_or_a_05",
+      role: "assistant",
+      origin: "user",
+      parts: [{ type: "text", text: "All 5 note folders synced cleanly." }],
+    });
+    session.appendDurable("run.finished", {
+      run_id: "run_or_05",
+      status: "completed",
+    });
+
+    // Cold-start reopen: hydrate cached thread immediately before stream connects.
+    useAppStore.getState().hydrateBackend(
+      persistedBackend,
+      {},
+      {
+        cache: persistedCache,
+        threads: [persistedThread],
+        connectionState: "reconnecting",
+      },
+    );
+    expect(useAppStore.getState().backends["home-resume"]?.threads.main?.events).toHaveLength(3);
+
+    manager = new BackendStreamManager({
+      backendId: "home-resume",
+      origin,
+      auth: { mode: "cookie" },
+      attachBrowserEvents: false,
+      persistDelayMs: 0,
+      reconnectBaseDelayMs: 25,
+    });
+    manager.start();
+
+    await waitFor(() => {
+      const t = useAppStore.getState().backends["home-resume"]?.threads.main;
+      return t?.events.length === 6 && t.replaying === false;
+    });
+
+    const converged = useAppStore.getState().backends["home-resume"]?.threads.main;
+    expect(receivedLastEventIds).toEqual([null, "ep_offline_resume:3"]);
+    expect(converged?.events.map((e) => e.data.seq)).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(converged?.drafts).toEqual({});
+    expect(converged?.toolProgress).toEqual({});
+    expect(converged?.activeRuns).toEqual({});
+  });
+
+  test("unreachable backend preserves cached thread and recovers without reload", async () => {
+    const hub = new UspSessionHub();
+    const session = hub.createSession({
+      id: "main",
+      title: "Personal Assistant",
+      epoch: "ep_unreach",
+      default: true,
+    });
+    session.appendDurable("message.created", {
+      message_id: "msg_1",
+      role: "assistant",
+      origin: "proactive",
+      parts: [{ type: "text", text: "Cached briefing stays readable." }],
+    });
+
+    let backendDown = false;
+    server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch(request) {
+        if (backendDown) {
+          return new Response("Backend unavailable", { status: 502 });
+        }
+        const url = new URL(request.url);
+        if (url.pathname === `${USP_BASE_PATH}/events`) {
+          return hub.openBackendStream(request);
+        }
+        if (url.pathname === `${USP_BASE_PATH}/sessions/main/events`) {
+          return (
+            hub.openSessionStream("main", request) ?? new Response("Not Found", { status: 404 })
+          );
+        }
+        return new Response("Not Found", { status: 404 });
+      },
+    });
+
+    const origin = `http://127.0.0.1:${server.port}`;
+    useAppStore.getState().upsertHomeBackendFromInfo(
+      origin,
+      {
+        protocol: "usp/0",
+        backend_id: "home-unreach",
+        display_name: "Personal Assistant",
+        scopes: ["read", "send", "approve"],
+        capabilities: {},
+      },
+      { connectionState: "reconnecting" },
+    );
+
+    manager = new BackendStreamManager({
+      backendId: "home-unreach",
+      origin,
+      auth: { mode: "cookie" },
+      attachBrowserEvents: false,
+      persistDelayMs: 0,
+      reconnectBaseDelayMs: 25,
+      reconnectMaxDelayMs: 50,
+      unreachableThreshold: 2,
+    });
+    manager.start();
+
+    await waitFor(() => {
+      const b = useAppStore.getState().backends["home-unreach"];
+      return b?.connectionState === "live" && b.threads.main?.events.length === 1;
+    });
+
+    // Simulate backend going unreachable and drop current connections via reconnectNow.
+    backendDown = true;
+    manager.reconnectNow();
+
+    await waitFor(
+      () => useAppStore.getState().backends["home-unreach"]?.connectionState === "unreachable",
+    );
+
+    // Cached thread must stay readable while unreachable.
+    expect(useAppStore.getState().backends["home-unreach"]?.threads.main?.events).toHaveLength(1);
+
+    // Append a new event while unreachable, then bring backend back.
+    session.appendDurable("message.created", {
+      message_id: "msg_2",
+      role: "assistant",
+      origin: "proactive",
+      parts: [{ type: "text", text: "Recovered automatically without reload." }],
+    });
+    backendDown = false;
+
+    // Stream recovers automatically via backoff loop without page reload.
+    await waitFor(() => {
+      const b = useAppStore.getState().backends["home-unreach"];
+      return b?.connectionState === "live" && b.threads.main?.events.length === 2;
+    });
+
+    expect(
+      useAppStore.getState().backends["home-unreach"]?.threads.main?.events.map((e) => e.data.seq),
+    ).toEqual([1, 2]);
+  });
+});

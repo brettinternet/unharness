@@ -2,6 +2,7 @@ import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 import { savePersistedDraft } from "../lib/storage";
 import { type BackendState, useAppStore } from "../state/store";
 import { DeviceDialog } from "./Dialogs";
+import { ThreadView } from "./ThreadView";
 
 export interface ShellProps {
   backend: BackendState;
@@ -24,6 +25,9 @@ export function Shell({
   const liveAnnouncement = useAppStore((state) => state.liveAnnouncement);
 
   const sessionId = backend.activeSessionId;
+  const activeSession = backend.sessions[sessionId];
+  const activeThread = backend.threads[sessionId];
+  const headerTitle = activeSession?.title || backend.displayName;
   const draft = backend.composerDrafts[sessionId] ?? "";
   const hasDraft = draft.trim().length > 0;
 
@@ -79,7 +83,7 @@ export function Shell({
         <div className="mx-auto flex h-12 w-full max-w-[var(--column-max-width)] items-center justify-between gap-2 px-3 sm:px-4">
           <div className="flex min-w-0 items-center gap-2">
             <h1 className="truncate text-[var(--text-base)] font-semibold leading-[var(--leading-ui)]">
-              {backend.displayName}
+              {headerTitle}
             </h1>
             {backend.connectionState === "reconnecting" ? (
               <span
@@ -109,7 +113,9 @@ export function Shell({
         aria-live="off"
         className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
       >
-        <div className="mx-auto flex min-h-full w-full max-w-[var(--column-max-width)] flex-col px-3 py-4 sm:px-4" />
+        <div className="mx-auto flex min-h-full w-full max-w-[var(--column-max-width)] flex-col px-3 py-4 sm:px-4">
+          <ThreadView thread={activeThread} />
+        </div>
       </main>
 
       {/* Connection unreachable bar: one line above the dock (`docs/design.md` §7) */}

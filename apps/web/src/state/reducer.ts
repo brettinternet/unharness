@@ -1,0 +1,740 @@
+import {
+  type ActiveRun,
+  type ApprovalRequest,
+  type DurableEventEnvelope,
+  formatEventId,
+  type MessagePart,
+  type MessageQueueStatus,
+  type ParsedBackendStreamEvent,
+  type ParsedSessionStreamEvent,
+  type QuestionRequest,
+  type SessionSnapshotEvent,
+  type SessionSummary,
+} from "@unharness/protocol";
+
+export type ConnectionState = "live" | "reconnecting" | "unreachable";
+
+export interface DockItem {
+  id: string;
+  group: "needs_you" | "background" | "queued";
+  title: string;
+  sessionTitle?: string;
+}
+
+export interface LiveDraft {
+  message_id: string;
+  run_id: string;
+  parts: MessagePart[];
+}
+
+export interface LiveToolProgress {
+  tool_call_id: string;
+  run_id?: string;
+  text: string;
+}
+
+export interface ThreadState {
+  sessionId: string;
+  epoch: string | null;
+  lastSeq: number;
+  lastEventId: string | null;
+  /** Durable events ordered by ascending `seq`, deduplicated by `(epoch, seq)`. */
+  events: DurableEventEnvelope[];
+  /** Live streaming drafts (`message.partial`, `text.delta`, `thinking.delta`); never persisted. */
+  drafts: Record<string, LiveDraft>;
+  /** Live tool progress (`tool.progress`); never persisted. */
+  toolProgress: Record<string, LiveToolProgress>;
+  /** Active runs in this session. */
+  activeRuns: Record<string, ActiveRun>;
+  /** Durable queue transitions (`message.updated`) keyed by `message_id`. */
+  messageStatuses: Record<string, MessageQueueStatus>;
+  /** True between stream open/snapshot and `replay.complete`. */
+  replaying: boolean;
+}
+
+export interface ReducibleBackendState {
+  activeSessionId: string;
+  sessions: Record<string, SessionSummary>;
+  threads: Record<string, ThreadState>;
+  pendingApprovals: Record<string, ApprovalRequest>;
+  openQuestions: Record<string, QuestionRequest>;
+  dockItems: DockItem[];
+}
+
+export type StreamReducerAction =
+  | {
+      stream: "session";
+      sessionId: string;
+      event: ParsedSessionStreamEvent;
+      epoch?: string | null;
+    }
+  | {
+      stream: "backend";
+      event: ParsedBackendStreamEvent;
+    };
+
+export function createEmptyThreadState(sessionId: string): ThreadState {
+  return {
+    sessionId,
+    epoch: null,
+    lastSeq: 0,
+    lastEventId: null,
+    events: [],
+    drafts: {},
+    toolProgress: {},
+    activeRuns: {},
+    messageStatuses: {},
+    replaying: false,
+  };
+}
+
+function appendDeltaPart(
+  parts: readonly MessagePart[],
+  type: "text" | "thinking",
+  delta: string,
+): MessagePart[] {
+  const next = parts.slice();
+  const last = next.at(-1);
+  if (last !== undefined && last.type === type) {
+    next[next.length - 1] = { type, text: last.text + delta };
+    return next;
+  }
+  next.push({ type, text: delta });
+  return next;
+}
+
+function omitKey<T>(record: Record<string, T>, key: string): Record<string, T> {
+  if (!(key in record)) {
+    return record;
+  }
+  const next = { ...record };
+  delete next[key];
+  return next;
+}
+
+function omitByRunId<T extends { run_id?: string }>(
+  record: Record<string, T>,
+  runId: string,
+): Record<string, T> {
+  let changed = false;
+  const next: Record<string, T> = {};
+  for (const [key, value] of Object.entries(record)) {
+    if (value.run_id === runId) {
+      changed = true;
+    } else {
+      next[key] = value;
+    }
+  }
+  return changed ? next : record;
+}
+
+/**
+ * Apply one durable event envelope to a thread state.
+ * Shared by both `session.snapshot` hydration and replayed/live durable events so
+ * snapshots and replays always converge identically.
+ */
+export function applyDurableEventToThread(
+  thread: ThreadState,
+  envelope: DurableEventEnvelope,
+  epoch: string | null = thread.epoch,
+): ThreadState {
+  let base = thread;
+
+  // Epoch change on a durable event resets local thread state before applying.
+  if (base.epoch !== null && epoch !== null && base.epoch !== epoch) {
+    base = {
+      ...createEmptyThreadState(base.sessionId),
+      epoch,
+      replaying: base.replaying,
+    };
+  }
+
+  const seq = envelope.data.seq;
+  const nextEpoch = epoch ?? base.epoch;
+
+  // Deduplicate replayed durable events within the same epoch.
+  if (seq <= base.lastSeq) {
+    return base;
+  }
+
+  let drafts = base.drafts;
+  let toolProgress = base.toolProgress;
+  let activeRuns = base.activeRuns;
+  let messageStatuses = base.messageStatuses;
+
+  switch (envelope.event) {
+    case "message.created": {
+      const data = envelope.data;
+      if ("message_id" in data && typeof data.message_id === "string") {
+        drafts = omitKey(drafts, data.message_id);
+      }
+      break;
+    }
+    case "message.updated": {
+      const data = envelope.data;
+      if (
+        "message_id" in data &&
+        typeof data.message_id === "string" &&
+        "status" in data &&
+        (data.status === "started" || data.status === "canceled")
+      ) {
+        messageStatuses = {
+          ...messageStatuses,
+          [data.message_id]: data.status,
+        };
+      }
+      break;
+    }
+    case "run.started": {
+      const data = envelope.data;
+      if (
+        "run_id" in data &&
+        typeof data.run_id === "string" &&
+        "trigger" in data &&
+        (data.trigger === "user" || data.trigger === "schedule" || data.trigger === "event")
+      ) {
+        activeRuns = {
+          ...activeRuns,
+          [data.run_id]: {
+            run_id: data.run_id,
+            trigger: data.trigger,
+            model: "model" in data && typeof data.model === "string" ? data.model : undefined,
+            started_at: data.ts,
+          },
+        };
+      }
+      break;
+    }
+    case "run.finished": {
+      const data = envelope.data;
+      if ("run_id" in data && typeof data.run_id === "string") {
+        activeRuns = omitKey(activeRuns, data.run_id);
+        drafts = omitByRunId(drafts, data.run_id);
+        toolProgress = omitByRunId(toolProgress, data.run_id);
+      }
+      break;
+    }
+    case "tool.completed": {
+      const data = envelope.data;
+      if ("tool_call_id" in data && typeof data.tool_call_id === "string") {
+        toolProgress = omitKey(toolProgress, data.tool_call_id);
+      }
+      break;
+    }
+    default:
+      break;
+  }
+
+  return {
+    ...base,
+    epoch: nextEpoch,
+    lastSeq: seq,
+    lastEventId: nextEpoch !== null ? formatEventId(nextEpoch, seq) : base.lastEventId,
+    events: [...base.events, envelope],
+    drafts,
+    toolProgress,
+    activeRuns,
+    messageStatuses,
+  };
+}
+
+/**
+ * Derive ordered dock items from backend attention state and the active thread:
+ * 1. Needs You (pending approvals + open questions across all sessions)
+ * 2. Background work (running subagents in active session)
+ * 3. Queued follow-ups (queued messages not yet started or canceled in active session)
+ */
+export function deriveDockItems(state: ReducibleBackendState): DockItem[] {
+  const items: DockItem[] = [];
+  const activeId = state.activeSessionId;
+
+  for (const approval of Object.values(state.pendingApprovals)) {
+    const sessionTitle =
+      approval.session_id !== activeId
+        ? (state.sessions[approval.session_id]?.title ?? approval.session_id)
+        : undefined;
+    items.push({
+      id: `approval:${approval.approval_id}`,
+      group: "needs_you",
+      title: approval.title,
+      sessionTitle,
+    });
+  }
+
+  for (const question of Object.values(state.openQuestions)) {
+    const sessionTitle =
+      question.session_id !== activeId
+        ? (state.sessions[question.session_id]?.title ?? question.session_id)
+        : undefined;
+    items.push({
+      id: `question:${question.question_id}`,
+      group: "needs_you",
+      title: question.prompt,
+      sessionTitle,
+    });
+  }
+
+  const activeThread = state.threads[activeId];
+  if (activeThread) {
+    const runningSubagents = new Map<string, string>();
+    const queuedMessages: Array<{ id: string; title: string }> = [];
+
+    for (const env of activeThread.events) {
+      if (env.event === "subagent.started" && "subagent_id" in env.data) {
+        runningSubagents.set(
+          String(env.data.subagent_id),
+          "label" in env.data ? String(env.data.label) : String(env.data.subagent_id),
+        );
+      } else if (env.event === "subagent.completed" && "subagent_id" in env.data) {
+        runningSubagents.delete(String(env.data.subagent_id));
+      } else if (
+        env.event === "message.created" &&
+        "message_id" in env.data &&
+        "disposition" in env.data &&
+        env.data.disposition === "queued"
+      ) {
+        const msgId = String(env.data.message_id);
+        const status = activeThread.messageStatuses[msgId];
+        if (status !== "started" && status !== "canceled") {
+          const textPart =
+            "parts" in env.data && Array.isArray(env.data.parts)
+              ? env.data.parts.find(
+                  (p): p is { type: "text"; text: string } =>
+                    typeof p === "object" && p !== null && p.type === "text" && "text" in p,
+                )
+              : undefined;
+          queuedMessages.push({
+            id: msgId,
+            title: textPart?.text ?? "Queued follow-up",
+          });
+        }
+      }
+    }
+
+    for (const [subagentId, label] of runningSubagents) {
+      items.push({
+        id: `subagent:${subagentId}`,
+        group: "background",
+        title: label,
+      });
+    }
+
+    for (const msg of queuedMessages) {
+      items.push({
+        id: `queued:${msg.id}`,
+        group: "queued",
+        title: msg.title,
+      });
+    }
+  }
+
+  return items;
+}
+
+function selectActiveSessionId(
+  currentActiveId: string,
+  sessions: Record<string, SessionSummary>,
+): string {
+  if (currentActiveId in sessions) {
+    return currentActiveId;
+  }
+  const all = Object.values(sessions);
+  const defaultSession = all.find((s) => s.default === true);
+  if (defaultSession) {
+    return defaultSession.id;
+  }
+  return all[0]?.id ?? currentActiveId;
+}
+
+function applySessionSnapshot<T extends ReducibleBackendState>(
+  backend: T,
+  sessionId: string,
+  snapshot: SessionSnapshotEvent,
+): T {
+  const existing = backend.threads[sessionId] ?? createEmptyThreadState(sessionId);
+  const epochChanged = existing.epoch !== null && existing.epoch !== snapshot.epoch;
+  const firstSnapSeq = snapshot.events[0]?.data.seq;
+  const hasRetentionGap =
+    !epochChanged &&
+    existing.lastSeq > 0 &&
+    firstSnapSeq !== undefined &&
+    firstSnapSeq > existing.lastSeq + 1;
+
+  let nextThread: ThreadState =
+    epochChanged || hasRetentionGap
+      ? {
+          ...createEmptyThreadState(sessionId),
+          epoch: snapshot.epoch,
+          replaying: true,
+        }
+      : {
+          ...existing,
+          epoch: snapshot.epoch,
+          drafts: {},
+          toolProgress: {},
+          replaying: true,
+        };
+
+  for (const envelope of snapshot.events) {
+    nextThread = applyDurableEventToThread(nextThread, envelope, snapshot.epoch);
+  }
+
+  const authoritativeLastSeq = Math.max(nextThread.lastSeq, snapshot.last_seq);
+  const activeRuns: Record<string, ActiveRun> = {};
+  for (const run of snapshot.active_runs) {
+    activeRuns[run.run_id] = run;
+  }
+
+  nextThread = {
+    ...nextThread,
+    epoch: snapshot.epoch,
+    lastSeq: authoritativeLastSeq,
+    lastEventId: formatEventId(snapshot.epoch, authoritativeLastSeq),
+    activeRuns,
+  };
+
+  // Reconcile pending approvals and open questions for this session.
+  const pendingApprovals: Record<string, ApprovalRequest> = {};
+  for (const [id, appr] of Object.entries(backend.pendingApprovals)) {
+    if (appr.session_id !== sessionId) {
+      pendingApprovals[id] = appr;
+    }
+  }
+  for (const appr of snapshot.pending_approvals) {
+    pendingApprovals[appr.approval_id] = appr;
+  }
+
+  const openQuestions: Record<string, QuestionRequest> = {};
+  for (const [id, q] of Object.entries(backend.openQuestions)) {
+    if (q.session_id !== sessionId) {
+      openQuestions[id] = q;
+    }
+  }
+  for (const q of snapshot.open_questions) {
+    openQuestions[q.question_id] = q;
+  }
+
+  const nextSessions = {
+    ...backend.sessions,
+    [sessionId]: snapshot.session,
+  };
+
+  const nextState: T = {
+    ...backend,
+    sessions: nextSessions,
+    threads: {
+      ...backend.threads,
+      [sessionId]: nextThread,
+    },
+    pendingApprovals,
+    openQuestions,
+  };
+  return {
+    ...nextState,
+    dockItems: deriveDockItems(nextState),
+  };
+}
+
+function applySessionStreamEvent<T extends ReducibleBackendState>(
+  backend: T,
+  sessionId: string,
+  event: ParsedSessionStreamEvent,
+  epoch?: string | null,
+): T {
+  if (!event.known) {
+    return backend;
+  }
+
+  if (event.durable) {
+    const existing = backend.threads[sessionId] ?? createEmptyThreadState(sessionId);
+    const nextThread = applyDurableEventToThread(
+      existing,
+      { event: event.event, data: event.data } as DurableEventEnvelope,
+      epoch ?? existing.epoch,
+    );
+
+    // Deduplicated no-op.
+    if (nextThread === existing) {
+      return backend;
+    }
+
+    let pendingApprovals = backend.pendingApprovals;
+    let openQuestions = backend.openQuestions;
+
+    if (event.event === "approval.requested") {
+      pendingApprovals = {
+        ...pendingApprovals,
+        [event.data.approval_id]: event.data,
+      };
+    } else if (event.event === "approval.resolved") {
+      pendingApprovals = omitKey(pendingApprovals, event.data.approval_id);
+    } else if (event.event === "question.requested") {
+      openQuestions = {
+        ...openQuestions,
+        [event.data.question_id]: event.data,
+      };
+    } else if (event.event === "question.resolved") {
+      openQuestions = omitKey(openQuestions, event.data.question_id);
+    }
+
+    const nextState: T = {
+      ...backend,
+      threads: {
+        ...backend.threads,
+        [sessionId]: nextThread,
+      },
+      pendingApprovals,
+      openQuestions,
+    };
+    return {
+      ...nextState,
+      dockItems: deriveDockItems(nextState),
+    };
+  }
+
+  switch (event.event) {
+    case "session.snapshot":
+      return applySessionSnapshot(backend, sessionId, event.data);
+
+    case "session.updated": {
+      const nextSessions = {
+        ...backend.sessions,
+        [event.data.id]: event.data,
+      };
+      const nextState: T = {
+        ...backend,
+        sessions: nextSessions,
+      };
+      return {
+        ...nextState,
+        dockItems: deriveDockItems(nextState),
+      };
+    }
+
+    case "replay.complete": {
+      const existing = backend.threads[sessionId] ?? createEmptyThreadState(sessionId);
+      if (!existing.replaying) {
+        return backend;
+      }
+      return {
+        ...backend,
+        threads: {
+          ...backend.threads,
+          [sessionId]: {
+            ...existing,
+            replaying: false,
+          },
+        },
+      };
+    }
+
+    case "message.partial": {
+      const existing = backend.threads[sessionId] ?? createEmptyThreadState(sessionId);
+      const draft: LiveDraft = {
+        message_id: event.data.message_id,
+        run_id: event.data.run_id,
+        parts: event.data.parts.slice(),
+      };
+      return {
+        ...backend,
+        threads: {
+          ...backend.threads,
+          [sessionId]: {
+            ...existing,
+            drafts: {
+              ...existing.drafts,
+              [draft.message_id]: draft,
+            },
+          },
+        },
+      };
+    }
+
+    case "text.delta": {
+      const existing = backend.threads[sessionId] ?? createEmptyThreadState(sessionId);
+      const prevDraft = existing.drafts[event.data.message_id];
+      const draft: LiveDraft = {
+        message_id: event.data.message_id,
+        run_id: event.data.run_id,
+        parts: appendDeltaPart(prevDraft?.parts ?? [], "text", event.data.delta),
+      };
+      return {
+        ...backend,
+        threads: {
+          ...backend.threads,
+          [sessionId]: {
+            ...existing,
+            drafts: {
+              ...existing.drafts,
+              [draft.message_id]: draft,
+            },
+          },
+        },
+      };
+    }
+
+    case "thinking.delta": {
+      const existing = backend.threads[sessionId] ?? createEmptyThreadState(sessionId);
+      const prevDraft = existing.drafts[event.data.message_id];
+      const draft: LiveDraft = {
+        message_id: event.data.message_id,
+        run_id: event.data.run_id,
+        parts: appendDeltaPart(prevDraft?.parts ?? [], "thinking", event.data.delta),
+      };
+      return {
+        ...backend,
+        threads: {
+          ...backend.threads,
+          [sessionId]: {
+            ...existing,
+            drafts: {
+              ...existing.drafts,
+              [draft.message_id]: draft,
+            },
+          },
+        },
+      };
+    }
+
+    case "tool.progress": {
+      const existing = backend.threads[sessionId] ?? createEmptyThreadState(sessionId);
+      const progress: LiveToolProgress = {
+        tool_call_id: event.data.tool_call_id,
+        run_id: event.data.run_id,
+        text: event.data.text,
+      };
+      return {
+        ...backend,
+        threads: {
+          ...backend.threads,
+          [sessionId]: {
+            ...existing,
+            toolProgress: {
+              ...existing.toolProgress,
+              [progress.tool_call_id]: progress,
+            },
+          },
+        },
+      };
+    }
+  }
+}
+
+function applyBackendStreamEvent<T extends ReducibleBackendState>(
+  backend: T,
+  event: ParsedBackendStreamEvent,
+): T {
+  if (!event.known) {
+    return backend;
+  }
+
+  switch (event.event) {
+    case "sessions.snapshot": {
+      const sessions: Record<string, SessionSummary> = {};
+      for (const s of event.data.sessions) {
+        sessions[s.id] = s;
+      }
+      const pendingApprovals: Record<string, ApprovalRequest> = {};
+      for (const appr of event.data.pending_approvals) {
+        pendingApprovals[appr.approval_id] = appr;
+      }
+      const openQuestions: Record<string, QuestionRequest> = {};
+      for (const q of event.data.open_questions) {
+        openQuestions[q.question_id] = q;
+      }
+      const activeSessionId = selectActiveSessionId(backend.activeSessionId, sessions);
+      const nextState: T = {
+        ...backend,
+        activeSessionId,
+        sessions,
+        pendingApprovals,
+        openQuestions,
+      };
+      return {
+        ...nextState,
+        dockItems: deriveDockItems(nextState),
+      };
+    }
+
+    case "session.updated": {
+      const sessions = {
+        ...backend.sessions,
+        [event.data.id]: event.data,
+      };
+      const activeSessionId = selectActiveSessionId(backend.activeSessionId, sessions);
+      const nextState: T = {
+        ...backend,
+        activeSessionId,
+        sessions,
+      };
+      return {
+        ...nextState,
+        dockItems: deriveDockItems(nextState),
+      };
+    }
+
+    case "approval.requested": {
+      const nextState: T = {
+        ...backend,
+        pendingApprovals: {
+          ...backend.pendingApprovals,
+          [event.data.approval_id]: event.data,
+        },
+      };
+      return {
+        ...nextState,
+        dockItems: deriveDockItems(nextState),
+      };
+    }
+
+    case "approval.resolved": {
+      const nextState: T = {
+        ...backend,
+        pendingApprovals: omitKey(backend.pendingApprovals, event.data.approval_id),
+      };
+      return {
+        ...nextState,
+        dockItems: deriveDockItems(nextState),
+      };
+    }
+
+    case "question.requested": {
+      const nextState: T = {
+        ...backend,
+        openQuestions: {
+          ...backend.openQuestions,
+          [event.data.question_id]: event.data,
+        },
+      };
+      return {
+        ...nextState,
+        dockItems: deriveDockItems(nextState),
+      };
+    }
+
+    case "question.resolved": {
+      const nextState: T = {
+        ...backend,
+        openQuestions: omitKey(backend.openQuestions, event.data.question_id),
+      };
+      return {
+        ...nextState,
+        dockItems: deriveDockItems(nextState),
+      };
+    }
+  }
+}
+
+/**
+ * Single pure reducer for all USP session-stream and backend-stream events,
+ * snapshots, durable replays, and live drafts.
+ */
+export function reduceBackendEvent<T extends ReducibleBackendState>(
+  backend: T,
+  action: StreamReducerAction,
+): T {
+  if (action.stream === "session") {
+    return applySessionStreamEvent(backend, action.sessionId, action.event, action.epoch);
+  }
+  return applyBackendStreamEvent(backend, action.event);
+}

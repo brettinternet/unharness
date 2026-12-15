@@ -328,7 +328,7 @@ abstract class BaseSseClient {
   constructor(options: SseClientOptions) {
     this.url = assertSecureUspUrl(options.url);
     this.auth = options.auth;
-    this.fetchImpl = options.fetch ?? fetch;
+    this.fetchImpl = options.fetch ?? ((input, init) => globalThis.fetch(input, init));
     this.keepaliveTimeoutMs = options.keepaliveTimeoutMs ?? DEFAULT_KEEPALIVE_TIMEOUT_MS;
     this.reconnectBaseDelayMs = options.reconnectBaseDelayMs ?? DEFAULT_RECONNECT_BASE_DELAY_MS;
     this.reconnectMaxDelayMs = options.reconnectMaxDelayMs ?? DEFAULT_RECONNECT_MAX_DELAY_MS;
@@ -467,7 +467,8 @@ abstract class BaseSseClient {
         const init = buildAuthFetchInit(this.auth, this.getLastEventId(), abortController.signal);
         this.resetKeepaliveTimer(abortController, triggerKeepaliveTimeout);
 
-        const response = await this.fetchImpl(targetUrl.toString(), init);
+        const fetchFn = this.fetchImpl;
+        const response = await fetchFn(targetUrl.toString(), init);
         if (!response.ok) {
           throw new SseHttpError(
             response.status,
