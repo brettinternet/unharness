@@ -21,6 +21,7 @@ export interface SendMessageParams extends OutboxDeliveryOptions {
   sessionId: string;
   text: string;
   mode?: BusyMode;
+  input?: ClientContext["input"];
 }
 
 type DeliveryOutcome = "delivered" | "retry" | "failed" | "unauthorized";
@@ -29,9 +30,9 @@ const inFlightFlushes = new Map<string, Promise<void>>();
 const pendingReflush = new Set<string>();
 const inFlightKeys = new Set<string>();
 
-export function buildClientContext(): ClientContext {
+export function buildClientContext(input: ClientContext["input"] = "text"): ClientContext {
   const ctx: ClientContext = {
-    input: "text",
+    input,
   };
 
   if (typeof window !== "undefined") {
@@ -140,7 +141,7 @@ export function sendOrQueueMessage(params: SendMessageParams): {
 } {
   const idempotencyKey = generateUuidV7();
   const createdAt = new Date().toISOString();
-  const clientContext = buildClientContext();
+  const clientContext = buildClientContext(params.input ?? "text");
   const isOffline = typeof navigator !== "undefined" && navigator.onLine === false;
 
   const record: PersistedOutboxRecord = {

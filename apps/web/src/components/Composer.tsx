@@ -1,4 +1,4 @@
-import type { BusyMode, CommandInfo } from "@unharness/protocol";
+import type { BusyMode, ClientContext, CommandInfo } from "@unharness/protocol";
 import {
   type KeyboardEvent,
   type PointerEvent,
@@ -12,7 +12,9 @@ import { stopSessionWork } from "../lib/api";
 import { sendOrQueueMessage } from "../lib/outbox";
 import { savePersistedDraft } from "../lib/storage";
 import { generateUuidV7 } from "../lib/uuidv7";
+import { mergeTranscriptIntoDraft } from "../lib/voice";
 import { type BackendState, useAppStore } from "../state/store";
+import { VoiceRecorder } from "./VoiceRecorder";
 
 const LONG_PRESS_MS = 450;
 const LONG_PRESS_MOVE_SLOP_PX = 12;
@@ -35,6 +37,8 @@ export function Composer({ backend, sessionId, isRunActive, onUnauthorized }: Co
   const [longPressing, setLongPressing] = useState(false);
   const [paletteDismissed, setPaletteDismissed] = useState(false);
   const [selectedCommandIdx, setSelectedCommandIdx] = useState(0);
+  const [voiceActive, setVoiceActive] = useState(false);
+  const [draftInput, setDraftInput] = useState<ClientContext["input"]>("text");
 
   const setComposerDraft = useAppStore((state) => state.setComposerDraft);
 
@@ -44,6 +48,7 @@ export function Composer({ backend, sessionId, isRunActive, onUnauthorized }: Co
   const canStop = canSend && backend.capabilities.stop === true;
   const canSteer = canSend && backend.capabilities.steer === true;
   const canFollowUp = canSend && backend.capabilities.follow_up === true;
+  const canVoice = canSend && backend.capabilities.voice_stt === true;
 
   // Match `/...` prefix (no whitespace yet) against backend's `commands[]`.
   const matchingCommands = useMemo<CommandInfo[]>(() => {
@@ -73,10 +78,12 @@ export function Composer({ backend, sessionId, isRunActive, onUnauthorized }: Co
     el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
   }, [draft]);
 
-  // Reset palette state when switching sessions.
+  // Reset palette, voice, and input-source state when switching sessions.
   useEffect(() => {
     setPaletteDismissed(false);
     setSelectedCommandIdx(0);
+    setVoiceActive(false);
+    setDraftInput("text");
   }, [sessionId]);
 
   const cancelLongPress = useCallback(() => {
@@ -94,10 +101,26 @@ export function Composer({ backend, sessionId, isRunActive, onUnauthorized }: Co
     (nextValue: string) => {
       setComposerDraft(backend.backendId, sessionId, nextValue);
       void savePersistedDraft(backend.backendId, sessionId, nextValue);
+      if (nextValue.trim().length === 0) {
+        setDraftInput("text");
+      }
       setPaletteDismissed(false);
       setSelectedCommandIdx(0);
     },
     [backend.backendId, sessionId, setComposerDraft],
+  );
+
+  const handleVoiceTranscript = useCallback(
+    (transcript: string) => {
+      const merged = mergeTranscriptIntoDraft(draft, transcript);
+      setComposerDraft(backend.backendId, sessionId, merged);
+      void savePersistedDraft(backend.backendId, sessionId, merged);
+      setDraftInput("voice");
+      setPaletteDismissed(false);
+      setSelectedCommandIdx(0);
+      requestAnimationFrame(() => textareaRef.current?.focus());
+    },
+    [backend.backendId, draft, sessionId, setComposerDraft],
   );
 
   const sendText = useCallback(
@@ -112,8 +135,10 @@ export function Composer({ backend, sessionId, isRunActive, onUnauthorized }: Co
         mode = canSteer ? "steer" : undefined;
       }
 
+      const inputSource = draftInput;
       setComposerDraft(backend.backendId, sessionId, "");
       void savePersistedDraft(backend.backendId, sessionId, "");
+      setDraftInput("text");
       setPaletteDismissed(false);
       setSelectedCommandIdx(0);
 
@@ -123,6 +148,7 @@ export function Composer({ backend, sessionId, isRunActive, onUnauthorized }: Co
         sessionId,
         text,
         mode,
+        input: inputSource,
         onUnauthorized,
       });
     },
@@ -132,6 +158,7 @@ export function Composer({ backend, sessionId, isRunActive, onUnauthorized }: Co
       canFollowUp,
       canSend,
       canSteer,
+      draftInput,
       onUnauthorized,
       sessionId,
       setComposerDraft,
@@ -372,21 +399,34 @@ export function Composer({ backend, sessionId, isRunActive, onUnauthorized }: Co
         ) : null}
 
         <div className="flex items-end gap-2">
-          <textarea
-            ref={textareaRef}
-            id="composer-input"
-            name="message"
-            rows={1}
-            aria-label="Message"
-            aria-autocomplete={backend.commands.length > 0 ? "list" : undefined}
-            placeholder="Message"
-            value={draft}
-            onChange={(event) => updateDraft(event.target.value)}
-            onKeyDown={handleComposerKeyDown}
-            className="min-h-[var(--touch-target-min)] max-h-40 flex-1 resize-none rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-3.5 py-2.5 text-[var(--text-base)] leading-[var(--leading-ui)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
-          />
+          {!voiceActive ? (
+            <textarea
+              ref={textareaRef}
+              id="composer-input"
+              name="message"
+              rows={1}
+              aria-label="Message"
+              aria-autocomplete={backend.commands.length > 0 ? "list" : undefined}
+              placeholder="Message"
+              value={draft}
+              onChange={(event) => updateDraft(event.target.value)}
+              onKeyDown={handleComposerKeyDown}
+              className="min-h-[var(--touch-target-min)] max-h-40 flex-1 resize-none rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-3.5 py-2.5 text-[var(--text-base)] leading-[var(--leading-ui)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
+            />
+          ) : null}
 
-          {showStop ? (
+          {canVoice ? (
+            <VoiceRecorder
+              key={sessionId}
+              origin={backend.origin}
+              disabled={!canSend}
+              onTranscript={handleVoiceTranscript}
+              onActiveChange={setVoiceActive}
+              onUnauthorized={onUnauthorized}
+            />
+          ) : null}
+
+          {voiceActive ? null : showStop ? (
             <button
               type="button"
               data-testid="composer-action-button"

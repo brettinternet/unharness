@@ -16,6 +16,8 @@ import {
   type StopRequest,
   type StopResponse,
   StopResponseSchema,
+  type TranscribeResponse,
+  TranscribeResponseSchema,
   USP_BASE_PATH,
 } from "@unharness/protocol";
 
@@ -302,6 +304,53 @@ export async function stopSessionWork(
   const parsed = StopResponseSchema.safeParse(json);
   if (!parsed.success) {
     throw new UspApiError(502, "invalid_response", "Invalid /stop payload from backend");
+  }
+  return parsed.data;
+}
+
+export async function transcribeAudio(
+  origin: string,
+  audio: Blob | ArrayBuffer | Uint8Array,
+  mimeType: string,
+  options: { signal?: AbortSignal; fetchFn?: FetchLike } = {},
+): Promise<TranscribeResponse> {
+  const fetchFn = options.fetchFn ?? fetch;
+  const url = buildHomeEndpoint(origin, "/transcribe");
+  const normalizedType = mimeType.trim() || "audio/webm;codecs=opus";
+  let body: Blob | ArrayBuffer;
+  if (audio instanceof Uint8Array) {
+    const copy = new Uint8Array(audio.byteLength);
+    copy.set(audio);
+    body = copy.buffer;
+  } else {
+    body = audio;
+  }
+
+  const response = await fetchFn(url, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: {
+      "Content-Type": normalizedType,
+      Accept: "application/json",
+    },
+    body,
+    signal: options.signal,
+  });
+
+  if (!response.ok) {
+    const problem = await readProblem(response);
+    throw new UspApiError(
+      response.status,
+      problem?.code ?? "transcribe_failed",
+      problem?.detail ?? problem?.title ?? `Transcription failed (HTTP ${response.status})`,
+      problem,
+    );
+  }
+
+  const json: unknown = await response.json();
+  const parsed = TranscribeResponseSchema.safeParse(json);
+  if (!parsed.success) {
+    throw new UspApiError(502, "invalid_response", "Invalid /transcribe payload from backend");
   }
   return parsed.data;
 }
