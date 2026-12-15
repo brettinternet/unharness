@@ -29,7 +29,7 @@ export interface DraftMessage {
 }
 
 export interface SseClientOptions {
-  /** Full USP SSE endpoint URL (e.g. `https://agent.example.ts.net/usp/v0/sessions/main/events`). */
+  /** Full USP SSE endpoint URL (e.g. `https://agent.example.ts.net/usp/v1/sessions/main/events`). */
   url: string | URL;
   /** Credentials sent via `Authorization: Bearer ...` header or same-origin `HttpOnly` cookie. */
   auth: UspAuth;
@@ -534,7 +534,7 @@ export interface SessionStreamState {
 }
 
 /**
- * Resumable USP session SSE client (`GET /usp/v0/sessions/:id/events`).
+ * Resumable USP session SSE client (`GET /usp/v1/sessions/:id/events`).
  *
  * - Sends credentials exclusively via `Authorization: Bearer ...` header or same-origin cookie.
  * - Resumes from the last durable `<epoch>:<seq>` via `Last-Event-ID`.
@@ -772,7 +772,7 @@ export class UspSessionStream extends BaseSseClient {
 }
 
 /**
- * USP backend SSE client (`GET /usp/v0/events`).
+ * USP backend SSE client (`GET /usp/v1/events`).
  * Has no replay cursor: every reconnect receives a fresh `sessions.snapshot`.
  */
 export class UspBackendStream extends BaseSseClient {

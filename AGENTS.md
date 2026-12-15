@@ -12,8 +12,8 @@ Read [`docs/architecture.md`](./docs/architecture.md), [`docs/protocol.md`](./do
 and [`docs/security.md`](./docs/security.md) before changing protocol contracts, client state, or
 security boundaries, and [`docs/design.md`](./docs/design.md) before changing anything a user sees.
 
-The protocol is a draft (`usp/0`) until the Telegram cutover completes. Change it when a real
-backend or device shows it is wrong, without compatibility shims, and update `docs/protocol.md` in
+The protocol is stable (`usp/1` under `/usp/v1`); future changes within `usp/1` are additive, and
+any contract update must update `docs/protocol.md` and regenerate `packages/protocol/schemas/` in
 the same change.
 
 ## Tooling & Fast Feedback

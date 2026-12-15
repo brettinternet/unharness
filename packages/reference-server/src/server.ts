@@ -522,7 +522,7 @@ export async function startReferenceServer(
 
     const subPath = pathname.slice(USP_BASE_PATH.length);
 
-    // Unauthenticated route: POST /usp/v0/pair
+    // Unauthenticated route: POST /usp/v1/pair
     if (method === "POST" && subPath === "/pair") {
       const bodyResult = await readBoundedJsonBody(request, 16 * 1024);
       if (!bodyResult.ok) {
@@ -578,9 +578,9 @@ export async function startReferenceServer(
       return jsonResponse(body, 200);
     }
 
-    // All remaining /usp/v0/* routes require authentication.
+    // All remaining /usp/v1/* routes require authentication.
 
-    // GET /usp/v0/info (any valid credential)
+    // GET /usp/v1/info (any valid credential)
     if (method === "GET" && subPath === "/info") {
       const auth = await registry.authenticateRequest(request, {
         requiredScope: null,
@@ -619,7 +619,7 @@ export async function startReferenceServer(
       return jsonResponse(info, 200);
     }
 
-    // DELETE /usp/v0/devices/current (any valid credential)
+    // DELETE /usp/v1/devices/current (any valid credential)
     if (method === "DELETE" && subPath === "/devices/current") {
       const auth = await registry.authenticateRequest(request, {
         requiredScope: null,
@@ -637,7 +637,7 @@ export async function startReferenceServer(
       return new Response(null, { status: 204, headers });
     }
 
-    // GET /usp/v0/sessions (scope: read)
+    // GET /usp/v1/sessions (scope: read)
     if (method === "GET" && subPath === "/sessions") {
       const auth = await registry.authenticateRequest(request, {
         requiredScope: "read",
@@ -650,7 +650,7 @@ export async function startReferenceServer(
       return jsonResponse({ sessions: hub.listSessions() }, 200);
     }
 
-    // POST /usp/v0/sessions (scope: send)
+    // POST /usp/v1/sessions (scope: send)
     if (method === "POST" && subPath === "/sessions") {
       const auth = await registry.authenticateRequest(request, {
         requiredScope: "send",
@@ -673,7 +673,7 @@ export async function startReferenceServer(
       const result = await idempotency.execute(
         {
           deviceId: auth.device.device_id,
-          route: "POST /usp/v0/sessions",
+          route: "POST /usp/v1/sessions",
           idempotencyKey: req.idempotency_key,
         },
         req,
@@ -704,7 +704,7 @@ export async function startReferenceServer(
       return jsonResponse(result.value, 201);
     }
 
-    // GET /usp/v0/attention (scope: read)
+    // GET /usp/v1/attention (scope: read)
     if (method === "GET" && subPath === "/attention") {
       const auth = await registry.authenticateRequest(request, {
         requiredScope: "read",
@@ -717,7 +717,7 @@ export async function startReferenceServer(
       return jsonResponse(hub.getAttention(), 200);
     }
 
-    // GET /usp/v0/events (scope: read)
+    // GET /usp/v1/events (scope: read)
     if (method === "GET" && subPath === "/events") {
       const auth = await registry.authenticateRequest(request, {
         requiredScope: "read",
@@ -733,7 +733,7 @@ export async function startReferenceServer(
       });
     }
 
-    // POST /usp/v0/approvals/resolve (scope: approve)
+    // POST /usp/v1/approvals/resolve (scope: approve)
     if (method === "POST" && subPath === "/approvals/resolve") {
       const auth = await registry.authenticateRequest(request, {
         requiredScope: "approve",
@@ -756,7 +756,7 @@ export async function startReferenceServer(
       const execResult = await idempotency.execute(
         {
           deviceId: auth.device.device_id,
-          route: "POST /usp/v0/approvals/resolve",
+          route: "POST /usp/v1/approvals/resolve",
           idempotencyKey: req.idempotency_key,
         },
         req,
@@ -790,7 +790,7 @@ export async function startReferenceServer(
       return jsonResponse(execResult.value.body, 200);
     }
 
-    // GET /usp/v0/artifacts/:id (scope: read)
+    // GET /usp/v1/artifacts/:id (scope: read)
     const artifactMatch = /^\/artifacts\/([^/]+)$/.exec(subPath);
     if (method === "GET" && artifactMatch?.[1] !== undefined) {
       const auth = await registry.authenticateRequest(request, {
@@ -820,7 +820,7 @@ export async function startReferenceServer(
       return new Response(Buffer.from(stored.body), { status: 200, headers });
     }
 
-    // POST /usp/v0/transcribe (scope: send)
+    // POST /usp/v1/transcribe (scope: send)
     if (method === "POST" && subPath === "/transcribe") {
       const auth = await registry.authenticateRequest(request, {
         requiredScope: "send",
@@ -856,7 +856,7 @@ export async function startReferenceServer(
       );
     }
 
-    // POST /usp/v0/push/subscriptions (scope: read)
+    // POST /usp/v1/push/subscriptions (scope: read)
     if (method === "POST" && subPath === "/push/subscriptions") {
       const auth = await registry.authenticateRequest(request, {
         requiredScope: "read",
@@ -884,7 +884,7 @@ export async function startReferenceServer(
       return jsonResponse({ subscription_id: record.subscription_id }, 200);
     }
 
-    // DELETE /usp/v0/push/subscriptions/:id (scope: read)
+    // DELETE /usp/v1/push/subscriptions/:id (scope: read)
     const pushSubMatch = /^\/push\/subscriptions\/([^/]+)$/.exec(subPath);
     if (method === "DELETE" && pushSubMatch?.[1] !== undefined) {
       const auth = await registry.authenticateRequest(request, {
@@ -1006,7 +1006,7 @@ export async function startReferenceServer(
         const execResult = await idempotency.execute(
           {
             deviceId: auth.device.device_id,
-            route: `POST /usp/v0/sessions/${sessionId}/messages`,
+            route: `POST /usp/v1/sessions/${sessionId}/messages`,
             idempotencyKey: req.idempotency_key,
           },
           req,
@@ -1085,7 +1085,7 @@ export async function startReferenceServer(
         const execResult = await idempotency.execute(
           {
             deviceId: auth.device.device_id,
-            route: `POST /usp/v0/sessions/${sessionId}/stop`,
+            route: `POST /usp/v1/sessions/${sessionId}/stop`,
             idempotencyKey: req.idempotency_key,
           },
           req,

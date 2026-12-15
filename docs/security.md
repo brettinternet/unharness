@@ -61,13 +61,13 @@ Primary threats considered in design:
   (`read`, `send`, `approve`). Interactive devices hold all three. Tokens for Shortcuts and scripts
   hold `send` alone, so a token that leaks from an automation tool can submit a prompt but cannot
   read a thread, acknowledge an escalation, or approve an action.
-- **Fail-closed auth boundary:** `POST /usp/v0/pair` is the only unauthenticated `/usp/v0/*`
-  endpoint. All other routes—including `GET /usp/v0/info`—return `401 unauthorized` without a valid
+- **Fail-closed auth boundary:** `POST /usp/v1/pair` is the only unauthenticated `/usp/v1/*`
+  endpoint. All other routes—including `GET /usp/v1/info`—return `401 unauthorized` without a valid
   device credential.
 - **Pairing links:** A backend mints a single-use, 256-bit pairing code that expires within 90
   seconds and is delivered in a URL **fragment** (`#pair=...`), which never appears in a request
   line or proxy log. The client strips it from history immediately and exchanges it over HTTPS
-  `POST /usp/v0/pair`. If the home origin is already paired, the client asks for confirmation before
+  `POST /usp/v1/pair`. If the home origin is already paired, the client asks for confirmation before
   replacing the active credential.
 - **Cookie for the home backend, bearer for the rest:** The backend that serves the client issues
   an `HttpOnly; Secure; SameSite=Strict` cookie, so even a successful XSS cannot read and exfiltrate
@@ -145,7 +145,7 @@ Every string returned by an LLM or tool is treated as untrusted input:
   ciphertext.
 - **Zero telemetry:** Unharness never phones home, sends crash reports to third parties, or loads
   external analytics/CDNs.
-- **Clean local teardown:** Removing a backend calls `DELETE /usp/v0/devices/current`, unsubscribes
+- **Clean local teardown:** Removing a backend calls `DELETE /usp/v1/devices/current`, unsubscribes
   push, and purges its credential, preview key, and IndexedDB messages/artifacts locally.
 
 ## 7. Household & Multi-User Isolation

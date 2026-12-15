@@ -244,7 +244,7 @@ async function verifyFastStream(cdp: CdpClient): Promise<void> {
   try {
     const pairLink = await server.mintPairingCode();
     const apiPair = await server.mintPairingCode();
-    const apiPairRes = await fetch(`${server.url}/usp/v0/pair`, {
+    const apiPairRes = await fetch(`${server.url}/usp/v1/pair`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ code: apiPair.code, device_name: "api", credential: "bearer" }),
@@ -287,7 +287,7 @@ async function verifyFastStream(cdp: CdpClient): Promise<void> {
       });
 
       // Trigger a 100 tokens/s fast-stream run!
-      const sendRes = await fetch(`${server.url}/usp/v0/sessions/main/messages`, {
+      const sendRes = await fetch(`${server.url}/usp/v1/sessions/main/messages`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",

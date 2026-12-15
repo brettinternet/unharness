@@ -114,11 +114,11 @@ describe("createStaticBundleHandler", () => {
     expect(missingAsset?.headers.get("content-security-policy")).toBe(STRICT_CSP_HEADER);
   });
 
-  test("excludes /usp/v0/* and non-GET/HEAD methods so backend API routes pass through", async () => {
+  test("excludes /usp/v1/* and non-GET/HEAD methods so backend API routes pass through", async () => {
     const handler = createStaticBundleHandler({ rootDir: distDir });
 
-    expect(await handler(new Request("http://127.0.0.1:4174/usp/v0/info"))).toBeNull();
-    expect(await handler(new Request("http://127.0.0.1:4174/usp/v0"))).toBeNull();
+    expect(await handler(new Request("http://127.0.0.1:4174/usp/v1/info"))).toBeNull();
+    expect(await handler(new Request("http://127.0.0.1:4174/usp/v1"))).toBeNull();
     expect(await handler(new Request("http://127.0.0.1:4174/", { method: "POST" }))).toBeNull();
   });
 

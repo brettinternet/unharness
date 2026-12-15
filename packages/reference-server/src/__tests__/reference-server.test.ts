@@ -131,7 +131,7 @@ describe("reference-server auth, pairing, CLI, and SQLite persistence", () => {
     expect(healthRes.status).toBe(200);
     const health = (await healthRes.json()) as { status: string; protocol: string };
     expect(health.status).toBe("ok");
-    expect(health.protocol).toBe("usp/0");
+    expect(health.protocol).toBe("usp/1");
 
     // Fail-closed auth on /info
     const unauthInfo = await fetch(`${handle.url}${USP_BASE_PATH}/info`);
@@ -904,7 +904,7 @@ describe("same-origin PWA bundle serving", () => {
     }
   });
 
-  test("serves apps/web/dist same-origin at / with strict CSP beside /usp/v0/*", async () => {
+  test("serves apps/web/dist same-origin at / with strict CSP beside /usp/v1/*", async () => {
     const handle = trackServer(
       await startReferenceServer({ port: 0, dbPath: ":memory:", cookie: { secure: false } }),
     );
@@ -945,7 +945,7 @@ describe("same-origin PWA bundle serving", () => {
     expect(assetRes.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
     expect(assetRes.headers.get("content-security-policy")).toBe(STRICT_CSP_HEADER);
 
-    // 4. SPA fallback serves index.html; traversal is rejected; /usp/v0/* still returns USP 404/JSON
+    // 4. SPA fallback serves index.html; traversal is rejected; /usp/v1/* still returns USP 404/JSON
     const spaRes = await fetch(`${handle.url}/sessions/main`);
     expect(spaRes.status).toBe(200);
     expect(spaRes.headers.get("content-type")).toBe("text/html; charset=utf-8");
@@ -978,7 +978,7 @@ describe("same-origin PWA bundle serving", () => {
     });
     expect(infoRes.status).toBe(200);
     const info = (await infoRes.json()) as InfoResponse;
-    expect(info.protocol).toBe("usp/0");
+    expect(info.protocol).toBe("usp/1");
   });
 
   test("supports disabling static bundle serving with webDistDir: false", async () => {

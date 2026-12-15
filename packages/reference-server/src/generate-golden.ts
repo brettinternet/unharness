@@ -29,7 +29,7 @@ export async function captureScenarioGoldenJsonl(scenario: ScenarioName): Promis
 
   try {
     const minted = await handle.mintPairingCode({ scopes: ["read"] });
-    const pairRes = await fetch(`${handle.url}/usp/v0/pair`, {
+    const pairRes = await fetch(`${handle.url}/usp/v1/pair`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -49,7 +49,7 @@ export async function captureScenarioGoldenJsonl(scenario: ScenarioName): Promis
     }
 
     const controller = new AbortController();
-    const streamRes = await fetch(`${handle.url}/usp/v0/sessions/main/events`, {
+    const streamRes = await fetch(`${handle.url}/usp/v1/sessions/main/events`, {
       method: "GET",
       headers: {
         Authorization: `Bearer ${token}`,

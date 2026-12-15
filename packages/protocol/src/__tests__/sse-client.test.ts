@@ -64,7 +64,7 @@ describe("USP fetch-based SSE client", () => {
   test("rejects non-loopback http:// URLs immediately", () => {
     expect(() =>
       createSessionStream({
-        url: "http://agent.example.ts.net/usp/v0/sessions/main/events",
+        url: "http://agent.example.ts.net/usp/v1/sessions/main/events",
         auth: { mode: "bearer", token: "tok_abc" },
       }),
     ).toThrow(UspTransportError);
@@ -82,7 +82,7 @@ describe("USP fetch-based SSE client", () => {
     };
 
     const bearerClient = createSessionStream({
-      url: "https://agent.example.test/usp/v0/sessions/main/events",
+      url: "https://agent.example.test/usp/v1/sessions/main/events",
       auth: { mode: "bearer", token: "secret-device-token" },
       fetch: mockFetch,
       keepaliveTimeoutMs: 60_000,
@@ -93,14 +93,14 @@ describe("USP fetch-based SSE client", () => {
     await bearerClient.waitUntilClosed();
 
     const first = calls[0];
-    expect(first?.url).toBe("https://agent.example.test/usp/v0/sessions/main/events");
+    expect(first?.url).toBe("https://agent.example.test/usp/v1/sessions/main/events");
     expect(first?.url.includes("secret-device-token")).toBe(false);
     expect(first?.init?.credentials).toBe("omit");
     const firstHeaders = (first?.init?.headers ?? {}) as Record<string, string>;
     expect(firstHeaders.Authorization).toBe("Bearer secret-device-token");
 
     const cookieClient = createSessionStream({
-      url: "https://agent.example.test/usp/v0/sessions/main/events",
+      url: "https://agent.example.test/usp/v1/sessions/main/events",
       auth: { mode: "cookie" },
       fetch: mockFetch,
       keepaliveTimeoutMs: 60_000,
@@ -111,7 +111,7 @@ describe("USP fetch-based SSE client", () => {
     await cookieClient.waitUntilClosed();
 
     const second = calls[1];
-    expect(second?.url).toBe("https://agent.example.test/usp/v0/sessions/main/events");
+    expect(second?.url).toBe("https://agent.example.test/usp/v1/sessions/main/events");
     expect(second?.init?.credentials).toBe("same-origin");
     const secondHeaders = (second?.init?.headers ?? {}) as Record<string, string>;
     expect(secondHeaders.Authorization).toBeUndefined();
@@ -185,7 +185,7 @@ describe("USP fetch-based SSE client", () => {
     };
 
     const client = createSessionStream({
-      url: "https://agent.example.test/usp/v0/sessions/main/events",
+      url: "https://agent.example.test/usp/v1/sessions/main/events",
       auth: { mode: "bearer", token: "tok" },
       fetch: mockFetch,
       keepaliveTimeoutMs: 60_000,
@@ -275,7 +275,7 @@ describe("USP fetch-based SSE client", () => {
     };
 
     const client = createSessionStream({
-      url: "https://agent.example.test/usp/v0/sessions/main/events",
+      url: "https://agent.example.test/usp/v1/sessions/main/events",
       auth: { mode: "cookie" },
       initialLastEventId: "old-epoch:42",
       fetch: mockFetch,
@@ -355,7 +355,7 @@ describe("USP fetch-based SSE client", () => {
     };
 
     const client = createSessionStream({
-      url: "https://agent.example.test/usp/v0/sessions/main/events",
+      url: "https://agent.example.test/usp/v1/sessions/main/events",
       auth: { mode: "cookie" },
       initialLastEventId: "epoch-a:10",
       fetch: mockFetch,
@@ -408,7 +408,7 @@ describe("USP fetch-based SSE client", () => {
     };
 
     const client = createSessionStream({
-      url: "http://127.0.0.1:4000/usp/v0/sessions/main/events",
+      url: "http://127.0.0.1:4000/usp/v1/sessions/main/events",
       auth: { mode: "bearer", token: "tok" },
       fetch: mockFetch,
       keepaliveTimeoutMs: 40,
@@ -452,7 +452,7 @@ describe("USP fetch-based SSE client", () => {
     };
 
     const client = createBackendStream({
-      url: "https://agent.example.test/usp/v0/events",
+      url: "https://agent.example.test/usp/v1/events",
       auth: { mode: "cookie" },
       fetch: mockFetch,
       keepaliveTimeoutMs: 60_000,

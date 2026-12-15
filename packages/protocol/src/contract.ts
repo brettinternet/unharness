@@ -60,7 +60,7 @@ import {
 
 export const JSON_SCHEMA_DRAFT_2020_12 = "https://json-schema.org/draft/2020-12/schema" as const;
 export const OPENAPI_VERSION = "3.2.0" as const;
-export const SCHEMA_BASE_URL = "https://unharness.dev/schemas/usp/v0" as const;
+export const SCHEMA_BASE_URL = "https://unharness.dev/schemas/usp/v1" as const;
 
 type JsonObject = Record<string, unknown>;
 
@@ -233,7 +233,7 @@ export function generateOpenApiDocument(): JsonObject {
       version: USP_PROTOCOL_VERSION,
       summary: "Minimal HTTP + resumable SSE protocol for durable personal AI assistants",
       description:
-        "Canonical wire contract for USP (usp/0) under /usp/v0. Credentials are passed only via Authorization: Bearer header or same-origin HttpOnly cookie, never in URL query strings.",
+        "Canonical wire contract for USP (usp/1) under /usp/v1. Credentials are passed only via Authorization: Bearer header or same-origin HttpOnly cookie, never in URL query strings.",
     },
     servers: [
       {

@@ -25,21 +25,21 @@ and nothing forks. Replying, approvals, and push move over next; Telegram is ret
 | Narrow Tier-1 tools (`calendar_*`, `watch_*`)                 | `tool.started` / `tool.completed` with compact summary + optional lazy artifact                                                                                                                                                                                                                        |
 | Background deep worker (`run_deep_task`)                      | `subagent.started` / `subagent.completed` (`run_id` optional when running outside an active root turn; shown in the activity line and dock while running)                                                                                                                                              |
 | `when_busy: steer \| followUp`                                | `default_busy_mode`; per-message `mode: "steer" \| "follow_up"`                                                                                                                                                                                                                                        |
-| `/stop` command                                               | `POST /usp/v0/sessions/main/stop`                                                                                                                                                                                                                                                                      |
+| `/stop` command                                               | `POST /usp/v1/sessions/main/stop`                                                                                                                                                                                                                                                                      |
 | `PolicyGate` Tier-2 approvals                                 | `approval.requested` with full `args`; `hashToolInvocation` already computes `SHA-256(tool \0 canonicalJson(args))`                                                                                                                                                                                    |
-| Approve → host-executed tool or single-use grant              | `POST /usp/v0/approvals/resolve` verifies `action_hash`, resolves atomically, broadcasts `approval.resolved`, returns `200`, and runs `resolveApproval` async: direct host tools emit `tool.started`/`tool.completed` with `approval_id` (no `run_id`), while Harness-dependent tools run a retry turn |
+| Approve → host-executed tool or single-use grant              | `POST /usp/v1/approvals/resolve` verifies `action_hash`, resolves atomically, broadcasts `approval.resolved`, returns `200`, and runs `resolveApproval` async: direct host tools emit `tool.started`/`tool.completed` with `approval_id` (no `run_id`), while Harness-dependent tools run a retry turn |
 | "Approve all" inline button                                   | `batch_approvals: true`; one resolution per approval (`allow_once`), each with its own hash                                                                                                                                                                                                            |
 | `CROSS-HOST WARNING` / `restricted` badges                    | `approval.requested.host_badge` & `approval.requested.warnings[]`                                                                                                                                                                                                                                      |
 | Clarifying questions _(deferred; optional)_                   | Day 1 advertises `capabilities.questions: false`; later add a non-blocking `ask_user` tool (see below)                                                                                                                                                                                                 |
 | `<copy>` outbound drafts & large excerpts                     | `artifact.created` (`kind: "draft" \| "markdown" \| "diff" \| "image"`)                                                                                                                                                                                                                                |
 | Schedules, reminders, Watch/Herdr deltas                      | Server-originated `run.started` / `message.created` (`origin: "schedule" \| "proactive"`) + doorbell (sealed preview when the device registered a key)                                                                                                                                                 |
-| Local `mlx_whisper` / Whisper STT                             | `POST /usp/v0/transcribe` returning a transcript the user reviews before sending                                                                                                                                                                                                                       |
-| Tell / Pushover critical escalations                          | Unchanged siren. Resolving an approval (`approve` scope) or advancing the read cursor (`read` scope) acknowledges escalations and cancels Pushover tags; `POST /usp/v0/sessions/main/messages` with a `send`-only token MUST NOT silence escalations                                                   |
+| Local `mlx_whisper` / Whisper STT                             | `POST /usp/v1/transcribe` returning a transcript the user reviews before sending                                                                                                                                                                                                                       |
+| Tell / Pushover critical escalations                          | Unchanged siren. Resolving an approval (`approve` scope) or advancing the read cursor (`read` scope) acknowledges escalations and cancels Pushover tags; `POST /usp/v1/sessions/main/messages` with a `send`-only token MUST NOT silence escalations                                                   |
 | Host slash commands (`/status`, `/usage`, `/new`, …)          | `commands[]` in `info`; a `/name` message is answered with `disposition: "handled"` and a `role: "system"` reply, with no model turn                                                                                                                                                                   |
-| `/approve`, `/deny`, `/approvals`                             | Not exposed as commands. Approvals resolve only through `POST /usp/v0/approvals/resolve` with the echoed hash; the dock lists what is pending                                                                                                                                                          |
+| `/approve`, `/deny`, `/approvals`                             | Not exposed as commands. Approvals resolve only through `POST /usp/v1/approvals/resolve` with the echoed hash; the dock lists what is pending                                                                                                                                                          |
 | `/new`, idle rollover, compaction                             | `marker.created` (`context_reset` \| `context_compacted`)                                                                                                                                                                                                                                              |
 | Schedule inline-keyboard buttons (pause, resume, run, delete) | Plain language (those schedule tools are Tier 1) or the `/schedules` reply                                                                                                                                                                                                                             |
-| iOS Shortcut / Action Button trigger                          | `POST /usp/v0/sessions/main/messages` with a `send`-scoped device token minted by the agent CLI                                                                                                                                                                                                        |
+| iOS Shortcut / Action Button trigger                          | `POST /usp/v1/sessions/main/messages` with a `send`-scoped device token minted by the agent CLI                                                                                                                                                                                                        |
 | Telegram `/pair`-style bootstrap                              | Agent CLI (or Telegram during cutover) mints the `#pair=` link                                                                                                                                                                                                                                         |
 
 PolicyGate's `canonicalJson` sorts object keys by UTF-16 code unit and serializes leaves with
@@ -71,7 +71,7 @@ and `run_deep_task` rather than holding an LLM turn open for hours:
 1. Persist a pending question row in SQLite (`question_id`, `prompt`, `options`, `allow_text`,
    `expires_at`, `status`), emit `question.requested` to Unharness (and inline keyboard buttons to
    Telegram if still active), and return immediately so the model ends its turn cleanly.
-2. When the user replies (`POST /usp/v0/sessions/main/messages` with `reply_to` and optional
+2. When the user replies (`POST /usp/v1/sessions/main/messages` with `reply_to` and optional
    `option_id`), atomically close the question (`question.resolved`), append the user message, and
    submit the answer into the durable conversation to start the next turn.
 
@@ -82,7 +82,7 @@ HTTP server behind Tailscale Serve HTTPS. That makes the agent the client's **ho
 owns the push subscription and issues an `HttpOnly` cookie credential.
 
 - `GET /` and static assets -> Unharness PWA bundle (`dist/`)
-- `/usp/v0/*` -> USP API & resumable SSE endpoints
+- `/usp/v1/*` -> USP API & resumable SSE endpoints
 - **Benefits:** Single HTTPS origin (`https://agent.example.ts.net`), zero CORS configuration,
   `HttpOnly; SameSite=Strict; Secure` cookie credential, and iOS Home Screen Web Push readiness.
 
@@ -101,7 +101,7 @@ Bun.serve({
     port: 4174,
     async fetch(request) {
         const url = new URL(request.url);
-        if (url.pathname.startsWith("/usp/v0/")) {
+        if (url.pathname.startsWith("/usp/v1/")) {
             return handleUspRequest(request);
         }
 
@@ -127,7 +127,7 @@ Bun.serve({
   `/assets/*` files, and weak `ETag` / `304 Not Modified` revalidation.
 - **SPA fallback without swallowing API routes:** Falls back extensionless `GET`/`HEAD` paths to
   `index.html`, returns `404` for missing static files with extensions, and returns `null` for
-  `/usp/v0/*` (configurable via `excludePrefixes`) and non-`GET`/`HEAD` methods.
+  `/usp/v1/*` (configurable via `excludePrefixes`) and non-`GET`/`HEAD` methods.
 
 Because only the home backend can wake the phone, the personal agent is also where attention from
 other systems should converge. It already watches Herdr; a coding session that needs the user
@@ -165,7 +165,7 @@ integrations intact:
 ## 4. Cutover Gates
 
 Telegram is retired in three steps. Each is proven on a real iPhone and a desktop, with the USP
-conformance suite (`packages/protocol`) passing against the agent's `/usp/v0` endpoint throughout.
+conformance suite (`packages/protocol`) passing against the agent's `/usp/v1` endpoint throughout.
 
 **Mirror** (Telegram still handles input):
 
@@ -185,10 +185,27 @@ conformance suite (`packages/protocol`) passing against the agent's `/usp/v0` en
 - Unsolicited scheduled briefing + Watch alert waking the closed iOS PWA via push and opening the
   target.
 
-**Cutover:**
+**Cutover (`usp/1` declared):**
 
-- Both channels deliver every proactive event for at least two weeks. Each notification Telegram
-  delivered and Unharness missed is counted; the target is zero.
-- Two consecutive weeks pass without needing Telegram. Anything that sends you back to it becomes a
-  backlog item, and the two weeks restart once it is fixed.
-- Telegram polling is disabled and `usp/1` is declared.
+- Both channels validated end-to-end; Telegram polling is optional/disabled once running directly on
+  Unharness, and the wire contract is declared stable as `usp/1` under `/usp/v1`.
+- **Refinements folded in from the live homelab + iPhone cutover:**
+    1. **Single durable sequence source:** Route _every_ durable event (including `POST /messages`,
+       slash command replies, and `message.updated` transitions) through the backend's SQLite-backed
+       event log rather than appending directly to an in-memory `SessionEventLog`. Otherwise a
+       container restart rewinds `seq` below a browser's IndexedDB `last_seq` and causes clients to
+       drop new user messages or leave optimistic bubbles stranded below replies.
+    2. **Inline visual artifacts:** Attach visual `artifact_id`s produced by tool calls directly onto
+       the assistant `message.created.parts` array (not only `tool.completed.artifact_id`) so images
+       and charts render inline without requiring the user to expand collapsed tool activity.
+    3. **Filter synthetic harness prompts and `<harness>` blocks:** Never emit internal reminder,
+       schedule, Watch, or Inbox prompts as `role: "user"` chat bubbles, and omit internal
+       `<harness>` / `Approval required (...)` tool-error rows that duplicate the dedicated
+       `approval.requested` card.
+    4. **Relative reminder delays:** Prefer `delay_seconds` (and reject past `due_iso`) on reminder
+       tools so models never compute stale timestamps that fire instantaneously.
+    5. **Container ergonomics:** Bake the built Unharness PWA bundle into `/srv/unharness-web`, expose
+       a unified `/usr/local/bin/agent` CLI (`serve`, `pair`, `doctor`, `healthcheck`, `version`)
+       using `exec bun` so the daemon stays PID 1, and support cloud voice STT fallback (OpenRouter
+       first when `OPENROUTER_API_KEY` is present, falling back to OpenAI) for slim Linux containers
+       without local Whisper binaries.

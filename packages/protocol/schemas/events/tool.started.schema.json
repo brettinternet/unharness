@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://unharness.dev/schemas/usp/v0/events/tool.started.schema.json",
+  "$id": "https://unharness.dev/schemas/usp/v1/events/tool.started.schema.json",
   "title": "tool.started",
   "type": "object",
   "properties": {

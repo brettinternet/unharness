@@ -43,7 +43,7 @@ describe("E2E: fast-stream performance & pin-to-end", () => {
         };
 
         const trace = await traceMainThreadTasks(browser, context, page, 4, async () => {
-          const sendRes = await fetch(`${server.url}/usp/v0/sessions/main/messages`, {
+          const sendRes = await fetch(`${server.url}/usp/v1/sessions/main/messages`, {
             method: "POST",
             headers: {
               "Content-Type": "application/json",

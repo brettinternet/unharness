@@ -278,7 +278,7 @@ export type SessionSnapshotEvent = z.infer<typeof SessionSnapshotEventSchema>;
 export const SessionUpdatedEventSchema = SessionSummarySchema;
 export type SessionUpdatedEvent = z.infer<typeof SessionUpdatedEventSchema>;
 
-/** Initial snapshot event on the backend stream (`GET /usp/v0/events`). */
+/** Initial snapshot event on the backend stream (`GET /usp/v1/events`). */
 export const SessionsSnapshotEventSchema = z.looseObject({
   sessions: z.array(SessionSummarySchema),
   pending_approvals: z.array(ApprovalRequestSchema),
@@ -452,7 +452,7 @@ export function parseSessionStreamEvent(
 }
 
 /**
- * Parse a backend SSE event (`GET /usp/v0/events`). Rejects malformed known events;
+ * Parse a backend SSE event (`GET /usp/v1/events`). Rejects malformed known events;
  * tolerates unknown event types and unknown fields.
  */
 export function parseBackendStreamEvent(

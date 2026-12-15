@@ -162,7 +162,7 @@ describe("pairing codes and device registry", () => {
 
     // Query-string token is never accepted.
     const queryTokenReq = new Request(
-      `https://agent.example.ts.net/usp/v0/info?token=${shortcut.token}`,
+      `https://agent.example.ts.net/usp/v1/info?token=${shortcut.token}`,
     );
     const queryAuth = await registry.authenticateRequest(queryTokenReq);
     expect(queryAuth.ok).toBe(false);
@@ -172,7 +172,7 @@ describe("pairing codes and device registry", () => {
     }
 
     // Valid bearer token: allowed for `send` and scope-free endpoints, 403 forbidden for `read`/`approve`.
-    const sendReq = new Request("https://agent.example.ts.net/usp/v0/sessions/main/messages", {
+    const sendReq = new Request("https://agent.example.ts.net/usp/v1/sessions/main/messages", {
       method: "POST",
       headers: { Authorization: `Bearer ${shortcut.token}` },
     });
@@ -232,7 +232,7 @@ describe("cookie-authenticated Origin CSRF validation", () => {
     }
 
     // Exact matching Origin + Sec-Fetch-Site: same-origin passes.
-    const okPost = new Request("https://agent.acme.ts.net/usp/v0/sessions/main/messages", {
+    const okPost = new Request("https://agent.acme.ts.net/usp/v1/sessions/main/messages", {
       method: "POST",
       headers: {
         Cookie: `usp_session=${paired.token}`,
@@ -250,7 +250,7 @@ describe("cookie-authenticated Origin CSRF validation", () => {
     }
 
     // Sibling tailnet host Origin (same-site CSRF on *.ts.net) fails closed with 403.
-    const siblingPost = new Request("https://agent.acme.ts.net/usp/v0/sessions/main/messages", {
+    const siblingPost = new Request("https://agent.acme.ts.net/usp/v1/sessions/main/messages", {
       method: "POST",
       headers: {
         Cookie: `usp_session=${paired.token}`,
@@ -269,7 +269,7 @@ describe("cookie-authenticated Origin CSRF validation", () => {
     }
 
     // Matching Origin but Sec-Fetch-Site: cross-site fails closed.
-    const badFetchSite = new Request("https://agent.acme.ts.net/usp/v0/info", {
+    const badFetchSite = new Request("https://agent.acme.ts.net/usp/v1/info", {
       method: "GET",
       headers: {
         Cookie: `usp_session=${paired.token}`,
@@ -280,7 +280,7 @@ describe("cookie-authenticated Origin CSRF validation", () => {
     expect(validateCookieOrigin(badFetchSite, ALLOWED).ok).toBe(false);
 
     // Mutating cookie request omitting Origin fails closed.
-    const missingOriginPost = new Request("https://agent.acme.ts.net/usp/v0/approvals/resolve", {
+    const missingOriginPost = new Request("https://agent.acme.ts.net/usp/v1/approvals/resolve", {
       method: "POST",
       headers: {
         Cookie: `usp_session=${paired.token}`,
@@ -299,7 +299,7 @@ describe("cookie-authenticated Origin CSRF validation", () => {
 
     // GET omitting Origin is allowed when Sec-Fetch-Site is same-origin (or absent),
     // but fails when allowedOrigins is empty or wildcard.
-    const safeGet = new Request("https://agent.acme.ts.net/usp/v0/sessions", {
+    const safeGet = new Request("https://agent.acme.ts.net/usp/v1/sessions", {
       method: "GET",
       headers: {
         Cookie: `usp_session=${paired.token}`,
@@ -311,7 +311,7 @@ describe("cookie-authenticated Origin CSRF validation", () => {
     expect(validateCookieOrigin(safeGet, ["*"]).ok).toBe(false);
 
     // Origin header with path/trailing slash is rejected strictly.
-    const pathOrigin = new Request("https://agent.acme.ts.net/usp/v0/info", {
+    const pathOrigin = new Request("https://agent.acme.ts.net/usp/v1/info", {
       method: "GET",
       headers: {
         Cookie: `usp_session=${paired.token}`,

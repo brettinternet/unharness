@@ -5,8 +5,8 @@ iOS Safari PWAs do not support the Web Share Target API. Instead, pair an Apple 
 quick prompts from the Action Button over Tailscale HTTPS.
 
 Because the Shortcut holds only the `send` scope (`docs/protocol.md` §2.1, `docs/security.md` §3),
-a leaked automation token can submit messages (`POST /usp/v0/sessions/:id/messages`) and transcribe
-audio (`POST /usp/v0/transcribe`), but **cannot** read sessions or history (`403 forbidden`),
+a leaked automation token can submit messages (`POST /usp/v1/sessions/:id/messages`) and transcribe
+audio (`POST /usp/v1/transcribe`), but **cannot** read sessions or history (`403 forbidden`),
 advance read cursors / silence escalations (`403 forbidden`), or resolve approvals (`403 forbidden`).
 
 ## 1. Mint a `send`-Scoped Device Token
@@ -24,7 +24,7 @@ Exchange the one-time code from the printed `#pair=<code>` fragment for a bearer
 seconds:
 
 ```sh
-curl -sS -X POST https://agent.example.ts.net/usp/v0/pair \
+curl -sS -X POST https://agent.example.ts.net/usp/v1/pair \
   -H 'Content-Type: application/json' \
   -d '{
     "code": "<pairing-code>",
@@ -48,7 +48,7 @@ strings. Confirm that your `send`-scoped token posts messages and is rejected ev
 
 ```sh
 # 1) Succeeds (202 Accepted): post a shared URL with client_context.input = "share"
-curl -i -sS -X POST https://agent.example.ts.net/usp/v0/sessions/main/messages \
+curl -i -sS -X POST https://agent.example.ts.net/usp/v1/sessions/main/messages \
   -H "Authorization: Bearer $UNHARNESS_SEND_TOKEN" \
   -H 'Content-Type: application/json' \
   -d '{
@@ -62,11 +62,11 @@ curl -i -sS -X POST https://agent.example.ts.net/usp/v0/sessions/main/messages \
   }'
 
 # 2) Fails closed (403 forbidden): reading sessions is not permitted
-curl -i -sS https://agent.example.ts.net/usp/v0/sessions \
+curl -i -sS https://agent.example.ts.net/usp/v1/sessions \
   -H "Authorization: Bearer $UNHARNESS_SEND_TOKEN"
 
 # 3) Fails closed (403 forbidden): resolving approvals is not permitted
-curl -i -sS -X POST https://agent.example.ts.net/usp/v0/approvals/resolve \
+curl -i -sS -X POST https://agent.example.ts.net/usp/v1/approvals/resolve \
   -H "Authorization: Bearer $UNHARNESS_SEND_TOKEN" \
   -H 'Content-Type: application/json' \
   -d '{
@@ -84,7 +84,7 @@ curl -i -sS -X POST https://agent.example.ts.net/usp/v0/approvals/resolve \
 ## 3. Share Sheet Shortcut: "Send to Unharness"
 
 Accepts **Text**, **URLs**, and **Images** from the iOS Share Sheet and posts them to
-`POST /usp/v0/sessions/main/messages` with `client_context.input: "share"`.
+`POST /usp/v1/sessions/main/messages` with `client_context.input: "share"`.
 
 ### Shortcut Settings
 
@@ -153,7 +153,7 @@ one cleanly in Shortcuts without third-party apps:
     Shortcuts JSON-encodes the `text` string automatically.)_
 6. **End If**
 7. **Get Contents of URL**:
-    - **URL**: `<BaseURL>/usp/v0/sessions/main/messages`
+    - **URL**: `<BaseURL>/usp/v1/sessions/main/messages`
     - **Method**: `POST`
     - **Headers**:
         - `Authorization`: `Bearer <Token>`
@@ -170,7 +170,7 @@ Trigger a hands-free or typed prompt directly from the iPhone Action Button over
    Prompt: `Ask Unharness`).
 3. Generate a fresh UUIDv7 `idempotency_key` as in §3.
 4. Add **Get Contents of URL**:
-    - **URL**: `https://agent.example.ts.net/usp/v0/sessions/main/messages`
+    - **URL**: `https://agent.example.ts.net/usp/v1/sessions/main/messages`
     - **Method**: `POST`
     - **Headers**:
         - `Authorization`: `Bearer <your send-scoped bearer token>`

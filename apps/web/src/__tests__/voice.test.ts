@@ -86,7 +86,7 @@ describe("audio level meter, transcript merge, and error classification", () => 
 });
 
 describe("transcribeAudio API and voice client_context", () => {
-  it("uploads raw audio with probed Content-Type to /usp/v0/transcribe and returns transcript text", async () => {
+  it("uploads raw audio with probed Content-Type to /usp/v1/transcribe and returns transcript text", async () => {
     const captured: Array<{ url: string; contentType: string | null; byteLength: number }> = [];
     const mockFetch: FetchLike = async (input, init) => {
       const headers = new Headers(init?.headers);
@@ -115,7 +115,7 @@ describe("transcribeAudio API and voice client_context", () => {
     expect(result.text).toBe("Check afternoon calendar");
     expect(captured).toEqual([
       {
-        url: "http://127.0.0.1:4174/usp/v0/transcribe",
+        url: "http://127.0.0.1:4174/usp/v1/transcribe",
         contentType: "audio/mp4",
         byteLength: 6,
       },

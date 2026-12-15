@@ -208,7 +208,7 @@ describe("E2E: push doorbells, sealed preview key lifecycle, #open= tap-through,
         });
         expect(idbAfterOff).toEqual({ hasKey: false, previewsEnabled: false });
 
-        // 5. Disable push -> DELETE /usp/v0/push/subscriptions/:id removes server record + IDB record.
+        // 5. Disable push -> DELETE /usp/v1/push/subscriptions/:id removes server record + IDB record.
         await enableBtn.click();
         await page.waitForFunction(
           () => document.querySelector('[data-testid="push-toggle"]')?.textContent === "Enable",
@@ -290,7 +290,7 @@ describe("E2E: push doorbells, sealed preview key lifecycle, #open= tap-through,
       async ({ server, page }) => {
         const sessionEventRequests: Array<string | null> = [];
         page.on("request", (req) => {
-          if (req.url().includes("/usp/v0/sessions/main/events")) {
+          if (req.url().includes("/usp/v1/sessions/main/events")) {
             sessionEventRequests.push(req.headers()["last-event-id"] ?? null);
           }
         });

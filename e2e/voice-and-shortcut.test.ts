@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { Browser, Page } from "playwright";
 import { launchE2EBrowser, withScenario } from "./helpers";
 
-const USP_BASE_PATH = "/usp/v0";
+const USP_BASE_PATH = "/usp/v1";
 
 let browser: Browser;
 
@@ -91,7 +91,7 @@ async function installMockVoiceApis(
 }
 
 describe("E2E: voice recording and send-scoped Shortcut", () => {
-  test("probes codec (audio/mp4 fallback), uploads to /usp/v0/transcribe, reviews transcript in composer, and handles cancel", async () => {
+  test("probes codec (audio/mp4 fallback), uploads to /usp/v1/transcribe, reviews transcript in composer, and handles cancel", async () => {
     const transcribeContentTypes: string[] = [];
 
     await withScenario(
@@ -103,7 +103,7 @@ describe("E2E: voice recording and send-scoped Shortcut", () => {
           // Simulate Safari/iOS WebKit where only audio/mp4 is supported.
           await installMockVoiceApis(page, { supportedTypes: ["audio/mp4"] });
           page.on("request", (req) => {
-            if (req.url().endsWith("/usp/v0/transcribe") && req.method() === "POST") {
+            if (req.url().endsWith("/usp/v1/transcribe") && req.method() === "POST") {
               transcribeContentTypes.push(req.headers()["content-type"] ?? "");
             }
           });

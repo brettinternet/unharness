@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://unharness.dev/schemas/usp/v0/events/text.delta.schema.json",
+  "$id": "https://unharness.dev/schemas/usp/v1/events/text.delta.schema.json",
   "title": "text.delta",
   "type": "object",
   "properties": {
