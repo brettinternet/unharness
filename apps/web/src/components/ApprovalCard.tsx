@@ -129,7 +129,7 @@ function HoldOptionButton({ option, disabled, onConfirm }: HoldOptionButtonProps
       onContextMenu={(event) => {
         if (holding) event.preventDefault();
       }}
-      className="touch-target relative inline-flex select-none items-center justify-center overflow-hidden rounded-xl bg-[var(--attention)] px-4 text-[var(--text-sm)] font-medium text-white disabled:cursor-not-allowed disabled:opacity-40"
+      className="touch-target relative inline-flex select-none items-center justify-center overflow-hidden rounded-xl bg-[var(--attention)] px-4 text-sm font-medium text-white disabled:cursor-not-allowed disabled:opacity-40"
     >
       <span
         aria-hidden="true"
@@ -312,12 +312,12 @@ export const ApprovalCard = memo(function ApprovalCard({
           {sessionTitle ? (
             <div
               data-testid="approval-session-title"
-              className="mb-0.5 text-[var(--text-xs)] font-medium text-[var(--text-muted)]"
+              className="mb-0.5 text-xs font-medium text-[var(--text-muted)]"
             >
               {sessionTitle}
             </div>
           ) : null}
-          <h3 className="break-words text-[var(--text-base)] font-semibold leading-[var(--leading-ui)] text-[var(--text-primary)]">
+          <h3 className="break-words text-base font-semibold leading-[var(--leading-ui)] text-[var(--text-primary)]">
             {approval.title || approval.tool_name}
           </h3>
         </div>
@@ -326,7 +326,7 @@ export const ApprovalCard = memo(function ApprovalCard({
             <span
               data-testid="approval-countdown"
               data-expired={countdown.expired ? "true" : "false"}
-              className={`rounded-full px-2 py-0.5 font-mono text-[var(--text-xs)] font-medium ${
+              className={`rounded-full px-2 py-0.5 font-mono text-xs font-medium ${
                 countdown.expired
                   ? "bg-[var(--attention)] text-white"
                   : "bg-[var(--attention-subtle)] text-[var(--attention-fg)]"
@@ -354,7 +354,7 @@ export const ApprovalCard = memo(function ApprovalCard({
           {approval.host_badge ? (
             <span
               data-testid="approval-host-badge"
-              className="inline-flex shrink-0 items-center rounded-lg border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-2 py-0.5 font-mono text-[var(--text-xs)] font-semibold whitespace-normal break-words text-[var(--text-primary)]"
+              className="inline-flex shrink-0 items-center rounded-lg border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-2 py-0.5 font-mono text-xs font-semibold whitespace-normal break-words text-[var(--text-primary)]"
             >
               host: {approval.host_badge}
             </span>
@@ -362,7 +362,7 @@ export const ApprovalCard = memo(function ApprovalCard({
           {isHighRisk ? (
             <span
               data-testid="approval-risk-badge"
-              className="inline-flex shrink-0 items-center rounded-lg border border-[var(--attention-border)] bg-[var(--attention-subtle)] px-2 py-0.5 text-[var(--text-xs)] font-semibold whitespace-normal break-words text-[var(--attention-fg)]"
+              className="inline-flex shrink-0 items-center rounded-lg border border-[var(--attention-border)] bg-[var(--attention-subtle)] px-2 py-0.5 text-xs font-semibold whitespace-normal break-words text-[var(--attention-fg)]"
             >
               HIGH RISK
             </span>
@@ -371,7 +371,7 @@ export const ApprovalCard = memo(function ApprovalCard({
             <span
               key={`${warning}:${idx}`}
               data-testid="approval-warning-badge"
-              className="inline-flex shrink-0 items-center rounded-lg bg-[var(--attention)] px-2 py-0.5 text-[var(--text-xs)] font-bold uppercase tracking-wide whitespace-normal break-words text-white"
+              className="inline-flex shrink-0 items-center rounded-lg bg-[var(--attention)] px-2 py-0.5 text-xs font-bold uppercase tracking-wide whitespace-normal break-words text-white"
             >
               {warning}
             </span>
@@ -382,11 +382,11 @@ export const ApprovalCard = memo(function ApprovalCard({
       {/* On-device payload preview derived from bound args */}
       <div
         data-testid="approval-args"
-        className="flex flex-col gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-2.5 text-[var(--text-sm)]"
+        className="flex flex-col gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-2.5 text-sm"
       >
         <div
           data-testid="approval-tool-name"
-          className="font-mono text-[var(--text-xs)] font-medium text-[var(--text-muted)]"
+          className="font-mono text-xs font-medium text-[var(--text-muted)]"
         >
           {approval.tool_name}
         </div>
@@ -401,10 +401,8 @@ export const ApprovalCard = memo(function ApprovalCard({
                   data-field-expanded={isCollapsed ? "false" : "true"}
                   className="flex flex-col gap-0.5 border-t border-[var(--border-subtle)] pt-1.5 first:border-t-0 first:pt-0"
                 >
-                  <dt className="font-mono text-[var(--text-xs)] text-[var(--text-muted)]">
-                    {field.label}
-                  </dt>
-                  <dd className="whitespace-pre-wrap break-words font-mono text-[var(--text-xs)] leading-[1.5] text-[var(--text-primary)]">
+                  <dt className="font-mono text-xs text-[var(--text-muted)]">{field.label}</dt>
+                  <dd className="whitespace-pre-wrap break-words font-mono text-xs leading-[1.5] text-[var(--text-primary)]">
                     {isCollapsed ? field.preview : field.value}
                   </dd>
                   {isCollapsed ? (
@@ -413,7 +411,7 @@ export const ApprovalCard = memo(function ApprovalCard({
                       data-testid="expand-arg-field"
                       data-expand-field={field.key}
                       onClick={() => expandField(field.key)}
-                      className="mt-1 self-start rounded-lg border border-[var(--border-strong)] bg-[var(--surface-canvas)] px-2.5 py-1 text-[var(--text-xs)] font-medium text-[var(--accent)] hover:bg-[var(--accent-subtle)]"
+                      className="mt-1 self-start rounded-lg border border-[var(--border-strong)] bg-[var(--surface-canvas)] px-2.5 py-1 text-xs font-medium text-[var(--accent)] hover:bg-[var(--accent-subtle)]"
                     >
                       Show full {field.label}
                     </button>
@@ -423,7 +421,7 @@ export const ApprovalCard = memo(function ApprovalCard({
             })}
           </dl>
         ) : (
-          <div className="font-mono text-[var(--text-xs)] text-[var(--text-muted)]">{"{}"}</div>
+          <div className="font-mono text-xs text-[var(--text-muted)]">{"{}"}</div>
         )}
 
         {isHighRisk && !allFieldsShown && longFields.length > 1 ? (
@@ -431,7 +429,7 @@ export const ApprovalCard = memo(function ApprovalCard({
             type="button"
             data-testid="expand-all-arg-fields"
             onClick={expandAllFields}
-            className="self-start rounded-lg border border-[var(--attention-border)] bg-[var(--attention-subtle)] px-2.5 py-1 text-[var(--text-xs)] font-medium text-[var(--attention-fg)] hover:opacity-90"
+            className="self-start rounded-lg border border-[var(--attention-border)] bg-[var(--attention-subtle)] px-2.5 py-1 text-xs font-medium text-[var(--attention-fg)] hover:opacity-90"
           >
             Show all fields
           </button>
@@ -443,7 +441,7 @@ export const ApprovalCard = memo(function ApprovalCard({
         <div
           role="alert"
           data-testid="approval-hash-mismatch"
-          className="rounded-xl border border-[var(--attention-border)] bg-[var(--attention-subtle)] px-3 py-2 text-[var(--text-xs)] font-medium text-[var(--attention-fg)]"
+          className="rounded-xl border border-[var(--attention-border)] bg-[var(--attention-subtle)] px-3 py-2 text-xs font-medium text-[var(--attention-fg)]"
         >
           Action hash mismatch — approval disabled.
         </div>
@@ -455,7 +453,7 @@ export const ApprovalCard = memo(function ApprovalCard({
           role="alert"
           data-testid="approval-result-status"
           data-result-status={activeResult}
-          className="rounded-xl border border-[var(--attention-border)] bg-[var(--attention-subtle)] px-3 py-2 text-[var(--text-xs)] font-medium text-[var(--attention-fg)]"
+          className="rounded-xl border border-[var(--attention-border)] bg-[var(--attention-subtle)] px-3 py-2 text-xs font-medium text-[var(--attention-fg)]"
         >
           {formatResolutionResultMessage(activeResult)}
         </div>
@@ -464,7 +462,7 @@ export const ApprovalCard = memo(function ApprovalCard({
       {errorMessage ? (
         <div
           role="alert"
-          className="rounded-xl border border-[var(--attention-border)] bg-[var(--attention-subtle)] px-3 py-2 text-[var(--text-xs)] text-[var(--attention-fg)]"
+          className="rounded-xl border border-[var(--attention-border)] bg-[var(--attention-subtle)] px-3 py-2 text-xs text-[var(--attention-fg)]"
         >
           {errorMessage}
         </div>
@@ -495,7 +493,7 @@ export const ApprovalCard = memo(function ApprovalCard({
               data-option-id={option.id}
               data-option-kind={option.kind}
               onClick={() => handleResolveOption(option)}
-              className={`touch-target state-transition rounded-xl px-4 text-[var(--text-sm)] font-medium disabled:cursor-not-allowed disabled:opacity-40 ${
+              className={`touch-target state-transition rounded-xl px-4 text-sm font-medium disabled:cursor-not-allowed disabled:opacity-40 ${
                 isApprove
                   ? "bg-[var(--attention)] text-white hover:opacity-90"
                   : "border border-[var(--border-strong)] bg-[var(--surface-elevated)] text-[var(--text-primary)] hover:bg-[var(--surface-subtle)]"
@@ -534,7 +532,7 @@ export const CollapsedApprovalRow = memo(function CollapsedApprovalRow({
       data-approval-id={row.approval.approval_id}
       data-approval-status={resolution?.status ?? "resolved"}
       data-seq-end={row.endSeq}
-      className="thread-row flex items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] px-3 py-2 text-[var(--text-xs)] text-[var(--text-secondary)]"
+      className="thread-row flex items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] px-3 py-2 text-xs text-[var(--text-secondary)]"
     >
       <div className="flex min-w-0 items-center gap-2">
         <span className="truncate font-medium text-[var(--text-primary)]">

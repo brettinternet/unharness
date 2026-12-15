@@ -68,12 +68,12 @@ export const QuestionCard = memo(function QuestionCard({
           {sessionTitle ? (
             <div
               data-testid="question-session-title"
-              className="mb-0.5 text-[var(--text-xs)] font-medium text-[var(--attention-fg)] opacity-80"
+              className="mb-0.5 text-xs font-medium text-[var(--attention-fg)] opacity-80"
             >
               {sessionTitle}
             </div>
           ) : null}
-          <p className="break-words text-[var(--text-sm)] font-medium leading-[var(--leading-ui)] text-[var(--attention-fg)]">
+          <p className="break-words text-sm font-medium leading-[var(--leading-ui)] text-[var(--attention-fg)]">
             {question.prompt}
           </p>
         </div>
@@ -82,7 +82,7 @@ export const QuestionCard = memo(function QuestionCard({
             type="button"
             data-testid="question-reply-in-composer"
             onClick={() => onBindToComposer(question)}
-            className="touch-target state-transition shrink-0 rounded-xl border border-[var(--attention-border)] bg-[var(--surface-canvas)] px-2.5 text-[var(--text-xs)] font-medium text-[var(--attention-fg)] hover:opacity-90"
+            className="touch-target state-transition shrink-0 rounded-xl border border-[var(--attention-border)] bg-[var(--surface-canvas)] px-2.5 text-xs font-medium text-[var(--attention-fg)] hover:opacity-90"
           >
             Reply
           </button>
@@ -99,7 +99,7 @@ export const QuestionCard = memo(function QuestionCard({
               data-testid="question-option"
               data-option-id={option.id}
               onClick={() => handleSelectOption(option)}
-              className="touch-target state-transition rounded-xl border border-[var(--attention-border)] bg-[var(--surface-canvas)] px-3 text-[var(--text-sm)] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-elevated)] disabled:cursor-not-allowed disabled:opacity-40"
+              className="touch-target state-transition rounded-xl border border-[var(--attention-border)] bg-[var(--surface-canvas)] px-3 text-sm font-medium text-[var(--text-primary)] hover:bg-[var(--surface-elevated)] disabled:cursor-not-allowed disabled:opacity-40"
             >
               {option.label}
             </button>
@@ -126,7 +126,7 @@ export const CollapsedQuestionRow = memo(function CollapsedQuestionRow({
       data-question-id={row.question.question_id}
       data-question-status={status}
       data-seq-end={row.endSeq}
-      className="thread-row flex items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] px-3 py-2 text-[var(--text-xs)] text-[var(--text-secondary)]"
+      className="thread-row flex items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] px-3 py-2 text-xs text-[var(--text-secondary)]"
     >
       <span className="truncate font-medium text-[var(--text-primary)]">{row.question.prompt}</span>
       <span

@@ -41,7 +41,7 @@ const SessionRow = memo(function SessionRow({
         type="button"
         aria-current={active ? "page" : undefined}
         onClick={() => onSelect(session.id)}
-        className="touch-target flex min-w-0 flex-1 items-center gap-2 rounded-xl px-2.5 py-2 text-left text-[var(--text-sm)] font-medium"
+        className="touch-target flex min-w-0 flex-1 items-center gap-2 rounded-xl px-2.5 py-2 text-left text-sm font-medium"
       >
         <span
           data-testid="session-activity-dot"
@@ -56,7 +56,7 @@ const SessionRow = memo(function SessionRow({
         {needsYouCount > 0 ? (
           <span
             data-testid="session-needs-you-badge"
-            className="inline-flex shrink-0 items-center rounded-full bg-[var(--attention-subtle)] px-1.5 py-0.5 text-[var(--text-xs)] font-semibold text-[var(--attention)]"
+            className="inline-flex shrink-0 items-center rounded-full bg-[var(--attention-subtle)] px-1.5 py-0.5 text-xs font-semibold text-[var(--attention)]"
           >
             {needsYouCount}
             <span className="sr-only"> needs you</span>
@@ -65,7 +65,7 @@ const SessionRow = memo(function SessionRow({
         {unread > 0 ? (
           <span
             data-testid="session-unread-badge"
-            className="inline-flex shrink-0 items-center rounded-full bg-[var(--accent-subtle)] px-1.5 py-0.5 text-[var(--text-xs)] font-medium text-[var(--accent)]"
+            className="inline-flex shrink-0 items-center rounded-full bg-[var(--accent-subtle)] px-1.5 py-0.5 text-xs font-medium text-[var(--accent)]"
           >
             {unread}
             <span className="sr-only"> unread</span>
@@ -82,7 +82,7 @@ const SessionRow = memo(function SessionRow({
           event.stopPropagation();
           onTogglePin(session.id);
         }}
-        className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-[var(--text-xs)] transition-opacity ${
+        className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-xs transition-opacity ${
           pinned
             ? "text-[var(--accent)] opacity-100"
             : "text-[var(--text-muted)] opacity-60 hover:opacity-100 md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100"
@@ -115,9 +115,7 @@ function SessionGroups({ ordered, activeSessionId, onSelect, onTogglePin }: Sess
           className="flex flex-col gap-0.5"
         >
           {showGroupLabels ? (
-            <div className="px-2.5 pb-1 text-[var(--text-xs)] font-medium text-[var(--text-muted)]">
-              Pinned
-            </div>
+            <div className="px-2.5 pb-1 text-xs font-medium text-[var(--text-muted)]">Pinned</div>
           ) : null}
           {ordered.pinned.map((item) => (
             <SessionRow
@@ -138,9 +136,7 @@ function SessionGroups({ ordered, activeSessionId, onSelect, onTogglePin }: Sess
           className="flex flex-col gap-0.5"
         >
           {showGroupLabels ? (
-            <div className="px-2.5 pb-1 text-[var(--text-xs)] font-medium text-[var(--text-muted)]">
-              Recent
-            </div>
+            <div className="px-2.5 pb-1 text-xs font-medium text-[var(--text-muted)]">Recent</div>
           ) : null}
           {ordered.recent.map((item) => (
             <SessionRow
@@ -189,7 +185,7 @@ function NavContent({
     <>
       <div className="flex h-12 shrink-0 items-center gap-2 border-b border-[var(--border-subtle)] px-3">
         <img src="/icons/icon.svg" alt="" className="h-6 w-6 rounded-md" />
-        <span className="min-w-0 flex-1 truncate text-[var(--text-sm)] font-semibold text-[var(--text-primary)]">
+        <span className="min-w-0 flex-1 truncate text-sm font-semibold text-[var(--text-primary)]">
           {displayName}
         </span>
         {hasMultipleSessions ? (
@@ -198,7 +194,7 @@ function NavContent({
             data-testid="open-cmd-k"
             aria-label="Switch session"
             onClick={onOpenPalette}
-            className="rounded-lg border border-[var(--border-subtle)] px-2 py-0.5 font-mono text-[var(--text-xs)] text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
+            className="rounded-lg border border-[var(--border-subtle)] px-2 py-0.5 font-mono text-xs text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
           >
             ⌘K
           </button>
@@ -230,13 +226,13 @@ function NavContent({
           data-testid="open-settings-button"
           aria-label="Settings"
           onClick={onOpenSettings}
-          className="touch-target state-transition flex w-full items-center gap-2 rounded-xl px-2.5 text-left text-[var(--text-sm)] font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
+          className="touch-target state-transition flex w-full items-center gap-2 rounded-xl px-2.5 text-left text-sm font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
         >
           <SettingsIcon size={18} />
           <span className="flex-1">Settings</span>
           <span
             data-testid="nav-connection-status"
-            className="text-[var(--text-xs)] font-normal text-[var(--text-muted)]"
+            className="text-xs font-normal text-[var(--text-muted)]"
           >
             {CONNECTION_LABEL[status]}
           </span>
@@ -424,7 +420,7 @@ export function SessionPalette({
             }
           }}
           placeholder="Switch session…"
-          className="w-full border-b border-[var(--border-subtle)] bg-transparent px-4 py-3 text-[var(--text-base)] text-[var(--text-primary)] outline-none placeholder:text-[var(--text-muted)]"
+          className="w-full border-b border-[var(--border-subtle)] bg-transparent px-4 py-3 text-base text-[var(--text-primary)] outline-none placeholder:text-[var(--text-muted)]"
         />
         <div id="session-palette-list" role="listbox" className="max-h-72 overflow-y-auto p-1.5">
           {filtered.map((item, idx) => {
@@ -440,7 +436,7 @@ export function SessionPalette({
                 data-session-id={item.session.id}
                 onMouseEnter={() => setSelectedIndex(idx)}
                 onClick={() => commitSelection(idx)}
-                className={`flex w-full items-center gap-2 rounded-xl px-3 py-2.5 text-left text-[var(--text-sm)] font-medium ${
+                className={`flex w-full items-center gap-2 rounded-xl px-3 py-2.5 text-left text-sm font-medium ${
                   isSelected
                     ? "bg-[var(--surface-subtle)] text-[var(--text-primary)]"
                     : "text-[var(--text-secondary)]"
@@ -454,16 +450,14 @@ export function SessionPalette({
                 <span className="min-w-0 flex-1 truncate">
                   {item.session.title || item.session.id}
                 </span>
-                {item.pinned ? (
-                  <span className="text-[var(--text-xs)] text-[var(--accent)]">Pinned</span>
-                ) : null}
+                {item.pinned ? <span className="text-xs text-[var(--accent)]">Pinned</span> : null}
                 {item.needsYouCount > 0 ? (
-                  <span className="inline-flex shrink-0 items-center rounded-full bg-[var(--attention-subtle)] px-1.5 py-0.5 text-[var(--text-xs)] font-semibold text-[var(--attention)]">
+                  <span className="inline-flex shrink-0 items-center rounded-full bg-[var(--attention-subtle)] px-1.5 py-0.5 text-xs font-semibold text-[var(--attention)]">
                     {item.needsYouCount}
                   </span>
                 ) : null}
                 {item.session.unread_count > 0 ? (
-                  <span className="inline-flex shrink-0 items-center rounded-full bg-[var(--accent-subtle)] px-1.5 py-0.5 text-[var(--text-xs)] font-medium text-[var(--accent)]">
+                  <span className="inline-flex shrink-0 items-center rounded-full bg-[var(--accent-subtle)] px-1.5 py-0.5 text-xs font-medium text-[var(--accent)]">
                     {item.session.unread_count}
                   </span>
                 ) : null}

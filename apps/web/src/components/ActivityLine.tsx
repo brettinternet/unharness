@@ -69,13 +69,10 @@ const ActivityStepItem = memo(function ActivityStepItem({
         onClick={() => {
           if (expandable) setOpen((prev) => !prev);
         }}
-        className="touch-target state-transition flex w-full items-center justify-between gap-2 px-2.5 py-1.5 text-left text-[var(--text-sm)] text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)] disabled:hover:bg-transparent"
+        className="touch-target state-transition flex w-full items-center justify-between gap-2 px-2.5 py-1.5 text-left text-sm text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)] disabled:hover:bg-transparent"
       >
         <span className="flex min-w-0 items-center gap-2">
-          <span
-            aria-hidden="true"
-            className="shrink-0 text-[var(--text-xs)] text-[var(--text-muted)]"
-          >
+          <span aria-hidden="true" className="shrink-0 text-xs text-[var(--text-muted)]">
             {expandable ? (
               open ? (
                 <ChevronDownIcon size={12} />
@@ -89,16 +86,14 @@ const ActivityStepItem = memo(function ActivityStepItem({
           <span className="truncate">{step.label}</span>
         </span>
         {metaParts.length > 0 ? (
-          <span className="shrink-0 text-[var(--text-xs)] text-[var(--text-muted)]">
-            {metaParts.join(" · ")}
-          </span>
+          <span className="shrink-0 text-xs text-[var(--text-muted)]">{metaParts.join(" · ")}</span>
         ) : null}
       </button>
 
       {open && step.detail ? (
         <div
           data-activity-step-detail={step.id}
-          className="space-y-1.5 bg-[var(--surface-elevated)] px-3 py-2 text-[var(--text-xs)] text-[var(--text-secondary)]"
+          className="space-y-1.5 bg-[var(--surface-elevated)] px-3 py-2 text-xs text-[var(--text-secondary)]"
         >
           {step.detail.thinkingText ? (
             <p className="whitespace-pre-wrap break-words leading-[var(--leading-prose)]">
@@ -112,7 +107,7 @@ const ActivityStepItem = memo(function ActivityStepItem({
             <div className="font-mono text-[var(--text-muted)]">{step.detail.model}</div>
           ) : null}
           {step.detail.argsPreview ? (
-            <pre className="overflow-x-auto rounded-lg bg-[var(--surface-subtle)] p-2 font-mono text-[var(--text-xs)] text-[var(--text-primary)]">
+            <pre className="overflow-x-auto rounded-lg bg-[var(--surface-subtle)] p-2 font-mono text-xs text-[var(--text-primary)]">
               {step.detail.argsPreview}
             </pre>
           ) : null}
@@ -140,7 +135,7 @@ const ActivityStepItem = memo(function ActivityStepItem({
                   };
                   onOpenArtifact(ref);
                 }}
-                className="touch-target state-transition inline-flex items-center rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-2.5 text-[var(--text-xs)] font-medium text-[var(--accent)] hover:bg-[var(--accent-subtle)]"
+                className="touch-target state-transition inline-flex items-center rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-2.5 text-xs font-medium text-[var(--accent)] hover:bg-[var(--accent-subtle)]"
               >
                 Open {artifacts?.[step.detail.artifactId]?.title ?? step.detail.artifactId}
               </button>
@@ -179,7 +174,7 @@ export const ActivityLine = memo(function ActivityLine({
         aria-expanded={expanded}
         aria-label={`Activity: ${row.summary}`}
         onClick={() => setExpanded((prev) => !prev)}
-        className="touch-target state-transition flex w-full items-center gap-2 rounded-xl px-1 text-left text-[var(--text-xs)] text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-secondary)]"
+        className="touch-target state-transition flex w-full items-center gap-2 rounded-xl px-1 text-left text-xs text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-secondary)]"
       >
         <span aria-hidden="true" className="shrink-0">
           {expanded ? <ChevronDownIcon size={12} /> : <ChevronRightIcon size={12} />}

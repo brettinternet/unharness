@@ -18,7 +18,7 @@ export function PairingScreen({ busy, error, onSubmitPairing }: PairingScreenPro
   return (
     <main className="app-shell flex flex-col items-center justify-center px-4">
       <div className="w-full max-w-[24rem]">
-        <h1 className="text-[var(--text-lg)] font-semibold tracking-tight text-[var(--text-primary)]">
+        <h1 className="text-lg font-semibold tracking-tight text-[var(--text-primary)]">
           Unharness
         </h1>
 
@@ -34,17 +34,17 @@ export function PairingScreen({ busy, error, onSubmitPairing }: PairingScreenPro
             value={input}
             onChange={(event) => setInput(event.target.value)}
             disabled={busy}
-            className="touch-target w-full rounded-xl border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-3.5 text-[var(--text-base)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] disabled:opacity-60"
+            className="touch-target w-full rounded-xl border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-3.5 text-base text-[var(--text-primary)] placeholder:text-[var(--text-muted)] disabled:opacity-60"
           />
           {error ? (
-            <p role="alert" className="text-[var(--text-sm)] text-[var(--attention)]">
+            <p role="alert" className="text-sm text-[var(--attention)]">
               {error}
             </p>
           ) : null}
           <button
             type="submit"
             disabled={busy || input.trim().length === 0}
-            className="touch-target state-transition rounded-xl bg-[var(--accent)] px-4 text-[var(--text-base)] font-medium text-[var(--accent-fg)] hover:bg-[var(--accent-hover)] disabled:opacity-40"
+            className="touch-target state-transition rounded-xl bg-[var(--accent)] px-4 text-base font-medium text-[var(--accent-fg)] hover:bg-[var(--accent-hover)] disabled:opacity-40"
           >
             {busy ? "Pairing…" : "Pair"}
           </button>
@@ -61,8 +61,8 @@ export function InsecureTransportScreen({ message }: { message: string }) {
         role="alert"
         className="w-full max-w-[26rem] rounded-2xl border border-[var(--attention-border)] bg-[var(--attention-subtle)] p-5 text-[var(--attention-fg)]"
       >
-        <h1 className="text-[var(--text-lg)] font-semibold">HTTPS required</h1>
-        <p className="mt-2 text-[var(--text-sm)]">{message}</p>
+        <h1 className="text-lg font-semibold">HTTPS required</h1>
+        <p className="mt-2 text-sm">{message}</p>
       </div>
     </main>
   );

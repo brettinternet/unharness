@@ -48,7 +48,7 @@ export const DiffView = memo(function DiffView({ text }: { text: string }) {
   return (
     <pre
       data-artifact-diff="true"
-      className="overflow-x-auto rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] py-2 font-mono text-[var(--text-xs)] leading-[1.55]"
+      className="overflow-x-auto rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] py-2 font-mono text-xs leading-[1.55]"
     >
       <code>
         {lines.map((line, index) => {
@@ -58,9 +58,9 @@ export const DiffView = memo(function DiffView({ text }: { text: string }) {
           } else if (line.kind === "hunk") {
             rowClass = "bg-[var(--accent-subtle)] px-3 text-[var(--accent)]";
           } else if (line.kind === "add") {
-            rowClass = "bg-emerald-500/12 px-3 text-emerald-700 dark:text-emerald-300";
+            rowClass = "bg-[var(--diff-add-bg)] px-3 text-[var(--diff-add-text)]";
           } else if (line.kind === "remove") {
-            rowClass = "bg-rose-500/12 px-3 text-rose-700 dark:text-rose-300";
+            rowClass = "bg-[var(--diff-remove-bg)] px-3 text-[var(--diff-remove-text)]";
           }
           return (
             <div key={index} data-diff-line={line.kind} className={rowClass}>
@@ -127,7 +127,7 @@ export const ArtifactBodyContent = memo(function ArtifactBodyContent({
             src={blobUrl}
             alt={artifact.title}
             data-artifact-svg="img"
-            className="max-h-[70dvh] max-w-full object-contain"
+            className="max-h-[70dvh] w-full max-w-full object-contain"
           />
         </div>
       );
@@ -136,7 +136,7 @@ export const ArtifactBodyContent = memo(function ArtifactBodyContent({
       const safeMime = getSafeImageMimeType(mimeType, "image");
       if (!blobUrl || safeMime === "application/octet-stream") {
         return (
-          <p className="text-[var(--text-sm)] text-[var(--text-secondary)]">
+          <p className="text-sm text-[var(--text-secondary)]">
             Unsupported image type ({mimeType}).
           </p>
         );
@@ -157,7 +157,7 @@ export const ArtifactBodyContent = memo(function ArtifactBodyContent({
       return (
         <MarkdownContent
           text={text}
-          className="text-[var(--text-base)] leading-[var(--leading-prose)] text-[var(--text-primary)]"
+          className="text-base leading-[var(--leading-prose)] text-[var(--text-primary)]"
         />
       );
 
@@ -169,7 +169,7 @@ export const ArtifactBodyContent = memo(function ArtifactBodyContent({
       return (
         <pre
           data-artifact-json="true"
-          className="overflow-x-auto rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-3 font-mono text-[var(--text-xs)] leading-[1.55] text-[var(--text-primary)]"
+          className="overflow-x-auto rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-3 font-mono text-xs leading-[1.55] text-[var(--text-primary)]"
         >
           <code>{formatted}</code>
         </pre>
@@ -183,7 +183,7 @@ export const ArtifactBodyContent = memo(function ArtifactBodyContent({
       return (
         <pre
           data-artifact-text="true"
-          className="whitespace-pre-wrap break-words rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-3 font-mono text-[var(--text-xs)] leading-[var(--leading-prose)] text-[var(--text-primary)]"
+          className="whitespace-pre-wrap break-words rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-3 font-mono text-xs leading-[var(--leading-prose)] text-[var(--text-primary)]"
         >
           {text}
         </pre>
@@ -332,7 +332,7 @@ export const ArtifactViewer = memo(function ArtifactViewer({
 
   if (fullscreen && isMedia) {
     const toolbarButton =
-      "touch-target state-transition flex items-center justify-center rounded-xl px-3 text-[var(--text-sm)] font-medium text-white/80 hover:bg-white/10 hover:text-white";
+      "touch-target state-transition flex items-center justify-center rounded-xl px-3 text-sm font-medium text-white/80 hover:bg-white/10 hover:text-white";
     return (
       <div
         role="dialog"
@@ -358,11 +358,9 @@ export const ArtifactViewer = memo(function ArtifactViewer({
           }}
         >
           <div className="min-w-0 flex-1">
-            <h2 className="truncate text-[var(--text-base)] font-semibold">{artifact.title}</h2>
+            <h2 className="truncate text-base font-semibold">{artifact.title}</h2>
             {byteSize > 0 ? (
-              <span className="font-mono text-[var(--text-xs)] text-white/60">
-                {formatByteSize(byteSize)}
-              </span>
+              <span className="font-mono text-xs text-white/60">{formatByteSize(byteSize)}</span>
             ) : null}
           </div>
           <div className="flex shrink-0 items-center gap-1">
@@ -409,11 +407,11 @@ export const ArtifactViewer = memo(function ArtifactViewer({
           style={{ paddingBottom: "max(1rem, env(safe-area-inset-bottom))" }}
         >
           {loading ? (
-            <p role="status" className="m-auto text-[var(--text-sm)] text-white/70">
+            <p role="status" className="m-auto text-sm text-white/70">
               Loading…
             </p>
           ) : error ? (
-            <p role="alert" className="m-auto text-[var(--text-sm)] text-white/90">
+            <p role="alert" className="m-auto text-sm text-white/90">
               {error}
             </p>
           ) : blobUrl ? (
@@ -425,11 +423,13 @@ export const ArtifactViewer = memo(function ArtifactViewer({
               className={
                 zoomed
                   ? "m-auto max-w-none shrink-0"
-                  : "pointer-events-auto max-h-full max-w-full object-contain"
+                  : artifact.kind === "svg"
+                    ? "pointer-events-auto h-full max-h-full w-full max-w-full object-contain"
+                    : "pointer-events-auto max-h-full max-w-full object-contain"
               }
             />
           ) : result ? (
-            <p className="m-auto text-[var(--text-sm)] text-white/70">Unsupported image type.</p>
+            <p className="m-auto text-sm text-white/70">Unsupported image type.</p>
           ) : null}
         </div>
       </div>
@@ -477,10 +477,10 @@ export const ArtifactViewer = memo(function ArtifactViewer({
 
         <header className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-4 py-2.5">
           <div className="min-w-0 flex-1">
-            <h2 className="truncate text-[var(--text-base)] font-semibold leading-[var(--leading-ui)]">
+            <h2 className="truncate text-base font-semibold leading-[var(--leading-ui)]">
               {artifact.title}
             </h2>
-            <div className="mt-0.5 flex items-center gap-2 text-[var(--text-xs)] text-[var(--text-muted)]">
+            <div className="mt-0.5 flex items-center gap-2 text-xs text-[var(--text-muted)]">
               <span>{kindLabel}</span>
               {byteSize > 0 ? <span className="font-mono">{formatByteSize(byteSize)}</span> : null}
             </div>
@@ -491,7 +491,7 @@ export const ArtifactViewer = memo(function ArtifactViewer({
               <button
                 type="button"
                 onClick={() => void handleCopy()}
-                className="touch-target state-transition rounded-xl px-3 text-[var(--text-sm)] font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
+                className="touch-target state-transition rounded-xl px-3 text-sm font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
               >
                 {copied ? "Copied" : "Copy"}
               </button>
@@ -501,7 +501,7 @@ export const ArtifactViewer = memo(function ArtifactViewer({
               aria-label={fullscreen ? "Exit full screen" : "View full screen"}
               data-testid="artifact-fullscreen-toggle"
               onClick={() => setFullscreen((f) => !f)}
-              className="touch-target state-transition flex items-center justify-center rounded-xl text-[var(--text-lg)] text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
+              className="touch-target state-transition flex items-center justify-center rounded-xl text-lg text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
             >
               {fullscreen ? <CompressIcon /> : <ExpandIcon />}
             </button>
@@ -511,7 +511,7 @@ export const ArtifactViewer = memo(function ArtifactViewer({
               aria-label="Close artifact viewer"
               data-testid="artifact-viewer-close"
               onClick={onClose}
-              className="touch-target state-transition flex items-center justify-center rounded-xl text-[var(--text-lg)] text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
+              className="touch-target state-transition flex items-center justify-center rounded-xl text-lg text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
             >
               <CloseIcon />
             </button>
@@ -530,13 +530,13 @@ export const ArtifactViewer = memo(function ArtifactViewer({
             <div
               role="status"
               aria-label="Loading artifact"
-              className="py-8 text-center text-[var(--text-sm)] text-[var(--text-muted)]"
+              className="py-8 text-center text-sm text-[var(--text-muted)]"
             >
               Loading…
             </div>
           ) : error ? (
             <div className="flex flex-col items-start gap-3 py-4">
-              <p role="alert" className="text-[var(--text-sm)] text-[var(--attention)]">
+              <p role="alert" className="text-sm text-[var(--attention)]">
                 {error}
               </p>
               <button
@@ -547,7 +547,7 @@ export const ArtifactViewer = memo(function ArtifactViewer({
                     count: prev?.artifactId === artifact.artifactId ? prev.count + 1 : 1,
                   }))
                 }
-                className="touch-target state-transition rounded-xl border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-3.5 text-[var(--text-sm)] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-subtle)]"
+                className="touch-target state-transition rounded-xl border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-3.5 text-sm font-medium text-[var(--text-primary)] hover:bg-[var(--surface-subtle)]"
               >
                 Retry
               </button>

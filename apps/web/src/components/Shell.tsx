@@ -286,7 +286,7 @@ export function Shell({
               ) : null}
             </button>
             <div className="flex min-w-0 items-center gap-2" data-unread-count={unreadCount}>
-              <h1 className="truncate text-[var(--text-base)] font-semibold leading-[var(--leading-ui)]">
+              <h1 className="truncate text-base font-semibold leading-[var(--leading-ui)]">
                 {headerTitle}
               </h1>
               {unreadCount > 0 ? (
@@ -294,7 +294,7 @@ export function Shell({
                   role="status"
                   data-testid="unread-badge"
                   aria-label={`${unreadCount} unread`}
-                  className="inline-flex shrink-0 items-center rounded-full bg-[var(--accent-subtle)] px-2 py-0.5 text-[var(--text-xs)] font-medium text-[var(--accent)]"
+                  className="inline-flex shrink-0 items-center rounded-full bg-[var(--accent-subtle)] px-2 py-0.5 text-xs font-medium text-[var(--accent)]"
                 >
                   {unreadCount}
                 </span>
@@ -362,13 +362,13 @@ export function Shell({
             className="shrink-0 border-t border-[var(--border-subtle)] bg-[var(--surface-elevated)]"
           >
             <div className="mx-auto flex w-full max-w-[var(--column-max-width)] items-center justify-between gap-3 px-3 py-1 sm:px-4">
-              <span className="truncate text-[var(--text-sm)] text-[var(--text-secondary)]">
+              <span className="truncate text-sm text-[var(--text-secondary)]">
                 Can&apos;t reach {backend.displayName}
               </span>
               <button
                 type="button"
                 onClick={onRetryConnection}
-                className="touch-target state-transition shrink-0 rounded-xl px-3 text-[var(--text-sm)] font-medium text-[var(--accent)] hover:bg-[var(--accent-subtle)]"
+                className="touch-target state-transition shrink-0 rounded-xl px-3 text-sm font-medium text-[var(--accent)] hover:bg-[var(--accent-subtle)]"
               >
                 Retry
               </button>

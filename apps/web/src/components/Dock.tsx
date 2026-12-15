@@ -457,11 +457,11 @@ export const Dock = memo(function Dock({
               prev === approval.approval_id ? null : approval.approval_id,
             );
           }}
-          className="touch-target state-transition flex w-full flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--attention-border)] bg-[var(--attention-subtle)] px-3 py-1.5 text-left text-[var(--text-sm)] text-[var(--attention-fg)] hover:opacity-95"
+          className="touch-target state-transition flex w-full flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--attention-border)] bg-[var(--attention-subtle)] px-3 py-1.5 text-left text-sm text-[var(--attention-fg)] hover:opacity-95"
         >
           <span className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
             {sessionTitle ? (
-              <span className="shrink-0 rounded-md bg-[var(--surface-canvas)]/70 px-1.5 py-0.5 text-[var(--text-xs)] font-medium text-[var(--text-secondary)]">
+              <span className="shrink-0 rounded-md bg-[var(--surface-canvas)]/70 px-1.5 py-0.5 text-xs font-medium text-[var(--text-secondary)]">
                 {sessionTitle}
               </span>
             ) : null}
@@ -471,30 +471,30 @@ export const Dock = memo(function Dock({
           </span>
           <span className="flex shrink-0 flex-wrap items-center gap-1.5">
             {approval.host_badge ? (
-              <span className="rounded-md border border-[var(--border-strong)] bg-[var(--surface-canvas)] px-1.5 py-0.5 font-mono text-[var(--text-xs)] font-semibold text-[var(--text-primary)]">
+              <span className="rounded-md border border-[var(--border-strong)] bg-[var(--surface-canvas)] px-1.5 py-0.5 font-mono text-xs font-semibold text-[var(--text-primary)]">
                 {approval.host_badge}
               </span>
             ) : null}
             {approval.warnings.map((w, idx) => (
               <span
                 key={`${w}:${idx}`}
-                className="rounded-md bg-[var(--attention)] px-1.5 py-0.5 text-[var(--text-xs)] font-bold uppercase text-white"
+                className="rounded-md bg-[var(--attention)] px-1.5 py-0.5 text-xs font-bold uppercase text-white"
               >
                 {w}
               </span>
             ))}
             {approval.risk === "high" ? (
-              <span className="rounded-md border border-[var(--attention-border)] bg-[var(--surface-canvas)] px-1.5 py-0.5 text-[var(--text-xs)] font-semibold text-[var(--attention-fg)]">
+              <span className="rounded-md border border-[var(--attention-border)] bg-[var(--surface-canvas)] px-1.5 py-0.5 text-xs font-semibold text-[var(--attention-fg)]">
                 High risk
               </span>
             ) : null}
             {hashMismatch ? (
-              <span className="rounded-md bg-[var(--attention)] px-1.5 py-0.5 text-[var(--text-xs)] font-semibold text-white">
+              <span className="rounded-md bg-[var(--attention)] px-1.5 py-0.5 text-xs font-semibold text-white">
                 Hash mismatch
               </span>
             ) : null}
             {countdown.label ? (
-              <span className="font-mono text-[var(--text-xs)] font-medium">{countdown.label}</span>
+              <span className="font-mono text-xs font-medium">{countdown.label}</span>
             ) : null}
           </span>
         </button>
@@ -530,7 +530,7 @@ export const Dock = memo(function Dock({
           {/* Batch approve control (capability-gated, allow_once only, excluding unreviewed high risk) */}
           {canBatchApprove && batchEligible.length >= 2 ? (
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[var(--text-xs)] font-medium text-[var(--text-secondary)]">
+              <span className="text-xs font-medium text-[var(--text-secondary)]">
                 Needs you ({needsYouCount})
               </span>
               <button
@@ -538,7 +538,7 @@ export const Dock = memo(function Dock({
                 data-testid="batch-approve-button"
                 disabled={batchBusy}
                 onClick={handleBatchApprove}
-                className="touch-target state-transition rounded-xl bg-[var(--attention)] px-3 text-[var(--text-xs)] font-semibold text-white hover:opacity-90 disabled:opacity-40"
+                className="touch-target state-transition rounded-xl bg-[var(--attention)] px-3 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-40"
               >
                 {batchBusy ? "Approving…" : `Approve all (${batchEligible.length})`}
               </button>
@@ -550,7 +550,7 @@ export const Dock = memo(function Dock({
             <div
               role="alert"
               data-testid="batch-approve-results"
-              className="flex items-start justify-between gap-2 rounded-xl border border-[var(--attention-border)] bg-[var(--attention-subtle)] px-3 py-2 text-[var(--text-xs)] text-[var(--attention-fg)]"
+              className="flex items-start justify-between gap-2 rounded-xl border border-[var(--attention-border)] bg-[var(--attention-subtle)] px-3 py-2 text-xs text-[var(--attention-fg)]"
             >
               <ul className="flex flex-col gap-1">
                 {batchFailures.map((item) => (
@@ -578,7 +578,7 @@ export const Dock = memo(function Dock({
           {batchError ? (
             <div
               role="alert"
-              className="flex items-center justify-between gap-2 rounded-xl border border-[var(--attention-border)] bg-[var(--attention-subtle)] px-3 py-2 text-[var(--text-xs)] text-[var(--attention-fg)]"
+              className="flex items-center justify-between gap-2 rounded-xl border border-[var(--attention-border)] bg-[var(--attention-subtle)] px-3 py-2 text-xs text-[var(--attention-fg)]"
             >
               <span>{batchError}</span>
               <button
@@ -601,10 +601,10 @@ export const Dock = memo(function Dock({
               data-testid="dock-overflow-button"
               data-dock-nav-item="true"
               onClick={() => setOverflowSheetOpen(true)}
-              className="touch-target state-transition flex items-center justify-between rounded-xl border border-[var(--attention-border)] bg-[var(--surface-canvas)] px-3 text-[var(--text-sm)] font-medium text-[var(--attention-fg)] hover:bg-[var(--attention-subtle)]"
+              className="touch-target state-transition flex items-center justify-between rounded-xl border border-[var(--attention-border)] bg-[var(--surface-canvas)] px-3 text-sm font-medium text-[var(--attention-fg)] hover:bg-[var(--attention-subtle)]"
             >
               <span>+{hiddenNeedsYouCount} more needing you</span>
-              <span className="text-[var(--text-xs)] text-[var(--text-muted)]">View all</span>
+              <span className="text-xs text-[var(--text-muted)]">View all</span>
             </button>
           ) : null}
 
@@ -616,7 +616,7 @@ export const Dock = memo(function Dock({
                 key={item.id}
                 data-dock-group="background"
                 data-target-id={targetId}
-                className="touch-target flex items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-3 text-[var(--text-sm)] text-[var(--text-secondary)]"
+                className="touch-target flex items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-3 text-sm text-[var(--text-secondary)]"
               >
                 <span className="flex min-w-0 items-center gap-2">
                   <span
@@ -632,7 +632,7 @@ export const Dock = memo(function Dock({
                     aria-label={`Stop ${item.title}`}
                     disabled={Boolean(stoppingIds[targetId])}
                     onClick={() => handleStopTarget(targetId)}
-                    className="touch-target state-transition shrink-0 rounded-xl px-2.5 text-[var(--text-xs)] font-medium text-[var(--attention-fg)] hover:bg-[var(--attention-subtle)] disabled:opacity-40"
+                    className="touch-target state-transition shrink-0 rounded-xl px-2.5 text-xs font-medium text-[var(--attention-fg)] hover:bg-[var(--attention-subtle)] disabled:opacity-40"
                   >
                     Stop
                   </button>
@@ -649,7 +649,7 @@ export const Dock = memo(function Dock({
                 key={item.id}
                 data-dock-group="queued"
                 data-target-id={targetId}
-                className="touch-target flex items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-3 text-[var(--text-sm)] text-[var(--text-secondary)]"
+                className="touch-target flex items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-3 text-sm text-[var(--text-secondary)]"
               >
                 <span className="truncate">{item.title}</span>
                 {canStop && targetId ? (
@@ -658,7 +658,7 @@ export const Dock = memo(function Dock({
                     aria-label="Cancel queued message"
                     disabled={Boolean(stoppingIds[targetId])}
                     onClick={() => handleStopTarget(targetId)}
-                    className="touch-target state-transition shrink-0 rounded-xl px-2.5 text-[var(--text-xs)] font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)] disabled:opacity-40"
+                    className="touch-target state-transition shrink-0 rounded-xl px-2.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)] disabled:opacity-40"
                   >
                     Cancel
                   </button>

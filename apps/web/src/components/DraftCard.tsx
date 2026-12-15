@@ -156,17 +156,17 @@ export const DraftCard = memo(function DraftCard({ backendId, origin, artifact }
     >
       <div className="border-b border-[var(--border-subtle)] px-3.5 py-2.5">
         <div className="flex items-baseline justify-between gap-2">
-          <h3 className="truncate text-[var(--text-sm)] font-semibold text-[var(--text-primary)]">
+          <h3 className="truncate text-sm font-semibold text-[var(--text-primary)]">
             {artifact.title}
           </h3>
           {metaParts.length > 0 ? (
-            <span className="shrink-0 truncate text-[var(--text-xs)] text-[var(--text-muted)]">
+            <span className="shrink-0 truncate text-xs text-[var(--text-muted)]">
               {metaParts.join(" · ")}
             </span>
           ) : null}
         </div>
         {draftMeta?.subject ? (
-          <div className="mt-0.5 truncate text-[var(--text-xs)] text-[var(--text-secondary)]">
+          <div className="mt-0.5 truncate text-xs text-[var(--text-secondary)]">
             {draftMeta.subject}
           </div>
         ) : null}
@@ -181,12 +181,12 @@ export const DraftCard = memo(function DraftCard({ backendId, origin, artifact }
             value={text}
             onChange={(event) => handleTextChange(event.target.value)}
             rows={Math.min(12, Math.max(4, text.split("\n").length + 1))}
-            className="w-full resize-y rounded-xl border border-[var(--border-strong)] bg-[var(--surface-canvas)] p-2.5 text-[var(--text-sm)] leading-[var(--leading-prose)] text-[var(--text-primary)]"
+            className="w-full resize-y rounded-xl border border-[var(--border-strong)] bg-[var(--surface-canvas)] p-2.5 text-sm leading-[var(--leading-prose)] text-[var(--text-primary)]"
           />
         ) : (
           <div
             data-draft-body={artifact.artifactId}
-            className="whitespace-pre-wrap break-words text-[var(--text-sm)] leading-[var(--leading-prose)] text-[var(--text-primary)]"
+            className="whitespace-pre-wrap break-words text-sm leading-[var(--leading-prose)] text-[var(--text-primary)]"
           >
             {text}
             {!fullLoaded ? "…" : ""}
@@ -200,7 +200,7 @@ export const DraftCard = memo(function DraftCard({ backendId, origin, artifact }
               disabled={loading}
               data-draft-load-full={artifact.artifactId}
               onClick={() => void ensureFullText()}
-              className="touch-target state-transition rounded-xl px-2.5 text-[var(--text-xs)] font-medium text-[var(--accent)] hover:bg-[var(--accent-subtle)] disabled:opacity-50"
+              className="touch-target state-transition rounded-xl px-2.5 text-xs font-medium text-[var(--accent)] hover:bg-[var(--accent-subtle)] disabled:opacity-50"
             >
               {loading ? "Loading…" : `Load full draft (${formatByteSize(artifact.byteSize)})`}
             </button>
@@ -208,7 +208,7 @@ export const DraftCard = memo(function DraftCard({ backendId, origin, artifact }
         ) : null}
 
         {loadError ? (
-          <p role="alert" className="mt-2 text-[var(--text-xs)] text-[var(--attention)]">
+          <p role="alert" className="mt-2 text-xs text-[var(--attention)]">
             {loadError}
           </p>
         ) : null}
@@ -219,7 +219,7 @@ export const DraftCard = memo(function DraftCard({ backendId, origin, artifact }
           <a
             href={mailtoHref}
             data-draft-handoff="mailto"
-            className="touch-target state-transition inline-flex items-center justify-center rounded-xl bg-[var(--accent)] px-3.5 text-[var(--text-sm)] font-medium text-[var(--accent-fg)] hover:bg-[var(--accent-hover)]"
+            className="touch-target state-transition inline-flex items-center justify-center rounded-xl bg-[var(--accent)] px-3.5 text-sm font-medium text-[var(--accent-fg)] hover:bg-[var(--accent-hover)]"
           >
             Open in Mail
           </a>
@@ -227,7 +227,7 @@ export const DraftCard = memo(function DraftCard({ backendId, origin, artifact }
           <a
             href={smsHref}
             data-draft-handoff="sms"
-            className="touch-target state-transition inline-flex items-center justify-center rounded-xl bg-[var(--accent)] px-3.5 text-[var(--text-sm)] font-medium text-[var(--accent-fg)] hover:bg-[var(--accent-hover)]"
+            className="touch-target state-transition inline-flex items-center justify-center rounded-xl bg-[var(--accent)] px-3.5 text-sm font-medium text-[var(--accent-fg)] hover:bg-[var(--accent-hover)]"
           >
             Open in Messages
           </a>
@@ -237,7 +237,7 @@ export const DraftCard = memo(function DraftCard({ backendId, origin, artifact }
             disabled={loading}
             data-draft-handoff="share"
             onClick={() => void handleShare()}
-            className="touch-target state-transition inline-flex items-center justify-center rounded-xl bg-[var(--accent)] px-3.5 text-[var(--text-sm)] font-medium text-[var(--accent-fg)] hover:bg-[var(--accent-hover)] disabled:opacity-50"
+            className="touch-target state-transition inline-flex items-center justify-center rounded-xl bg-[var(--accent)] px-3.5 text-sm font-medium text-[var(--accent-fg)] hover:bg-[var(--accent-hover)] disabled:opacity-50"
           >
             {shareFeedback ?? "Share"}
           </button>
@@ -248,7 +248,7 @@ export const DraftCard = memo(function DraftCard({ backendId, origin, artifact }
           disabled={loading}
           data-draft-copy={artifact.artifactId}
           onClick={() => void handleCopy()}
-          className="touch-target state-transition inline-flex items-center justify-center rounded-xl border border-[var(--border-strong)] bg-[var(--surface-canvas)] px-3.5 text-[var(--text-sm)] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] disabled:opacity-50"
+          className="touch-target state-transition inline-flex items-center justify-center rounded-xl border border-[var(--border-strong)] bg-[var(--surface-canvas)] px-3.5 text-sm font-medium text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] disabled:opacity-50"
         >
           {copied ? "Copied" : "Copy"}
         </button>
@@ -259,7 +259,7 @@ export const DraftCard = memo(function DraftCard({ backendId, origin, artifact }
           data-draft-edit={artifact.artifactId}
           aria-pressed={editing}
           onClick={() => void handleToggleEdit()}
-          className="touch-target state-transition inline-flex items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-transparent px-3.5 text-[var(--text-sm)] font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)] disabled:opacity-50"
+          className="touch-target state-transition inline-flex items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-transparent px-3.5 text-sm font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)] disabled:opacity-50"
         >
           {editing ? "Done" : "Edit"}
         </button>

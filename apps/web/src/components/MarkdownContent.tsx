@@ -15,7 +15,7 @@ function CodeBlock({ lang, code }: { lang: string; code: string }) {
       data-code-lang={lang || undefined}
       className="my-2 overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-code)]"
     >
-      <div className="flex items-center justify-between bg-[var(--surface-code-header)] py-1 pr-1.5 pl-3 text-[var(--text-xs)] text-[var(--text-muted)]">
+      <div className="flex items-center justify-between bg-[var(--surface-code-header)] py-1 pr-1.5 pl-3 text-xs text-[var(--text-muted)]">
         <span className="font-mono">{lang || "code"}</span>
         <button
           type="button"
@@ -28,7 +28,7 @@ function CodeBlock({ lang, code }: { lang: string; code: string }) {
           {copied ? "Copied" : "Copy"}
         </button>
       </div>
-      <pre className="overflow-x-auto p-3 text-[var(--text-sm)] leading-[1.5] text-[var(--text-primary)]">
+      <pre className="overflow-x-auto p-3 text-sm leading-[1.5] text-[var(--text-primary)]">
         <code>{code}</code>
       </pre>
     </div>
@@ -104,7 +104,7 @@ function renderInlineNodes(
           >
             {renderInlineNodes(node.children, key, true)}
             {showHost ? (
-              <span className="ml-1 text-[var(--text-xs)] text-[var(--text-muted)] no-underline">
+              <span className="ml-1 text-xs text-[var(--text-muted)] no-underline">
                 ({node.host})
               </span>
             ) : null}
@@ -123,21 +123,15 @@ function renderInlineNodes(
               title={node.href}
               data-inert-image="true"
               data-link-host={node.host}
-              className="inline-flex items-baseline gap-1 rounded bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[var(--text-sm)] text-[var(--accent)] underline decoration-[var(--accent)]/40 underline-offset-2 hover:decoration-[var(--accent)]"
+              className="inline-flex items-baseline gap-1 rounded bg-[var(--surface-subtle)] px-1.5 py-0.5 text-sm text-[var(--accent)] underline decoration-[var(--accent)]/40 underline-offset-2 hover:decoration-[var(--accent)]"
             >
               <span>{label}</span>
-              <span className="text-[var(--text-xs)] text-[var(--text-muted)] no-underline">
-                ({node.host})
-              </span>
+              <span className="text-xs text-[var(--text-muted)] no-underline">({node.host})</span>
             </a>
           );
         }
         return (
-          <span
-            key={key}
-            data-inert-image="true"
-            className="text-[var(--text-sm)] text-[var(--text-muted)]"
-          >
+          <span key={key} data-inert-image="true" className="text-sm text-[var(--text-muted)]">
             [{label}]
           </span>
         );
@@ -173,7 +167,7 @@ function renderBlock(block: MarkdownBlock, keyPrefix: string) {
           );
         default:
           return (
-            <h4 className="mt-2 mb-1 text-[var(--text-sm)] font-semibold leading-[var(--leading-ui)] first:mt-0">
+            <h4 className="mt-2 mb-1 text-sm font-semibold leading-[var(--leading-ui)] first:mt-0">
               {content}
             </h4>
           );
@@ -196,7 +190,7 @@ function renderBlock(block: MarkdownBlock, keyPrefix: string) {
         return (
           <ol
             start={block.start}
-            className="my-2 list-decimal space-y-1 pl-5 text-[var(--text-base)] leading-[var(--leading-prose)]"
+            className="my-2 list-decimal space-y-1 pl-5 text-base leading-[var(--leading-prose)]"
           >
             {block.items.map((item, idx) => (
               <li key={`${keyPrefix}-li-${idx}`} className="break-words">
@@ -207,7 +201,7 @@ function renderBlock(block: MarkdownBlock, keyPrefix: string) {
         );
       }
       return (
-        <ul className="my-2 list-disc space-y-1 pl-5 text-[var(--text-base)] leading-[var(--leading-prose)]">
+        <ul className="my-2 list-disc space-y-1 pl-5 text-base leading-[var(--leading-prose)]">
           {block.items.map((item, idx) => (
             <li key={`${keyPrefix}-li-${idx}`} className="break-words">
               {renderInlineNodes(item, `${keyPrefix}-li-${idx}`)}
@@ -220,7 +214,7 @@ function renderBlock(block: MarkdownBlock, keyPrefix: string) {
     case "table":
       return (
         <div className="my-2 overflow-x-auto rounded-xl border border-[var(--border-subtle)]">
-          <table className="w-full border-collapse text-left text-[var(--text-sm)]">
+          <table className="w-full border-collapse text-left text-sm">
             <thead>
               <tr className="border-b border-[var(--border-strong)]">
                 {block.headers.map((header, idx) => (

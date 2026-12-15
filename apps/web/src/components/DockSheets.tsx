@@ -57,7 +57,7 @@ export default function DockSheets({ approvalSheet, overflowSheet }: DockSheetsP
             className="fixed inset-x-0 bottom-0 z-50 max-h-[85dvh] overflow-y-auto rounded-t-2xl border-t border-[var(--border-subtle)] bg-[var(--surface-canvas)] p-4 shadow-xl md:left-1/2 md:top-1/2 md:bottom-auto md:w-[min(42rem,calc(100vw-2rem))] md:-translate-x-1/2 md:-translate-y-1/2 md:rounded-2xl md:border"
           >
             <div className="mb-3 flex items-center justify-between gap-2">
-              <Dialog.Title className="text-[var(--text-base)] font-semibold text-[var(--text-primary)]">
+              <Dialog.Title className="text-base font-semibold text-[var(--text-primary)]">
                 Needs you ({overflowSheet.needsYouCount})
               </Dialog.Title>
               <div className="flex items-center gap-2">
@@ -66,7 +66,7 @@ export default function DockSheets({ approvalSheet, overflowSheet }: DockSheetsP
                     type="button"
                     disabled={overflowSheet.batchBusy}
                     onClick={overflowSheet.onBatchApprove}
-                    className="touch-target state-transition rounded-xl bg-[var(--attention)] px-3 text-[var(--text-xs)] font-semibold text-white hover:opacity-90 disabled:opacity-40"
+                    className="touch-target state-transition rounded-xl bg-[var(--attention)] px-3 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-40"
                   >
                     {overflowSheet.batchBusy
                       ? "Approving…"

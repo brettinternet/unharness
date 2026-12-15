@@ -89,7 +89,7 @@ const MarkerRowView = memo(function MarkerRowView({ row }: { row: MarkerRow }) {
       data-row-kind="marker"
       data-row-key={row.key}
       data-seq-end={row.endSeq}
-      className="thread-row my-2 flex items-center gap-3 text-[var(--text-xs)] text-[var(--text-muted)]"
+      className="thread-row my-2 flex items-center gap-3 text-xs text-[var(--text-muted)]"
     >
       <span className="h-px flex-1 bg-[var(--border-subtle)]" />
       <span>{row.label}</span>
@@ -159,7 +159,7 @@ const MessageRowView = memo(function MessageRowView({
         data-row-key={row.key}
         data-message-id={row.messageId}
         data-seq-end={seqEnd}
-        className="thread-row whitespace-pre-wrap break-words rounded-xl bg-[var(--surface-subtle)] px-3 py-1 font-mono text-[var(--text-xs)] text-[var(--text-muted)]"
+        className="thread-row whitespace-pre-wrap break-words rounded-xl bg-[var(--surface-subtle)] px-3 py-1 font-mono text-xs text-[var(--text-muted)]"
       >
         {row.text}
       </div>
@@ -187,10 +187,10 @@ const MessageRowView = memo(function MessageRowView({
         className="thread-row flex flex-col items-end gap-1"
       >
         {channelLabel ? (
-          <span className="text-[var(--text-xs)] text-[var(--text-muted)]">{channelLabel}</span>
+          <span className="text-xs text-[var(--text-muted)]">{channelLabel}</span>
         ) : null}
         <div
-          className={`max-w-[85%] whitespace-pre-wrap break-words rounded-[1.25rem] rounded-br-[0.375rem] bg-[var(--surface-user-bubble)] px-3.5 py-2 text-[var(--text-base)] leading-[var(--leading-prose)] ${
+          className={`max-w-[85%] whitespace-pre-wrap break-words rounded-[1.25rem] rounded-br-[0.375rem] bg-[var(--surface-user-bubble)] px-3.5 py-2 text-base leading-[var(--leading-prose)] ${
             isCanceled
               ? "text-[var(--text-muted)] line-through opacity-75"
               : "text-[var(--text-primary)]"
@@ -206,10 +206,7 @@ const MessageRowView = memo(function MessageRowView({
           align="end"
         />
         {dispositionLabel ? (
-          <span
-            data-testid="message-disposition"
-            className="text-[var(--text-xs)] text-[var(--text-muted)]"
-          >
+          <span data-testid="message-disposition" className="text-xs text-[var(--text-muted)]">
             {dispositionLabel}
           </span>
         ) : null}
@@ -226,7 +223,7 @@ const MessageRowView = memo(function MessageRowView({
         data-row-key={row.key}
         data-message-id={row.messageId}
         data-seq-end={seqEnd}
-        className="thread-row whitespace-pre-wrap break-words rounded-xl bg-[var(--surface-elevated)] px-3 py-1.5 text-[var(--text-xs)] text-[var(--text-secondary)]"
+        className="thread-row whitespace-pre-wrap break-words rounded-xl bg-[var(--surface-elevated)] px-3 py-1.5 text-xs text-[var(--text-secondary)]"
       >
         {row.text}
       </div>
@@ -246,17 +243,14 @@ const MessageRowView = memo(function MessageRowView({
       className={row.live ? "flex flex-col gap-1" : "thread-row flex flex-col gap-1"}
     >
       {originLabel ? (
-        <span
-          data-origin-label="true"
-          className="text-[var(--text-xs)] font-medium text-[var(--text-muted)]"
-        >
+        <span data-origin-label="true" className="text-xs font-medium text-[var(--text-muted)]">
           {originLabel}
         </span>
       ) : null}
       {row.text.length > 0 ? (
         <MarkdownContent
           text={row.text}
-          className="text-[var(--text-base)] leading-[var(--leading-prose)] text-[var(--text-primary)]"
+          className="text-base leading-[var(--leading-prose)] text-[var(--text-primary)]"
         />
       ) : null}
       <MessageArtifacts
@@ -286,7 +280,7 @@ function MessageActions({ text, timestamp }: { text: string; timestamp?: string 
   return (
     <div
       data-testid="message-actions"
-      className="flex items-center gap-1 text-[var(--text-xs)] text-[var(--text-muted)]"
+      className="flex items-center gap-1 text-xs text-[var(--text-muted)]"
     >
       <button
         type="button"
@@ -319,7 +313,7 @@ const OptimisticMessageRowView = memo(function OptimisticMessageRowView({
         data-compact-system="true"
         data-idempotency-key={item.idempotencyKey}
         data-row-key={`opt:${item.idempotencyKey}`}
-        className="whitespace-pre-wrap break-words rounded-xl bg-[var(--surface-subtle)] px-3 py-1 font-mono text-[var(--text-xs)] text-[var(--text-muted)]"
+        className="whitespace-pre-wrap break-words rounded-xl bg-[var(--surface-subtle)] px-3 py-1 font-mono text-xs text-[var(--text-muted)]"
       >
         {item.text}
       </div>
@@ -347,7 +341,7 @@ const OptimisticMessageRowView = memo(function OptimisticMessageRowView({
       className="flex flex-col items-end gap-1"
     >
       <div
-        className={`max-w-[85%] whitespace-pre-wrap break-words rounded-[1.25rem] rounded-br-[0.375rem] bg-[var(--surface-user-bubble)] px-3.5 py-2 text-[var(--text-base)] leading-[var(--leading-prose)] text-[var(--text-primary)] ${
+        className={`max-w-[85%] whitespace-pre-wrap break-words rounded-[1.25rem] rounded-br-[0.375rem] bg-[var(--surface-user-bubble)] px-3.5 py-2 text-base leading-[var(--leading-prose)] text-[var(--text-primary)] ${
           item.status === "waiting" ? "opacity-75" : ""
         }`}
       >
@@ -355,7 +349,7 @@ const OptimisticMessageRowView = memo(function OptimisticMessageRowView({
         {item.attachmentNames && item.attachmentNames.length > 0 ? (
           <div
             data-testid="optimistic-attachments"
-            className={`flex flex-wrap gap-1.5 text-[var(--text-xs)] text-[var(--text-secondary)] ${
+            className={`flex flex-wrap gap-1.5 text-xs text-[var(--text-secondary)] ${
               item.text.length > 0 ? "mt-1.5" : ""
             }`}
           >
@@ -371,7 +365,7 @@ const OptimisticMessageRowView = memo(function OptimisticMessageRowView({
         ) : null}
       </div>
       {label ? (
-        <div className="flex items-center gap-2 text-[var(--text-xs)]">
+        <div className="flex items-center gap-2 text-xs">
           <span
             data-testid="message-disposition"
             className={
@@ -431,7 +425,7 @@ const SettledRowList = memo(function SettledRowList({
           {unreadDividerRowKey === row.key ? (
             <div
               data-testid="unread-divider"
-              className="my-2 flex items-center gap-3 text-[var(--text-xs)] font-medium text-[var(--accent)]"
+              className="my-2 flex items-center gap-3 text-xs font-medium text-[var(--accent)]"
             >
               <span className="h-px flex-1 bg-[var(--accent)]/40" />
               <span>Unread</span>

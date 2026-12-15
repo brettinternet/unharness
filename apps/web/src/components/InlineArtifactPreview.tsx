@@ -96,13 +96,16 @@ const InlineMedia = memo(function InlineMedia({
     return <ArtifactChip artifact={artifact} onOpen={onOpen} />;
   }
 
-  const imgMarker =
-    artifact.kind === "svg"
-      ? { "data-inline-artifact-svg": "img" }
-      : { "data-inline-artifact-image": "img" };
+  const isSvg = artifact.kind === "svg";
+  const imgMarker = isSvg
+    ? { "data-inline-artifact-svg": "img" }
+    : { "data-inline-artifact-image": "img" };
 
   return (
-    <div ref={hostRef} className={`relative inline-block max-w-full ${FRAME_CLASS}`}>
+    <div
+      ref={hostRef}
+      className={`relative self-start ${isSvg ? "block w-full max-w-xl" : "w-fit max-w-full"} ${FRAME_CLASS}`}
+    >
       {blobUrl ? (
         <>
           <button
@@ -111,13 +114,17 @@ const InlineMedia = memo(function InlineMedia({
             data-artifact-kind={artifact.kind}
             aria-label={`View ${artifact.title} full screen`}
             onClick={() => onOpen(artifact, { fullscreen: true })}
-            className="block cursor-zoom-in"
+            className={`block cursor-zoom-in ${isSvg ? "w-full" : ""}`}
           >
             <img
               src={blobUrl}
               alt={artifact.title}
               {...imgMarker}
-              className="block max-h-80 w-auto max-w-full object-contain"
+              className={
+                isSvg
+                  ? "block max-h-80 w-full object-contain"
+                  : "block max-h-80 w-auto max-w-full object-contain"
+              }
             />
           </button>
           <button
@@ -150,7 +157,7 @@ function InlineTextBody({ artifact, preview }: { artifact: ArtifactRef; preview:
   switch (artifact.kind) {
     case "diff":
       return (
-        <pre className="py-2 font-mono text-[var(--text-xs)] leading-[1.55]">
+        <pre className="py-2 font-mono text-xs leading-[1.55]">
           <code>
             {diffLines.map((line, index) => {
               let rowClass = "px-3 text-[var(--text-primary)]";
@@ -159,9 +166,9 @@ function InlineTextBody({ artifact, preview }: { artifact: ArtifactRef; preview:
               } else if (line.kind === "hunk") {
                 rowClass = "bg-[var(--accent-subtle)] px-3 text-[var(--accent)]";
               } else if (line.kind === "add") {
-                rowClass = "bg-emerald-500/12 px-3 text-emerald-700 dark:text-emerald-300";
+                rowClass = "bg-[var(--diff-add-bg)] px-3 text-[var(--diff-add-text)]";
               } else if (line.kind === "remove") {
-                rowClass = "bg-rose-500/12 px-3 text-rose-700 dark:text-rose-300";
+                rowClass = "bg-[var(--diff-remove-bg)] px-3 text-[var(--diff-remove-text)]";
               }
               return (
                 <div key={index} data-diff-line={line.kind} className={rowClass}>
@@ -176,18 +183,18 @@ function InlineTextBody({ artifact, preview }: { artifact: ArtifactRef; preview:
       return (
         <MarkdownContent
           text={preview}
-          className="p-3 text-[var(--text-sm)] leading-[var(--leading-prose)] text-[var(--text-primary)]"
+          className="p-3 text-sm leading-[var(--leading-prose)] text-[var(--text-primary)]"
         />
       );
     case "json":
       return (
-        <pre className="p-3 font-mono text-[var(--text-xs)] leading-[1.55] text-[var(--text-primary)]">
+        <pre className="p-3 font-mono text-xs leading-[1.55] text-[var(--text-primary)]">
           <code>{formatJsonArtifact(preview).formatted}</code>
         </pre>
       );
     default:
       return (
-        <pre className="whitespace-pre-wrap break-words p-3 font-mono text-[var(--text-xs)] leading-[var(--leading-prose)] text-[var(--text-primary)]">
+        <pre className="whitespace-pre-wrap break-words p-3 font-mono text-xs leading-[var(--leading-prose)] text-[var(--text-primary)]">
           {preview}
         </pre>
       );
@@ -210,14 +217,14 @@ const InlineTextCard = memo(function InlineTextCard({
       className={`w-full max-w-xl ${FRAME_CLASS}`}
     >
       <div className="flex items-center gap-2 border-b border-[var(--border-subtle)] pl-3 pr-1">
-        <span className="min-w-0 flex-1 truncate text-[var(--text-sm)] font-medium text-[var(--text-primary)]">
+        <span className="min-w-0 flex-1 truncate text-sm font-medium text-[var(--text-primary)]">
           {artifact.title}
         </span>
-        <span className="shrink-0 rounded-md bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[var(--text-xs)] text-[var(--text-muted)]">
+        <span className="shrink-0 rounded-md bg-[var(--surface-subtle)] px-1.5 py-0.5 text-xs text-[var(--text-muted)]">
           {KIND_LABELS[artifact.kind] ?? artifact.kind}
         </span>
         {artifact.byteSize > 0 ? (
-          <span className="shrink-0 font-mono text-[var(--text-xs)] text-[var(--text-muted)]">
+          <span className="shrink-0 font-mono text-xs text-[var(--text-muted)]">
             {formatByteSize(artifact.byteSize)}
           </span>
         ) : null}
@@ -225,7 +232,7 @@ const InlineTextCard = memo(function InlineTextCard({
           type="button"
           data-artifact-ref={artifact.artifactId}
           onClick={() => onOpen(artifact)}
-          className="touch-target state-transition rounded-xl px-2 text-[var(--text-sm)] font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
+          className="touch-target state-transition rounded-xl px-2 text-sm font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
         >
           Open
         </button>
@@ -238,7 +245,7 @@ const InlineTextCard = memo(function InlineTextCard({
           <ExpandIcon />
         </button>
       </div>
-      <div className="max-h-48 overflow-hidden">
+      <div className="max-h-48 overflow-x-auto overflow-y-hidden">
         <InlineTextBody artifact={artifact} preview={preview} />
       </div>
     </div>

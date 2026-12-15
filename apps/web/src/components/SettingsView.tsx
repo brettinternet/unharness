@@ -35,7 +35,7 @@ const SHORTCUTS: [string, string][] = [
 ];
 
 const rowButton =
-  "touch-target state-transition rounded-xl border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-3 text-[var(--text-xs)] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] disabled:opacity-50";
+  "touch-target state-transition rounded-xl border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-3 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] disabled:opacity-50";
 
 function Section({
   title,
@@ -48,7 +48,7 @@ function Section({
 }) {
   return (
     <section className={className}>
-      <h2 className="px-4 pb-1.5 text-[var(--text-xs)] font-medium uppercase tracking-wide text-[var(--text-muted)]">
+      <h2 className="px-4 pb-1.5 text-xs font-medium uppercase tracking-wide text-[var(--text-muted)]">
         {title}
       </h2>
       <div className="divide-y divide-[var(--border-subtle)] overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-canvas)]">
@@ -60,7 +60,7 @@ function Section({
 
 function Row({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div className="flex min-h-11 items-center justify-between gap-4 px-4 py-2 text-[var(--text-sm)]">
+    <div className="flex min-h-11 items-center justify-between gap-4 px-4 py-2 text-sm">
       <span className="text-[var(--text-secondary)]">{label}</span>
       <span className="min-w-0 truncate text-right">{children}</span>
     </div>
@@ -145,16 +145,14 @@ function NotificationsSection({ backend }: { backend: BackendState }) {
         {pushState.envStatus === "needs_homescreen" ? (
           <div
             data-testid="push-ios-homescreen"
-            className="flex min-h-11 items-center justify-between gap-3 px-4 py-2 text-[var(--text-sm)]"
+            className="flex min-h-11 items-center justify-between gap-3 px-4 py-2 text-sm"
           >
             <span className="text-[var(--text-secondary)]">Notifications</span>
-            <span className="text-[var(--text-xs)] text-[var(--text-muted)]">
-              Share → Add to Home Screen
-            </span>
+            <span className="text-xs text-[var(--text-muted)]">Share → Add to Home Screen</span>
           </div>
         ) : pushState.envStatus === "ready" ? (
           <>
-            <div className="flex min-h-11 items-center justify-between gap-3 px-4 py-2 text-[var(--text-sm)]">
+            <div className="flex min-h-11 items-center justify-between gap-3 px-4 py-2 text-sm">
               <span>Notifications</span>
               <button
                 type="button"
@@ -169,7 +167,7 @@ function NotificationsSection({ backend }: { backend: BackendState }) {
               </button>
             </div>
             {pushState.subscribed ? (
-              <div className="flex min-h-11 items-center justify-between gap-3 px-4 py-2 text-[var(--text-sm)]">
+              <div className="flex min-h-11 items-center justify-between gap-3 px-4 py-2 text-sm">
                 <span>{pushCap.sealed_previews ? "Sealed previews" : "Previews"}</span>
                 <button
                   type="button"
@@ -188,15 +186,15 @@ function NotificationsSection({ backend }: { backend: BackendState }) {
             ) : null}
           </>
         ) : (
-          <div className="flex min-h-11 items-center justify-between gap-3 px-4 py-2 text-[var(--text-sm)]">
+          <div className="flex min-h-11 items-center justify-between gap-3 px-4 py-2 text-sm">
             <span className="text-[var(--text-secondary)]">Notifications</span>
-            <span className="text-[var(--text-xs)] text-[var(--text-muted)]">
+            <span className="text-xs text-[var(--text-muted)]">
               {pushState.envStatus === "denied" ? "Blocked" : "Unavailable"}
             </span>
           </div>
         )}
         {pushError ? (
-          <p role="alert" className="px-4 py-2 text-[var(--text-xs)] text-[var(--attention)]">
+          <p role="alert" className="px-4 py-2 text-xs text-[var(--attention)]">
             {pushError}
           </p>
         ) : null}
@@ -249,12 +247,12 @@ export function SettingsView({
             type="button"
             data-testid="settings-back-button"
             onClick={onClose}
-            className="touch-target state-transition flex items-center justify-self-start rounded-xl pr-3 text-[var(--text-sm)] font-medium text-[var(--accent)] hover:bg-[var(--surface-subtle)]"
+            className="touch-target state-transition flex items-center justify-self-start rounded-xl pr-3 text-sm font-medium text-[var(--accent)] hover:bg-[var(--surface-subtle)]"
           >
             <ChevronLeftIcon size={20} />
             Back
           </button>
-          <h1 className="text-[var(--text-base)] font-semibold">Settings</h1>
+          <h1 className="text-base font-semibold">Settings</h1>
           <button
             type="button"
             aria-label="Close settings"
@@ -290,7 +288,7 @@ export function SettingsView({
                         setTheme(option.value);
                         setThemePreference(option.value);
                       }}
-                      className={`touch-target state-transition rounded-lg text-[var(--text-sm)] font-medium ${
+                      className={`touch-target state-transition rounded-lg text-sm font-medium ${
                         selected
                           ? "bg-[var(--surface-canvas)] text-[var(--text-primary)] shadow-sm"
                           : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
@@ -309,7 +307,7 @@ export function SettingsView({
           <Section title="Connection">
             <Row label="Backend">{backend.displayName}</Row>
             <Row label="Backend ID">
-              <span className="font-mono text-[var(--text-xs)]">{backend.backendId}</span>
+              <span className="font-mono text-xs">{backend.backendId}</span>
             </Row>
             <Row label="Status">
               <span data-testid="settings-connection-status">
@@ -318,18 +316,18 @@ export function SettingsView({
             </Row>
             {backend.deviceId ? (
               <Row label="Device ID">
-                <span className="font-mono text-[var(--text-xs)]">{backend.deviceId}</span>
+                <span className="font-mono text-xs">{backend.deviceId}</span>
               </Row>
             ) : null}
             <Row label="Scopes">
-              <span className="font-mono text-[var(--text-xs)]">{backend.scopes.join(", ")}</span>
+              <span className="font-mono text-xs">{backend.scopes.join(", ")}</span>
             </Row>
           </Section>
 
           <Section title="Shortcuts" className="hidden md:block">
             {SHORTCUTS.map(([label, keys]) => (
               <Row key={label} label={label}>
-                <kbd className="font-mono text-[var(--text-xs)]">{keys}</kbd>
+                <kbd className="font-mono text-xs">{keys}</kbd>
               </Row>
             ))}
           </Section>
@@ -341,14 +339,14 @@ export function SettingsView({
                 data-testid="unpair-device-button"
                 disabled={unpairBusy}
                 onClick={() => setConfirmOpen(true)}
-                className="touch-target state-transition w-full rounded-xl px-3 text-left text-[var(--text-sm)] font-medium text-[var(--attention-fg)] hover:bg-[var(--attention-subtle)] disabled:opacity-50"
+                className="touch-target state-transition w-full rounded-xl px-3 text-left text-sm font-medium text-[var(--attention)] hover:bg-[var(--attention-subtle)] disabled:opacity-50"
               >
                 Unpair device…
               </button>
             </div>
           </Section>
           {unpairError && !confirmOpen ? (
-            <p role="alert" className="px-4 text-[var(--text-sm)] text-[var(--attention)]">
+            <p role="alert" className="px-4 text-sm text-[var(--attention)]">
               {unpairError}
             </p>
           ) : null}
@@ -365,14 +363,14 @@ export function SettingsView({
         >
           <div className="fixed inset-0 bg-black/45" aria-hidden="true" />
           <div className="relative w-full max-w-sm rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-canvas)] p-5 shadow-lg">
-            <h2 id="unpair-confirm-title" className="text-[var(--text-lg)] font-semibold">
+            <h2 id="unpair-confirm-title" className="text-lg font-semibold">
               Unpair this device?
             </h2>
-            <p className="mt-2 text-[var(--text-sm)] text-[var(--text-secondary)]">
+            <p className="mt-2 text-sm text-[var(--text-secondary)]">
               {backend.displayName} will revoke this device and local data will be cleared.
             </p>
             {unpairError ? (
-              <p role="alert" className="mt-3 text-[var(--text-sm)] text-[var(--attention)]">
+              <p role="alert" className="mt-3 text-sm text-[var(--attention)]">
                 {unpairError}
               </p>
             ) : null}
@@ -381,7 +379,7 @@ export function SettingsView({
                 type="button"
                 disabled={unpairBusy}
                 onClick={() => setConfirmOpen(false)}
-                className="touch-target state-transition rounded-xl border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-4 text-[var(--text-sm)] font-medium hover:bg-[var(--surface-subtle)] disabled:opacity-50"
+                className="touch-target state-transition rounded-xl border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-4 text-sm font-medium hover:bg-[var(--surface-subtle)] disabled:opacity-50"
               >
                 Cancel
               </button>
@@ -390,7 +388,7 @@ export function SettingsView({
                 data-testid="unpair-confirm-button"
                 disabled={unpairBusy}
                 onClick={onUnpair}
-                className="touch-target state-transition rounded-xl bg-[var(--attention)] px-4 text-[var(--text-sm)] font-medium text-white hover:opacity-90 disabled:opacity-50"
+                className="touch-target state-transition rounded-xl bg-[var(--attention)] px-4 text-sm font-medium text-white hover:opacity-90 disabled:opacity-50"
               >
                 {unpairBusy ? "Unpairing…" : "Unpair"}
               </button>

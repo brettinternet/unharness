@@ -26,7 +26,7 @@ export const AttachmentChips = memo(function AttachmentChips({
           data-testid="attachment-chip"
           data-attachment-name={att.name}
           data-attachment-image={att.isImage ? "true" : "false"}
-          className="flex max-w-full items-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] py-0.5 pl-1.5 pr-0.5 text-[var(--text-xs)] text-[var(--text-primary)]"
+          className="flex max-w-full items-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] py-0.5 pl-1.5 pr-0.5 text-xs text-[var(--text-primary)]"
         >
           {att.isImage && att.previewUrl ? (
             <img

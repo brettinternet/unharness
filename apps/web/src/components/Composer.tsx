@@ -587,7 +587,7 @@ export function Composer({
       : "grid-cols-[auto_1fr_auto] md:grid-cols-[auto_1fr]";
 
   const menuItemCls =
-    "touch-target state-transition flex w-full items-center gap-3 rounded-xl px-3 text-left text-[var(--text-sm)] text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] focus-visible:bg-[var(--surface-subtle)]";
+    "touch-target state-transition flex w-full items-center gap-3 rounded-xl px-3 text-left text-sm text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] focus-visible:bg-[var(--surface-subtle)]";
 
   return (
     <footer
@@ -623,7 +623,7 @@ export function Composer({
           <div
             role="alert"
             data-testid="attachment-error"
-            className="mb-2 flex items-center justify-between gap-2 rounded-xl border border-[var(--attention-border)] bg-[var(--attention-subtle)] px-3 py-1.5 text-[var(--text-xs)] text-[var(--attention-fg)]"
+            className="mb-2 flex items-center justify-between gap-2 rounded-xl border border-[var(--attention-border)] bg-[var(--attention-subtle)] px-3 py-1.5 text-xs text-[var(--attention-fg)]"
           >
             <span className="min-w-0 break-words">{composerError}</span>
             <button
@@ -655,7 +655,7 @@ export function Composer({
                   data-command={cmd.name}
                   onMouseDown={(event) => event.preventDefault()}
                   onClick={() => selectCommand(cmd, "activate")}
-                  className={`touch-target state-transition flex w-full items-center justify-between gap-3 rounded-xl px-3 py-2 text-left text-[var(--text-sm)] ${
+                  className={`touch-target state-transition flex w-full items-center justify-between gap-3 rounded-xl px-3 py-2 text-left text-sm ${
                     selected
                       ? "bg-[var(--accent-subtle)] text-[var(--text-primary)]"
                       : "text-[var(--text-primary)] hover:bg-[var(--surface-subtle)]"
@@ -666,12 +666,12 @@ export function Composer({
                       /{cmd.name}
                     </span>
                     {cmd.args_hint ? (
-                      <span className="truncate font-mono text-[var(--text-xs)] text-[var(--text-muted)]">
+                      <span className="truncate font-mono text-xs text-[var(--text-muted)]">
                         {cmd.args_hint}
                       </span>
                     ) : null}
                   </span>
-                  <span className="truncate text-[var(--text-xs)] text-[var(--text-secondary)]">
+                  <span className="truncate text-xs text-[var(--text-secondary)]">
                     {cmd.description}
                   </span>
                 </button>
@@ -684,7 +684,7 @@ export function Composer({
           <div
             data-testid="composer-reply-bar"
             data-reply-to={replyTarget.question_id}
-            className="mb-2 flex items-center justify-between gap-2 rounded-xl border border-[var(--attention-border)] bg-[var(--attention-subtle)] py-1 pl-3 pr-1 text-[var(--text-xs)] text-[var(--attention-fg)]"
+            className="mb-2 flex items-center justify-between gap-2 rounded-xl border border-[var(--attention-border)] bg-[var(--attention-subtle)] py-1 pl-3 pr-1 text-xs text-[var(--attention-fg)]"
           >
             <span className="min-w-0 truncate">
               <span className="font-semibold">Answering:</span>{" "}
@@ -800,7 +800,7 @@ export function Composer({
               onPaste={handlePaste}
               onFocus={() => setFocused(true)}
               onBlur={() => setFocused(false)}
-              className={`min-h-[var(--touch-target-min)] max-h-48 w-full resize-none bg-transparent px-2.5 py-2.5 text-[var(--text-base)] leading-[var(--leading-ui)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus-visible:outline-none ${
+              className={`min-h-[var(--touch-target-min)] max-h-48 w-full resize-none bg-transparent px-2.5 py-2.5 text-base leading-[var(--leading-ui)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus-visible:outline-none ${
                 voiceActive ? "hidden" : inputCls
               }`}
             />

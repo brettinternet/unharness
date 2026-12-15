@@ -23,16 +23,17 @@ screen needs them to make sense, the layout is wrong.
 ```text
 Mobile                               Desktop (>1 session + artifact open)
 ┌─────────────────────────┐          ┌────────┬──────────────────────┬─────────────┐
-│ Personal Assistant  [⚙] │          │Sessions│ Personal Assistant   │ Draft [×]   │
+│ [≡] Personal Assistant  │          │Sessions│ [◧] Personal Asst    │ Draft [×]   │
 ├─────────────────────────┤          │● main  ├──────────────────────┤             │
 │                         │          │  work  │ Assistant prose…     │ To: Alex    │
 │  Thread (prose +        │          │        │ ▸ Calendar · 4s      │ Running 10m │
-│  collapsed activity)    │          │        │          Reply  ◄─── │ late today. │
-│                         │          │        ├──────────────────────┤             │
-├─────────────────────────┤          │        │ NEEDS YOU (Dock)     │ [Share][Cp] │
-│ NEEDS YOU (Dock)        │          │        ├──────────────────────┤             │
-├─────────────────────────┤          │        │ Composer      [Send] │             │
-│ Composer     [🎤] [Send]│          └────────┴──────────────────────┴─────────────┘
+│  inline media/previews  │          │        │          Reply  ◄─── │ late today. │
+│  + collapsed activity)  │          │        ├──────────────────────┤             │
+│           [↓]           │          │        │ NEEDS YOU (Dock)     │ [Share][Cp] │
+├─────────────────────────┤          │        ├──────────────────────┤             │
+│ NEEDS YOU (Dock)        │          │        │ Message…             │             │
+├─────────────────────────┤          │ [⚙] Lv │ [+]         [🎤] [↑] │             │
+│ [+]  Message…      [🎤] │          └────────┴──────────────────────┴─────────────┘
 └─────────────────────────┘
 ```
 
@@ -40,26 +41,32 @@ Mobile                               Desktop (>1 session + artifact open)
   one viewed). There is no home screen to get past.
 - **Three fixed regions:** the thread, the dock (§4), and the composer (§5). On a phone the thread
   fills the screen above them. On desktop it is a centered reading column, with artifacts opening in
-  a drawer beside it.
-- **Session switcher only when there is something to switch to.** With one session there is no
-  sidebar, drawer, or list. When the backend lists more than one, a mobile drawer and a desktop
-  sidebar appear, with `Cmd+K`. Pinned sessions come first (pins are client-local), then recency. A
-  small inline dot shows work in progress; rows never reorder when a run starts or stops.
+  a drawer beside it (or full-screen on expand).
+- **Minimal header & unified left navigation:** The top bar holds only the navigation toggle on the
+  left (with an unread/attention dot when collapsed) and the active session title. On mobile the
+  toggle opens a slide-over left drawer; on desktop it collapses or expands the left sidebar
+  (persisted locally). Sessions appear in the drawer/sidebar only when the backend lists more than
+  one, with `Cmd+K` for quick switching, pinned sessions first (client-local), then recency, and a
+  small inline dot for work in progress without reordering rows. Settings lives in the drawer/sidebar
+  footer and opens a dedicated grouped Settings view (Appearance, Notifications, Connection,
+  Shortcuts on desktop, and confirmed device unpairing).
 - **Empty and loading states carry no copy.** An empty thread is the composer. A cached thread
   renders at once and reconciles underneath; there are no skeletons or full-screen spinners.
 
 ## 3. Thread
 
-- **Prose first:** Assistant responses take visual priority and run full-width without a bubble.
-  User messages are compact, right-aligned bubbles.
+- **Prose first:** Assistant responses take visual priority and run full-width without a bubble,
+  with quiet copy/timestamp actions underneath and a language + copy header bar on fenced code
+  blocks. User messages are compact, right-aligned bubbles.
 - **One activity line per stretch of work:** Consecutive thinking, tool calls, and subagent steps
   collapse into a single quiet line that names what it touched and how long it took
   (`Calendar, Mail · 42s · 6 steps`). Expanding it lists the steps; each step expands to its detail.
   While a run is active the line shows the current step. A thread of ten tool calls reads as prose
   with one line between paragraphs, not ten pills.
 - **Lands on the first unread:** Opening a thread with unread events positions it at the first one,
-  under a divider, with a control to jump to the latest. A morning briefing is read from its top,
-  not found by scrolling up from its end.
+  under a divider, with a floating circular `↓` button above the composer whenever scrolled away
+  from the latest message. A morning briefing is read from its top, not found by scrolling up from
+  its end.
 - **Read state follows the eye:** The read cursor advances to the last event actually scrolled into
   view. The badge clears on every device, and an escalation for something not yet seen stays armed.
 - **Origin labels:** Proactive and scheduled messages carry a quiet label (`Scheduled · Morning
@@ -67,8 +74,12 @@ briefing`) so unsolicited content is never mistaken for a reply. Messages that a
   another channel name it.
 - **Context markers:** A `marker.created` event draws a thin divider (`New context`), so it is
   visible why the assistant no longer has earlier turns in view.
-- **No unwanted auto-popups:** Artifacts and rich previews open on explicit tap into the desktop
-  drawer or a mobile bottom sheet—never hijacking viewport focus on session reopen.
+- **Inline media & safe previews:** `image` and `svg` artifacts lazy-load inline in the thread
+  strictly through `<img src="blob:...">` (never inline `<svg>`) and open into a full-screen
+  lightbox on tap with zoom and download. Textual artifacts (`diff`, `markdown`, `json`, `text`)
+  with a bounded `inline_preview` render compact preview cards with Open and full-screen expand
+  controls; `html` artifacts never auto-render inline and remain tap-to-open chips into a scriptless
+  opaque-origin sandboxed iframe. Nothing ever auto-opens a drawer or modal on session reopen.
 - **Draft cards:** Outbound drafts (messages, emails, PR replies) render as cards with a hand-off
   first: the system share sheet, or a prefilled `mailto:` / `sms:` link when the draft names a
   channel. Copy and inline edit sit beside it.
@@ -99,13 +110,20 @@ the Needs You count.
 
 ## 5. Composer & Mid-Run Control
 
+- **Generous pill-to-card composer:** On mobile, the idle empty composer is a spacious rounded pill
+  (`+`, full-width textarea, voice button) that expands smoothly into a two-row card on focus,
+  input, attachments, or desktop so the text area always spans the full width without competing with
+  utility icons. Secondary actions (`Take photo`, `Attach file or photo`, `Commands`) tuck cleanly
+  into the `+` popover menu. When the soft keyboard opens on mobile, the viewport resizes via
+  `visualViewport`, drops redundant bottom safe-area padding, and preserves thread scroll pinning.
 - **Always unlocked:** Typing while a run is active never locks the input.
 - **Keys:** `Enter` sends, and steers while a run is active. `Shift+Enter` inserts a newline.
   `Opt+Enter` queues a follow-up instead. `Cmd+.` stops the run. `Esc` only closes overlays, so
   dismissing `Cmd+K` can never kill a long deep-worker run.
-- **One action button:** It is Send when the composer has text and Stop when the composer is empty
-  during a run. Stop never sits next to Send, so a mis-tap cannot kill a run. On mobile, long-press
-  Send queues a follow-up.
+- **One action button:** A circular Send `↑` button sits at the far right (to the right of the mic)
+  when the composer has text or attachments, swapping to a circular Stop `■` button when the
+  composer is empty during an active run. Stop never sits next to Send, so a mis-tap cannot kill a
+  run. On mobile, long-press Send queues a follow-up.
 - **Visible disposition:** Sent bubbles show `steered` or `queued` from the server's response. A
   queued follow-up also appears in the dock, where it can be canceled until it runs.
 - **Commands:** Typing `/` lists the backend's `commands[]`. A command and its reply render as
@@ -176,7 +194,10 @@ ordinary state, not an error screen.
 - **Shape follows role:** Assistant prose has no bubble; user messages are compact bubbles; activity
   lines and dock rows are single quiet lines.
 - **Motion only for state change** (activity line expand, card collapse on resolve), at most 150 ms,
-  and none under `prefers-reduced-motion`. Light and dark follow the system.
+  and none under `prefers-reduced-motion`. Light and dark follow the system by default, with an
+  optional explicit Light or Dark override in Settings.
+- **App icon:** Layered Glass Panes icon rendered locally across vector favicon, 180 px
+  `apple-touch-icon`, standard 192/512 px, and maskable 512 px PWA assets.
 - **Accessible by default:** 44 pt minimum touch targets, a `role="log"` timeline with labeled
   activity lines and cards for VoiceOver, and a polite live region that announces new approvals and
   questions—never individual tokens.

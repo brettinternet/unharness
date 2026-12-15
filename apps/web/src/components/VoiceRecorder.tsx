@@ -321,7 +321,7 @@ export function VoiceRecorder({
           data-testid="voice-cancel-button"
           aria-label="Cancel recording"
           onClick={cancelAll}
-          className="touch-target state-transition flex shrink-0 items-center justify-center rounded-full px-3.5 text-[var(--text-sm)] font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
+          className="touch-target state-transition flex shrink-0 items-center justify-center rounded-full px-3.5 text-sm font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
         >
           Cancel
         </button>
@@ -354,7 +354,7 @@ export function VoiceRecorder({
             </div>
             <span
               data-testid="voice-duration"
-              className="font-mono text-[var(--text-xs)] tabular-nums text-[var(--text-secondary)]"
+              className="font-mono text-xs tabular-nums text-[var(--text-secondary)]"
             >
               {formatRecordingDuration(durationMs)}
             </span>
@@ -364,7 +364,7 @@ export function VoiceRecorder({
             role="status"
             aria-live="polite"
             data-testid="voice-transcribing-status"
-            className="flex min-w-0 flex-1 items-center justify-center text-[var(--text-sm)] text-[var(--text-secondary)]"
+            className="flex min-w-0 flex-1 items-center justify-center text-sm text-[var(--text-secondary)]"
           >
             Transcribing…
           </div>
@@ -376,7 +376,7 @@ export function VoiceRecorder({
             data-testid="voice-stop-button"
             aria-label="Stop and transcribe"
             onClick={() => void finishAndTranscribe()}
-            className="touch-target state-transition shrink-0 rounded-full bg-[var(--action-primary-bg)] px-4 text-[var(--text-sm)] font-medium text-[var(--action-primary-fg)] hover:opacity-90"
+            className="touch-target state-transition shrink-0 rounded-full bg-[var(--action-primary-bg)] px-4 text-sm font-medium text-[var(--action-primary-fg)] hover:opacity-90"
           >
             Done
           </button>
@@ -392,7 +392,7 @@ export function VoiceRecorder({
           role="status"
           aria-live="polite"
           data-testid="voice-error"
-          className="absolute bottom-full right-0 z-20 mb-2 flex max-w-[16rem] items-center gap-2 rounded-xl border border-[var(--attention-border)] bg-[var(--attention-subtle)] px-3 py-1.5 text-[var(--text-xs)] text-[var(--attention-fg)] shadow-sm"
+          className="absolute bottom-full right-0 z-20 mb-2 flex max-w-[16rem] items-center gap-2 rounded-xl border border-[var(--attention-border)] bg-[var(--attention-subtle)] px-3 py-1.5 text-xs text-[var(--attention-fg)] shadow-sm"
         >
           <span className="min-w-0 truncate">{error}</span>
           <button

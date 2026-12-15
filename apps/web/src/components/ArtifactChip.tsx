@@ -29,16 +29,14 @@ export const ArtifactChip = memo(function ArtifactChip({ artifact, onOpen }: Art
       data-artifact-kind={artifact.kind}
       onClick={() => onOpen(artifact)}
       aria-label={`Open ${kindLabel} artifact: ${artifact.title}`}
-      className="touch-target state-transition inline-flex max-w-full items-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] px-3 py-1.5 text-left text-[var(--text-sm)] text-[var(--text-primary)] hover:border-[var(--border-strong)] hover:bg-[var(--surface-subtle)]"
+      className="touch-target state-transition inline-flex max-w-full items-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] px-3 py-1.5 text-left text-sm text-[var(--text-primary)] hover:border-[var(--border-strong)] hover:bg-[var(--surface-subtle)]"
     >
       <span className="truncate font-medium">{artifact.title}</span>
-      <span className="shrink-0 rounded-md bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[var(--text-xs)] text-[var(--text-muted)]">
+      <span className="shrink-0 rounded-md bg-[var(--surface-subtle)] px-1.5 py-0.5 text-xs text-[var(--text-muted)]">
         {kindLabel}
       </span>
       {sizeLabel ? (
-        <span className="shrink-0 font-mono text-[var(--text-xs)] text-[var(--text-muted)]">
-          {sizeLabel}
-        </span>
+        <span className="shrink-0 font-mono text-xs text-[var(--text-muted)]">{sizeLabel}</span>
       ) : null}
     </button>
   );
