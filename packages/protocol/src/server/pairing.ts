@@ -14,6 +14,12 @@ export const DEFAULT_PAIRING_CODE_TTL_MS = 90_000;
 /** Default cookie name for same-origin home backend credentials. */
 export const DEFAULT_SESSION_COOKIE_NAME = "usp_session";
 
+/** Default cookie path covering all `/usp/*` routes so path migrations preserve pairing. */
+export const DEFAULT_SESSION_COOKIE_PATH = "/usp";
+
+/** Default persistent cookie lifetime (365 days; browsers cap at 400 days per RFC 6265bis). */
+export const DEFAULT_SESSION_COOKIE_MAX_AGE_SECONDS = 365 * 24 * 60 * 60;
+
 /** All defined USP credential scopes. */
 export const ALL_SCOPES: readonly Scope[] = ["read", "send", "approve"] as const;
 
@@ -113,7 +119,12 @@ export interface CookieOptions {
   path?: string;
   /** Defaults to `true` (`Secure` attribute). Set `false` only for explicit loopback HTTP dev. */
   secure?: boolean;
-  maxAgeSeconds?: number;
+  /**
+   * Persistent cookie lifetime in seconds. Defaults to `DEFAULT_SESSION_COOKIE_MAX_AGE_SECONDS`
+   * (365 days) so restarts and iOS PWA purges keep devices paired; pass `null` for a session-only
+   * cookie.
+   */
+  maxAgeSeconds?: number | null;
 }
 
 export type PairExchangeResult =
@@ -290,19 +301,40 @@ export function parseCookieHeader(header: string | null): Map<string, string> {
   return cookies;
 }
 
-/** Build the `HttpOnly; SameSite=Strict` session `Set-Cookie` header value. */
+/** Build the `HttpOnly; SameSite=Strict` persistent session `Set-Cookie` header value. */
 export function buildSessionCookieHeader(token: string, options: CookieOptions = {}): string {
   const name = options.name ?? DEFAULT_SESSION_COOKIE_NAME;
-  const path = options.path ?? "/usp/v1";
+  const path = options.path ?? DEFAULT_SESSION_COOKIE_PATH;
   const secure = options.secure ?? true;
+  const maxAgeSeconds =
+    options.maxAgeSeconds === undefined
+      ? DEFAULT_SESSION_COOKIE_MAX_AGE_SECONDS
+      : options.maxAgeSeconds;
   const parts = [`${name}=${token}`, `Path=${path}`, "HttpOnly", "SameSite=Strict"];
   if (secure) {
     parts.push("Secure");
   }
-  if (options.maxAgeSeconds !== undefined) {
-    parts.push(`Max-Age=${Math.max(0, Math.floor(options.maxAgeSeconds))}`);
+  if (maxAgeSeconds !== null) {
+    parts.push(`Max-Age=${Math.max(0, Math.floor(maxAgeSeconds))}`);
   }
   return parts.join("; ");
+}
+
+/**
+ * Re-emit a persistent `Set-Cookie` header for an already-authenticated cookie request
+ * (rolling `Max-Age` refresh on `GET /usp/v1/info`). Returns `null` when no session cookie is
+ * present.
+ */
+export function buildRefreshCookieHeader(
+  request: Request,
+  options: CookieOptions = {},
+): string | null {
+  const name = options.name ?? DEFAULT_SESSION_COOKIE_NAME;
+  const token = parseCookieHeader(request.headers.get("cookie")).get(name);
+  if (token === undefined || token.length === 0) {
+    return null;
+  }
+  return buildSessionCookieHeader(token, options);
 }
 
 /** Build a `Set-Cookie` header that clears the session cookie on `DELETE /devices/current`. */
