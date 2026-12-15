@@ -67,6 +67,25 @@ mise exec backlog -- bl ls
 mise exec backlog -- bl next --explain
 ```
 
+## Reference server (`packages/reference-server`)
+
+A deterministic Bun + SQLite USP (`usp/0`) backend binding `127.0.0.1:4174` by default:
+
+```sh
+# Start the default SQLite-backed dev server (or one of the 5 named scenarios)
+bun run --cwd packages/reference-server dev
+bun run --cwd packages/reference-server scenario fast-stream
+bun run --cwd packages/reference-server scenario long-thread
+bun run --cwd packages/reference-server scenario approval-race
+bun run --cwd packages/reference-server scenario proactive-briefing
+bun run --cwd packages/reference-server scenario offline-resume
+
+# Mint a scoped pairing link and manage paired devices via CLI
+bun run --cwd packages/reference-server pair --scopes read,send,approve
+bun run --cwd packages/reference-server devices list
+bun run --cwd packages/reference-server devices revoke <device_id>
+```
+
 ## Fast feedback & checks
 
 ```sh

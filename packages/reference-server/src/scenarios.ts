@@ -1,0 +1,810 @@
+import type { SessionEventLog, UspSessionHub } from "@unharness/protocol/server";
+import type { ReferenceSimulator } from "./simulator";
+import type { ReferenceStore } from "./store";
+
+export const NAMED_SCENARIOS = [
+  "fast-stream",
+  "long-thread",
+  "approval-race",
+  "proactive-briefing",
+  "offline-resume",
+] as const;
+
+export type ScenarioName = (typeof NAMED_SCENARIOS)[number];
+
+export function isScenarioName(value: string): value is ScenarioName {
+  return (NAMED_SCENARIOS as readonly string[]).includes(value);
+}
+
+export interface ScenarioSeedContext {
+  hub: UspSessionHub;
+  store: ReferenceStore;
+  simulator: ReferenceSimulator;
+  /** Advance the deterministic scenario clock and return its ISO timestamp. */
+  tick: (stepMs?: number) => string;
+}
+
+const BASE_SCENARIO_TIME_MS = Date.parse("2026-12-14T15:00:00.000Z");
+/** Deterministic future expiry so seeded pending approvals remain valid across runs. */
+const FUTURE_APPROVAL_EXPIRES_AT = "2030-12-14T15:19:00.000Z";
+
+function createPersistedSession(
+  ctx: ScenarioSeedContext,
+  options: {
+    id: string;
+    title: string;
+    epoch: string;
+    default?: boolean;
+  },
+): SessionEventLog {
+  const session = ctx.hub.createSession({
+    id: options.id,
+    title: options.title,
+    epoch: options.epoch,
+    default: options.default,
+  });
+  const summary = session.getSummary();
+  ctx.store.saveSession({
+    id: summary.id,
+    title: summary.title,
+    status: summary.status,
+    is_default: summary.default === true,
+    epoch: summary.epoch,
+    last_seq: summary.last_seq,
+    read_seq: summary.read_seq,
+    updated_at: summary.updated_at,
+  });
+  return session;
+}
+
+function persistReadSeq(ctx: ScenarioSeedContext, session: SessionEventLog, seq: number): void {
+  session.advanceReadCursor(seq);
+  ctx.store.updateSessionReadSeq(session.id, session.getReadSeq());
+}
+
+/** Seed default development session when no named scenario is requested and DB is empty. */
+export async function seedDefaultSession(ctx: ScenarioSeedContext): Promise<void> {
+  const main = createPersistedSession(ctx, {
+    id: "main",
+    title: "Personal Assistant",
+    epoch: "ep_default_main",
+    default: true,
+  });
+
+  ctx.simulator.appendDurable(
+    main,
+    "message.created",
+    {
+      message_id: "msg_welcome_01",
+      role: "assistant",
+      origin: "proactive",
+      parts: [
+        {
+          type: "text",
+          text: "Reference USP server ready. Send a message, try `/status` or `/new`, or start a named scenario.",
+        },
+      ],
+    },
+    { ts: ctx.tick() },
+  );
+  persistReadSeq(ctx, main, main.getLastSeq());
+}
+
+/**
+ * `fast-stream`: High-throughput token streaming fixture (100 tokens/s) with Markdown blocks,
+ * thinking deltas, tool calls, and a lazy artifact.
+ */
+async function seedFastStream(ctx: ScenarioSeedContext): Promise<void> {
+  const main = createPersistedSession(ctx, {
+    id: "main",
+    title: "Fast Stream Benchmark",
+    epoch: "ep_fast_stream",
+    default: true,
+  });
+
+  ctx.simulator.appendDurable(
+    main,
+    "message.created",
+    {
+      message_id: "msg_fs_01",
+      role: "user",
+      origin: "user",
+      disposition: "started",
+      parts: [{ type: "text", text: "Stream a detailed performance report at 100 tokens/s." }],
+    },
+    { ts: ctx.tick() },
+  );
+
+  ctx.simulator.appendDurable(
+    main,
+    "run.started",
+    {
+      run_id: "run_fs_01",
+      trigger: "user",
+      model: "reference-fast-v0",
+    },
+    { ts: ctx.tick() },
+  );
+
+  ctx.simulator.appendDurable(
+    main,
+    "tool.started",
+    {
+      tool_call_id: "tool_fs_01",
+      run_id: "run_fs_01",
+      name: "metrics_collect",
+      label: "Collect streaming metrics",
+      args_preview: '{"target":"fast-stream","rate_tps":100}',
+    },
+    { ts: ctx.tick() },
+  );
+
+  const reportArtifact = await ctx.simulator.createArtifact(main, {
+    artifact_id: "art_fs_01",
+    run_id: "run_fs_01",
+    kind: "markdown",
+    title: "Fast Stream Trace Notes",
+    mime_type: "text/markdown; charset=utf-8",
+    body: [
+      "# Fast Stream Trace Notes",
+      "",
+      "- Target cadence: 100 tokens/s (10 ms per token)",
+      "- Frame budget: no main-thread task > 50 ms at 4x CPU throttle",
+      "- Live deltas are never persisted in the durable event log",
+      "",
+      "```ts",
+      "export const TARGET_TOKENS_PER_SEC = 100;",
+      "```",
+      "",
+    ].join("\n"),
+    ts: ctx.tick(),
+  });
+
+  ctx.simulator.appendDurable(
+    main,
+    "tool.completed",
+    {
+      tool_call_id: "tool_fs_01",
+      run_id: "run_fs_01",
+      status: "ok",
+      summary: "Collected streaming benchmark profile",
+      artifact_id: reportArtifact.artifact_id,
+    },
+    { ts: ctx.tick() },
+  );
+
+  ctx.simulator.appendDurable(
+    main,
+    "message.created",
+    {
+      message_id: "msg_fs_02",
+      role: "assistant",
+      origin: "user",
+      parts: [
+        { type: "thinking", text: "Assembling deterministic benchmark summary." },
+        {
+          type: "text",
+          text: "Baseline trace ready. Send any message containing `fast-stream` to trigger a live 100 tokens/s stream.",
+        },
+        { type: "artifact", artifact_id: reportArtifact.artifact_id },
+      ],
+    },
+    { ts: ctx.tick() },
+  );
+
+  ctx.simulator.appendDurable(
+    main,
+    "run.finished",
+    {
+      run_id: "run_fs_01",
+      status: "completed",
+      usage: { input_tokens: 42, output_tokens: 120 },
+    },
+    { ts: ctx.tick() },
+  );
+
+  persistReadSeq(ctx, main, main.getLastSeq());
+}
+
+/**
+ * `long-thread`: 2,000 durable events in `main` (for bounded DOM & history paging E2E),
+ * spanning messages, tools, deep subagents, artifacts, and context markers.
+ */
+async function seedLongThread(ctx: ScenarioSeedContext): Promise<void> {
+  const main = createPersistedSession(ctx, {
+    id: "main",
+    title: "Long Thread (2,000 events)",
+    epoch: "ep_long_thread",
+    default: true,
+  });
+
+  const work = createPersistedSession(ctx, {
+    id: "work",
+    title: "Work Notes",
+    epoch: "ep_long_thread_work",
+  });
+
+  ctx.simulator.appendDurable(
+    work,
+    "message.created",
+    {
+      message_id: "msg_work_01",
+      role: "assistant",
+      origin: "proactive",
+      parts: [{ type: "text", text: "Secondary session ready for multi-session checks." }],
+    },
+    { ts: ctx.tick() },
+  );
+  persistReadSeq(ctx, work, work.getLastSeq());
+
+  // Create one lazy artifact up front (1 event), then 399 structured turns * 5 events = 1,995 events,
+  // plus 4 marker/summary events = exactly 2,000 durable events in `main`.
+  const sampleArtifact = await ctx.simulator.createArtifact(main, {
+    artifact_id: "art_lt_0001",
+    kind: "markdown",
+    title: "Archived Thread Digest",
+    mime_type: "text/markdown; charset=utf-8",
+    body: "# Archived Thread Digest\n\nThis lazy artifact verifies that history replay keeps inline previews <= 4 KiB while serving full bodies on demand.\n",
+    ts: ctx.tick(),
+  });
+
+  const totalTurns = 399;
+  for (let turn = 1; turn <= totalTurns; turn += 1) {
+    const id = String(turn).padStart(4, "0");
+    ctx.simulator.appendDurable(
+      main,
+      "message.created",
+      {
+        message_id: `msg_lt_u_${id}`,
+        role: "user",
+        origin: "user",
+        disposition: "started",
+        parts: [{ type: "text", text: `Turn ${turn}: check status item #${turn}.` }],
+      },
+      { ts: ctx.tick() },
+    );
+
+    ctx.simulator.appendDurable(
+      main,
+      "run.started",
+      {
+        run_id: `run_lt_${id}`,
+        trigger: "user",
+        model: "reference-sim-v0",
+      },
+      { ts: ctx.tick() },
+    );
+
+    if (turn % 50 === 0) {
+      ctx.simulator.appendDurable(
+        main,
+        "marker.created",
+        {
+          marker_id: `mrk_lt_${id}`,
+          kind: "context_compacted",
+          label: `Compacted turns 1..${turn}`,
+        },
+        { ts: ctx.tick() },
+      );
+    } else {
+      ctx.simulator.appendDurable(
+        main,
+        "tool.completed",
+        {
+          tool_call_id: `tool_lt_${id}`,
+          run_id: `run_lt_${id}`,
+          status: "ok",
+          summary: `Verified item #${turn}`,
+        },
+        { ts: ctx.tick() },
+      );
+    }
+
+    ctx.simulator.appendDurable(
+      main,
+      "message.created",
+      {
+        message_id: `msg_lt_a_${id}`,
+        role: "assistant",
+        origin: "user",
+        parts:
+          turn === totalTurns
+            ? [
+                { type: "text", text: `Completed turn ${turn}. Digest attached.` },
+                { type: "artifact", artifact_id: sampleArtifact.artifact_id },
+              ]
+            : [{ type: "text", text: `Item #${turn} is healthy and up to date.` }],
+      },
+      { ts: ctx.tick() },
+    );
+
+    ctx.simulator.appendDurable(
+      main,
+      "run.finished",
+      {
+        run_id: `run_lt_${id}`,
+        status: "completed",
+      },
+      { ts: ctx.tick() },
+    );
+  }
+
+  // Add 4 final durable events to reach exactly 2,000 events.
+  ctx.simulator.appendDurable(
+    main,
+    "marker.created",
+    {
+      marker_id: "mrk_lt_final_reset",
+      kind: "context_reset",
+      label: "Fresh context window after 399 turns",
+    },
+    { ts: ctx.tick() },
+  );
+  ctx.simulator.appendDurable(
+    main,
+    "subagent.started",
+    {
+      run_id: "run_lt_0399",
+      subagent_id: "sub_lt_final",
+      label: "Archive indexer",
+      tier: "deep",
+      model: "reference-deep-v0",
+    },
+    { ts: ctx.tick() },
+  );
+  ctx.simulator.appendDurable(
+    main,
+    "subagent.completed",
+    {
+      run_id: "run_lt_0399",
+      subagent_id: "sub_lt_final",
+      status: "ok",
+      summary: "Indexed 2,000 durable events",
+      artifact_id: sampleArtifact.artifact_id,
+    },
+    { ts: ctx.tick() },
+  );
+  ctx.simulator.appendDurable(
+    main,
+    "message.created",
+    {
+      message_id: "msg_lt_summary",
+      role: "assistant",
+      origin: "proactive",
+      parts: [{ type: "text", text: "Long thread fixture ready with 2,000 durable events." }],
+    },
+    { ts: ctx.tick() },
+  );
+
+  persistReadSeq(ctx, main, main.getLastSeq() - 5);
+}
+
+/**
+ * `approval-race`: Demonstrates all three approval execution models, host/warning badges,
+ * and cross-device atomic resolution races.
+ */
+async function seedApprovalRace(ctx: ScenarioSeedContext): Promise<void> {
+  const main = createPersistedSession(ctx, {
+    id: "main",
+    title: "Approval Race",
+    epoch: "ep_approval_race",
+    default: true,
+  });
+
+  ctx.simulator.appendDurable(
+    main,
+    "message.created",
+    {
+      message_id: "msg_ar_01",
+      role: "user",
+      origin: "user",
+      disposition: "started",
+      parts: [
+        {
+          type: "text",
+          text: "Prepare the calendar block, email to Pat, and staging release for approval.",
+        },
+      ],
+    },
+    { ts: ctx.tick() },
+  );
+
+  // Model 1: Direct host execution (`approval_id`, no `run_id`)
+  ctx.tick();
+  await ctx.simulator.requestApproval(
+    {
+      session_id: main.id,
+      approval_id: "appr_direct_01",
+      tool_name: "calendar_block",
+      args: {
+        title: "Deep work block",
+        start: "2026-12-14T16:00:00Z",
+        duration_minutes: 60,
+      },
+      title: "Block 60 minutes on home calendar",
+      risk: "normal",
+      host_badge: "home",
+      warnings: [],
+      expires_at: FUTURE_APPROVAL_EXPIRES_AT,
+      options: [
+        { id: "allow", label: "Allow once", kind: "allow_once" },
+        { id: "deny", label: "Deny", kind: "reject_once" },
+      ],
+    },
+    "direct_host",
+  );
+
+  // Model 2: Single-use grant consumed by an exact retry run
+  ctx.tick();
+  await ctx.simulator.requestApproval(
+    {
+      session_id: main.id,
+      approval_id: "appr_grant_01",
+      tool_name: "mail_send",
+      args: {
+        to: ["pat@example.com"],
+        subject: "Thursday schedule confirmation",
+        body: "Hi Pat, confirming our 14:00 UTC meeting on Thursday.",
+      },
+      title: "Send email to pat@example.com",
+      risk: "high",
+      host_badge: "work",
+      warnings: ["CROSS-HOST WARNING", "EXTERNAL RECIPIENT"],
+      expires_at: FUTURE_APPROVAL_EXPIRES_AT,
+      options: [
+        { id: "send", label: "Send", kind: "allow_once" },
+        { id: "deny", label: "Don't send", kind: "reject_once" },
+      ],
+    },
+    "single_use_grant",
+  );
+
+  // Model 3: Resuming a paused run (`run_paused_01` stays active until approval resolves)
+  ctx.simulator.appendDurable(
+    main,
+    "run.started",
+    {
+      run_id: "run_paused_01",
+      trigger: "user",
+      model: "reference-sim-v0",
+    },
+    { ts: ctx.tick() },
+  );
+
+  ctx.tick();
+  await ctx.simulator.requestApproval(
+    {
+      session_id: main.id,
+      approval_id: "appr_resume_01",
+      tool_name: "deploy_release",
+      args: {
+        environment: "staging",
+        version: "2026.12.14",
+        rollback_on_error: true,
+      },
+      title: "Deploy release 2026.12.14 to staging",
+      risk: "high",
+      host_badge: "prod",
+      warnings: ["DESTRUCTIVE ACTION"],
+      expires_at: FUTURE_APPROVAL_EXPIRES_AT,
+      options: [
+        { id: "deploy", label: "Deploy", kind: "allow_once" },
+        { id: "deny", label: "Cancel", kind: "reject_once" },
+      ],
+      run_id: "run_paused_01",
+    },
+    "resume_paused_run",
+  );
+}
+
+/**
+ * `proactive-briefing`: Unsolicited scheduled briefing with deep subagent, email draft artifact,
+ * open question, and secondary proactive alerts session.
+ */
+async function seedProactiveBriefing(ctx: ScenarioSeedContext): Promise<void> {
+  const main = createPersistedSession(ctx, {
+    id: "main",
+    title: "Morning Briefing",
+    epoch: "ep_proactive_briefing",
+    default: true,
+  });
+
+  const alerts = createPersistedSession(ctx, {
+    id: "alerts",
+    title: "Proactive Alerts",
+    epoch: "ep_proactive_alerts",
+  });
+
+  // Scheduled briefing run on `main`
+  ctx.simulator.appendDurable(
+    main,
+    "run.started",
+    {
+      run_id: "run_pb_01",
+      trigger: "schedule",
+      model: "reference-sim-v0",
+    },
+    { ts: ctx.tick() },
+  );
+
+  ctx.simulator.appendDurable(
+    main,
+    "subagent.started",
+    {
+      run_id: "run_pb_01",
+      subagent_id: "sub_pb_01",
+      label: "Inbox & calendar triage",
+      tier: "deep",
+      model: "reference-deep-v0",
+    },
+    { ts: ctx.tick() },
+  );
+
+  ctx.simulator.appendDurable(
+    main,
+    "tool.started",
+    {
+      tool_call_id: "tool_pb_01",
+      run_id: "run_pb_01",
+      subagent_id: "sub_pb_01",
+      name: "calendar_digest",
+      label: "Read today's calendar",
+      args_preview: '{"date":"2026-12-14"}',
+    },
+    { ts: ctx.tick() },
+  );
+
+  ctx.simulator.appendDurable(
+    main,
+    "tool.completed",
+    {
+      tool_call_id: "tool_pb_01",
+      run_id: "run_pb_01",
+      status: "ok",
+      summary: "Found 3 meetings and 1 afternoon conflict",
+    },
+    { ts: ctx.tick() },
+  );
+
+  const draft = await ctx.simulator.createArtifact(main, {
+    artifact_id: "art_pb_draft_01",
+    run_id: "run_pb_01",
+    kind: "draft",
+    title: "Reply to Pat about afternoon conflict",
+    mime_type: "text/plain; charset=utf-8",
+    body: "Hi Pat,\n\nCould we move our 14:00 UTC sync to 15:30 UTC today?\n\nThanks,\nAlex",
+    draft: {
+      channel: "email",
+      to: "pat@example.com",
+      subject: "Moving today's 14:00 UTC sync",
+    },
+    ts: ctx.tick(),
+  });
+
+  ctx.simulator.appendDurable(
+    main,
+    "subagent.completed",
+    {
+      run_id: "run_pb_01",
+      subagent_id: "sub_pb_01",
+      status: "ok",
+      summary: "Prepared morning briefing and conflict reschedule draft",
+      artifact_id: draft.artifact_id,
+    },
+    { ts: ctx.tick() },
+  );
+
+  ctx.simulator.appendDurable(
+    main,
+    "message.created",
+    {
+      message_id: "msg_pb_01",
+      role: "assistant",
+      origin: "schedule",
+      parts: [
+        {
+          type: "text",
+          text: "## Morning Briefing\n\n- 10:00 UTC: Design review\n- 14:00 UTC: Conflict between Team Sync and Pat's 1:1\n- Drafted a reschedule email for Pat.",
+        },
+        { type: "artifact", artifact_id: draft.artifact_id },
+      ],
+    },
+    { ts: ctx.tick() },
+  );
+
+  ctx.simulator.requestQuestion(main, {
+    question_id: "q_pb_01",
+    run_id: "run_pb_01",
+    prompt: "How should we resolve the 14:00 UTC calendar conflict?",
+    options: [
+      { id: "move_pat", label: "Move Pat's 1:1 to 15:30 UTC" },
+      { id: "skip_sync", label: "Skip Team Sync and send notes" },
+    ],
+    allow_text: true,
+    ts: ctx.tick(),
+  });
+
+  ctx.simulator.appendDurable(
+    main,
+    "run.finished",
+    {
+      run_id: "run_pb_01",
+      status: "completed",
+      usage: { input_tokens: 180, output_tokens: 95 },
+    },
+    { ts: ctx.tick() },
+  );
+
+  // Unsolicited proactive alert on `alerts` session
+  await ctx.simulator.emitProactiveEvent(alerts, {
+    runId: "run_pb_alert_01",
+    messageId: "msg_pb_alert_01",
+    trigger: "event",
+    origin: "proactive",
+    text: "Proactive alert: Backup job on home-nas completed with 0 warnings.",
+    ts: ctx.tick(),
+  });
+}
+
+/**
+ * `offline-resume`: Multi-turn log with unread tail + active streaming partial + active tool
+ * progress to exercise `Last-Event-ID` replay, epoch-mismatch snapshot fallback, and live resume.
+ */
+async function seedOfflineResume(ctx: ScenarioSeedContext): Promise<void> {
+  const main = createPersistedSession(ctx, {
+    id: "main",
+    title: "Offline Resume",
+    epoch: "ep_offline_resume",
+    default: true,
+  });
+
+  // Seed 4 completed turns (4 * 4 = 16 durable events)
+  for (let i = 1; i <= 4; i += 1) {
+    const id = String(i).padStart(2, "0");
+    ctx.simulator.appendDurable(
+      main,
+      "message.created",
+      {
+        message_id: `msg_or_u_${id}`,
+        role: "user",
+        origin: "user",
+        disposition: "started",
+        parts: [{ type: "text", text: `Offline checkpoint prompt #${i}` }],
+      },
+      { ts: ctx.tick() },
+    );
+    ctx.simulator.appendDurable(
+      main,
+      "run.started",
+      {
+        run_id: `run_or_${id}`,
+        trigger: "user",
+        model: "reference-sim-v0",
+      },
+      { ts: ctx.tick() },
+    );
+    ctx.simulator.appendDurable(
+      main,
+      "message.created",
+      {
+        message_id: `msg_or_a_${id}`,
+        role: "assistant",
+        origin: "user",
+        parts: [{ type: "text", text: `Checkpoint #${i} recorded cleanly.` }],
+      },
+      { ts: ctx.tick() },
+    );
+    ctx.simulator.appendDurable(
+      main,
+      "run.finished",
+      {
+        run_id: `run_or_${id}`,
+        status: "completed",
+      },
+      { ts: ctx.tick() },
+    );
+  }
+
+  // Seed an active in-progress run (events 17..19) with live partial + tool progress
+  ctx.simulator.appendDurable(
+    main,
+    "message.created",
+    {
+      message_id: "msg_or_u_05",
+      role: "user",
+      origin: "user",
+      disposition: "started",
+      parts: [{ type: "text", text: "Continue syncing while my phone is offline." }],
+    },
+    { ts: ctx.tick() },
+  );
+  ctx.simulator.appendDurable(
+    main,
+    "run.started",
+    {
+      run_id: "run_or_05",
+      trigger: "user",
+      model: "reference-sim-v0",
+    },
+    { ts: ctx.tick() },
+  );
+  ctx.simulator.appendDurable(
+    main,
+    "tool.started",
+    {
+      tool_call_id: "tool_or_05",
+      run_id: "run_or_05",
+      name: "sync_notes",
+      label: "Sync offline notes",
+      args_preview: '{"since_seq":10}',
+    },
+    { ts: ctx.tick() },
+  );
+
+  // Set read cursor behind the tail so unread_count > 0
+  persistReadSeq(ctx, main, 10);
+
+  // Active live state (sent on connect/resume before replay.complete, never persisted as durable)
+  main.emitMessagePartial({
+    run_id: "run_or_05",
+    message_id: "msg_or_a_05",
+    parts: [
+      { type: "thinking", text: "Reconciling missed offline updates." },
+      { type: "text", text: "Syncing notes while offline: 3 of 5 folders processed..." },
+    ],
+  });
+  main.emitToolProgress({
+    run_id: "run_or_05",
+    tool_call_id: "tool_or_05",
+    text: "Processed 3/5 note folders",
+  });
+}
+
+export async function seedScenario(
+  scenario: ScenarioName | undefined,
+  options: {
+    hub: UspSessionHub;
+    store: ReferenceStore;
+    simulator: ReferenceSimulator;
+    setClock: (ms: number | null) => void;
+  },
+): Promise<void> {
+  let clockMs = BASE_SCENARIO_TIME_MS;
+  options.setClock(clockMs);
+
+  const ctx: ScenarioSeedContext = {
+    hub: options.hub,
+    store: options.store,
+    simulator: options.simulator,
+    tick(stepMs = 1000): string {
+      clockMs += stepMs;
+      options.setClock(clockMs);
+      return new Date(clockMs).toISOString();
+    },
+  };
+
+  try {
+    switch (scenario) {
+      case "fast-stream":
+        await seedFastStream(ctx);
+        break;
+      case "long-thread":
+        await seedLongThread(ctx);
+        break;
+      case "approval-race":
+        await seedApprovalRace(ctx);
+        break;
+      case "proactive-briefing":
+        await seedProactiveBriefing(ctx);
+        break;
+      case "offline-resume":
+        await seedOfflineResume(ctx);
+        break;
+      case undefined:
+        await seedDefaultSession(ctx);
+        break;
+    }
+  } finally {
+    options.setClock(null);
+  }
+}

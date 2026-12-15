@@ -1,16 +1,19 @@
 {
   "name": "@unharness/reference-server",
   "version": "0.0.0",
-  "license": "MIT",
   "private": true,
+  "license": "MIT",
   "type": "module",
-  "dependencies": {
-    "@unharness/protocol": "workspace:*"
-  },
   "scripts": {
     "dev": "bun --watch src/index.ts",
     "start": "bun src/index.ts",
-    "typecheck": "tsc --noEmit",
-    "test": "bun test --pass-with-no-tests"
+    "scenario": "bun src/index.ts scenario",
+    "pair": "bun src/index.ts pair",
+    "devices": "bun src/index.ts devices",
+    "test": "bun test",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@unharness/protocol": "workspace:*"
   }
 }

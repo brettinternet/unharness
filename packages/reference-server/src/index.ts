@@ -1,45 +1,46 @@
-import { USP_BASE_PATH, USP_PROTOCOL_VERSION } from "@unharness/protocol";
+import { runCli } from "./cli";
 
-export type ServerConfig = {
-  hostname: string;
-  port: number;
-};
-
-export function parsePort(raw: string | undefined, fallback: number): number {
-  if (raw === undefined || raw.trim() === "") return fallback;
-  const port = Number(raw);
-  if (!Number.isInteger(port) || port < 1 || port > 65535) {
-    throw new Error(`Invalid port: ${raw}`);
-  }
-  return port;
-}
-
-export function readServerConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
-  return {
-    hostname: env.APP_BIND_HOST || "127.0.0.1",
-    port: parsePort(env.API_PORT, 4174),
-  };
-}
-
-export function startReferenceServer(config: ServerConfig = readServerConfig()) {
-  return Bun.serve({
-    hostname: config.hostname,
-    port: config.port,
-    fetch(request) {
-      const url = new URL(request.url);
-      if (request.method === "GET" && url.pathname === "/health") {
-        return Response.json({
-          status: "ok",
-          protocol: USP_PROTOCOL_VERSION,
-          basePath: USP_BASE_PATH,
-        });
-      }
-      return new Response("Not Found", { status: 404 });
-    },
-  });
-}
+export { type CliIo, runCli } from "./cli";
+export {
+  isScenarioName,
+  NAMED_SCENARIOS,
+  type ScenarioName,
+  seedDefaultSession,
+  seedScenario,
+} from "./scenarios";
+export {
+  DEFAULT_BACKEND_ID,
+  DEFAULT_DISPLAY_NAME,
+  DEFAULT_MAX_ATTACHMENT_BYTES,
+  type MintedPairingLink,
+  parsePort,
+  type ReferenceServerHandle,
+  type ReferenceServerOptions,
+  readServerConfig,
+  type ServerConfig,
+  startReferenceServer,
+} from "./server";
+export {
+  REFERENCE_COMMANDS,
+  ReferenceSimulator,
+  type ReferenceSimulatorOptions,
+  type SimulatorMessageResult,
+} from "./simulator";
+export {
+  type ApprovalExecutionModel,
+  type ConsumedPairingCode,
+  ReferenceStore,
+  type SingleUseGrant,
+  SqliteDeviceStore,
+  type StoredApproval,
+  type StoredArtifact,
+  type StoredQuestion,
+  type StoredSessionRow,
+} from "./store";
 
 if (import.meta.main) {
-  const server = startReferenceServer();
-  console.log(`reference-server listening on http://${server.hostname}:${server.port}`);
+  const code = await runCli(process.argv.slice(2));
+  if (code !== 0) {
+    process.exit(code);
+  }
 }

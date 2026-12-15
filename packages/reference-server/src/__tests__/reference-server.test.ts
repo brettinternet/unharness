@@ -1,0 +1,881 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  type ApprovalRequest,
+  type AttentionResponse,
+  type HistoryResponse,
+  type InfoResponse,
+  type ListSessionsResponse,
+  parseSseStream,
+  type RawSseFrame,
+  type ResolveApprovalsResponse,
+  type SendMessageResponse,
+  type StopResponse,
+  USP_BASE_PATH,
+} from "@unharness/protocol";
+import {
+  NAMED_SCENARIOS,
+  type ReferenceServerHandle,
+  runCli,
+  type ScenarioName,
+  startReferenceServer,
+} from "../index";
+
+const activeServers: ReferenceServerHandle[] = [];
+const tempDirs: string[] = [];
+
+function makeTempDbPath(name = "ref.sqlite"): string {
+  const dir = mkdtempSync(join(tmpdir(), "unharness-ref-server-"));
+  tempDirs.push(dir);
+  return join(dir, name);
+}
+
+function trackServer(handle: ReferenceServerHandle): ReferenceServerHandle {
+  activeServers.push(handle);
+  return handle;
+}
+
+afterEach(() => {
+  while (activeServers.length > 0) {
+    activeServers.pop()?.stop();
+  }
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop();
+    if (dir !== undefined) {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+});
+
+let uuidCounter = 1;
+function nextUuidV7(): string {
+  const hex = (uuidCounter++).toString(16).padStart(12, "0");
+  return `01945c90-7a10-7000-8000-${hex}`;
+}
+
+async function pairBearer(
+  handle: ReferenceServerHandle,
+  deviceName: string,
+  scopes?: ("read" | "send" | "approve")[],
+): Promise<{ deviceId: string; token: string }> {
+  const link = await handle.mintPairingCode({ scopes });
+  const res = await fetch(`${handle.url}${USP_BASE_PATH}/pair`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      code: link.code,
+      device_name: deviceName,
+      credential: "bearer",
+    }),
+  });
+  expect(res.status).toBe(200);
+  const body = (await res.json()) as { device_id: string; token: string };
+  return { deviceId: body.device_id, token: body.token };
+}
+
+async function collectSseUntil(
+  url: string,
+  headers: Record<string, string>,
+  predicate: (frames: RawSseFrame[]) => boolean,
+  timeoutMs = 5000,
+): Promise<RawSseFrame[]> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
+  const frames: RawSseFrame[] = [];
+  try {
+    const response = await fetch(url, { headers, signal: controller.signal });
+    expect(response.status).toBe(200);
+    if (response.body === null) {
+      throw new Error("SSE response body is null");
+    }
+    await parseSseStream(
+      response.body,
+      (frame) => {
+        frames.push(frame);
+        if (predicate(frames)) {
+          controller.abort();
+        }
+      },
+      undefined,
+      controller.signal,
+    );
+  } catch (error) {
+    if (!(error instanceof Error && error.name === "AbortError")) {
+      throw error;
+    }
+  } finally {
+    clearTimeout(timeout);
+  }
+  return frames;
+}
+
+describe("reference-server auth, pairing, CLI, and SQLite persistence", () => {
+  test("binds loopback by default, enforces fail-closed auth/scopes/Origin CSRF, and supports CLI pair/list/revoke", async () => {
+    const dbPath = makeTempDbPath();
+    const handle = trackServer(
+      await startReferenceServer({
+        port: 0,
+        dbPath,
+        stepDelayMs: 5,
+      }),
+    );
+
+    expect(handle.hostname).toBe("127.0.0.1");
+
+    // Health endpoint stays intact and unauthenticated
+    const healthRes = await fetch(`${handle.url}/health`);
+    expect(healthRes.status).toBe(200);
+    const health = (await healthRes.json()) as { status: string; protocol: string };
+    expect(health.status).toBe("ok");
+    expect(health.protocol).toBe("usp/0");
+
+    // Fail-closed auth on /info
+    const unauthInfo = await fetch(`${handle.url}${USP_BASE_PATH}/info`);
+    expect(unauthInfo.status).toBe(401);
+
+    // Mint a send-only pairing link via CLI against the same SQLite DB
+    const pairOut: string[] = [];
+    const pairErr: string[] = [];
+    const pairCode = await runCli(
+      ["pair", "--db", dbPath, "--scopes", "send", "--url", handle.url, "--json"],
+      { stdout: (l) => pairOut.push(l), stderr: (l) => pairErr.push(l) },
+    );
+    expect(pairCode).toBe(0);
+    expect(pairErr).toEqual([]);
+    const minted = JSON.parse(pairOut.join("\n")) as {
+      url: string;
+      code: string;
+      scopes: string[];
+    };
+    expect(minted.url).toBe(`${handle.url}/#pair=${minted.code}`);
+    expect(minted.scopes).toEqual(["send"]);
+
+    // Exchange CLI-minted pairing code over HTTP (single-use)
+    const pairRes = await fetch(`${handle.url}${USP_BASE_PATH}/pair`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        code: minted.code,
+        device_name: "Shortcut",
+        credential: "bearer",
+      }),
+    });
+    expect(pairRes.status).toBe(200);
+    const sendDevice = (await pairRes.json()) as {
+      device_id: string;
+      token: string;
+      scopes: string[];
+    };
+    expect(sendDevice.scopes).toEqual(["send"]);
+
+    // Second exchange of same code fails with 401 pairing_invalid
+    const replayPair = await fetch(`${handle.url}${USP_BASE_PATH}/pair`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        code: minted.code,
+        device_name: "Replay",
+        credential: "bearer",
+      }),
+    });
+    expect(replayPair.status).toBe(401);
+
+    // send-only device can read /info and POST /messages, but gets 403 on GET /sessions & POST /approvals/resolve
+    const infoRes = await fetch(`${handle.url}${USP_BASE_PATH}/info`, {
+      headers: { Authorization: `Bearer ${sendDevice.token}` },
+    });
+    expect(infoRes.status).toBe(200);
+    const info = (await infoRes.json()) as InfoResponse;
+    expect(info.scopes).toEqual(["send"]);
+    expect(info.capabilities.push).toBe(false);
+
+    const forbiddenSessions = await fetch(`${handle.url}${USP_BASE_PATH}/sessions`, {
+      headers: { Authorization: `Bearer ${sendDevice.token}` },
+    });
+    expect(forbiddenSessions.status).toBe(403);
+
+    const forbiddenApprove = await fetch(`${handle.url}${USP_BASE_PATH}/approvals/resolve`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${sendDevice.token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        idempotency_key: nextUuidV7(),
+        resolutions: [
+          {
+            approval_id: "appr_1",
+            option_id: "allow",
+            action_hash: `sha256:${"0".repeat(64)}`,
+          },
+        ],
+      }),
+    });
+    expect(forbiddenApprove.status).toBe(403);
+
+    // Cookie credential omits token from body and enforces exact Origin validation
+    const cookieLink = await handle.mintPairingCode();
+    const cookiePairRes = await fetch(`${handle.url}${USP_BASE_PATH}/pair`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        code: cookieLink.code,
+        device_name: "Home PWA",
+        credential: "cookie",
+      }),
+    });
+    expect(cookiePairRes.status).toBe(200);
+    const cookieBody = (await cookiePairRes.json()) as { device_id: string; token?: string };
+    expect(cookieBody.token).toBeUndefined();
+    const setCookie = cookiePairRes.headers.get("set-cookie") ?? "";
+    expect(setCookie).toContain("HttpOnly");
+    expect(setCookie).toContain("SameSite=Strict");
+    const cookiePair = setCookie.split(";")[0] ?? "";
+
+    // Cookie request from sibling origin is rejected with 403
+    const badOriginRes = await fetch(`${handle.url}${USP_BASE_PATH}/info`, {
+      headers: { Cookie: cookiePair, Origin: "https://sibling.example.ts.net" },
+    });
+    expect(badOriginRes.status).toBe(403);
+
+    // Cookie request from exact server origin succeeds
+    const goodOriginRes = await fetch(`${handle.url}${USP_BASE_PATH}/info`, {
+      headers: { Cookie: cookiePair, Origin: handle.url },
+    });
+    expect(goodOriginRes.status).toBe(200);
+
+    // CLI devices list (never includes token_hash) and devices revoke
+    const listOut: string[] = [];
+    expect(
+      await runCli(["devices", "list", "--db", dbPath, "--json"], {
+        stdout: (l) => listOut.push(l),
+        stderr: () => {},
+      }),
+    ).toBe(0);
+    const listed = JSON.parse(listOut.join("\n")) as {
+      devices: Array<Record<string, unknown>>;
+    };
+    expect(listed.devices).toHaveLength(2);
+    for (const dev of listed.devices) {
+      expect("token_hash" in dev).toBe(false);
+    }
+
+    const revokeOut: string[] = [];
+    expect(
+      await runCli(["devices", "revoke", sendDevice.device_id, "--db", dbPath, "--json"], {
+        stdout: (l) => revokeOut.push(l),
+        stderr: () => {},
+      }),
+    ).toBe(0);
+    expect(JSON.parse(revokeOut.join("\n"))).toEqual({
+      device_id: sendDevice.device_id,
+      revoked: true,
+    });
+
+    // Revoked token is immediately rejected
+    const revokedInfo = await fetch(`${handle.url}${USP_BASE_PATH}/info`, {
+      headers: { Authorization: `Bearer ${sendDevice.token}` },
+    });
+    expect(revokedInfo.status).toBe(401);
+
+    // Self-revoke via DELETE /devices/current
+    const selfRevoke = await fetch(`${handle.url}${USP_BASE_PATH}/devices/current`, {
+      method: "DELETE",
+      headers: { Cookie: cookiePair, Origin: handle.url },
+    });
+    expect(selfRevoke.status).toBe(204);
+    const afterSelfRevoke = await fetch(`${handle.url}${USP_BASE_PATH}/info`, {
+      headers: { Cookie: cookiePair, Origin: handle.url },
+    });
+    expect(afterSelfRevoke.status).toBe(401);
+  });
+
+  test("persists sessions, events, read_seq, and stable epoch across SQLite restarts", async () => {
+    const dbPath = makeTempDbPath("persist.sqlite");
+    const first = trackServer(
+      await startReferenceServer({
+        port: 0,
+        dbPath,
+        stepDelayMs: 5,
+      }),
+    );
+    const { token } = await pairBearer(first, "Phone");
+
+    // Run a command so durable events advance deterministically
+    const cmdRes = await fetch(`${first.url}${USP_BASE_PATH}/sessions/main/messages`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        idempotency_key: nextUuidV7(),
+        text: "/new handoff to next restart",
+      }),
+    });
+    expect(cmdRes.status).toBe(202);
+
+    const beforeSessions = (await (
+      await fetch(`${first.url}${USP_BASE_PATH}/sessions`, {
+        headers: { Authorization: `Bearer ${token}` },
+      })
+    ).json()) as ListSessionsResponse;
+    const beforeMain = beforeSessions.sessions.find((s) => s.id === "main");
+    expect(beforeMain).toBeDefined();
+
+    // Advance read cursor
+    const readRes = await fetch(`${first.url}${USP_BASE_PATH}/sessions/main/read`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ seq: beforeMain?.last_seq ?? 0 }),
+    });
+    expect(readRes.status).toBe(200);
+
+    const beforeHistory = (await (
+      await fetch(`${first.url}${USP_BASE_PATH}/sessions/main/history?limit=100`, {
+        headers: { Authorization: `Bearer ${token}` },
+      })
+    ).json()) as HistoryResponse;
+
+    first.stop();
+
+    // Restart on the same SQLite DB: same token still works, same epoch & events survive
+    const second = trackServer(
+      await startReferenceServer({
+        port: 0,
+        dbPath,
+        stepDelayMs: 5,
+      }),
+    );
+    const afterSessions = (await (
+      await fetch(`${second.url}${USP_BASE_PATH}/sessions`, {
+        headers: { Authorization: `Bearer ${token}` },
+      })
+    ).json()) as ListSessionsResponse;
+    const afterMain = afterSessions.sessions.find((s) => s.id === "main");
+    expect(afterMain?.epoch).toBe(beforeMain?.epoch);
+    expect(afterMain?.last_seq).toBe(beforeMain?.last_seq);
+    expect(afterMain?.read_seq).toBe(beforeMain?.last_seq);
+
+    const afterHistory = (await (
+      await fetch(`${second.url}${USP_BASE_PATH}/sessions/main/history?limit=100`, {
+        headers: { Authorization: `Bearer ${token}` },
+      })
+    ).json()) as HistoryResponse;
+    expect(afterHistory).toEqual(beforeHistory);
+  });
+});
+
+describe("reference-server simulation features", () => {
+  test("simulates streaming deltas, deep subagents, mid-run steer, queued follow_up cancel (message.updated), commands, markers, artifacts, STT, and idempotency", async () => {
+    const handle = trackServer(
+      await startReferenceServer({
+        port: 0,
+        dbPath: ":memory:",
+        stepDelayMs: 25,
+      }),
+    );
+    const { token } = await pairBearer(handle, "Desktop");
+    const authHeaders = {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+    };
+
+    // Start observing session SSE before sending slow deep subagent message
+    const streamPromise = collectSseUntil(
+      `${handle.url}${USP_BASE_PATH}/sessions/main/events`,
+      { Authorization: `Bearer ${token}` },
+      (frames) => frames.some((f) => f.event === "run.finished"),
+      6000,
+    );
+
+    const idemKey = nextUuidV7();
+    const sendBody = {
+      idempotency_key: idemKey,
+      text: "Please run a slow deep subagent with draft artifact",
+    };
+    const sendRes = await fetch(`${handle.url}${USP_BASE_PATH}/sessions/main/messages`, {
+      method: "POST",
+      headers: authHeaders,
+      body: JSON.stringify(sendBody),
+    });
+    expect(sendRes.status).toBe(202);
+    const sent = (await sendRes.json()) as SendMessageResponse;
+    expect(sent.disposition).toBe("started");
+
+    // Idempotent retry returns the same message_id; conflicting payload returns 409
+    const retryRes = await fetch(`${handle.url}${USP_BASE_PATH}/sessions/main/messages`, {
+      method: "POST",
+      headers: authHeaders,
+      body: JSON.stringify(sendBody),
+    });
+    expect(retryRes.status).toBe(202);
+    expect(await retryRes.json()).toEqual(sent);
+
+    const conflictRes = await fetch(`${handle.url}${USP_BASE_PATH}/sessions/main/messages`, {
+      method: "POST",
+      headers: authHeaders,
+      body: JSON.stringify({ idempotency_key: idemKey, text: "Different payload" }),
+    });
+    expect(conflictRes.status).toBe(409);
+
+    // Mid-run steer
+    const steerRes = await fetch(`${handle.url}${USP_BASE_PATH}/sessions/main/messages`, {
+      method: "POST",
+      headers: authHeaders,
+      body: JSON.stringify({
+        idempotency_key: nextUuidV7(),
+        text: "Focus only on afternoon conflicts",
+        mode: "steer",
+      }),
+    });
+    expect(steerRes.status).toBe(202);
+    expect(((await steerRes.json()) as SendMessageResponse).disposition).toBe("steered");
+
+    // Mid-run follow_up queued message, then cancel it via POST /stop -> durable message.updated
+    const queueRes = await fetch(`${handle.url}${USP_BASE_PATH}/sessions/main/messages`, {
+      method: "POST",
+      headers: authHeaders,
+      body: JSON.stringify({
+        idempotency_key: nextUuidV7(),
+        text: "Queued follow-up to cancel",
+        mode: "follow_up",
+      }),
+    });
+    expect(queueRes.status).toBe(202);
+    const queued = (await queueRes.json()) as SendMessageResponse;
+    expect(queued.disposition).toBe("queued");
+
+    const cancelRes = await fetch(`${handle.url}${USP_BASE_PATH}/sessions/main/stop`, {
+      method: "POST",
+      headers: authHeaders,
+      body: JSON.stringify({
+        idempotency_key: nextUuidV7(),
+        target_id: queued.message_id,
+      }),
+    });
+    expect(cancelRes.status).toBe(200);
+    const canceled = (await cancelRes.json()) as StopResponse;
+    expect(canceled).toEqual({ stopped: true, target_id: queued.message_id });
+
+    // Slash command while run is active -> disposition: "handled" + system reply + context marker
+    const cmdRes = await fetch(`${handle.url}${USP_BASE_PATH}/sessions/main/messages`, {
+      method: "POST",
+      headers: authHeaders,
+      body: JSON.stringify({
+        idempotency_key: nextUuidV7(),
+        text: "/compact",
+      }),
+    });
+    expect(cmdRes.status).toBe(202);
+    expect(((await cmdRes.json()) as SendMessageResponse).disposition).toBe("handled");
+
+    const frames = await streamPromise;
+    const eventNames = frames.map((f) => f.event);
+    expect(eventNames).toContain("thinking.delta");
+    expect(eventNames).toContain("text.delta");
+    expect(eventNames).toContain("tool.progress");
+    expect(eventNames).toContain("subagent.started");
+    expect(eventNames).toContain("subagent.completed");
+    expect(eventNames).toContain("artifact.created");
+    expect(eventNames).toContain("marker.created");
+    expect(eventNames).toContain("message.updated");
+    expect(eventNames).toContain("run.finished");
+
+    // Verify durable message.updated canceled payload
+    const canceledFrame = frames.find((f) => f.event === "message.updated");
+    expect(canceledFrame?.id).toBeDefined();
+    expect(JSON.parse(canceledFrame?.data ?? "{}")).toMatchObject({
+      message_id: queued.message_id,
+      status: "canceled",
+    });
+
+    // Verify system reply for /compact
+    const systemMsg = frames
+      .filter((f) => f.event === "message.created")
+      .map((f) => JSON.parse(f.data) as { role: string; parts: Array<{ text?: string }> })
+      .find((m) => m.role === "system");
+    expect(systemMsg?.parts[0]?.text).toContain("Compacted");
+
+    // Verify lazy artifact fetch with ETag + sandbox CSP + 304
+    const artifactFrame = frames.find((f) => f.event === "artifact.created");
+    const artifactMeta = JSON.parse(artifactFrame?.data ?? "{}") as { artifact_id: string };
+    const artRes = await fetch(
+      `${handle.url}${USP_BASE_PATH}/artifacts/${artifactMeta.artifact_id}`,
+      {
+        headers: { Authorization: `Bearer ${token}` },
+      },
+    );
+    expect(artRes.status).toBe(200);
+    expect(artRes.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(artRes.headers.get("content-security-policy")).toBe("sandbox; default-src 'none'");
+    const etag = artRes.headers.get("etag") ?? "";
+    expect(etag.length).toBeGreaterThan(0);
+
+    const notModRes = await fetch(
+      `${handle.url}${USP_BASE_PATH}/artifacts/${artifactMeta.artifact_id}`,
+      {
+        headers: { Authorization: `Bearer ${token}`, "If-None-Match": etag },
+      },
+    );
+    expect(notModRes.status).toBe(304);
+
+    // Verify mock STT endpoint
+    const sttRes = await fetch(`${handle.url}${USP_BASE_PATH}/transcribe`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "audio/webm;codecs=opus",
+      },
+      body: new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]),
+    });
+    expect(sttRes.status).toBe(200);
+    const sttBody = (await sttRes.json()) as { text: string };
+    expect(sttBody.text).toContain("calendar conflicts");
+  });
+
+  test("executes all three approval models and broadcasts cross-device resolution in approval-race", async () => {
+    const handle = trackServer(
+      await startReferenceServer({
+        port: 0,
+        scenario: "approval-race",
+        stepDelayMs: 10,
+      }),
+    );
+
+    const devA = await pairBearer(handle, "Phone");
+    const devB = await pairBearer(handle, "Desktop");
+
+    const attention = (await (
+      await fetch(`${handle.url}${USP_BASE_PATH}/attention`, {
+        headers: { Authorization: `Bearer ${devA.token}` },
+      })
+    ).json()) as AttentionResponse;
+
+    expect(attention.pending_approvals).toHaveLength(3);
+    const direct = attention.pending_approvals.find(
+      (a) => a.approval_id === "appr_direct_01",
+    ) as ApprovalRequest;
+    const grant = attention.pending_approvals.find(
+      (a) => a.approval_id === "appr_grant_01",
+    ) as ApprovalRequest;
+    const resume = attention.pending_approvals.find(
+      (a) => a.approval_id === "appr_resume_01",
+    ) as ApprovalRequest;
+    expect(direct.host_badge).toBe("home");
+    expect(grant.warnings).toContain("CROSS-HOST WARNING");
+    expect(resume.run_id).toBe("run_paused_01");
+
+    // Device B watches the backend stream for cross-device approval.resolved broadcasts
+    const backendStreamPromise = collectSseUntil(
+      `${handle.url}${USP_BASE_PATH}/events`,
+      { Authorization: `Bearer ${devB.token}` },
+      (frames) => frames.filter((f) => f.event === "approval.resolved").length >= 3,
+      5000,
+    );
+
+    // Device B also watches the session stream to observe all 3 post-approval execution models
+    const sessionStreamPromise = collectSseUntil(
+      `${handle.url}${USP_BASE_PATH}/sessions/main/events`,
+      { Authorization: `Bearer ${devB.token}` },
+      (frames) => {
+        const completed = frames
+          .filter((f) => f.event === "tool.completed")
+          .map((f) => JSON.parse(f.data) as { approval_id?: string });
+        const finishedRuns = frames
+          .filter((f) => f.event === "run.finished")
+          .map((f) => JSON.parse(f.data) as { run_id: string });
+        return (
+          completed.some((t) => t.approval_id === "appr_direct_01") &&
+          completed.some((t) => t.approval_id === "appr_grant_01") &&
+          finishedRuns.some((r) => r.run_id === "run_paused_01")
+        );
+      },
+      5000,
+    );
+
+    // Wrong action_hash returns action_hash_mismatch without consuming the approval
+    const badHashRes = await fetch(`${handle.url}${USP_BASE_PATH}/approvals/resolve`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${devA.token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        idempotency_key: nextUuidV7(),
+        resolutions: [
+          {
+            approval_id: direct.approval_id,
+            option_id: "allow",
+            action_hash: `sha256:${"f".repeat(64)}`,
+          },
+        ],
+      }),
+    });
+    expect(badHashRes.status).toBe(200);
+    expect(await badHashRes.json()).toEqual({
+      results: [{ approval_id: direct.approval_id, status: "action_hash_mismatch" }],
+    });
+
+    // Cross-device race on Model 1 (`appr_direct_01`)
+    const [raceA, raceB] = await Promise.all([
+      fetch(`${handle.url}${USP_BASE_PATH}/approvals/resolve`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${devA.token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          idempotency_key: nextUuidV7(),
+          resolutions: [
+            {
+              approval_id: direct.approval_id,
+              option_id: "allow",
+              action_hash: direct.action_hash,
+            },
+          ],
+        }),
+      }).then((r) => r.json() as Promise<ResolveApprovalsResponse>),
+      fetch(`${handle.url}${USP_BASE_PATH}/approvals/resolve`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${devB.token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          idempotency_key: nextUuidV7(),
+          resolutions: [
+            {
+              approval_id: direct.approval_id,
+              option_id: "allow",
+              action_hash: direct.action_hash,
+            },
+          ],
+        }),
+      }).then((r) => r.json() as Promise<ResolveApprovalsResponse>),
+    ]);
+    const statuses = [raceA.results[0]?.status, raceB.results[0]?.status].sort();
+    expect(statuses).toEqual(["already_resolved", "resolved"]);
+
+    // Resolve Model 2 (`appr_grant_01`) and Model 3 (`appr_resume_01`) in one batch
+    const batchRes = await fetch(`${handle.url}${USP_BASE_PATH}/approvals/resolve`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${devA.token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        idempotency_key: nextUuidV7(),
+        resolutions: [
+          {
+            approval_id: grant.approval_id,
+            option_id: "send",
+            action_hash: grant.action_hash,
+          },
+          {
+            approval_id: resume.approval_id,
+            option_id: "deploy",
+            action_hash: resume.action_hash,
+          },
+        ],
+      }),
+    });
+    expect(batchRes.status).toBe(200);
+    expect(await batchRes.json()).toEqual({
+      results: [
+        { approval_id: grant.approval_id, status: "resolved" },
+        { approval_id: resume.approval_id, status: "resolved" },
+      ],
+    });
+
+    const [backendFrames, sessionFrames] = await Promise.all([
+      backendStreamPromise,
+      sessionStreamPromise,
+    ]);
+
+    expect(backendFrames.filter((f) => f.event === "approval.resolved")).toHaveLength(3);
+
+    const toolStartedEvents = sessionFrames
+      .filter((f) => f.event === "tool.started")
+      .map((f) => JSON.parse(f.data) as { approval_id?: string; run_id?: string });
+
+    // Model 1: direct host execution has approval_id and NO run_id
+    const directTool = toolStartedEvents.find((t) => t.approval_id === "appr_direct_01");
+    expect(directTool).toBeDefined();
+    expect(directTool?.run_id).toBeUndefined();
+
+    // Model 2: single-use grant consumed in a retry run and cannot be consumed twice
+    const grantTool = toolStartedEvents.find((t) => t.approval_id === "appr_grant_01");
+    expect(grantTool?.run_id).toBeDefined();
+    const storedGrant = handle.store.getSingleUseGrant("appr_grant_01");
+    expect(storedGrant?.consumed).toBe(true);
+    expect(
+      handle.store.consumeSingleUseGrant(
+        "appr_grant_01",
+        grant.action_hash,
+        new Date().toISOString(),
+      ),
+    ).toBeNull();
+
+    // Model 3: resumed paused run executes and finishes under `run_paused_01`
+    const resumeTool = toolStartedEvents.find((t) => t.approval_id === "appr_resume_01");
+    expect(resumeTool?.run_id).toBe("run_paused_01");
+  });
+
+  test("handles cross-device question resolution and 409 question_closed on second answer", async () => {
+    const handle = trackServer(
+      await startReferenceServer({
+        port: 0,
+        scenario: "proactive-briefing",
+        stepDelayMs: 5,
+      }),
+    );
+    const devA = await pairBearer(handle, "Phone");
+    const devB = await pairBearer(handle, "Desktop");
+
+    const backendPromise = collectSseUntil(
+      `${handle.url}${USP_BASE_PATH}/events`,
+      { Authorization: `Bearer ${devB.token}` },
+      (frames) => frames.some((f) => f.event === "question.resolved"),
+      3000,
+    );
+
+    // Quick reply without text populates option label
+    const answerA = await fetch(`${handle.url}${USP_BASE_PATH}/sessions/main/messages`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${devA.token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        idempotency_key: nextUuidV7(),
+        reply_to: "q_pb_01",
+        option_id: "move_pat",
+      }),
+    });
+    expect(answerA.status).toBe(202);
+
+    // Second device answering the same question gets 409 question_closed
+    const answerB = await fetch(`${handle.url}${USP_BASE_PATH}/sessions/main/messages`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${devB.token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        idempotency_key: nextUuidV7(),
+        reply_to: "q_pb_01",
+        option_id: "skip_sync",
+      }),
+    });
+    expect(answerB.status).toBe(409);
+    const closedProblem = (await answerB.json()) as { code: string };
+    expect(closedProblem.code).toBe("question_closed");
+
+    const backendFrames = await backendPromise;
+    const resolvedFrame = backendFrames.find((f) => f.event === "question.resolved");
+    expect(JSON.parse(resolvedFrame?.data ?? "{}")).toMatchObject({
+      question_id: "q_pb_01",
+      status: "answered",
+      resolved_by: devA.deviceId,
+    });
+  });
+});
+
+describe("named deterministic scenarios", () => {
+  test("every named scenario replays identically across independent runs", async () => {
+    for (const scenario of NAMED_SCENARIOS) {
+      const snap1 = await captureScenarioSnapshot(scenario);
+      const snap2 = await captureScenarioSnapshot(scenario);
+      expect(snap1).toEqual(snap2);
+    }
+  });
+
+  test("long-thread seeds 2,000 durable events and pages cleanly via history", async () => {
+    const handle = trackServer(await startReferenceServer({ port: 0, scenario: "long-thread" }));
+    const { token } = await pairBearer(handle, "Perf");
+
+    const sessions = (await (
+      await fetch(`${handle.url}${USP_BASE_PATH}/sessions`, {
+        headers: { Authorization: `Bearer ${token}` },
+      })
+    ).json()) as ListSessionsResponse;
+    const main = sessions.sessions.find((s) => s.id === "main");
+    expect(main?.last_seq).toBe(2000);
+    expect(main?.unread_count).toBe(5);
+
+    const page1 = (await (
+      await fetch(`${handle.url}${USP_BASE_PATH}/sessions/main/history?before_seq=2001&limit=50`, {
+        headers: { Authorization: `Bearer ${token}` },
+      })
+    ).json()) as HistoryResponse;
+    expect(page1.events).toHaveLength(50);
+    expect(page1.has_more).toBe(true);
+    expect(page1.events[0]?.data.seq).toBe(1951);
+    expect(page1.events[49]?.data.seq).toBe(2000);
+  });
+
+  test("offline-resume replays missed events + partial/tool.progress and falls back to snapshot on epoch mismatch", async () => {
+    const handle = trackServer(await startReferenceServer({ port: 0, scenario: "offline-resume" }));
+    const { token } = await pairBearer(handle, "Phone");
+
+    // 1. Valid Last-Event-ID replays events 11..19 + message.partial + tool.progress + replay.complete
+    const replayFrames = await collectSseUntil(
+      `${handle.url}${USP_BASE_PATH}/sessions/main/events`,
+      {
+        Authorization: `Bearer ${token}`,
+        "Last-Event-ID": "ep_offline_resume:10",
+      },
+      (frames) => frames.some((f) => f.event === "replay.complete"),
+      3000,
+    );
+    expect(replayFrames.some((f) => f.event === "session.snapshot")).toBe(false);
+    expect(replayFrames.some((f) => f.event === "message.partial")).toBe(true);
+    expect(replayFrames.some((f) => f.event === "tool.progress")).toBe(true);
+    expect(replayFrames.at(-1)?.event).toBe("replay.complete");
+    const durableReplayed = replayFrames.filter((f) => f.id !== undefined);
+    expect(durableReplayed).toHaveLength(9);
+    expect(durableReplayed[0]?.id).toBe("ep_offline_resume:11");
+    expect(durableReplayed.at(-1)?.id).toBe("ep_offline_resume:19");
+
+    // 2. Stale epoch falls back to session.snapshot + message.partial + tool.progress + replay.complete
+    const snapshotFrames = await collectSseUntil(
+      `${handle.url}${USP_BASE_PATH}/sessions/main/events`,
+      {
+        Authorization: `Bearer ${token}`,
+        "Last-Event-ID": "ep_stale_epoch:5",
+      },
+      (frames) => frames.some((f) => f.event === "replay.complete"),
+      3000,
+    );
+    expect(snapshotFrames[0]?.event).toBe("session.snapshot");
+    expect(snapshotFrames[0]?.id).toBe("ep_offline_resume:19");
+    expect(snapshotFrames.some((f) => f.event === "message.partial")).toBe(true);
+    expect(snapshotFrames.some((f) => f.event === "tool.progress")).toBe(true);
+  });
+});
+
+async function captureScenarioSnapshot(scenario: ScenarioName) {
+  const handle = await startReferenceServer({ port: 0, scenario });
+  try {
+    const { token } = await pairBearer(handle, "DeterminismCheck");
+    const headers = { Authorization: `Bearer ${token}` };
+    const sessions = (await (
+      await fetch(`${handle.url}${USP_BASE_PATH}/sessions`, { headers })
+    ).json()) as ListSessionsResponse;
+    const attention = (await (
+      await fetch(`${handle.url}${USP_BASE_PATH}/attention`, { headers })
+    ).json()) as AttentionResponse;
+    const history = (await (
+      await fetch(`${handle.url}${USP_BASE_PATH}/sessions/main/history?limit=100`, { headers })
+    ).json()) as HistoryResponse;
+    return { sessions, attention, history };
+  } finally {
+    handle.stop();
+  }
+}
