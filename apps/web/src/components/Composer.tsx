@@ -1,4 +1,4 @@
-import type { BusyMode, ClientContext, CommandInfo } from "@unharness/protocol";
+import type { BusyMode, ClientContext, CommandInfo, QuestionRequest } from "@unharness/protocol";
 import {
   type ChangeEvent,
   type ClipboardEvent,
@@ -35,10 +35,23 @@ export interface ComposerProps {
   backend: BackendState;
   sessionId: string;
   isRunActive: boolean;
+  replyTarget?: QuestionRequest | null;
+  replyTargetSessionTitle?: string;
+  onDismissReplyTarget?: () => void;
+  onReplySent?: (questionId: string) => void;
   onUnauthorized?: () => void;
 }
 
-export function Composer({ backend, sessionId, isRunActive, onUnauthorized }: ComposerProps) {
+export function Composer({
+  backend,
+  sessionId,
+  isRunActive,
+  replyTarget = null,
+  replyTargetSessionTitle,
+  onDismissReplyTarget,
+  onReplySent,
+  onUnauthorized,
+}: ComposerProps) {
   const footerRef = useRef<HTMLElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -288,6 +301,21 @@ export function Composer({ backend, sessionId, isRunActive, onUnauthorized }: Co
       setPaletteDismissed(false);
       setSelectedCommandIdx(0);
 
+      if (replyTarget) {
+        sendOrQueueMessage({
+          backendId: backend.backendId,
+          origin: backend.origin,
+          sessionId: replyTarget.session_id,
+          text,
+          attachments: protocolAttachments,
+          input: inputSource,
+          replyTo: replyTarget.question_id,
+          onUnauthorized,
+        });
+        onReplySent?.(replyTarget.question_id);
+        return;
+      }
+
       sendOrQueueMessage({
         backendId: backend.backendId,
         origin: backend.origin,
@@ -309,7 +337,9 @@ export function Composer({ backend, sessionId, isRunActive, onUnauthorized }: Co
       canSteer,
       clearComposerAttachments,
       draftInput,
+      onReplySent,
       onUnauthorized,
+      replyTarget,
       sessionId,
       setComposerDraft,
       setComposerError,
@@ -593,6 +623,29 @@ export function Composer({ backend, sessionId, isRunActive, onUnauthorized }: Co
                 </button>
               );
             })}
+          </div>
+        ) : null}
+
+        {replyTarget ? (
+          <div
+            data-testid="composer-reply-bar"
+            data-reply-to={replyTarget.question_id}
+            className="mb-2 flex items-center justify-between gap-2 rounded-xl border border-[var(--attention-border)] bg-[var(--attention-subtle)] px-3 py-1.5 text-[var(--text-xs)] text-[var(--attention-fg)]"
+          >
+            <span className="min-w-0 truncate">
+              <span className="font-semibold">Answering:</span>{" "}
+              {replyTargetSessionTitle ? `[${replyTargetSessionTitle}] ` : ""}
+              {replyTarget.prompt}
+            </span>
+            <button
+              type="button"
+              data-testid="dismiss-reply-target"
+              aria-label="Dismiss reply target"
+              onClick={onDismissReplyTarget}
+              className="state-transition flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[var(--attention-fg)] hover:bg-[var(--surface-canvas)]/50"
+            >
+              ×
+            </button>
           </div>
         ) : null}
 

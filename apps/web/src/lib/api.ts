@@ -10,6 +10,9 @@ import {
   ProblemDetailsSchema,
   type ReadCursorResponse,
   ReadCursorResponseSchema,
+  type ResolveApprovalsRequest,
+  type ResolveApprovalsResponse,
+  ResolveApprovalsResponseSchema,
   type SendMessageRequest,
   type SendMessageResponse,
   SendMessageResponseSchema,
@@ -351,6 +354,44 @@ export async function transcribeAudio(
   const parsed = TranscribeResponseSchema.safeParse(json);
   if (!parsed.success) {
     throw new UspApiError(502, "invalid_response", "Invalid /transcribe payload from backend");
+  }
+  return parsed.data;
+}
+
+export async function resolveApprovals(
+  origin: string,
+  request: ResolveApprovalsRequest,
+  fetchFn: FetchLike = fetch,
+): Promise<ResolveApprovalsResponse> {
+  const url = buildHomeEndpoint(origin, "/approvals/resolve");
+  const response = await fetchFn(url, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "application/json",
+    },
+    body: JSON.stringify(request),
+  });
+
+  if (!response.ok) {
+    const problem = await readProblem(response);
+    throw new UspApiError(
+      response.status,
+      problem?.code ?? "invalid_request",
+      problem?.detail ?? problem?.title ?? `Approval resolve failed (HTTP ${response.status})`,
+      problem,
+    );
+  }
+
+  const json: unknown = await response.json();
+  const parsed = ResolveApprovalsResponseSchema.safeParse(json);
+  if (!parsed.success) {
+    throw new UspApiError(
+      502,
+      "invalid_response",
+      "Invalid /approvals/resolve payload from backend",
+    );
   }
   return parsed.data;
 }

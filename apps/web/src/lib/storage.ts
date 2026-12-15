@@ -69,6 +69,8 @@ export interface PersistedOutboxRecord {
   text: string;
   attachments?: Attachment[];
   mode?: BusyMode;
+  replyTo?: string;
+  optionId?: string;
   createdAt: string;
   clientContext?: ClientContext;
 }

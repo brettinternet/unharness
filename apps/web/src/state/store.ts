@@ -247,6 +247,8 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
               text: item.text,
               attachmentNames: item.attachments?.map((a) => a.name),
               mode: item.mode,
+              replyTo: item.replyTo,
+              optionId: item.optionId,
               createdAt: item.createdAt,
               status: "waiting",
             },
@@ -362,7 +364,25 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       if (!existing) return state;
       const updated = reduceBackendEvent(existing, action);
       if (updated === existing) return state;
+
+      // Announce new approvals and questions via the polite live region (`docs/design.md` §10).
+      let liveAnnouncement = state.liveAnnouncement;
+      if (action.event.known) {
+        if (
+          action.event.event === "approval.requested" &&
+          !(action.event.data.approval_id in existing.pendingApprovals)
+        ) {
+          liveAnnouncement = `Approval needed: ${action.event.data.title}`;
+        } else if (
+          action.event.event === "question.requested" &&
+          !(action.event.data.question_id in existing.openQuestions)
+        ) {
+          liveAnnouncement = `Question: ${action.event.data.prompt}`;
+        }
+      }
+
       return {
+        liveAnnouncement,
         backends: {
           ...state.backends,
           [backendId]: updated,

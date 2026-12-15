@@ -1,4 +1,6 @@
 import {
+  type ApprovalRequest,
+  type ApprovalResolutionEventStatus,
   type ArtifactCreatedEvent,
   type ArtifactDraft,
   type ArtifactKind,
@@ -7,6 +9,8 @@ import {
   type KnownDurableEventEnvelope,
   type MessagePart,
   type MessageQueueStatus,
+  type QuestionRequest,
+  type QuestionResolutionStatus,
 } from "@unharness/protocol";
 import type { LiveDraft, LiveToolProgress } from "../state/reducer";
 
@@ -79,7 +83,36 @@ export interface MarkerRow {
   label: string;
 }
 
-export type TimelineRow = ActivityRow | MessageRow | MarkerRow;
+export interface ApprovalRow {
+  kind: "approval";
+  key: string;
+  startSeq: number;
+  endSeq: number;
+  approval: ApprovalRequest;
+  resolution?: {
+    status: ApprovalResolutionEventStatus;
+    optionId?: string;
+    optionLabel?: string;
+    optionKind?: string;
+    resolvedBy?: string;
+    resolvedAt: string;
+  };
+}
+
+export interface QuestionRow {
+  kind: "question";
+  key: string;
+  startSeq: number;
+  endSeq: number;
+  question: QuestionRequest;
+  resolution?: {
+    status: QuestionResolutionStatus;
+    answerMessageId?: string;
+    resolvedBy?: string;
+  };
+}
+
+export type TimelineRow = ActivityRow | MessageRow | MarkerRow | ApprovalRow | QuestionRow;
 
 function isKnownDurableEnvelope(env: DurableEventEnvelope): env is KnownDurableEventEnvelope {
   return env.event in DURABLE_EVENT_SCHEMAS;
@@ -278,6 +311,8 @@ export function buildSettledTimeline(
   const artifactsById = new Map<string, ArtifactCreatedEvent>();
   const artifacts: Record<string, ArtifactRef> = {};
   const messageRowIndexById = new Map<string, number>();
+  const approvalRowIndexById = new Map<string, number>();
+  const questionRowIndexById = new Map<string, number>();
   const messageStatuses = new Map<string, MessageQueueStatus>();
   if (externalMessageStatuses) {
     for (const [id, status] of Object.entries(externalMessageStatuses)) {
@@ -530,8 +565,91 @@ export function buildSettledTimeline(
         break;
       }
 
+      case "approval.requested": {
+        flushPending();
+        const existingIdx = approvalRowIndexById.get(env.data.approval_id);
+        const approvalRow: ApprovalRow = {
+          kind: "approval",
+          key: `approval:${env.data.approval_id}:${env.data.seq}`,
+          startSeq: env.data.seq,
+          endSeq: env.data.seq,
+          approval: env.data,
+        };
+        if (existingIdx !== undefined) {
+          rows[existingIdx] = approvalRow;
+        } else {
+          approvalRowIndexById.set(env.data.approval_id, rows.length);
+          rows.push(approvalRow);
+        }
+        break;
+      }
+
+      case "approval.resolved": {
+        const existingIdx = approvalRowIndexById.get(env.data.approval_id);
+        if (existingIdx !== undefined) {
+          const prev = rows[existingIdx];
+          if (prev?.kind === "approval") {
+            const matchedOpt =
+              env.data.option_id !== undefined
+                ? prev.approval.options.find((opt) => opt.id === env.data.option_id)
+                : undefined;
+            rows[existingIdx] = {
+              ...prev,
+              resolution: {
+                status: env.data.status,
+                optionId: env.data.option_id,
+                optionLabel: matchedOpt?.label,
+                optionKind: matchedOpt?.kind,
+                resolvedBy: env.data.resolved_by,
+                resolvedAt: env.data.resolved_at,
+              },
+            };
+          }
+        }
+        extendLastRowSeq(env.data.seq);
+        break;
+      }
+
+      case "question.requested": {
+        flushPending();
+        const existingIdx = questionRowIndexById.get(env.data.question_id);
+        const questionRow: QuestionRow = {
+          kind: "question",
+          key: `question:${env.data.question_id}:${env.data.seq}`,
+          startSeq: env.data.seq,
+          endSeq: env.data.seq,
+          question: env.data,
+        };
+        if (existingIdx !== undefined) {
+          rows[existingIdx] = questionRow;
+        } else {
+          questionRowIndexById.set(env.data.question_id, rows.length);
+          rows.push(questionRow);
+        }
+        break;
+      }
+
+      case "question.resolved": {
+        const existingIdx = questionRowIndexById.get(env.data.question_id);
+        if (existingIdx !== undefined) {
+          const prev = rows[existingIdx];
+          if (prev?.kind === "question") {
+            rows[existingIdx] = {
+              ...prev,
+              resolution: {
+                status: env.data.status,
+                answerMessageId: env.data.answer_message_id,
+                resolvedBy: env.data.resolved_by,
+              },
+            };
+          }
+        }
+        extendLastRowSeq(env.data.seq);
+        break;
+      }
+
       default: {
-        // run.started, run.finished, message.updated, approval.*, question.*
+        // run.started, run.finished, etc.
         extendLastRowSeq(env.data.seq);
         break;
       }
