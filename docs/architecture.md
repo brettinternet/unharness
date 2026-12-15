@@ -118,16 +118,18 @@ assumptions and keeps the initial JS bundle under **150 KB gzipped**.
 
 Budgets are outcomes measured against a named scenario, not mechanisms.
 
-| Metric               | Budget                                                                           | Measured by                                                            |
-| -------------------- | -------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
-| Cold start           | `< 100 ms` from app script start to first paint of the cached thread             | `performance.measure` in `long-thread`; recorded on a real iPhone      |
-| Initial JS (gzip)    | `< 150 KB`                                                                       | Bundle size check in `task ci`                                         |
-| Streaming smoothness | No main-thread task over 50 ms while streaming; the view stays pinned to the end | Trace of `fast-stream` (100 tokens/s) at 4x CPU throttle in `task e2e` |
-| Long thread          | Rendered DOM node count stays bounded as history grows                           | `long-thread` (2,000 durable events) in `task e2e`                     |
-| Replay payload       | No deltas replayed; inline previews at most 4 KiB; full artifacts fetched lazily | Conformance suite                                                      |
+| Metric               | Budget                                                                                                                     | Measured by                                                                                                  |
+| -------------------- | -------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| Cold start           | `< 500 ms` from Home Screen PWA tap to first paint of cached thread (`< 100 ms` script-to-paint in Chromium `long-thread`) | Measured `<= 500 ms` on real iPhone Home Screen PWA (M2 mirror gate); `performance.measure` in `long-thread` |
+| Initial JS (gzip)    | `< 150 KB`                                                                                                                 | Bundle size check in `task ci`                                                                               |
+| Streaming smoothness | No main-thread task over 50 ms while streaming; the view stays pinned to the end                                           | Trace of `fast-stream` (100 tokens/s) at 4x CPU throttle in `task e2e`                                       |
+| Long thread          | Rendered DOM node count stays bounded as history grows                                                                     | `long-thread` (2,000 durable events) in `task e2e`                                                           |
+| Replay payload       | No deltas replayed; inline previews at most 4 KiB; full artifacts fetched lazily                                           | Conformance suite                                                                                            |
 
-The cold-start number is a target until it has been measured on a real iPhone, where IndexedDB open
-time varies widely; the mirror milestone (§8) records the measurement and revises the budget.
+During the M2 mirror gate (`UNH-20`) on a real iPhone installed as a Home Screen PWA over
+Cloudflare Tunnel + Traefik, observed cold start from icon tap to first paint of the cached thread
+was `<= 500 ms`, setting the revised iOS PWA cold-start budget to `< 500 ms` (while keeping the
+`< 100 ms` script-to-paint target in Chromium `long-thread`).
 
 Starting approach, kept only while the budgets hold:
 
