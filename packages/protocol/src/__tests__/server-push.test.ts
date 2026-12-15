@@ -1,0 +1,262 @@
+import { describe, expect, test } from "bun:test";
+import { DeclarativePushMessageSchema, type PushDoorbell } from "../index";
+import {
+  base64UrlToBytes,
+  buildDeclarativePushMessage,
+  bytesToBase64Url,
+  MAX_SEALED_PREVIEW_PLAINTEXT_BYTES,
+  openPreview,
+  PushDispatcher,
+  type PushSendInput,
+  PushSubscriptionRegistry,
+  randomBase64Url,
+  sealPreview,
+  truncateSealedPreviewPlaintext,
+  validateVapidSubject,
+} from "../server";
+
+const BASE_DOORBELL: PushDoorbell = {
+  kind: "approval",
+  backend_id: "acme-personal",
+  session_id: "main",
+  target_id: "appr_01945c",
+  urgency: "high",
+  expires_at: "2026-12-14T15:19:00Z",
+  badge: 2,
+};
+
+describe("sealed push previews (AES-256-GCM + JCS AAD)", () => {
+  test("round-trips sealPreview -> openPreview with base64url key and CryptoKey", async () => {
+    const keyB64 = randomBase64Url(32);
+    const plaintext = {
+      title: "Send email to pat@example.com",
+      body: "Subject: Thursday schedule",
+    };
+
+    const sealed = await sealPreview(keyB64, BASE_DOORBELL, plaintext);
+    const doorbell: PushDoorbell = { ...BASE_DOORBELL, sealed };
+
+    const openedFromB64 = await openPreview(keyB64, doorbell);
+    expect(openedFromB64).toEqual(plaintext);
+
+    const rawBytes = base64UrlToBytes(keyB64);
+    const keyBuf = new Uint8Array(rawBytes.byteLength);
+    keyBuf.set(rawBytes);
+    const nonExtractableKey = await crypto.subtle.importKey(
+      "raw",
+      keyBuf,
+      { name: "AES-GCM" },
+      false,
+      ["decrypt"],
+    );
+    expect(nonExtractableKey.extractable).toBe(false);
+    const openedFromCryptoKey = await openPreview(nonExtractableKey, doorbell);
+    expect(openedFromCryptoKey).toEqual(plaintext);
+  });
+
+  test("rejects tampered ciphertext, tampered nonce, wrong key, and AAD/doorbell mismatch", async () => {
+    const keyB64 = randomBase64Url(32);
+    const wrongKeyB64 = randomBase64Url(32);
+    const sealed = await sealPreview(keyB64, BASE_DOORBELL, {
+      title: "Approve deploy",
+      body: "Release v1.2",
+    });
+
+    // Wrong key
+    expect(await openPreview(wrongKeyB64, { ...BASE_DOORBELL, sealed })).toBeNull();
+
+    // Tampered ciphertext (single bit flip)
+    const ctBytes = base64UrlToBytes(sealed.ciphertext);
+    ctBytes[0] = (ctBytes[0] ?? 0) ^ 0x01;
+    expect(
+      await openPreview(keyB64, {
+        ...BASE_DOORBELL,
+        sealed: { ...sealed, ciphertext: bytesToBase64Url(ctBytes) },
+      }),
+    ).toBeNull();
+
+    // Tampered nonce (single bit flip)
+    const nonceBytes = base64UrlToBytes(sealed.nonce);
+    nonceBytes[0] = (nonceBytes[0] ?? 0) ^ 0x80;
+    expect(
+      await openPreview(keyB64, {
+        ...BASE_DOORBELL,
+        sealed: { ...sealed, nonce: bytesToBase64Url(nonceBytes) },
+      }),
+    ).toBeNull();
+
+    // AAD mismatch: splicing sealed preview onto another target_id, session_id, badge, or kind
+    expect(
+      await openPreview(keyB64, { ...BASE_DOORBELL, target_id: "appr_other", sealed }),
+    ).toBeNull();
+    expect(
+      await openPreview(keyB64, { ...BASE_DOORBELL, session_id: "other-session", sealed }),
+    ).toBeNull();
+    expect(await openPreview(keyB64, { ...BASE_DOORBELL, badge: 99, sealed })).toBeNull();
+    expect(await openPreview(keyB64, { ...BASE_DOORBELL, kind: "message", sealed })).toBeNull();
+
+    // Missing sealed field
+    expect(await openPreview(keyB64, { ...BASE_DOORBELL })).toBeNull();
+  });
+
+  test("enforces 1 KiB UTF-8 JSON bound and truncates safely", async () => {
+    const keyB64 = randomBase64Url(32);
+    const oversized = { title: "Title", body: "x".repeat(1200) };
+
+    await expect(sealPreview(keyB64, BASE_DOORBELL, oversized)).rejects.toThrow(/exceeds 1024/);
+
+    const truncated = truncateSealedPreviewPlaintext({
+      title: "Long Unicode Title 🚀".repeat(20),
+      body: "こんにちは世界 ".repeat(300),
+    });
+    const encodedSize = new TextEncoder().encode(JSON.stringify(truncated)).byteLength;
+    expect(encodedSize).toBeLessThanOrEqual(MAX_SEALED_PREVIEW_PLAINTEXT_BYTES);
+
+    const sealed = await sealPreview(keyB64, BASE_DOORBELL, truncated);
+    expect(await openPreview(keyB64, { ...BASE_DOORBELL, sealed })).toEqual(truncated);
+  });
+});
+
+describe("declarative push message builder and VAPID subject validation", () => {
+  test("builds iOS-WebKit-compatible declarative push with top-level app_badge, mutable, and absolute navigate", () => {
+    const message = buildDeclarativePushMessage({
+      homeOrigin: "https://agent.example.com/some/path",
+      displayName: "Personal Assistant",
+      doorbell: { ...BASE_DOORBELL },
+    });
+
+    expect(DeclarativePushMessageSchema.safeParse(message).success).toBe(true);
+    expect(message.web_push).toBe(8030);
+    expect(message.mutable).toBe(true);
+    expect(message.app_badge).toBe(2);
+    expect(message.notification.mutable).toBe(true);
+    expect(message.notification.navigate).toBe("https://agent.example.com/#open=main/appr_01945c");
+    expect(message.notification.tag).toBe("main");
+    expect(message.notification.title).toBe("Approval waiting · Personal Assistant");
+    expect(message.notification.data).toEqual(BASE_DOORBELL);
+    // Content-free check: no app_badge nested inside notification
+    expect("app_badge" in message.notification).toBe(false);
+  });
+
+  test("validates VAPID sub claim and rejects synthetic .test domains", () => {
+    expect(validateVapidSubject("https://unharness.dev")).toBe("https://unharness.dev");
+    expect(validateVapidSubject("mailto:ops@example.com")).toBe("mailto:ops@example.com");
+
+    expect(() => validateVapidSubject("https://agent.example.test")).toThrow(/\.test/);
+    expect(() => validateVapidSubject("mailto:ops@example.test")).toThrow(/\.test/);
+    expect(() => validateVapidSubject("http://unharness.dev")).toThrow(/https:\/\//);
+    expect(() => validateVapidSubject("https://localhost")).toThrow(/real/);
+  });
+});
+
+describe("PushSubscriptionRegistry and PushDispatcher", () => {
+  const sampleSub = (endpoint: string, previewKey?: string | null) => ({
+    endpoint,
+    keys: {
+      p256dh: "BExampleP256dhKey",
+      auth: "ExampleAuthSecret",
+    },
+    ...(previewKey !== undefined ? { preview_key: previewKey } : {}),
+  });
+
+  test("is idempotent by (device_id, endpoint) and deletes preview_key on null/omitted, unsubscribe, and device revocation", () => {
+    const registry = new PushSubscriptionRegistry();
+    const key1 = randomBase64Url(32);
+
+    const first = registry.register("dev_1", sampleSub("https://push.example.com/a", key1));
+    expect(first.preview_key).toBe(key1);
+
+    // Re-register same (device_id, endpoint) with preview_key: null -> same ID, preview_key deleted
+    const updatedNull = registry.register("dev_1", sampleSub("https://push.example.com/a", null));
+    expect(updatedNull.subscription_id).toBe(first.subscription_id);
+    expect(updatedNull.preview_key).toBeNull();
+
+    // Re-register with new key, then omitted preview_key -> deleted again
+    const key2 = randomBase64Url(32);
+    registry.register("dev_1", sampleSub("https://push.example.com/a", key2));
+    expect(registry.get(first.subscription_id)?.preview_key).toBe(key2);
+    const updatedOmitted = registry.register("dev_1", sampleSub("https://push.example.com/a"));
+    expect(updatedOmitted.subscription_id).toBe(first.subscription_id);
+    expect(updatedOmitted.preview_key).toBeNull();
+
+    // Other device cannot unregister dev_1's subscription
+    expect(registry.unregister("dev_2", first.subscription_id)).toBe(false);
+    expect(registry.get(first.subscription_id)).not.toBeNull();
+
+    // Owning device can unregister
+    expect(registry.unregister("dev_1", first.subscription_id)).toBe(true);
+    expect(registry.get(first.subscription_id)).toBeNull();
+
+    // Device revocation deletes all subscriptions for that device only
+    const subA = registry.register("dev_1", sampleSub("https://push.example.com/1", key1));
+    const subB = registry.register("dev_1", sampleSub("https://push.example.com/2", key2));
+    const subOther = registry.register("dev_2", sampleSub("https://push.example.com/3", key1));
+    expect(registry.deleteForDevice("dev_1")).toBe(2);
+    expect(registry.get(subA.subscription_id)).toBeNull();
+    expect(registry.get(subB.subscription_id)).toBeNull();
+    expect(registry.get(subOther.subscription_id)).not.toBeNull();
+  });
+
+  test("PushDispatcher seals previews only for keyed devices and prunes gone subscriptions", async () => {
+    const registry = new PushSubscriptionRegistry();
+    const key1 = randomBase64Url(32);
+    const subWithKey = registry.register(
+      "dev_1",
+      sampleSub("https://push.example.com/keyed", key1),
+    );
+    const subNoKey = registry.register("dev_2", sampleSub("https://push.example.com/plain", null));
+    const subGone = registry.register("dev_3", sampleSub("https://push.example.com/gone", null));
+
+    const sent: PushSendInput[] = [];
+    const dispatcher = new PushDispatcher({
+      registry,
+      backendId: "acme-personal",
+      displayName: "Personal Assistant",
+      homeOrigin: "https://agent.example.com",
+      vapidPublicKey: "BExampleVapidPublicKey",
+      vapidSubject: "https://agent.example.com",
+      transport: async (input) => {
+        sent.push(input);
+        if (input.subscription.subscription_id === subGone.subscription_id) {
+          return { ok: false, status: 410, gone: true };
+        }
+        return { ok: true, status: 201 };
+      },
+    });
+
+    const summary = await dispatcher.sendDoorbell({
+      kind: "approval",
+      session_id: "main",
+      target_id: "appr_01",
+      urgency: "high",
+      badge: 3,
+      preview: { title: "Send confidential memo", body: "To: board@example.com" },
+    });
+
+    expect(summary).toEqual({ attempted: 3, delivered: 2, failed: 1, removedGone: 1 });
+    expect(registry.get(subGone.subscription_id)).toBeNull();
+    expect(registry.get(subWithKey.subscription_id)).not.toBeNull();
+    expect(registry.get(subNoKey.subscription_id)).not.toBeNull();
+
+    // Keyed subscription receives sealed preview; outer generic notification has zero plaintext
+    const keyedDelivery = sent.find(
+      (s) => s.subscription.subscription_id === subWithKey.subscription_id,
+    );
+    expect(keyedDelivery).toBeDefined();
+    if (keyedDelivery) {
+      expect(keyedDelivery.message.app_badge).toBe(3);
+      expect(keyedDelivery.message.notification.title).not.toContain("confidential");
+      expect(keyedDelivery.message.notification.body).not.toContain("board@example.com");
+      expect(keyedDelivery.message.notification.data.sealed).toBeDefined();
+      const opened = await openPreview(key1, keyedDelivery.message.notification.data);
+      expect(opened).toEqual({ title: "Send confidential memo", body: "To: board@example.com" });
+    }
+
+    // Unkeyed subscription receives content-free doorbell with no sealed field
+    const plainDelivery = sent.find(
+      (s) => s.subscription.subscription_id === subNoKey.subscription_id,
+    );
+    expect(plainDelivery?.message.notification.data.sealed).toBeUndefined();
+    expect(JSON.stringify(plainDelivery?.message)).not.toContain("confidential");
+  });
+});

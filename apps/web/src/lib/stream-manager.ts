@@ -525,6 +525,7 @@ export class BackendStreamManager {
       if (document.visibilityState === "visible") {
         this.reconnectNow();
       } else {
+        this.flushPendingDeltas();
         this.flushPersistence();
       }
     };

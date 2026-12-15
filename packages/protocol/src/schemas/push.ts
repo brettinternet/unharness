@@ -60,13 +60,14 @@ export type PushDoorbell = z.infer<typeof PushDoorbellSchema>;
 /** W3C Declarative Push API wrapper (`web_push: 8030`) carrying the USP doorbell. */
 export const DeclarativePushMessageSchema = z.looseObject({
   web_push: z.literal(8030),
+  mutable: z.literal(true),
+  app_badge: NonNegativeIntSchema,
   notification: z.looseObject({
     title: z.string(),
     body: z.string(),
     mutable: z.literal(true),
-    navigate: NonEmptyStringSchema,
+    navigate: z.url(),
     tag: NonEmptyStringSchema,
-    app_badge: NonNegativeIntSchema,
     data: PushDoorbellSchema,
   }),
 });

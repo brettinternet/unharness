@@ -46,6 +46,12 @@ export interface ReferenceSimulatorOptions {
   /** Token delay for `fast-stream` runs (default: 10ms = 100 tokens/s). */
   fastStreamTokenDelayMs?: number;
   now?: () => number;
+  /** Optional hook invoked whenever a live durable event is appended (skipped during rehydration). */
+  onDurableEvent?: (
+    session: SessionEventLog,
+    eventType: DurableEventType,
+    data: DurableEventDataMap[DurableEventType],
+  ) => void;
 }
 
 interface QueuedFollowUp {
@@ -98,6 +104,7 @@ export class ReferenceSimulator {
   private readonly stepDelayMs: number;
   private readonly fastStreamTokenDelayMs: number;
   private readonly now: () => number;
+  private readonly onDurableEvent?: ReferenceSimulatorOptions["onDurableEvent"];
 
   private readonly activeRuns = new Map<string, ActiveRunControl>();
   private readonly queuedMessages = new Map<string, QueuedFollowUp[]>();
@@ -112,6 +119,7 @@ export class ReferenceSimulator {
     this.stepDelayMs = options.stepDelayMs ?? 20;
     this.fastStreamTokenDelayMs = options.fastStreamTokenDelayMs ?? 10;
     this.now = options.now ?? Date.now;
+    this.onDurableEvent = options.onDurableEvent;
   }
 
   setRehydrating(value: boolean): void {
@@ -148,6 +156,7 @@ export class ReferenceSimulator {
         result.data,
         session.getSummary().status,
       );
+      this.onDurableEvent?.(session, eventType, result.data);
     }
     return result;
   }

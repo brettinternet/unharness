@@ -7,6 +7,7 @@ import {
   type InfoResponse,
   PairRequestSchema,
   type PairResponse,
+  PushSubscriptionRequestSchema,
   ReadCursorRequestSchema,
   ResolveApprovalsRequestSchema,
   SendMessageRequestSchema,
@@ -18,6 +19,7 @@ import {
   ApprovalManager,
   buildClearCookieHeader,
   buildSessionCookieHeader,
+  bytesToBase64Url,
   type CookieOptions,
   createStaticBundleHandler,
   DeviceRegistry,
@@ -27,6 +29,10 @@ import {
   jsonResponse,
   type MintedPairingCode,
   type MintPairingCodeOptions,
+  PushDispatcher,
+  type PushSendInput,
+  PushSubscriptionRegistry,
+  type PushTransport,
   problemResponse,
   randomBase64Url,
   sha256Hex,
@@ -39,6 +45,29 @@ import { ReferenceStore } from "./store";
 export const DEFAULT_MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
 export const DEFAULT_BACKEND_ID = "unharness-reference";
 export const DEFAULT_DISPLAY_NAME = "Unharness Reference Server";
+export const DEFAULT_VAPID_SUBJECT = "https://unharness.dev";
+
+async function generateEphemeralVapidPublicKey(): Promise<string> {
+  const keyPair = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, [
+    "sign",
+    "verify",
+  ]);
+  const raw = new Uint8Array(await crypto.subtle.exportKey("raw", keyPair.publicKey));
+  return bytesToBase64Url(raw);
+}
+
+export interface ReferenceServerPushOptions {
+  /** VAPID application server public key (uncompressed P-256 base64url). Generated ephemerally if omitted. */
+  vapidPublicKey?: string;
+  /** VAPID `sub` claim: real `https://` origin or `mailto:` address (never `.test`). */
+  vapidSubject?: string;
+  /** Advertise and apply AES-256-GCM sealed previews (default: `true`). */
+  sealedPreviews?: boolean;
+  /** Override home origin used in declarative `navigate` URLs (defaults to the server's bound URL). */
+  homeOrigin?: string;
+  /** Pluggable push transport (defaults to an in-memory recording transport exposed on `sentPushes`). */
+  transport?: PushTransport;
+}
 
 const SUPPORTED_AUDIO_PREFIXES = [
   "audio/webm",
@@ -86,6 +115,8 @@ export interface ReferenceServerOptions {
    * Defaults to the workspace's `apps/web/dist`; pass `false` to disable static serving.
    */
   webDistDir?: string | false;
+  /** Push notification configuration. Enabled by default; pass `false` to disable push capability. */
+  push?: ReferenceServerPushOptions | false;
 }
 
 export const DEFAULT_WEB_DIST_DIR = resolve(import.meta.dirname, "../../../apps/web/dist");
@@ -104,6 +135,9 @@ export interface ReferenceServerHandle {
   readonly scenario?: ScenarioName;
   readonly store: ReferenceStore;
   readonly registry: DeviceRegistry;
+  readonly pushRegistry: PushSubscriptionRegistry;
+  readonly pushDispatcher: PushDispatcher | null;
+  readonly sentPushes: readonly PushSendInput[];
   readonly hub: UspSessionHub;
   readonly simulator: ReferenceSimulator;
   mintPairingCode: (
@@ -245,6 +279,20 @@ export async function startReferenceServer(
     now,
   });
 
+  const pushRegistry = new PushSubscriptionRegistry({
+    store: store.pushSubscriptions,
+    now,
+  });
+  const pushEnabled = options.push !== false;
+  const pushOpts = options.push === false ? undefined : options.push;
+  const vapidPublicKey = pushEnabled
+    ? (pushOpts?.vapidPublicKey ?? (await generateEphemeralVapidPublicKey()))
+    : null;
+  const vapidSubject = pushOpts?.vapidSubject ?? DEFAULT_VAPID_SUBJECT;
+  const sealedPreviewsEnabled = pushOpts?.sealedPreviews ?? true;
+  const sentPushes: PushSendInput[] = [];
+  let pushDispatcher: PushDispatcher | null = null;
+
   const idempotency = new IdempotencyStore({ now });
 
   // Wire ApprovalManager -> Hub -> Simulator + SQLite
@@ -286,6 +334,75 @@ export async function startReferenceServer(
     stepDelayMs: options.stepDelayMs,
     fastStreamTokenDelayMs: options.fastStreamTokenDelayMs,
     now,
+    onDurableEvent: (session, eventType, data) => {
+      if (pushDispatcher === null) {
+        return;
+      }
+      const attention = hub.getAttention();
+      const badge = attention.pending_approvals.length + attention.open_questions.length;
+
+      if (eventType === "approval.requested") {
+        const approval = data as {
+          approval_id: string;
+          tool_name: string;
+          title: string;
+          risk: "normal" | "high";
+          expires_at: string;
+        };
+        void pushDispatcher.sendDoorbell({
+          kind: "approval",
+          session_id: session.id,
+          target_id: approval.approval_id,
+          urgency: approval.risk === "high" ? "high" : "normal",
+          expires_at: approval.expires_at,
+          badge,
+          preview: {
+            title: approval.title || approval.tool_name,
+            body: approval.risk === "high" ? "High-risk approval waiting" : "Approval waiting",
+          },
+        });
+      } else if (eventType === "question.requested") {
+        const question = data as {
+          question_id: string;
+          prompt: string;
+          expires_at?: string;
+        };
+        void pushDispatcher.sendDoorbell({
+          kind: "question",
+          session_id: session.id,
+          target_id: question.question_id,
+          urgency: "normal",
+          ...(question.expires_at !== undefined ? { expires_at: question.expires_at } : {}),
+          badge,
+          preview: {
+            title: session.getSummary().title,
+            body: question.prompt,
+          },
+        });
+      } else if (eventType === "message.created") {
+        const msg = data as {
+          message_id: string;
+          role: "user" | "assistant" | "system";
+          parts: Array<{ type: string; text?: string }>;
+        };
+        if (msg.role === "assistant") {
+          const textPart = msg.parts.find(
+            (part) => part.type === "text" && typeof part.text === "string" && part.text.trim(),
+          );
+          void pushDispatcher.sendDoorbell({
+            kind: "message",
+            session_id: session.id,
+            target_id: msg.message_id,
+            urgency: "normal",
+            badge,
+            preview: {
+              title: session.getSummary().title,
+              body: textPart?.text?.trim() || "New message",
+            },
+          });
+        }
+      }
+    },
   });
 
   // Rehydrate persisted SQLite state or seed the requested scenario.
@@ -490,7 +607,13 @@ export async function startReferenceServer(
           questions: true,
           artifacts: true,
           voice_stt: true,
-          push: false,
+          push:
+            pushEnabled && vapidPublicKey !== null
+              ? {
+                  vapid_public_key: vapidPublicKey,
+                  sealed_previews: sealedPreviewsEnabled,
+                }
+              : false,
         },
       };
       return jsonResponse(info, 200);
@@ -505,6 +628,7 @@ export async function startReferenceServer(
       if (!auth.ok) {
         return auth.response();
       }
+      pushRegistry.deleteForDevice(auth.device.device_id);
       registry.revokeDevice(auth.device.device_id);
       const headers =
         auth.authMode === "cookie"
@@ -732,11 +856,8 @@ export async function startReferenceServer(
       );
     }
 
-    // Push endpoints (deferred to push work)
-    if (
-      (method === "POST" && subPath === "/push/subscriptions") ||
-      (method === "DELETE" && /^\/push\/subscriptions\/[^/]+$/.test(subPath))
-    ) {
+    // POST /usp/v0/push/subscriptions (scope: read)
+    if (method === "POST" && subPath === "/push/subscriptions") {
       const auth = await registry.authenticateRequest(request, {
         requiredScope: "read",
         allowedOrigins: getAllowedOrigins(),
@@ -744,9 +865,48 @@ export async function startReferenceServer(
       if (!auth.ok) {
         return auth.response();
       }
-      return problemResponse(501, "capability_unsupported", {
-        detail: "Push notifications are not enabled on this backend",
+      if (!pushEnabled) {
+        return problemResponse(501, "capability_unsupported", {
+          detail: "Push notifications are not enabled on this backend",
+        });
+      }
+      const bodyResult = await readBoundedJsonBody(request, 16 * 1024);
+      if (!bodyResult.ok) {
+        return bodyResult.response;
+      }
+      const parsed = PushSubscriptionRequestSchema.safeParse(bodyResult.data);
+      if (!parsed.success) {
+        return problemResponse(400, "invalid_request", {
+          detail: parsed.error.message,
+        });
+      }
+      const record = pushRegistry.register(auth.device.device_id, parsed.data);
+      return jsonResponse({ subscription_id: record.subscription_id }, 200);
+    }
+
+    // DELETE /usp/v0/push/subscriptions/:id (scope: read)
+    const pushSubMatch = /^\/push\/subscriptions\/([^/]+)$/.exec(subPath);
+    if (method === "DELETE" && pushSubMatch?.[1] !== undefined) {
+      const auth = await registry.authenticateRequest(request, {
+        requiredScope: "read",
+        allowedOrigins: getAllowedOrigins(),
       });
+      if (!auth.ok) {
+        return auth.response();
+      }
+      if (!pushEnabled) {
+        return problemResponse(501, "capability_unsupported", {
+          detail: "Push notifications are not enabled on this backend",
+        });
+      }
+      const subscriptionId = decodeURIComponent(pushSubMatch[1]);
+      const deleted = pushRegistry.unregister(auth.device.device_id, subscriptionId);
+      if (!deleted) {
+        return problemResponse(404, "not_found", {
+          detail: `Push subscription "${subscriptionId}" not found`,
+        });
+      }
+      return new Response(null, { status: 204 });
     }
 
     // Session-scoped routes: /sessions/:id/{events,history,messages,read,stop}
@@ -963,6 +1123,25 @@ export async function startReferenceServer(
     allowedOriginsSet.add(`http://localhost:${boundPort}`);
   }
 
+  if (pushEnabled && vapidPublicKey !== null) {
+    const transport: PushTransport =
+      pushOpts?.transport ??
+      (async (input) => {
+        sentPushes.push(input);
+        return { ok: true, status: 201 };
+      });
+    pushDispatcher = new PushDispatcher({
+      registry: pushRegistry,
+      transport,
+      backendId,
+      displayName,
+      homeOrigin: pushOpts?.homeOrigin ?? serverUrl,
+      vapidPublicKey,
+      vapidSubject,
+      sealedPreviews: sealedPreviewsEnabled,
+    });
+  }
+
   let stopped = false;
 
   return {
@@ -975,6 +1154,9 @@ export async function startReferenceServer(
     scenario: options.scenario,
     store,
     registry,
+    pushRegistry,
+    pushDispatcher,
+    sentPushes,
     hub,
     simulator,
     async mintPairingCode(mintOptions = {}): Promise<MintedPairingLink> {

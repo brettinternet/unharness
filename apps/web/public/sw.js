@@ -8,6 +8,10 @@ const PRECACHE_URLS = [
 ];
 
 const SHELL_FALLBACK_URL = "/index.html";
+const IDB_NAME = "unharness-client";
+const PUSH_STATE_STORE = "pushState";
+const BACKENDS_STORE = "backends";
+const FETCH_PREVIEW_TIMEOUT_MS = 3000;
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -90,5 +94,374 @@ self.addEventListener("fetch", (event) => {
       }
       return response;
     }),
+  );
+});
+
+// ---------------------------------------------------------------------------
+// Push Doorbell & Sealed Preview Handling (`docs/protocol.md` §9)
+// ---------------------------------------------------------------------------
+
+function canonicalJson(value) {
+  if (value === null || typeof value !== "object") {
+    if (typeof value === "number" && Object.is(value, -0)) {
+      return "0";
+    }
+    return JSON.stringify(value);
+  }
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => (item === undefined ? "null" : canonicalJson(item))).join(",")}]`;
+  }
+  const keys = Object.keys(value)
+    .filter((k) => value[k] !== undefined)
+    .sort();
+  return `{${keys.map((k) => `${JSON.stringify(k)}:${canonicalJson(value[k])}`).join(",")}}`;
+}
+
+function base64UrlToBytes(input) {
+  if (typeof input !== "string" || input.length === 0 || !/^[A-Za-z0-9_-]+$/.test(input)) {
+    throw new TypeError("Invalid base64url");
+  }
+  const padded = input
+    .replace(/-/g, "+")
+    .replace(/_/g, "/")
+    .padEnd(Math.ceil(input.length / 4) * 4, "=");
+  const binary = atob(padded);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+function formatGenericNotification(kind, displayName) {
+  const label =
+    typeof displayName === "string" && displayName.trim() ? displayName.trim() : "Unharness";
+  if (kind === "approval") {
+    return { title: `Approval waiting · ${label}`, body: "Open to review" };
+  }
+  if (kind === "question") {
+    return { title: `Question waiting · ${label}`, body: "Open to reply" };
+  }
+  return { title: `New message · ${label}`, body: "Open to read" };
+}
+
+function buildNavigateUrl(doorbell) {
+  const origin = self.location.origin;
+  if (
+    doorbell &&
+    typeof doorbell.session_id === "string" &&
+    doorbell.session_id.length > 0 &&
+    typeof doorbell.target_id === "string" &&
+    doorbell.target_id.length > 0
+  ) {
+    return `${origin}/#open=${encodeURIComponent(doorbell.session_id)}/${encodeURIComponent(doorbell.target_id)}`;
+  }
+  return `${origin}/`;
+}
+
+function readPushContextFromIdb(backendId) {
+  if (typeof indexedDB === "undefined") {
+    return Promise.resolve({ pushState: null, displayName: null });
+  }
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (val) => {
+      if (!settled) {
+        settled = true;
+        resolve(val);
+      }
+    };
+
+    try {
+      const req = indexedDB.open(IDB_NAME);
+      req.onerror = () => finish({ pushState: null, displayName: null });
+      req.onblocked = () => finish({ pushState: null, displayName: null });
+      req.onsuccess = () => {
+        const db = req.result;
+        const hasPush = db.objectStoreNames.contains(PUSH_STATE_STORE);
+        const hasBackends = db.objectStoreNames.contains(BACKENDS_STORE);
+        if (!hasPush && !hasBackends) {
+          db.close();
+          finish({ pushState: null, displayName: null });
+          return;
+        }
+        const stores = [];
+        if (hasPush) stores.push(PUSH_STATE_STORE);
+        if (hasBackends) stores.push(BACKENDS_STORE);
+        try {
+          const tx = db.transaction(stores, "readonly");
+          let pushState = null;
+          let displayName = null;
+
+          if (hasPush && backendId) {
+            const pReq = tx.objectStore(PUSH_STATE_STORE).get(backendId);
+            pReq.onsuccess = () => {
+              pushState = pReq.result || null;
+              if (pushState && typeof pushState.displayName === "string") {
+                displayName = pushState.displayName;
+              }
+            };
+          }
+          if (hasBackends && backendId) {
+            const bReq = tx.objectStore(BACKENDS_STORE).get(backendId);
+            bReq.onsuccess = () => {
+              const rec = bReq.result;
+              if (!displayName && rec && typeof rec.displayName === "string") {
+                displayName = rec.displayName;
+              }
+            };
+          }
+          tx.oncomplete = () => {
+            db.close();
+            finish({ pushState, displayName });
+          };
+          tx.onerror = () => {
+            db.close();
+            finish({ pushState: null, displayName: null });
+          };
+          tx.onabort = () => {
+            db.close();
+            finish({ pushState: null, displayName: null });
+          };
+        } catch {
+          db.close();
+          finish({ pushState: null, displayName: null });
+        }
+      };
+    } catch {
+      finish({ pushState: null, displayName: null });
+    }
+  });
+}
+
+async function openSealedPreview(previewKey, doorbell) {
+  if (!previewKey || !doorbell?.sealed) {
+    return null;
+  }
+  try {
+    const nonce = base64UrlToBytes(doorbell.sealed.nonce);
+    const ciphertext = base64UrlToBytes(doorbell.sealed.ciphertext);
+    if (nonce.byteLength !== 12 || ciphertext.byteLength < 16) {
+      return null;
+    }
+    const { sealed: _ignored, ...withoutSealed } = doorbell;
+    const aad = new TextEncoder().encode(canonicalJson(withoutSealed));
+    const decrypted = await crypto.subtle.decrypt(
+      { name: "AES-GCM", iv: nonce, additionalData: aad },
+      previewKey,
+      ciphertext,
+    );
+    const parsed = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(decrypted));
+    if (parsed && typeof parsed.title === "string" && typeof parsed.body === "string") {
+      return { title: parsed.title, body: parsed.body };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+async function fetchBoundedPreviewTitle(doorbell, displayName) {
+  if (!doorbell || typeof doorbell.kind !== "string") {
+    return null;
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), FETCH_PREVIEW_TIMEOUT_MS);
+  try {
+    if (doorbell.kind === "approval" || doorbell.kind === "question") {
+      const res = await fetch("/usp/v0/attention", {
+        method: "GET",
+        credentials: "same-origin",
+        headers: { Accept: "application/json" },
+        signal: controller.signal,
+      });
+      if (!res.ok) return null;
+      const data = await res.json();
+      if (doorbell.kind === "approval" && Array.isArray(data.pending_approvals)) {
+        const match = data.pending_approvals.find((a) => a.approval_id === doorbell.target_id);
+        if (match && typeof match.title === "string" && match.title.trim()) {
+          return { title: match.title, body: displayName || "Approval waiting" };
+        }
+      }
+      if (doorbell.kind === "question" && Array.isArray(data.open_questions)) {
+        const match = data.open_questions.find((q) => q.question_id === doorbell.target_id);
+        if (match && typeof match.prompt === "string" && match.prompt.trim()) {
+          return { title: displayName || "Question waiting", body: match.prompt };
+        }
+      }
+      return null;
+    }
+
+    if (doorbell.kind === "message") {
+      const res = await fetch("/usp/v0/sessions", {
+        method: "GET",
+        credentials: "same-origin",
+        headers: { Accept: "application/json" },
+        signal: controller.signal,
+      });
+      if (!res.ok) return null;
+      const data = await res.json();
+      if (Array.isArray(data.sessions)) {
+        const match = data.sessions.find((s) => s.id === doorbell.session_id);
+        if (match && typeof match.title === "string" && match.title.trim()) {
+          return { title: match.title, body: "New message" };
+        }
+      }
+    }
+    return null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function resolveNotificationContent(doorbell) {
+  const backendId =
+    doorbell && typeof doorbell.backend_id === "string" ? doorbell.backend_id : null;
+  const { pushState, displayName } = await readPushContextFromIdb(backendId);
+  const generic = formatGenericNotification(doorbell?.kind, displayName);
+
+  // Expired doorbells always fall back to the generic prompt.
+  if (doorbell && typeof doorbell.expires_at === "string") {
+    const expMs = Date.parse(doorbell.expires_at);
+    if (Number.isFinite(expMs) && expMs <= Date.now()) {
+      return generic;
+    }
+  }
+
+  if (pushState && pushState.previewsEnabled === true) {
+    if (doorbell?.sealed) {
+      if (pushState.previewKey) {
+        const opened = await openSealedPreview(pushState.previewKey, doorbell);
+        if (opened) {
+          return opened;
+        }
+      }
+      // Missing key or tampered ciphertext -> generic prompt.
+      return generic;
+    }
+
+    // Backend has no sealed preview -> bounded 3s fetch fallback when previews are on.
+    const fetched = await fetchBoundedPreviewTitle(doorbell, displayName);
+    if (fetched) {
+      return fetched;
+    }
+  }
+
+  return generic;
+}
+
+self.addEventListener("push", (event) => {
+  event.waitUntil(
+    (async () => {
+      // Declarative push wake: event.notification !== null, event.data === null.
+      // CRITICAL iOS WebKit rule: NEVER call or await navigator.setAppBadge() on this path.
+      const isDeclarative = event.notification != null && event.data == null;
+
+      let doorbell = null;
+      let tag = "unharness";
+      let navigate = `${self.location.origin}/`;
+      let badge = null;
+
+      if (isDeclarative) {
+        const proposed = event.notification;
+        doorbell = proposed.data || null;
+        tag = proposed.tag || doorbell?.session_id || "unharness";
+        navigate = proposed.navigate || buildNavigateUrl(doorbell);
+      } else {
+        let payload = null;
+        try {
+          payload = event.data ? event.data.json() : null;
+        } catch {
+          payload = null;
+        }
+
+        if (payload && payload.web_push === 8030 && payload.notification) {
+          doorbell = payload.notification.data || null;
+          tag = payload.notification.tag || doorbell?.session_id || "unharness";
+          navigate = payload.notification.navigate || buildNavigateUrl(doorbell);
+          badge =
+            typeof payload.app_badge === "number"
+              ? payload.app_badge
+              : typeof doorbell?.badge === "number"
+                ? doorbell.badge
+                : null;
+        } else if (payload && typeof payload === "object") {
+          doorbell = payload;
+          tag = doorbell.session_id || "unharness";
+          navigate = buildNavigateUrl(doorbell);
+          badge = typeof doorbell.badge === "number" ? doorbell.badge : null;
+        }
+
+        // Classic non-declarative path only: update app badge from doorbell.badge / app_badge.
+        if (typeof badge === "number" && badge >= 0) {
+          try {
+            if (badge > 0 && typeof self.navigator?.setAppBadge === "function") {
+              await self.navigator.setAppBadge(badge);
+            } else if (badge === 0 && typeof self.navigator?.clearAppBadge === "function") {
+              await self.navigator.clearAppBadge();
+            }
+          } catch {
+            // App Badging API unsupported or rejected.
+          }
+        }
+      }
+
+      const content = await resolveNotificationContent(doorbell);
+      const data =
+        doorbell && typeof doorbell === "object" ? { ...doorbell, navigate } : { navigate };
+
+      await self.registration.showNotification(content.title, {
+        body: content.body,
+        tag,
+        icon: "/icons/icon-192.png",
+        badge: "/icons/icon-192.png",
+        data,
+      });
+    })(),
+  );
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+
+  const data = event.notification.data || {};
+  let sessionId = typeof data.session_id === "string" ? data.session_id : null;
+  let targetId = typeof data.target_id === "string" ? data.target_id : null;
+  const navigate = typeof data.navigate === "string" ? data.navigate : buildNavigateUrl(data);
+
+  if ((!sessionId || !targetId) && typeof navigate === "string") {
+    try {
+      const parsed = new URL(navigate, self.location.origin);
+      const hash = parsed.hash.startsWith("#") ? parsed.hash.slice(1) : parsed.hash;
+      const openParam = new URLSearchParams(hash).get("open");
+      if (openParam) {
+        const slash = openParam.indexOf("/");
+        if (slash > 0 && slash < openParam.length - 1) {
+          sessionId = decodeURIComponent(openParam.slice(0, slash));
+          targetId = decodeURIComponent(openParam.slice(slash + 1));
+        }
+      }
+    } catch {
+      // Ignore malformed navigate URL.
+    }
+  }
+
+  event.waitUntil(
+    self.clients
+      .matchAll({ type: "window", includeUncontrolled: true })
+      .then(async (clientList) => {
+        for (const client of clientList) {
+          if (new URL(client.url).origin === self.location.origin) {
+            await client.focus();
+            if (sessionId && targetId) {
+              client.postMessage({ type: "unharness:open", sessionId, targetId });
+            }
+            return;
+          }
+        }
+        await self.clients.openWindow(navigate);
+      }),
   );
 });

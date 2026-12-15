@@ -10,6 +10,7 @@ import {
   detectDeviceName,
   parsePairingInput,
 } from "./lib/pairing";
+import { consumeOpenTargetFragment, type OpenTarget } from "./lib/push";
 import { consumeColdStartSnapshot, purgeBackendStorage, savePersistedBackend } from "./lib/storage";
 import { BackendStreamManager } from "./lib/stream-manager";
 import { toPersistedBackendRecord, useAppStore } from "./state/store";
@@ -151,7 +152,20 @@ export function App() {
       return;
     }
 
+    const applyOpenTarget = (target: OpenTarget | null) => {
+      if (!target) return;
+      const store = useAppStore.getState();
+      store.setPendingOpenTarget(target);
+      if (store.homeBackendId) {
+        const backend = store.backends[store.homeBackendId];
+        if (backend && target.sessionId in backend.sessions) {
+          store.setActiveSession(store.homeBackendId, target.sessionId);
+        }
+      }
+    };
+
     const fragmentCode = consumePairingFragment(window.location, window.history);
+    applyOpenTarget(consumeOpenTargetFragment(window.location, window.history));
 
     void (async () => {
       const snapshot = await consumeColdStartSnapshot(window.location.origin);
@@ -170,15 +184,28 @@ export function App() {
     })();
 
     const onHashChange = () => {
+      const nextOpen = consumeOpenTargetFragment(window.location, window.history);
+      if (nextOpen) {
+        applyOpenTarget(nextOpen);
+      }
       const nextCode = consumePairingFragment(window.location, window.history);
       if (nextCode === null) return;
       void refreshHomeBackend(nextCode);
     };
 
+    const onSwMessage = (event: MessageEvent) => {
+      const data = event.data as { type?: string; sessionId?: string; targetId?: string } | null;
+      if (data?.type === "unharness:open" && data.sessionId && data.targetId) {
+        applyOpenTarget({ sessionId: data.sessionId, targetId: data.targetId });
+      }
+    };
+
     window.addEventListener("hashchange", onHashChange);
+    navigator.serviceWorker?.addEventListener("message", onSwMessage);
     return () => {
       cancelled = true;
       window.removeEventListener("hashchange", onHashChange);
+      navigator.serviceWorker?.removeEventListener("message", onSwMessage);
     };
   }, [refreshHomeBackend]);
 

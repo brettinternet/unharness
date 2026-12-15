@@ -17,6 +17,25 @@ export function bytesToBase64Url(bytes: Uint8Array): string {
   return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
 }
 
+const BASE64URL_RE = /^[A-Za-z0-9_-]+$/;
+
+/** Strictly decode an unpadded base64url string to bytes. */
+export function base64UrlToBytes(input: string): Uint8Array {
+  if (input.length === 0 || !BASE64URL_RE.test(input) || input.length % 4 === 1) {
+    throw new TypeError("Invalid base64url encoding");
+  }
+  const padded = input
+    .replace(/-/g, "+")
+    .replace(/_/g, "/")
+    .padEnd(Math.ceil(input.length / 4) * 4, "=");
+  const binary = atob(padded);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
 /** Generate a CSPRNG unpadded base64url secret (defaults to 32 bytes / 256-bit security). */
 export function randomBase64Url(byteLength = 32): string {
   return bytesToBase64Url(randomBytes(byteLength));

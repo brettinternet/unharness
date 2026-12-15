@@ -1,4 +1,12 @@
 import { Dialog } from "@base-ui/react/dialog";
+import { useCallback, useEffect, useState } from "react";
+import {
+  disablePushNotifications,
+  enablePushNotifications,
+  loadPushUiState,
+  type PushUiState,
+  setPushPreviewsEnabled,
+} from "../lib/push";
 import type { BackendState } from "../state/store";
 
 export interface ReplaceCredentialDialogProps {
@@ -82,6 +90,75 @@ export function DeviceDialog({
   unpairError,
   onUnpair,
 }: DeviceDialogProps) {
+  const pushCap =
+    typeof backend.capabilities.push === "object" && backend.capabilities.push !== null
+      ? backend.capabilities.push
+      : null;
+
+  const [pushState, setPushState] = useState<PushUiState | null>(null);
+  const [pushBusy, setPushBusy] = useState(false);
+  const [pushError, setPushError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!open || !pushCap) return;
+    let cancelled = false;
+    setPushError(null);
+    void loadPushUiState(backend.backendId).then((next) => {
+      if (!cancelled) setPushState(next);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [backend.backendId, open, pushCap]);
+
+  const handleTogglePush = useCallback(async () => {
+    if (!pushCap || pushBusy) return;
+    setPushBusy(true);
+    setPushError(null);
+    try {
+      if (pushState?.subscribed) {
+        await disablePushNotifications({
+          backendId: backend.backendId,
+          origin: backend.origin,
+        });
+      } else {
+        await enablePushNotifications({
+          backendId: backend.backendId,
+          origin: backend.origin,
+          displayName: backend.displayName,
+          vapidPublicKey: pushCap.vapid_public_key,
+          sealedPreviewsSupported: pushCap.sealed_previews === true,
+          previewsEnabled: false,
+        });
+      }
+      setPushState(await loadPushUiState(backend.backendId));
+    } catch (err) {
+      setPushError(err instanceof Error ? err.message : "Push update failed");
+    } finally {
+      setPushBusy(false);
+    }
+  }, [backend.backendId, backend.displayName, backend.origin, pushBusy, pushCap, pushState]);
+
+  const handleTogglePreviews = useCallback(async () => {
+    if (!pushCap || pushBusy || !pushState?.subscribed) return;
+    setPushBusy(true);
+    setPushError(null);
+    try {
+      await setPushPreviewsEnabled({
+        backendId: backend.backendId,
+        origin: backend.origin,
+        displayName: backend.displayName,
+        sealedPreviewsSupported: pushCap.sealed_previews === true,
+        enabled: !pushState.previewsEnabled,
+      });
+      setPushState(await loadPushUiState(backend.backendId));
+    } catch (err) {
+      setPushError(err instanceof Error ? err.message : "Preview setting failed");
+    } finally {
+      setPushBusy(false);
+    }
+  }, [backend.backendId, backend.displayName, backend.origin, pushBusy, pushCap, pushState]);
+
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
@@ -115,6 +192,72 @@ export function DeviceDialog({
               <dd className="font-mono text-[var(--text-xs)]">{backend.scopes.join(", ")}</dd>
             </div>
           </dl>
+
+          {pushCap && pushState ? (
+            <div
+              data-testid="push-settings"
+              className="mt-4 space-y-2 border-t border-[var(--border-subtle)] pt-3 text-[var(--text-sm)]"
+            >
+              {pushState.envStatus === "needs_homescreen" ? (
+                <div
+                  data-testid="push-ios-homescreen"
+                  className="flex items-center justify-between gap-3"
+                >
+                  <span className="text-[var(--text-secondary)]">Notifications</span>
+                  <span className="text-[var(--text-xs)] text-[var(--text-muted)]">
+                    Share → Add to Home Screen
+                  </span>
+                </div>
+              ) : pushState.envStatus === "ready" ? (
+                <>
+                  <div className="flex items-center justify-between gap-3">
+                    <span>Notifications</span>
+                    <button
+                      type="button"
+                      data-testid="push-toggle"
+                      disabled={pushBusy}
+                      onClick={() => {
+                        void handleTogglePush();
+                      }}
+                      className="touch-target state-transition rounded-xl border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-3 text-[var(--text-xs)] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] disabled:opacity-50"
+                    >
+                      {pushState.subscribed ? "Disable" : "Enable"}
+                    </button>
+                  </div>
+                  {pushState.subscribed ? (
+                    <div className="flex items-center justify-between gap-3">
+                      <span>{pushCap.sealed_previews ? "Sealed previews" : "Previews"}</span>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={pushState.previewsEnabled}
+                        data-testid="push-previews-toggle"
+                        disabled={pushBusy}
+                        onClick={() => {
+                          void handleTogglePreviews();
+                        }}
+                        className="touch-target state-transition rounded-xl border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-3 text-[var(--text-xs)] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] disabled:opacity-50"
+                      >
+                        {pushState.previewsEnabled ? "On" : "Off"}
+                      </button>
+                    </div>
+                  ) : null}
+                </>
+              ) : (
+                <div className="flex items-center justify-between gap-3">
+                  <span className="text-[var(--text-secondary)]">Notifications</span>
+                  <span className="text-[var(--text-xs)] text-[var(--text-muted)]">
+                    {pushState.envStatus === "denied" ? "Blocked" : "Unavailable"}
+                  </span>
+                </div>
+              )}
+              {pushError ? (
+                <p role="alert" className="text-[var(--text-xs)] text-[var(--attention)]">
+                  {pushError}
+                </p>
+              ) : null}
+            </div>
+          ) : null}
 
           {unpairError ? (
             <p role="alert" className="mt-3 text-[var(--text-sm)] text-[var(--attention)]">

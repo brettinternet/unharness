@@ -33,8 +33,20 @@ export function Shell({
   );
   const scrollContainerRef = useRef<HTMLElement | null>(null);
   const liveAnnouncement = useAppStore((state) => state.liveAnnouncement);
+  const pendingOpenTarget = useAppStore((state) => state.pendingOpenTarget);
 
   const sessionId = backend.activeSessionId;
+
+  // Switch to the target session once it exists in the backend index (`#open=<session>/<target>`).
+  useEffect(() => {
+    if (
+      pendingOpenTarget &&
+      pendingOpenTarget.sessionId !== sessionId &&
+      pendingOpenTarget.sessionId in backend.sessions
+    ) {
+      useAppStore.getState().setActiveSession(backend.backendId, pendingOpenTarget.sessionId);
+    }
+  }, [backend.backendId, backend.sessions, pendingOpenTarget, sessionId]);
   const activeSession = backend.sessions[sessionId];
   const activeThread = backend.threads[sessionId];
   const headerTitle = activeSession?.title || backend.displayName;

@@ -13,7 +13,7 @@ import {
   getBatchApprovableItems,
 } from "../lib/approvals";
 import { generateUuidV7 } from "../lib/uuidv7";
-import type { BackendState } from "../state/store";
+import { type BackendState, useAppStore } from "../state/store";
 import { ApprovalCard } from "./ApprovalCard";
 import { QuestionCard } from "./QuestionCard";
 
@@ -78,6 +78,7 @@ export const Dock = memo(function Dock({
   const [batchFailures, setBatchFailures] = useState<BatchFailureBannerItem[]>([]);
   const [batchError, setBatchError] = useState<string | null>(null);
   const [stoppingIds, setStoppingIds] = useState<Record<string, boolean>>({});
+  const pendingOpenTarget = useAppStore((state) => state.pendingOpenTarget);
 
   const canSend = backend.scopes.includes("send");
   const canStop = canSend && backend.capabilities.stop === true;
@@ -153,6 +154,34 @@ export const Dock = memo(function Dock({
       setExpandedApprovalId(null);
     }
   }, [backend.pendingApprovals, expandedApprovalId]);
+
+  // Open target approval card or focus target question card from notification tap (`#open=`).
+  useEffect(() => {
+    if (!pendingOpenTarget) return;
+    const { targetId } = pendingOpenTarget;
+    if (targetId in backend.pendingApprovals) {
+      setExpandedApprovalId(targetId);
+      setOverflowSheetOpen(false);
+      useAppStore.getState().setPendingOpenTarget(null);
+      return;
+    }
+    const question = backend.openQuestions[targetId];
+    if (question) {
+      if (question.allow_text) {
+        onBindQuestionToComposer(question);
+      }
+      const el = dockRef.current?.querySelector(`[data-question-id="${CSS.escape(targetId)}"]`);
+      if (el instanceof HTMLElement) {
+        el.scrollIntoView({ block: "nearest" });
+      }
+      useAppStore.getState().setPendingOpenTarget(null);
+    }
+  }, [
+    backend.openQuestions,
+    backend.pendingApprovals,
+    onBindQuestionToComposer,
+    pendingOpenTarget,
+  ]);
 
   // Close overflow sheet if Needs You becomes empty.
   useEffect(() => {

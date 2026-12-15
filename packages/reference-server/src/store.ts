@@ -18,6 +18,8 @@ import {
   type DeviceStore,
   type MintedPairingCode,
   type MintPairingCodeOptions,
+  type PushSubscriptionRecord,
+  type PushSubscriptionStore,
   randomBase64Url,
   sha256Hex,
 } from "@unharness/protocol/server";
@@ -189,6 +191,9 @@ export class SqliteDeviceStore implements DeviceStore {
          WHERE device_id = ? AND revoked_at IS NULL`,
       )
       .run(revokedAt, deviceId);
+    if (result.changes > 0) {
+      this.db.query("DELETE FROM push_subscriptions WHERE device_id = ?").run(deviceId);
+    }
     return result.changes > 0;
   }
 
@@ -229,15 +234,144 @@ export class SqliteDeviceStore implements DeviceStore {
 }
 
 /**
+ * SQLite-backed `PushSubscriptionStore` for `@unharness/protocol/server` `PushSubscriptionRegistry`.
+ */
+export class SqlitePushSubscriptionStore implements PushSubscriptionStore {
+  private readonly db: Database;
+
+  constructor(db: Database) {
+    this.db = db;
+  }
+
+  save(record: PushSubscriptionRecord): void {
+    this.db
+      .query(
+        `INSERT INTO push_subscriptions (
+           subscription_id, device_id, endpoint, p256dh, auth,
+           expiration_time, preview_key, created_at, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(subscription_id) DO UPDATE SET
+           p256dh = excluded.p256dh,
+           auth = excluded.auth,
+           expiration_time = excluded.expiration_time,
+           preview_key = excluded.preview_key,
+           updated_at = excluded.updated_at`,
+      )
+      .run(
+        record.subscription_id,
+        record.device_id,
+        record.endpoint,
+        record.keys.p256dh,
+        record.keys.auth,
+        record.expirationTime,
+        record.preview_key,
+        record.created_at,
+        record.updated_at,
+      );
+  }
+
+  get(subscriptionId: string): PushSubscriptionRecord | null {
+    const row = this.db
+      .query(
+        `SELECT subscription_id, device_id, endpoint, p256dh, auth,
+                expiration_time, preview_key, created_at, updated_at
+         FROM push_subscriptions
+         WHERE subscription_id = ?`,
+      )
+      .get(subscriptionId) as PushSubscriptionRow | null;
+    return row ? this.toRecord(row) : null;
+  }
+
+  getByDeviceAndEndpoint(deviceId: string, endpoint: string): PushSubscriptionRecord | null {
+    const row = this.db
+      .query(
+        `SELECT subscription_id, device_id, endpoint, p256dh, auth,
+                expiration_time, preview_key, created_at, updated_at
+         FROM push_subscriptions
+         WHERE device_id = ? AND endpoint = ?`,
+      )
+      .get(deviceId, endpoint) as PushSubscriptionRow | null;
+    return row ? this.toRecord(row) : null;
+  }
+
+  list(deviceId?: string): PushSubscriptionRecord[] {
+    const rows = (
+      deviceId !== undefined
+        ? this.db
+            .query(
+              `SELECT subscription_id, device_id, endpoint, p256dh, auth,
+                      expiration_time, preview_key, created_at, updated_at
+               FROM push_subscriptions
+               WHERE device_id = ?
+               ORDER BY created_at ASC, subscription_id ASC`,
+            )
+            .all(deviceId)
+        : this.db
+            .query(
+              `SELECT subscription_id, device_id, endpoint, p256dh, auth,
+                      expiration_time, preview_key, created_at, updated_at
+               FROM push_subscriptions
+               ORDER BY created_at ASC, subscription_id ASC`,
+            )
+            .all()
+    ) as PushSubscriptionRow[];
+    return rows.map((row) => this.toRecord(row));
+  }
+
+  delete(subscriptionId: string): boolean {
+    const result = this.db
+      .query("DELETE FROM push_subscriptions WHERE subscription_id = ?")
+      .run(subscriptionId);
+    return result.changes > 0;
+  }
+
+  deleteByDevice(deviceId: string): number {
+    const result = this.db
+      .query("DELETE FROM push_subscriptions WHERE device_id = ?")
+      .run(deviceId);
+    return result.changes;
+  }
+
+  private toRecord(row: PushSubscriptionRow): PushSubscriptionRecord {
+    return {
+      subscription_id: row.subscription_id,
+      device_id: row.device_id,
+      endpoint: row.endpoint,
+      keys: {
+        p256dh: row.p256dh,
+        auth: row.auth,
+      },
+      expirationTime: row.expiration_time,
+      preview_key: row.preview_key,
+      created_at: row.created_at,
+      updated_at: row.updated_at,
+    };
+  }
+}
+
+interface PushSubscriptionRow {
+  subscription_id: string;
+  device_id: string;
+  endpoint: string;
+  p256dh: string;
+  auth: string;
+  expiration_time: number | null;
+  preview_key: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+/**
  * Durable SQLite state store for the reference server.
  *
  * Persists devices, single-use pairing codes, sessions (with stable `epoch` and `read_seq`),
  * durable session events, lazy artifact bodies, approvals (with execution model),
- * questions, and single-use approval grants.
+ * questions, single-use approval grants, and Web Push subscriptions.
  */
 export class ReferenceStore {
   readonly db: Database;
   readonly devices: SqliteDeviceStore;
+  readonly pushSubscriptions: SqlitePushSubscriptionStore;
   readonly dbPath: string;
 
   constructor(dbPath = ":memory:") {
@@ -251,6 +385,7 @@ export class ReferenceStore {
     this.db.exec("PRAGMA foreign_keys = ON;");
     this.initSchema();
     this.devices = new SqliteDeviceStore(this.db);
+    this.pushSubscriptions = new SqlitePushSubscriptionStore(this.db);
   }
 
   private initSchema(): void {
@@ -336,6 +471,20 @@ export class ReferenceStore {
         consumed INTEGER NOT NULL DEFAULT 0,
         consumed_at TEXT,
         FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS push_subscriptions (
+        subscription_id TEXT PRIMARY KEY,
+        device_id TEXT NOT NULL,
+        endpoint TEXT NOT NULL,
+        p256dh TEXT NOT NULL,
+        auth TEXT NOT NULL,
+        expiration_time INTEGER,
+        preview_key TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        UNIQUE(device_id, endpoint),
+        FOREIGN KEY (device_id) REFERENCES devices(device_id) ON DELETE CASCADE
       );
     `);
   }
