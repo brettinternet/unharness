@@ -26,7 +26,7 @@ export const AttachmentChips = memo(function AttachmentChips({
           data-testid="attachment-chip"
           data-attachment-name={att.name}
           data-attachment-image={att.isImage ? "true" : "false"}
-          className="flex max-w-full items-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] py-1 pl-1.5 pr-1 text-[var(--text-xs)] text-[var(--text-primary)]"
+          className="flex max-w-full items-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] py-0.5 pl-1.5 pr-0.5 text-[var(--text-xs)] text-[var(--text-primary)]"
         >
           {att.isImage && att.previewUrl ? (
             <img
@@ -70,7 +70,7 @@ export const AttachmentChips = memo(function AttachmentChips({
             data-testid="attachment-remove"
             aria-label={`Remove ${att.name}`}
             onClick={() => onRemove(att.id)}
-            className="state-transition flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
+            className="touch-target state-transition flex shrink-0 items-center justify-center rounded-lg text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
           >
             <svg
               viewBox="0 0 20 20"

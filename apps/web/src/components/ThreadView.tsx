@@ -60,6 +60,8 @@ export interface ThreadViewProps {
   scrollContainerRef: RefObject<HTMLElement | null>;
   onOpenArtifact?: (artifact: ArtifactRef) => void;
   onBindQuestionToComposer?: (question: QuestionRequest) => void;
+  /** Reports the jump-to-latest action while it applies, null otherwise (Shell renders the floating button). */
+  onJumpToLatestChange?: (jump: (() => void) | null) => void;
   onUnauthorized?: () => void;
 }
 
@@ -514,6 +516,7 @@ export const ThreadView = memo(function ThreadView({
   scrollContainerRef,
   onOpenArtifact,
   onBindQuestionToComposer,
+  onJumpToLatestChange,
   onUnauthorized,
 }: ThreadViewProps) {
   const prependThreadHistory = useAppStore((s) => s.prependThreadHistory);
@@ -530,6 +533,7 @@ export const ThreadView = memo(function ThreadView({
   const pinnedToBottomRef = useRef(true);
   const programmaticTargetScrollTopRef = useRef<number | null>(null);
   const lastScrollTopRef = useRef(0);
+  const lastClientHeightRef = useRef(0);
   const anchorRef = useRef<ScrollAnchor | null>(null);
   const skipAnchorRestoreOnceRef = useRef(false);
   const historyLoadingRef = useRef(false);
@@ -889,25 +893,33 @@ export const ThreadView = memo(function ThreadView({
     settledRows.length,
   ]);
 
-  // Keep pinned to bottom when inner content height changes (e.g. streaming wraps or content-visibility settles).
+  // Keep pinned to bottom when inner content height changes (streaming wraps, content-visibility
+  // settling) or the scroll container itself resizes (mobile keyboard open/close).
   useEffect(() => {
     const contentEl = contentRef.current;
-    if (!contentEl || typeof ResizeObserver === "undefined") return;
+    const container = scrollContainerRef.current;
+    if (!container) return;
 
-    const observer = new ResizeObserver(() => {
+    lastClientHeightRef.current = container.clientHeight;
+    const repin = () => {
+      lastClientHeightRef.current = container.clientHeight;
       if (!pinnedToBottomRef.current || !atLiveTail) return;
       if (landedSessionKeyRef.current !== sessionKey) return;
-      const container = scrollContainerRef.current;
-      if (!container) return;
-
       container.scrollTop = container.scrollHeight;
       programmaticTargetScrollTopRef.current = container.scrollTop;
       lastScrollTopRef.current = container.scrollTop;
-    });
+    };
 
-    observer.observe(contentEl);
-    return () => observer.disconnect();
-  }, [atLiveTail, scrollContainerRef, sessionKey]);
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(repin);
+    if (contentEl) observer?.observe(contentEl);
+    observer?.observe(container);
+    const vv = window.visualViewport;
+    vv?.addEventListener("resize", repin);
+    return () => {
+      observer?.disconnect();
+      vv?.removeEventListener("resize", repin);
+    };
+  }, [atLiveTail, hasVisibleContent, scrollContainerRef, sessionKey]);
 
   // Advance read cursor when new durable events arrive while pinned at the bottom.
   useEffect(() => {
@@ -947,6 +959,16 @@ export const ThreadView = memo(function ThreadView({
 
     const handleScroll = () => {
       const currentTop = container.scrollTop;
+      // Viewport resize (keyboard) while pinned must never unpin or reveal Jump-to-Latest.
+      if (container.clientHeight !== lastClientHeightRef.current) {
+        lastClientHeightRef.current = container.clientHeight;
+        if (pinnedToBottomRef.current && atLiveTail) {
+          container.scrollTop = container.scrollHeight;
+          programmaticTargetScrollTopRef.current = container.scrollTop;
+          lastScrollTopRef.current = container.scrollTop;
+          return;
+        }
+      }
       if (
         programmaticTargetScrollTopRef.current !== null &&
         Math.abs(currentTop - programmaticTargetScrollTopRef.current) <= 2
@@ -1063,6 +1085,12 @@ export const ThreadView = memo(function ThreadView({
     });
   }, [scheduleReadCursorCheck, scrollContainerRef]);
 
+  useEffect(() => {
+    onJumpToLatestChange?.(showJumpToLatest ? handleJumpToLatest : null);
+  }, [handleJumpToLatest, onJumpToLatestChange, showJumpToLatest]);
+
+  useEffect(() => () => onJumpToLatestChange?.(null), [onJumpToLatestChange]);
+
   if (!hasVisibleContent) {
     return null;
   }
@@ -1130,19 +1158,6 @@ export const ThreadView = memo(function ThreadView({
             />
           ))
         : null}
-
-      {showJumpToLatest ? (
-        <div className="pointer-events-none sticky bottom-3 z-10 flex justify-center">
-          <button
-            type="button"
-            data-testid="jump-to-latest"
-            onClick={handleJumpToLatest}
-            className="touch-target state-transition pointer-events-auto rounded-full border border-[var(--border-strong)] bg-[var(--surface-canvas)] px-4 text-[var(--text-sm)] font-medium text-[var(--text-primary)] shadow-sm hover:bg-[var(--surface-subtle)]"
-          >
-            Jump to latest
-          </button>
-        </div>
-      ) : null}
     </div>
   );
 });

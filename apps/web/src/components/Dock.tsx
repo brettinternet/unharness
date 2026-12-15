@@ -1,11 +1,20 @@
-import { Dialog } from "@base-ui/react/dialog";
 import {
   type ApprovalRequest,
   type ApprovalResolveResultStatus,
   type QuestionRequest,
   verifyActionHash,
 } from "@unharness/protocol";
-import { type KeyboardEvent, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type KeyboardEvent,
+  lazy,
+  memo,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { resolveApprovals, stopSessionWork, UspApiError } from "../lib/api";
 import {
   formatExpiryCountdown,
@@ -17,6 +26,8 @@ import { type BackendState, useAppStore } from "../state/store";
 import { ApprovalCard } from "./ApprovalCard";
 import { CloseIcon } from "./Icons";
 import { QuestionCard } from "./QuestionCard";
+
+const DockSheets = lazy(() => import("./DockSheets"));
 
 const MAX_INLINE_NEEDS_YOU = 3;
 
@@ -658,77 +669,41 @@ export const Dock = memo(function Dock({
         </div>
       </section>
 
-      {/* Mobile bottom sheet for an approval card (`docs/design.md` §4) */}
-      <Dialog.Root
-        open={mobileSheetApproval !== null}
-        onOpenChange={(nextOpen) => {
-          if (!nextOpen) setExpandedApprovalId(null);
-        }}
-      >
-        <Dialog.Portal>
-          <Dialog.Backdrop className="fixed inset-0 z-40 bg-black/45 state-transition" />
-          <Dialog.Popup
-            data-testid="approval-bottom-sheet"
-            className="fixed inset-x-0 bottom-0 z-50 max-h-[85dvh] overflow-y-auto rounded-t-2xl border-t border-[var(--border-subtle)] bg-[var(--surface-canvas)] p-4 shadow-xl"
-          >
-            <Dialog.Title className="sr-only">
-              {mobileSheetApproval?.title ?? "Approval"}
-            </Dialog.Title>
-            {mobileSheetApproval ? (
-              <ApprovalCard
-                origin={backend.origin}
-                approval={mobileSheetApproval}
-                canApprove={canApprove}
-                sessionTitle={mobileSheetSessionTitle}
-                surface="dock"
-                externalResult={batchResults[mobileSheetApproval.approval_id] ?? null}
-                onHashStatusChange={handleHashStatusChange}
-                onHighRiskReviewed={handleHighRiskReviewed}
-                onUnauthorized={onUnauthorized}
-                onClose={() => setExpandedApprovalId(null)}
-              />
-            ) : null}
-          </Dialog.Popup>
-        </Dialog.Portal>
-      </Dialog.Root>
-
-      {/* Overflow sheet when Needs You exceeds 3 items (`docs/design.md` §4) */}
-      <Dialog.Root open={overflowSheetOpen} onOpenChange={setOverflowSheetOpen}>
-        <Dialog.Portal>
-          <Dialog.Backdrop className="fixed inset-0 z-40 bg-black/45 state-transition" />
-          <Dialog.Popup
-            data-testid="dock-overflow-sheet"
-            className="fixed inset-x-0 bottom-0 z-50 max-h-[85dvh] overflow-y-auto rounded-t-2xl border-t border-[var(--border-subtle)] bg-[var(--surface-canvas)] p-4 shadow-xl md:left-1/2 md:top-1/2 md:bottom-auto md:w-[min(42rem,calc(100vw-2rem))] md:-translate-x-1/2 md:-translate-y-1/2 md:rounded-2xl md:border"
-          >
-            <div className="mb-3 flex items-center justify-between gap-2">
-              <Dialog.Title className="text-[var(--text-base)] font-semibold text-[var(--text-primary)]">
-                Needs you ({needsYouCount})
-              </Dialog.Title>
-              <div className="flex items-center gap-2">
-                {canBatchApprove && batchEligible.length >= 2 ? (
-                  <button
-                    type="button"
-                    disabled={batchBusy}
-                    onClick={handleBatchApprove}
-                    className="touch-target state-transition rounded-xl bg-[var(--attention)] px-3 text-[var(--text-xs)] font-semibold text-white hover:opacity-90 disabled:opacity-40"
-                  >
-                    {batchBusy ? "Approving…" : `Approve all (${batchEligible.length})`}
-                  </button>
-                ) : null}
-                <Dialog.Close
-                  aria-label="Close"
-                  className="touch-target state-transition flex items-center justify-center rounded-xl text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)]"
-                >
-                  <CloseIcon />
-                </Dialog.Close>
-              </div>
-            </div>
-            <div className="flex flex-col gap-3">
-              {needsYouEntries.map((entry) => renderNeedsYouEntry(entry, true))}
-            </div>
-          </Dialog.Popup>
-        </Dialog.Portal>
-      </Dialog.Root>
+      {mobileSheetApproval !== null || overflowSheetOpen ? (
+        <Suspense fallback={null}>
+          <DockSheets
+            approvalSheet={{
+              open: mobileSheetApproval !== null,
+              title: mobileSheetApproval?.title ?? "Approval",
+              onClose: () => setExpandedApprovalId(null),
+              content: mobileSheetApproval ? (
+                <ApprovalCard
+                  origin={backend.origin}
+                  approval={mobileSheetApproval}
+                  canApprove={canApprove}
+                  sessionTitle={mobileSheetSessionTitle}
+                  surface="dock"
+                  externalResult={batchResults[mobileSheetApproval.approval_id] ?? null}
+                  onHashStatusChange={handleHashStatusChange}
+                  onHighRiskReviewed={handleHighRiskReviewed}
+                  onUnauthorized={onUnauthorized}
+                  onClose={() => setExpandedApprovalId(null)}
+                />
+              ) : null,
+            }}
+            overflowSheet={{
+              open: overflowSheetOpen,
+              onOpenChange: setOverflowSheetOpen,
+              needsYouCount,
+              batchApproveCount:
+                canBatchApprove && batchEligible.length >= 2 ? batchEligible.length : 0,
+              batchBusy,
+              onBatchApprove: handleBatchApprove,
+              content: needsYouEntries.map((entry) => renderNeedsYouEntry(entry, true)),
+            }}
+          />
+        </Suspense>
+      ) : null}
     </>
   );
 });
