@@ -1,5 +1,12 @@
 export { canonicalJson, computeActionHash, verifyActionHash } from "../action-hash";
 export {
+  type CspValidationResult,
+  STRICT_CSP,
+  STRICT_CSP_DIRECTIVES,
+  STRICT_CSP_HEADER,
+  validateStrictCsp,
+} from "../csp";
+export {
   ApprovalManager,
   type ApprovalManagerOptions,
   type ApprovalRecord,
@@ -78,3 +85,8 @@ export {
   type SseStreamHandle,
   type SseStreamOptions,
 } from "./sse";
+export {
+  createStaticBundleHandler,
+  type StaticBundleHandler,
+  type StaticBundleOptions,
+} from "./static-bundle";

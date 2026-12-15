@@ -1,7 +1,7 @@
-import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { afterEach, beforeAll, describe, expect, test } from "bun:test";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import {
   type ApprovalRequest,
   type AttentionResponse,
@@ -12,8 +12,10 @@ import {
   type RawSseFrame,
   type ResolveApprovalsResponse,
   type SendMessageResponse,
+  STRICT_CSP_HEADER,
   type StopResponse,
   USP_BASE_PATH,
+  validateStrictCsp,
 } from "@unharness/protocol";
 import {
   NAMED_SCENARIOS,
@@ -879,3 +881,107 @@ async function captureScenarioSnapshot(scenario: ScenarioName) {
     handle.stop();
   }
 }
+
+describe("same-origin PWA bundle serving", () => {
+  const webAppDir = resolve(import.meta.dirname, "../../../../apps/web");
+  const webDistDir = resolve(webAppDir, "dist");
+
+  beforeAll(() => {
+    if (!existsSync(join(webDistDir, "index.html"))) {
+      const build = Bun.spawnSync(["bun", "run", "--cwd", webAppDir, "build"], {
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      if (build.exitCode !== 0) {
+        throw new Error(
+          `Failed to build apps/web for reference-server test: ${build.stderr.toString()}`,
+        );
+      }
+    }
+  });
+
+  test("serves apps/web/dist same-origin at / with strict CSP beside /usp/v0/*", async () => {
+    const handle = trackServer(
+      await startReferenceServer({ port: 0, dbPath: ":memory:", cookie: { secure: false } }),
+    );
+
+    // 1. Root serves built index.html with strict CSP header and no-cache
+    const indexRes = await fetch(`${handle.url}/`);
+    expect(indexRes.status).toBe(200);
+    expect(indexRes.headers.get("content-type")).toBe("text/html; charset=utf-8");
+    expect(indexRes.headers.get("cache-control")).toBe("no-cache");
+    const csp = indexRes.headers.get("content-security-policy") ?? "";
+    expect(csp).toBe(STRICT_CSP_HEADER);
+    expect(csp).toContain("frame-ancestors 'none'");
+    expect(validateStrictCsp(csp)).toEqual({ ok: true, errors: [] });
+    expect(indexRes.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(indexRes.headers.get("referrer-policy")).toBe("no-referrer");
+    expect(indexRes.headers.get("x-frame-options")).toBe("DENY");
+    const html = await indexRes.text();
+    expect(html).toContain('<div id="root">');
+
+    // 2. Service worker and manifest served with no-cache and strict CSP
+    const swRes = await fetch(`${handle.url}/sw.js`);
+    expect(swRes.status).toBe(200);
+    expect(swRes.headers.get("cache-control")).toBe("no-cache");
+    expect(swRes.headers.get("content-security-policy")).toBe(STRICT_CSP_HEADER);
+
+    const manifestRes = await fetch(`${handle.url}/manifest.webmanifest`);
+    expect(manifestRes.status).toBe(200);
+    expect(manifestRes.headers.get("content-type")).toBe(
+      "application/manifest+json; charset=utf-8",
+    );
+    expect(manifestRes.headers.get("content-security-policy")).toBe(STRICT_CSP_HEADER);
+
+    // 3. Built hashed JS asset is served with immutable caching and strict CSP
+    const assetMatch = html.match(/src="(\/assets\/[^"]+\.js)"/);
+    expect(assetMatch?.[1]).toBeTruthy();
+    const assetRes = await fetch(`${handle.url}${assetMatch?.[1]}`);
+    expect(assetRes.status).toBe(200);
+    expect(assetRes.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
+    expect(assetRes.headers.get("content-security-policy")).toBe(STRICT_CSP_HEADER);
+
+    // 4. SPA fallback serves index.html; traversal is rejected; /usp/v0/* still returns USP 404/JSON
+    const spaRes = await fetch(`${handle.url}/sessions/main`);
+    expect(spaRes.status).toBe(200);
+    expect(spaRes.headers.get("content-type")).toBe("text/html; charset=utf-8");
+
+    const traversalRes = await fetch(`${handle.url}/assets/..%2f..%2fpackage.json`);
+    expect(traversalRes.status).toBe(400);
+
+    const unknownUsp = await fetch(`${handle.url}${USP_BASE_PATH}/nonexistent`);
+    expect(unknownUsp.status).toBe(404);
+    expect(unknownUsp.headers.get("content-type")).toContain("application/problem+json");
+
+    // 5. Same-origin cookie pairing works cleanly beside /
+    const minted = await handle.mintPairingCode();
+    const pairRes = await fetch(`${handle.url}${USP_BASE_PATH}/pair`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: handle.url },
+      body: JSON.stringify({
+        code: minted.code,
+        device_name: "Home PWA",
+        credential: "cookie",
+      }),
+    });
+    expect(pairRes.status).toBe(200);
+    const setCookie = pairRes.headers.get("set-cookie");
+    expect(setCookie).toBeTruthy();
+    const cookiePair = setCookie?.split(";")[0] ?? "";
+
+    const infoRes = await fetch(`${handle.url}${USP_BASE_PATH}/info`, {
+      headers: { Cookie: cookiePair, Origin: handle.url },
+    });
+    expect(infoRes.status).toBe(200);
+    const info = (await infoRes.json()) as InfoResponse;
+    expect(info.protocol).toBe("usp/0");
+  });
+
+  test("supports disabling static bundle serving with webDistDir: false", async () => {
+    const handle = trackServer(
+      await startReferenceServer({ port: 0, dbPath: ":memory:", webDistDir: false }),
+    );
+    const res = await fetch(`${handle.url}/`);
+    expect(res.status).toBe(404);
+  });
+});

@@ -36,6 +36,8 @@ function printHelp(io: CliIo): void {
       "  --scenario <name>                 Named scenario to seed",
       "  --reset                           Clear session/event state before seeding",
       "  --origin <url>                    Additional allowed Origin (repeatable)",
+      "  --web-dist <path>                 Built PWA bundle directory to serve at / (default: apps/web/dist)",
+      "  --no-web                          Disable serving the static PWA bundle",
       "  --pair                            Mint and print a pairing link on startup",
       "  --scopes <list>                   Comma-separated scopes for pair (read,send,approve)",
       "  --url <baseUrl>                   Base URL for pairing link",
@@ -77,6 +79,7 @@ interface ParsedFlags {
   port?: number;
   scenario?: ScenarioName;
   origins: string[];
+  webDistDir?: string | false;
   pairOnStart: boolean;
   scopes?: Scope[];
   baseUrl?: string;
@@ -136,6 +139,12 @@ function parseArgs(argv: readonly string[]): ParsedFlags {
         );
       }
       result.scenario = value;
+    } else if (arg === "--no-web") {
+      result.webDistDir = false;
+    } else if (arg === "--web-dist") {
+      const value = argv[++i];
+      if (value === undefined) throw new Error("Missing value for --web-dist");
+      result.webDistDir = value;
     } else if (arg === "--origin") {
       const value = argv[++i];
       if (value === undefined) throw new Error("Missing value for --origin");
@@ -299,6 +308,7 @@ export async function runCli(
     scenario,
     reset: flags.reset,
     allowedOrigins: flags.origins,
+    webDistDir: flags.webDistDir,
   });
 
   // Preserve exact log format matched by hum.yaml (`ready.match`)

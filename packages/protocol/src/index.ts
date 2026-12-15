@@ -7,6 +7,13 @@ export {
   OPENAPI_VERSION,
   SCHEMA_BASE_URL,
 } from "./contract";
+export {
+  type CspValidationResult,
+  STRICT_CSP,
+  STRICT_CSP_DIRECTIVES,
+  STRICT_CSP_HEADER,
+  validateStrictCsp,
+} from "./csp";
 export * from "./schemas/approvals";
 export * from "./schemas/artifacts";
 export * from "./schemas/common";

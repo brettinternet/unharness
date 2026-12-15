@@ -12,6 +12,7 @@ export {
   DEFAULT_BACKEND_ID,
   DEFAULT_DISPLAY_NAME,
   DEFAULT_MAX_ATTACHMENT_BYTES,
+  DEFAULT_WEB_DIST_DIR,
   type MintedPairingLink,
   parsePort,
   type ReferenceServerHandle,

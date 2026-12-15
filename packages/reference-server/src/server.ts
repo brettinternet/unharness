@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import {
   type BusyMode,
   CreateSessionRequestSchema,
@@ -18,6 +19,7 @@ import {
   buildClearCookieHeader,
   buildSessionCookieHeader,
   type CookieOptions,
+  createStaticBundleHandler,
   DeviceRegistry,
   type DurableEventPayload,
   formatPairingUrl,
@@ -79,7 +81,14 @@ export interface ReferenceServerOptions {
   snapshotEventLimit?: number;
   /** Optional retention cap per session log (for testing retention-eviction snapshot fallback). */
   maxRetainedEvents?: number;
+  /**
+   * Directory containing the built PWA bundle (`apps/web/dist`) to serve same-origin at `/`.
+   * Defaults to the workspace's `apps/web/dist`; pass `false` to disable static serving.
+   */
+  webDistDir?: string | false;
 }
+
+export const DEFAULT_WEB_DIST_DIR = resolve(import.meta.dirname, "../../../apps/web/dist");
 
 export interface MintedPairingLink extends MintedPairingCode {
   url: string;
@@ -91,6 +100,7 @@ export interface ReferenceServerHandle {
   readonly port: number;
   readonly url: string;
   readonly dbPath: string;
+  readonly webDistDir: string | null;
   readonly scenario?: ScenarioName;
   readonly store: ReferenceStore;
   readonly registry: DeviceRegistry;
@@ -216,6 +226,10 @@ export async function startReferenceServer(
   const maxAttachmentBytes = options.maxAttachmentBytes ?? DEFAULT_MAX_ATTACHMENT_BYTES;
   const maxRequestBytes = Math.max(maxAttachmentBytes * 2, 1024 * 1024);
   const cookieOptions: CookieOptions = options.cookie ?? {};
+  const webDistDir =
+    options.webDistDir === false ? null : resolve(options.webDistDir ?? DEFAULT_WEB_DIST_DIR);
+  const serveWebBundle =
+    webDistDir !== null ? createStaticBundleHandler({ rootDir: webDistDir }) : null;
 
   let scenarioClockMs: number | null = null;
   const now = (): number => scenarioClockMs ?? Date.now();
@@ -380,6 +394,12 @@ export async function startReferenceServer(
     }
 
     if (!pathname.startsWith(`${USP_BASE_PATH}/`) && pathname !== USP_BASE_PATH) {
+      if (serveWebBundle !== null) {
+        const staticResponse = await serveWebBundle(request);
+        if (staticResponse !== null) {
+          return staticResponse;
+        }
+      }
       return new Response("Not Found", { status: 404 });
     }
 
@@ -951,6 +971,7 @@ export async function startReferenceServer(
     port: boundPort,
     url: serverUrl,
     dbPath,
+    webDistDir,
     scenario: options.scenario,
     store,
     registry,
