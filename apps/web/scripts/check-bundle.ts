@@ -1,0 +1,122 @@
+import { existsSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { validateStrictCsp } from "../src/lib/csp";
+
+const MAX_INITIAL_JS_GZIP_BYTES = 150 * 1024;
+const distDir = resolve(import.meta.dirname, "../dist");
+const indexPath = resolve(distDir, "index.html");
+
+function fail(message: string): never {
+  console.error(`check-bundle failed: ${message}`);
+  process.exit(1);
+}
+
+if (!existsSync(indexPath)) {
+  fail(`Missing ${indexPath}. Run "bun run --cwd apps/web build" first.`);
+}
+
+const html = readFileSync(indexPath, "utf8");
+
+// 1. Verify strict CSP meta tag in built index.html
+const cspMatch = html.match(/<meta\s+http-equiv="Content-Security-Policy"\s+content="([^"]+)"/i);
+if (!cspMatch?.[1]) {
+  fail('Missing <meta http-equiv="Content-Security-Policy"> in dist/index.html');
+}
+const cspCheck = validateStrictCsp(cspMatch[1]);
+if (!cspCheck.ok) {
+  fail(`Strict CSP violation:\n  - ${cspCheck.errors.join("\n  - ")}`);
+}
+
+// 2. Measure initial gzipped JS bundle (all entry module scripts and modulepreload JS links)
+const jsAssetPaths = new Set<string>();
+for (const match of html.matchAll(/<script\b[^>]*\bsrc=["']([^"']+\.js)["'][^>]*>/gi)) {
+  if (match[1]) jsAssetPaths.add(match[1]);
+}
+for (const match of html.matchAll(
+  /<link\b[^>]*\brel=["']modulepreload["'][^>]*\bhref=["']([^"']+\.js)["'][^>]*>/gi,
+)) {
+  if (match[1]) jsAssetPaths.add(match[1]);
+}
+
+if (jsAssetPaths.size === 0) {
+  fail("No initial JS script assets found in dist/index.html");
+}
+
+let totalRawBytes = 0;
+let totalGzipBytes = 0;
+const breakdown: Array<{ asset: string; rawBytes: number; gzipBytes: number }> = [];
+
+for (const assetUrl of jsAssetPaths) {
+  if (/^https?:\/\//i.test(assetUrl)) {
+    fail(`External script asset forbidden: ${assetUrl}`);
+  }
+  const relPath = assetUrl.replace(/^\//, "");
+  const fullPath = resolve(distDir, relPath);
+  if (!existsSync(fullPath)) {
+    fail(`Referenced JS asset not found: ${fullPath}`);
+  }
+  const raw = readFileSync(fullPath);
+  const gzipped = Bun.gzipSync(raw, { level: 9 });
+  totalRawBytes += raw.byteLength;
+  totalGzipBytes += gzipped.byteLength;
+  breakdown.push({
+    asset: assetUrl,
+    rawBytes: raw.byteLength,
+    gzipBytes: gzipped.byteLength,
+  });
+}
+
+// 3. Verify PWA manifest, local icons, and built service worker
+const manifestPath = resolve(distDir, "manifest.webmanifest");
+if (!existsSync(manifestPath)) {
+  fail("Missing dist/manifest.webmanifest");
+}
+const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as {
+  display?: string;
+  icons?: Array<{ src?: string }>;
+};
+if (manifest.display !== "standalone") {
+  fail(`Manifest display must be "standalone", got "${String(manifest.display)}"`);
+}
+if (!Array.isArray(manifest.icons) || manifest.icons.length === 0) {
+  fail("Manifest must define local icons");
+}
+for (const icon of manifest.icons) {
+  const src = icon.src ?? "";
+  if (!src.startsWith("/")) {
+    fail(`Manifest icon src must be local root-relative path, got "${src}"`);
+  }
+  const iconFile = resolve(distDir, src.replace(/^\//, ""));
+  if (!existsSync(iconFile)) {
+    fail(`Manifest icon missing from dist: ${src}`);
+  }
+}
+
+const swPath = resolve(distDir, "sw.js");
+if (!existsSync(swPath)) {
+  fail("Missing dist/sw.js");
+}
+const swContent = readFileSync(swPath, "utf8");
+if (swContent.includes("unharness-shell-dev")) {
+  fail("dist/sw.js still contains dev cache name; precache injection did not run");
+}
+for (const assetUrl of jsAssetPaths) {
+  if (!swContent.includes(assetUrl)) {
+    fail(`dist/sw.js precache list is missing initial JS asset ${assetUrl}`);
+  }
+}
+
+for (const entry of breakdown) {
+  console.log(
+    `  ${entry.asset}: ${(entry.rawBytes / 1024).toFixed(2)} KB raw / ${(entry.gzipBytes / 1024).toFixed(2)} KB gzip`,
+  );
+}
+console.log(
+  `Initial JS bundle: ${(totalGzipBytes / 1024).toFixed(2)} KB gzip (${totalGzipBytes} B / budget ${MAX_INITIAL_JS_GZIP_BYTES} B, ${(totalRawBytes / 1024).toFixed(2)} KB raw)`,
+);
+
+if (totalGzipBytes >= MAX_INITIAL_JS_GZIP_BYTES) {
+  fail(
+    `Initial gzipped JS bundle ${(totalGzipBytes / 1024).toFixed(2)} KB exceeds 150 KB budget (${MAX_INITIAL_JS_GZIP_BYTES} B)`,
+  );
+}

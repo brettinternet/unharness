@@ -1,0 +1,145 @@
+@import "tailwindcss";
+
+/*
+ * Unharness Design Tokens (`docs/design.md` §10)
+ * - System font stacks only (zero bundled or remote fonts)
+ * - rem-based typography so user text size settings apply
+ * - Neutral surfaces + one accent hue (interactive) + one attention hue (Needs You / approvals)
+ * - Light and dark follow system preference
+ * - Motion <= 150ms for state change only, disabled under prefers-reduced-motion
+ * - 44pt (2.75rem) minimum touch targets
+ */
+:root {
+  color-scheme: light dark;
+
+  /* System font stacks */
+  --font-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+
+  /* rem-based type scale */
+  --text-xs: 0.75rem;
+  --text-sm: 0.875rem;
+  --text-base: 1rem;
+  --text-lg: 1.125rem;
+  --leading-prose: 1.6;
+  --leading-ui: 1.35;
+
+  /* Neutral surfaces (light) */
+  --surface-canvas: #ffffff;
+  --surface-elevated: #f6f7f9;
+  --surface-subtle: #eef0f4;
+  --surface-user-bubble: #eceff4;
+  --border-subtle: #e2e5ec;
+  --border-strong: #c8cdd8;
+
+  /* Text (light) */
+  --text-primary: #111318;
+  --text-secondary: #4a5160;
+  --text-muted: #6b7280;
+
+  /* One accent hue: interactive controls */
+  --accent: #2563eb;
+  --accent-hover: #1d4ed8;
+  --accent-fg: #ffffff;
+  --accent-subtle: #eff6ff;
+
+  /* One attention hue: Needs You & approval cards */
+  --attention: #b45309;
+  --attention-subtle: #fffbeb;
+  --attention-border: #f59e0b;
+  --attention-fg: #78350f;
+
+  /* Layout & touch targets */
+  --touch-target-min: 2.75rem;
+  --column-max-width: 46rem;
+  --app-viewport-height: 100dvh;
+
+  /* Motion */
+  --duration-state: 150ms;
+  --ease-state: cubic-bezier(0.2, 0, 0, 1);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --surface-canvas: #0e1015;
+    --surface-elevated: #161922;
+    --surface-subtle: #1d212c;
+    --surface-user-bubble: #202634;
+    --border-subtle: #262b38;
+    --border-strong: #394052;
+
+    --text-primary: #f3f5f8;
+    --text-secondary: #b0b7c6;
+    --text-muted: #848d9f;
+
+    --accent: #3b82f6;
+    --accent-hover: #60a5fa;
+    --accent-fg: #0b1020;
+    --accent-subtle: #172554;
+
+    --attention: #f59e0b;
+    --attention-subtle: #2a1d08;
+    --attention-border: #d97706;
+    --attention-fg: #fde68a;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --duration-state: 0ms;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    background-color: var(--surface-canvas);
+    color: var(--text-primary);
+    font-family: var(--font-sans);
+    font-size: var(--text-base);
+    line-height: var(--leading-prose);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  code,
+  pre,
+  kbd {
+    font-family: var(--font-mono);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+}
+
+.touch-target {
+  min-height: var(--touch-target-min);
+  min-width: var(--touch-target-min);
+}
+
+.state-transition {
+  transition-property: opacity, background-color, border-color, color, transform;
+  transition-duration: var(--duration-state);
+  transition-timing-function: var(--ease-state);
+}
+
+.app-shell {
+  height: var(--app-viewport-height);
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}

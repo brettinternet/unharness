@@ -1,0 +1,69 @@
+import { type FormEvent, useState } from "react";
+
+export interface PairingScreenProps {
+  busy: boolean;
+  error: string | null;
+  onSubmitPairing: (rawInput: string) => void;
+}
+
+export function PairingScreen({ busy, error, onSubmitPairing }: PairingScreenProps) {
+  const [input, setInput] = useState("");
+
+  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy) return;
+    onSubmitPairing(input);
+  }
+
+  return (
+    <main className="app-shell flex flex-col items-center justify-center px-4">
+      <div className="w-full max-w-[24rem]">
+        <h1 className="text-[var(--text-lg)] font-semibold tracking-tight text-[var(--text-primary)]">
+          Unharness
+        </h1>
+
+        <form onSubmit={handleSubmit} className="mt-4 flex flex-col gap-3">
+          <input
+            id="pairing-input"
+            type="text"
+            name="pairing"
+            autoComplete="off"
+            spellCheck={false}
+            aria-label="Pairing link or code"
+            placeholder="Pairing link or code"
+            value={input}
+            onChange={(event) => setInput(event.target.value)}
+            disabled={busy}
+            className="touch-target w-full rounded-xl border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-3.5 text-[var(--text-base)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] disabled:opacity-60"
+          />
+          {error ? (
+            <p role="alert" className="text-[var(--text-sm)] text-[var(--attention)]">
+              {error}
+            </p>
+          ) : null}
+          <button
+            type="submit"
+            disabled={busy || input.trim().length === 0}
+            className="touch-target state-transition rounded-xl bg-[var(--accent)] px-4 text-[var(--text-base)] font-medium text-[var(--accent-fg)] hover:bg-[var(--accent-hover)] disabled:opacity-40"
+          >
+            {busy ? "Pairing…" : "Pair"}
+          </button>
+        </form>
+      </div>
+    </main>
+  );
+}
+
+export function InsecureTransportScreen({ message }: { message: string }) {
+  return (
+    <main className="app-shell flex flex-col items-center justify-center px-4">
+      <div
+        role="alert"
+        className="w-full max-w-[26rem] rounded-2xl border border-[var(--attention-border)] bg-[var(--attention-subtle)] p-5 text-[var(--attention-fg)]"
+      >
+        <h1 className="text-[var(--text-lg)] font-semibold">HTTPS required</h1>
+        <p className="mt-2 text-[var(--text-sm)]">{message}</p>
+      </div>
+    </main>
+  );
+}

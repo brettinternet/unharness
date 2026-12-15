@@ -1,16 +1,31 @@
 {
   "name": "@unharness/web",
   "version": "0.0.0",
-  "license": "MIT",
   "private": true,
+  "license": "MIT",
   "type": "module",
-  "dependencies": {
-    "@unharness/protocol": "workspace:*"
-  },
   "scripts": {
-    "dev": "bun --watch src/dev-server.ts",
-    "start": "bun src/dev-server.ts",
-    "typecheck": "tsc --noEmit",
-    "test": "bun test --pass-with-no-tests"
+    "build": "vite build",
+    "check:bundle": "bun run scripts/check-bundle.ts",
+    "dev": "vite",
+    "preview": "vite preview",
+    "start": "vite preview",
+    "test": "bun test",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@base-ui/react": "^1.9.0",
+    "@unharness/protocol": "workspace:*",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "zustand": "^5.1.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "tailwindcss": "^4.3.5",
+    "vite": "^8.4.3"
   }
 }

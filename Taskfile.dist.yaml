@@ -51,6 +51,12 @@ tasks:
     desc: Verify generated USP JSON Schema and OpenAPI 3.2 match source schemas
     cmd: mise exec bun -- bun run --cwd packages/protocol check:contract
 
+  check:web-bundle:
+    desc: Build apps/web and verify strict CSP, PWA assets, and <150 KB gzipped initial JS budget
+    cmds:
+      - mise exec bun -- bun run --cwd apps/web build
+      - mise exec bun -- bun run --cwd apps/web check:bundle
+
   typecheck:
     desc: Type-check scripts and all workspace packages
     cmds:
@@ -58,12 +64,13 @@ tasks:
       - mise exec bun -- bun run --filter '*' typecheck
 
   check:
-    desc: Run all static checks (scripts, formatting, typecheck, contract, backlog)
+    desc: Run all static checks (scripts, formatting, typecheck, contract, web bundle, backlog)
     cmds:
       - task: check:scripts
       - task: check:format
       - task: typecheck
       - task: check:contract
+      - task: check:web-bundle
       - task: check:backlog
 
   fix:
