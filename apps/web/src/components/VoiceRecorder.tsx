@@ -392,9 +392,9 @@ export function VoiceRecorder({
           role="status"
           aria-live="polite"
           data-testid="voice-error"
-          className="absolute bottom-full right-0 z-20 mb-2 flex max-w-[16rem] items-center gap-2 rounded-xl border border-[var(--attention-border)] bg-[var(--attention-subtle)] px-3 py-1.5 text-xs text-[var(--attention-fg)] shadow-sm"
+          className="absolute bottom-full right-0 z-20 mb-2 flex w-max max-w-[min(22rem,calc(100vw-2rem))] items-start gap-2 rounded-xl border border-[var(--attention-border)] bg-[var(--attention-subtle)] px-3 py-1.5 text-xs text-[var(--attention-fg)] shadow-sm"
         >
-          <span className="min-w-0 truncate">{error}</span>
+          <span className="min-w-0 break-words line-clamp-3">{error}</span>
           <button
             type="button"
             aria-label="Dismiss voice error"
