@@ -33,6 +33,7 @@ function makeBackendState(overrides: Partial<BackendState> = {}): BackendState {
     },
     commands: [],
     defaultBusyMode: "steer",
+    maxAttachmentBytes: null,
     connectionState: "live",
     activeSessionId: "main",
     sessions: {},
@@ -40,6 +41,8 @@ function makeBackendState(overrides: Partial<BackendState> = {}): BackendState {
     pendingApprovals: {},
     openQuestions: {},
     composerDrafts: {},
+    composerAttachments: {},
+    composerErrors: {},
     dockItems: [],
     ...overrides,
   };

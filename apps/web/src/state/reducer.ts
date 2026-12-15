@@ -32,6 +32,7 @@ export interface OptimisticMessage {
   idempotencyKey: string;
   sessionId: string;
   text: string;
+  attachmentNames?: string[];
   mode?: BusyMode;
   clientContext?: ClientContext;
   createdAt: string;

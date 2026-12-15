@@ -12,6 +12,7 @@ import type {
 } from "@unharness/protocol";
 import { create } from "zustand";
 import { clearDraftEdits, purgeArtifactCache } from "../lib/artifacts";
+import { type ComposerAttachment, revokeAttachmentPreviews } from "../lib/attachments";
 import type {
   PersistedBackendCacheRecord,
   PersistedBackendRecord,
@@ -55,6 +56,7 @@ export interface BackendState {
   capabilities: Capabilities;
   commands: CommandInfo[];
   defaultBusyMode: BusyMode;
+  maxAttachmentBytes: number | null;
   connectionState: ConnectionState;
   activeSessionId: string;
   sessions: Record<string, SessionSummary>;
@@ -62,6 +64,8 @@ export interface BackendState {
   pendingApprovals: Record<string, ApprovalRequest>;
   openQuestions: Record<string, QuestionRequest>;
   composerDrafts: Record<string, string>;
+  composerAttachments: Record<string, ComposerAttachment[]>;
+  composerErrors: Record<string, string | null>;
   dockItems: DockItem[];
 }
 
@@ -117,6 +121,18 @@ export interface AppStoreState {
   setActiveSession: (backendId: string, sessionId: string) => void;
   setConnectionState: (backendId: string, connectionState: ConnectionState) => void;
   setComposerDraft: (backendId: string, sessionId: string, text: string) => void;
+  addComposerAttachments: (
+    backendId: string,
+    sessionId: string,
+    attachments: readonly ComposerAttachment[],
+  ) => void;
+  removeComposerAttachment: (backendId: string, sessionId: string, attachmentId: string) => void;
+  clearComposerAttachments: (
+    backendId: string,
+    sessionId: string,
+    options?: { revokePreviews?: boolean },
+  ) => void;
+  setComposerError: (backendId: string, sessionId: string, message: string | null) => void;
   addOptimisticMessage: (backendId: string, sessionId: string, message: OptimisticMessage) => void;
   updateOptimisticMessage: (
     backendId: string,
@@ -229,6 +245,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
               idempotencyKey: item.idempotencyKey,
               sessionId: item.sessionId,
               text: item.text,
+              attachmentNames: item.attachments?.map((a) => a.name),
               mode: item.mode,
               createdAt: item.createdAt,
               status: "waiting",
@@ -250,6 +267,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         capabilities: record.capabilities,
         commands: record.commands,
         defaultBusyMode: record.defaultBusyMode,
+        maxAttachmentBytes: record.maxAttachmentBytes ?? existing?.maxAttachmentBytes ?? null,
         connectionState,
         activeSessionId,
         sessions,
@@ -257,6 +275,8 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         pendingApprovals,
         openQuestions,
         composerDrafts: { ...drafts, ...(existing?.composerDrafts ?? {}) },
+        composerAttachments: existing?.composerAttachments ?? {},
+        composerErrors: existing?.composerErrors ?? {},
         dockItems: [],
       };
 
@@ -312,6 +332,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       capabilities: info.capabilities,
       commands: info.commands ?? [],
       defaultBusyMode: info.default_busy_mode ?? "steer",
+      maxAttachmentBytes: info.max_attachment_bytes ?? null,
       connectionState: options?.connectionState ?? existing?.connectionState ?? "live",
       activeSessionId: existing?.activeSessionId ?? DEFAULT_SESSION_ID,
       sessions: existing?.sessions ?? {},
@@ -319,6 +340,8 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       pendingApprovals: existing?.pendingApprovals ?? {},
       openQuestions: existing?.openQuestions ?? {},
       composerDrafts: existing?.composerDrafts ?? {},
+      composerAttachments: existing?.composerAttachments ?? {},
+      composerErrors: existing?.composerErrors ?? {},
       dockItems: existing?.dockItems ?? [],
     };
     set((state) => ({
@@ -434,6 +457,95 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
               ...existing.composerDrafts,
               [sessionId]: text,
             },
+          },
+        },
+      };
+    }),
+
+  addComposerAttachments: (backendId, sessionId, attachments) =>
+    set((state) => {
+      const existing = state.backends[backendId];
+      if (!existing || attachments.length === 0) return state;
+      const current = existing.composerAttachments[sessionId] ?? [];
+      return {
+        backends: {
+          ...state.backends,
+          [backendId]: {
+            ...existing,
+            composerAttachments: {
+              ...existing.composerAttachments,
+              [sessionId]: [...current, ...attachments],
+            },
+          },
+        },
+      };
+    }),
+
+  removeComposerAttachment: (backendId, sessionId, attachmentId) =>
+    set((state) => {
+      const existing = state.backends[backendId];
+      if (!existing) return state;
+      const current = existing.composerAttachments[sessionId];
+      if (!current || current.length === 0) return state;
+      const removed = current.filter((att) => att.id === attachmentId);
+      if (removed.length === 0) return state;
+      revokeAttachmentPreviews(removed);
+      const nextList = current.filter((att) => att.id !== attachmentId);
+      const nextMap = { ...existing.composerAttachments };
+      if (nextList.length === 0) {
+        delete nextMap[sessionId];
+      } else {
+        nextMap[sessionId] = nextList;
+      }
+      return {
+        backends: {
+          ...state.backends,
+          [backendId]: {
+            ...existing,
+            composerAttachments: nextMap,
+          },
+        },
+      };
+    }),
+
+  clearComposerAttachments: (backendId, sessionId, options) =>
+    set((state) => {
+      const existing = state.backends[backendId];
+      if (!existing) return state;
+      const current = existing.composerAttachments[sessionId];
+      if (!current || current.length === 0) return state;
+      if (options?.revokePreviews !== false) {
+        revokeAttachmentPreviews(current);
+      }
+      const nextMap = { ...existing.composerAttachments };
+      delete nextMap[sessionId];
+      return {
+        backends: {
+          ...state.backends,
+          [backendId]: {
+            ...existing,
+            composerAttachments: nextMap,
+          },
+        },
+      };
+    }),
+
+  setComposerError: (backendId, sessionId, message) =>
+    set((state) => {
+      const existing = state.backends[backendId];
+      if (!existing) return state;
+      const nextErrors = { ...existing.composerErrors };
+      if (message === null) {
+        delete nextErrors[sessionId];
+      } else {
+        nextErrors[sessionId] = message;
+      }
+      return {
+        backends: {
+          ...state.backends,
+          [backendId]: {
+            ...existing,
+            composerErrors: nextErrors,
           },
         },
       };
@@ -561,6 +673,12 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   announce: (liveAnnouncement) => set({ liveAnnouncement }),
 
   purgeBackend: (backendId) => {
+    const existing = get().backends[backendId];
+    if (existing) {
+      for (const items of Object.values(existing.composerAttachments)) {
+        revokeAttachmentPreviews(items);
+      }
+    }
     purgeArtifactCache(backendId);
     clearDraftEdits(backendId);
     set((state) => {
@@ -579,6 +697,11 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   },
 
   resetAll: () => {
+    for (const backend of Object.values(get().backends)) {
+      for (const items of Object.values(backend.composerAttachments)) {
+        revokeAttachmentPreviews(items);
+      }
+    }
     purgeArtifactCache();
     clearDraftEdits();
     set({ ...INITIAL_STATE });
@@ -596,6 +719,7 @@ export function toPersistedBackendRecord(backend: BackendState): PersistedBacken
     capabilities: backend.capabilities,
     commands: backend.commands,
     defaultBusyMode: backend.defaultBusyMode,
+    maxAttachmentBytes: backend.maxAttachmentBytes,
     activeSessionId: backend.activeSessionId,
     updatedAt: new Date().toISOString(),
   };
