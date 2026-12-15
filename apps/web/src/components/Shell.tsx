@@ -1,11 +1,14 @@
 import type { QuestionRequest } from "@unharness/protocol";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { countNeedsYouBySession, orderSessions } from "../lib/sessions";
+import { savePersistedBackend } from "../lib/storage";
 import type { ArtifactRef } from "../lib/timeline";
-import { type BackendState, useAppStore } from "../state/store";
+import { type BackendState, toPersistedBackendRecord, useAppStore } from "../state/store";
 import { ArtifactViewer } from "./ArtifactViewer";
 import { Composer } from "./Composer";
 import { DeviceDialog } from "./Dialogs";
 import { Dock } from "./Dock";
+import { SessionDrawer, SessionPalette, SessionSidebar } from "./SessionSwitcher";
 import { ThreadView } from "./ThreadView";
 
 export interface ShellProps {
@@ -26,6 +29,8 @@ export function Shell({
   onUnpair,
 }: ShellProps) {
   const [deviceDialogOpen, setDeviceDialogOpen] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
   const [openArtifact, setOpenArtifact] = useState<ArtifactRef | null>(null);
   const [explicitReplyQuestionId, setExplicitReplyQuestionId] = useState<string | null>(null);
   const [dismissedQuestionIds, setDismissedQuestionIds] = useState<ReadonlySet<string>>(
@@ -36,6 +41,74 @@ export function Shell({
   const pendingOpenTarget = useAppStore((state) => state.pendingOpenTarget);
 
   const sessionId = backend.activeSessionId;
+  const sessionCount = Object.keys(backend.sessions).length;
+  const hasMultipleSessions = sessionCount > 1;
+
+  const needsYouBySession = useMemo(
+    () => countNeedsYouBySession(backend.pendingApprovals, backend.openQuestions),
+    [backend.pendingApprovals, backend.openQuestions],
+  );
+
+  const orderedSessions = useMemo(
+    () =>
+      orderSessions(
+        backend.sessions,
+        backend.pinnedSessionIds,
+        backend.sessionRecency,
+        needsYouBySession,
+      ),
+    [backend.sessions, backend.pinnedSessionIds, backend.sessionRecency, needsYouBySession],
+  );
+
+  const otherSessionAttention = useMemo(() => {
+    let attention = 0;
+    let unread = 0;
+    for (const s of Object.values(backend.sessions)) {
+      if (s.id === sessionId) continue;
+      attention += needsYouBySession[s.id] ?? 0;
+      unread += s.unread_count;
+    }
+    return { attention, unread };
+  }, [backend.sessions, needsYouBySession, sessionId]);
+
+  const handleSelectSession = useCallback(
+    (nextSessionId: string) => {
+      useAppStore.getState().setActiveSession(backend.backendId, nextSessionId);
+      const updated = useAppStore.getState().backends[backend.backendId];
+      if (updated) {
+        void savePersistedBackend(toPersistedBackendRecord(updated));
+      }
+    },
+    [backend.backendId],
+  );
+
+  const handleTogglePin = useCallback(
+    (targetSessionId: string) => {
+      useAppStore.getState().togglePinnedSession(backend.backendId, targetSessionId);
+      const updated = useAppStore.getState().backends[backend.backendId];
+      if (updated) {
+        void savePersistedBackend(toPersistedBackendRecord(updated));
+      }
+    },
+    [backend.backendId],
+  );
+
+  // `Cmd+K` / `Ctrl+K` switcher only when the backend exposes multiple sessions (`docs/design.md` §2).
+  useEffect(() => {
+    if (!hasMultipleSessions) {
+      setDrawerOpen(false);
+      setPaletteOpen(false);
+      return;
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setPaletteOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [hasMultipleSessions]);
 
   // Switch to the target session once it exists in the backend index (`#open=<session>/<target>`).
   useEffect(() => {
@@ -142,11 +215,48 @@ export function Shell({
 
   return (
     <div className="app-shell flex overflow-hidden bg-[var(--surface-canvas)] text-[var(--text-primary)]">
+      {hasMultipleSessions ? (
+        <SessionSidebar
+          ordered={orderedSessions}
+          activeSessionId={sessionId}
+          onSelect={handleSelectSession}
+          onTogglePin={handleTogglePin}
+          onOpenPalette={() => setPaletteOpen(true)}
+        />
+      ) : null}
+
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         {/* Minimal header: title + quiet reconnecting dot + device control */}
         <header className="shrink-0 border-b border-[var(--border-subtle)] bg-[var(--surface-canvas)]">
           <div className="mx-auto flex h-12 w-full max-w-[var(--column-max-width)] items-center justify-between gap-2 px-3 sm:px-4">
             <div className="flex min-w-0 items-center gap-2" data-unread-count={unreadCount}>
+              {hasMultipleSessions ? (
+                <button
+                  type="button"
+                  data-testid="mobile-sessions-button"
+                  aria-label="Sessions"
+                  onClick={() => setDrawerOpen(true)}
+                  className="touch-target relative -ml-2 flex items-center justify-center rounded-xl px-2 text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)] md:hidden"
+                >
+                  <svg
+                    width="20"
+                    height="20"
+                    viewBox="0 0 20 20"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.75"
+                    strokeLinecap="round"
+                    aria-hidden="true"
+                  >
+                    <path d="M3 5.5H17M3 10H17M3 14.5H17" />
+                  </svg>
+                  {otherSessionAttention.attention > 0 ? (
+                    <span className="absolute right-1.5 top-2 h-2 w-2 rounded-full bg-[var(--attention)]" />
+                  ) : otherSessionAttention.unread > 0 ? (
+                    <span className="absolute right-1.5 top-2 h-2 w-2 rounded-full bg-[var(--accent)]" />
+                  ) : null}
+                </button>
+              ) : null}
               <h1 className="truncate text-[var(--text-base)] font-semibold leading-[var(--leading-ui)]">
                 {headerTitle}
               </h1>
@@ -273,6 +383,26 @@ export function Shell({
         unpairError={unpairError}
         onUnpair={onUnpair}
       />
+
+      {hasMultipleSessions ? (
+        <>
+          <SessionDrawer
+            open={drawerOpen}
+            ordered={orderedSessions}
+            activeSessionId={sessionId}
+            onSelect={handleSelectSession}
+            onTogglePin={handleTogglePin}
+            onClose={() => setDrawerOpen(false)}
+          />
+          <SessionPalette
+            open={paletteOpen}
+            ordered={orderedSessions}
+            activeSessionId={sessionId}
+            onSelect={handleSelectSession}
+            onClose={() => setPaletteOpen(false)}
+          />
+        </>
+      ) : null}
     </div>
   );
 }

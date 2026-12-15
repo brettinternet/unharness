@@ -60,6 +60,8 @@ export interface BackendState {
   maxAttachmentBytes: number | null;
   connectionState: ConnectionState;
   activeSessionId: string;
+  pinnedSessionIds: string[];
+  sessionRecency: Record<string, string>;
   sessions: Record<string, SessionSummary>;
   threads: Record<string, ThreadState>;
   pendingApprovals: Record<string, ApprovalRequest>;
@@ -122,6 +124,7 @@ export interface AppStoreState {
     hasMore: boolean,
   ) => void;
   setActiveSession: (backendId: string, sessionId: string) => void;
+  togglePinnedSession: (backendId: string, sessionId: string) => void;
   setConnectionState: (backendId: string, connectionState: ConnectionState) => void;
   setComposerDraft: (backendId: string, sessionId: string, text: string) => void;
   addComposerAttachments: (
@@ -263,6 +266,13 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
 
       const activeSessionId =
         record.activeSessionId ?? existing?.activeSessionId ?? DEFAULT_SESSION_ID;
+      const pinnedSessionIds = record.pinnedSessionIds ?? existing?.pinnedSessionIds ?? [];
+      const sessionRecency: Record<string, string> = { ...(existing?.sessionRecency ?? {}) };
+      for (const s of Object.values(sessions)) {
+        if (!(s.id in sessionRecency)) {
+          sessionRecency[s.id] = s.updated_at;
+        }
+      }
 
       const baseBackend: BackendState = {
         backendId: record.backendId,
@@ -277,6 +287,8 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         maxAttachmentBytes: record.maxAttachmentBytes ?? existing?.maxAttachmentBytes ?? null,
         connectionState,
         activeSessionId,
+        pinnedSessionIds,
+        sessionRecency,
         sessions,
         threads,
         pendingApprovals,
@@ -342,6 +354,8 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       maxAttachmentBytes: info.max_attachment_bytes ?? null,
       connectionState: options?.connectionState ?? existing?.connectionState ?? "live",
       activeSessionId: existing?.activeSessionId ?? DEFAULT_SESSION_ID,
+      pinnedSessionIds: existing?.pinnedSessionIds ?? [],
+      sessionRecency: existing?.sessionRecency ?? {},
       sessions: existing?.sessions ?? {},
       threads: existing?.threads ?? {},
       pendingApprovals: existing?.pendingApprovals ?? {},
@@ -452,6 +466,25 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
           [backendId]: {
             ...nextBackend,
             dockItems: deriveDockItems(nextBackend),
+          },
+        },
+      };
+    }),
+
+  togglePinnedSession: (backendId, sessionId) =>
+    set((state) => {
+      const existing = state.backends[backendId];
+      if (!existing) return state;
+      const hasPin = existing.pinnedSessionIds.includes(sessionId);
+      const pinnedSessionIds = hasPin
+        ? existing.pinnedSessionIds.filter((id) => id !== sessionId)
+        : [...existing.pinnedSessionIds, sessionId];
+      return {
+        backends: {
+          ...state.backends,
+          [backendId]: {
+            ...existing,
+            pinnedSessionIds,
           },
         },
       };
@@ -747,6 +780,7 @@ export function toPersistedBackendRecord(backend: BackendState): PersistedBacken
     defaultBusyMode: backend.defaultBusyMode,
     maxAttachmentBytes: backend.maxAttachmentBytes,
     activeSessionId: backend.activeSessionId,
+    pinnedSessionIds: backend.pinnedSessionIds,
     updatedAt: new Date().toISOString(),
   };
 }

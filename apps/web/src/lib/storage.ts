@@ -45,6 +45,7 @@ export interface PersistedBackendRecord {
   defaultBusyMode: BusyMode;
   maxAttachmentBytes?: number | null;
   activeSessionId: string | null;
+  pinnedSessionIds?: string[];
   updatedAt: string;
 }
 

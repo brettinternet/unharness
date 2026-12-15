@@ -1,0 +1,98 @@
+import type { ApprovalRequest, QuestionRequest, SessionSummary } from "@unharness/protocol";
+
+export interface SessionListItem {
+  session: SessionSummary;
+  pinned: boolean;
+  needsYouCount: number;
+  recencyKey: string;
+}
+
+export interface OrderedSessions {
+  pinned: SessionListItem[];
+  recent: SessionListItem[];
+  all: SessionListItem[];
+}
+
+export function countNeedsYouBySession(
+  pendingApprovals: Readonly<Record<string, ApprovalRequest>>,
+  openQuestions: Readonly<Record<string, QuestionRequest>>,
+): Record<string, number> {
+  const counts: Record<string, number> = {};
+  for (const approval of Object.values(pendingApprovals)) {
+    counts[approval.session_id] = (counts[approval.session_id] ?? 0) + 1;
+  }
+  for (const question of Object.values(openQuestions)) {
+    counts[question.session_id] = (counts[question.session_id] ?? 0) + 1;
+  }
+  return counts;
+}
+
+function compareRecencyDesc(a: SessionListItem, b: SessionListItem): number {
+  if (a.recencyKey !== b.recencyKey) {
+    return a.recencyKey > b.recencyKey ? -1 : 1;
+  }
+  return a.session.id.localeCompare(b.session.id);
+}
+
+/**
+ * Order sessions with client-local pins first (in pin order), then unpinned by stable
+ * recency descending. Because `sessionRecency` is frozen on first observation, rows never
+ * change group or position when runs start or stop (`docs/design.md` §2).
+ */
+export function orderSessions(
+  sessions: Readonly<Record<string, SessionSummary>>,
+  pinnedSessionIds: readonly string[],
+  sessionRecency: Readonly<Record<string, string>>,
+  needsYouBySession: Readonly<Record<string, number>> = {},
+): OrderedSessions {
+  const pinnedIndex = new Map<string, number>();
+  pinnedSessionIds.forEach((id, index) => {
+    if (!pinnedIndex.has(id)) pinnedIndex.set(id, index);
+  });
+
+  const pinned: SessionListItem[] = [];
+  const recent: SessionListItem[] = [];
+
+  for (const session of Object.values(sessions)) {
+    const isPinned = pinnedIndex.has(session.id);
+    const liveNeedsYou = needsYouBySession[session.id] ?? 0;
+    const summaryNeedsYou = (session.pending_approvals ?? 0) + (session.open_questions ?? 0);
+    const item: SessionListItem = {
+      session,
+      pinned: isPinned,
+      needsYouCount: Math.max(liveNeedsYou, summaryNeedsYou),
+      recencyKey: sessionRecency[session.id] ?? session.updated_at,
+    };
+    if (isPinned) {
+      pinned.push(item);
+    } else {
+      recent.push(item);
+    }
+  }
+
+  pinned.sort((a, b) => {
+    const ai = pinnedIndex.get(a.session.id) ?? 0;
+    const bi = pinnedIndex.get(b.session.id) ?? 0;
+    return ai - bi;
+  });
+  recent.sort(compareRecencyDesc);
+
+  return {
+    pinned,
+    recent,
+    all: [...pinned, ...recent],
+  };
+}
+
+export function filterSessions(
+  items: readonly SessionListItem[],
+  query: string,
+): SessionListItem[] {
+  const normalized = query.trim().toLowerCase();
+  if (!normalized) return [...items];
+  return items.filter(
+    (item) =>
+      item.session.title.toLowerCase().includes(normalized) ||
+      item.session.id.toLowerCase().includes(normalized),
+  );
+}
