@@ -69,7 +69,9 @@ mise exec backlog -- bl next --explain
 
 ## Reference server (`packages/reference-server`)
 
-A deterministic Bun + SQLite USP (`usp/0`) backend binding `127.0.0.1:4174` by default:
+A deterministic Bun + SQLite USP (`usp/0`) backend binding `127.0.0.1:4174` by default. When
+`apps/web/dist` is built (`task check:web-bundle`), it also serves the production PWA bundle
+same-origin at `/` beside `/usp/v0/*` with strict CSP headers via `createStaticBundleHandler`:
 
 ```sh
 # Start the default SQLite-backed dev server (or one of the 5 named scenarios)

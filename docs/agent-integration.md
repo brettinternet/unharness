@@ -76,6 +76,49 @@ owns the push subscription and issues an `HttpOnly` cookie credential.
 - **Benefits:** Single HTTPS origin (`https://agent.example.ts.net`), zero CORS configuration,
   `HttpOnly; SameSite=Strict; Secure` cookie credential, and iOS Home Screen Web Push readiness.
 
+Build the production PWA bundle once (`bun run --cwd apps/web build` -> `apps/web/dist`), then embed
+it in any Fetch-compatible backend with one helper call from `@unharness/protocol/server`:
+
+```ts
+import { createStaticBundleHandler } from "@unharness/protocol/server";
+
+const serveWebBundle = createStaticBundleHandler({
+    rootDir: "/path/to/apps/web/dist",
+});
+
+Bun.serve({
+    hostname: "127.0.0.1",
+    port: 4174,
+    async fetch(request) {
+        const url = new URL(request.url);
+        if (url.pathname.startsWith("/usp/v0/")) {
+            return handleUspRequest(request);
+        }
+
+        const staticResponse = await serveWebBundle(request);
+        if (staticResponse !== null) {
+            return staticResponse;
+        }
+
+        return new Response("Not Found", { status: 404 });
+    },
+});
+```
+
+`createStaticBundleHandler` enforces the security and caching invariants automatically:
+
+- **Strict CSP & security headers:** Applies `STRICT_CSP_HEADER` (zero inline scripts, zero
+  third-party origins, `frame-ancestors 'none'`), `X-Content-Type-Options: nosniff`,
+  `Referrer-Policy: no-referrer`, and `X-Frame-Options: DENY` on every response.
+- **Path-traversal & symlink confinement:** Rejects `..`, percent-encoded traversal, backslashes,
+  NUL bytes, and symlinks pointing outside `rootDir`.
+- **PWA caching:** Sets `Cache-Control: no-cache` on `index.html`, `sw.js`, and
+  `manifest.webmanifest`, `Cache-Control: public, max-age=31536000, immutable` on hashed
+  `/assets/*` files, and weak `ETag` / `304 Not Modified` revalidation.
+- **SPA fallback without swallowing API routes:** Falls back extensionless `GET`/`HEAD` paths to
+  `index.html`, returns `404` for missing static files with extensions, and returns `null` for
+  `/usp/v0/*` (configurable via `excludePrefixes`) and non-`GET`/`HEAD` methods.
+
 Because only the home backend can wake the phone, the personal agent is also where attention from
 other systems should converge. It already watches Herdr; a coding session that needs the user
 becomes a proactive message or question in `main`, which the doorbell can deliver.

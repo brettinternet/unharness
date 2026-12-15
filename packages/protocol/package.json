@@ -6,6 +6,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./csp": "./src/csp.ts",
     "./server": "./src/server/index.ts",
     "./conformance": "./src/conformance/index.ts"
   },
