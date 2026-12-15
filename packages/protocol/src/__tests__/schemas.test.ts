@@ -296,17 +296,35 @@ describe("USP request, response, and error schemas", () => {
     expect(
       DeclarativePushMessageSchema.safeParse({
         web_push: 8030,
+        mutable: true,
+        app_badge: 2,
         notification: {
-          title: "Approval waiting",
-          body: "Personal Assistant",
+          title: "Approval waiting · Personal Assistant",
+          body: "Open to review",
           mutable: true,
-          navigate: "https://agent.example.test/#open=main/appr_01",
+          navigate: "https://agent.example.com/#open=main/appr_01",
           tag: "main",
-          app_badge: 2,
           data: doorbell,
         },
       }).success,
     ).toBe(true);
+
+    // WebKit rejects origin-relative navigate URLs and missing top-level app_badge/mutable.
+    expect(
+      DeclarativePushMessageSchema.safeParse({
+        web_push: 8030,
+        mutable: true,
+        app_badge: 2,
+        notification: {
+          title: "Approval waiting",
+          body: "Open to review",
+          mutable: true,
+          navigate: "/#open=main/appr_01",
+          tag: "main",
+          data: doorbell,
+        },
+      }).success,
+    ).toBe(false);
   });
 });
 

@@ -14,12 +14,24 @@ import type {
 } from "@unharness/protocol";
 
 const DB_NAME = "unharness-client";
-const DB_VERSION = 3;
+const DB_VERSION = 4;
 const BACKENDS_STORE = "backends";
 const BACKEND_CACHE_STORE = "backendCache";
 const THREADS_STORE = "threads";
 const DRAFTS_STORE = "drafts";
 const OUTBOX_STORE = "outbox";
+const PUSH_STATE_STORE = "pushState";
+
+export interface PersistedPushRecord {
+  backendId: string;
+  subscriptionId: string | null;
+  endpoint: string | null;
+  previewsEnabled: boolean;
+  /** Non-extractable AES-256-GCM CryptoKey (`extractable: false`) used by `sw.js` to decrypt sealed previews offline. */
+  previewKey: CryptoKey | null;
+  displayName: string;
+  updatedAt: string;
+}
 
 export interface PersistedBackendRecord {
   backendId: string;
@@ -169,6 +181,9 @@ function openDb(): Promise<IDBDatabase | null> {
         });
         store.createIndex("by_backend", "backendId", { unique: false });
         store.createIndex("by_session", ["backendId", "sessionId"], { unique: false });
+      }
+      if (!db.objectStoreNames.contains(PUSH_STATE_STORE)) {
+        db.createObjectStore(PUSH_STATE_STORE, { keyPath: "backendId" });
       }
     };
     request.onsuccess = () => {
@@ -499,6 +514,45 @@ function deleteByBackendIndex(store: IDBObjectStore, backendId: string): void {
   };
 }
 
+export async function loadPersistedPushState(
+  backendId: string,
+): Promise<PersistedPushRecord | null> {
+  const db = await openDb();
+  if (!db) return null;
+  try {
+    const row = await runReadTx<PersistedPushRecord | undefined>(db, [PUSH_STATE_STORE], (tx) =>
+      tx.objectStore(PUSH_STATE_STORE).get(backendId),
+    );
+    return row ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export async function savePersistedPushState(record: PersistedPushRecord): Promise<void> {
+  const db = await openDb();
+  if (!db) return;
+  try {
+    await runWriteTx(db, [PUSH_STATE_STORE], (tx) => {
+      tx.objectStore(PUSH_STATE_STORE).put(record);
+    });
+  } catch {
+    // Non-fatal.
+  }
+}
+
+export async function deletePersistedPushState(backendId: string): Promise<void> {
+  const db = await openDb();
+  if (!db) return;
+  try {
+    await runWriteTx(db, [PUSH_STATE_STORE], (tx) => {
+      tx.objectStore(PUSH_STATE_STORE).delete(backendId);
+    });
+  } catch {
+    // Non-fatal.
+  }
+}
+
 /**
  * Purge all persisted local data for a backend (IndexedDB records, storage keys, push subscription).
  * Called when unpairing a backend per `docs/security.md` §6.
@@ -509,10 +563,18 @@ export async function purgeBackendStorage(backendId: string): Promise<void> {
     try {
       await runWriteTx(
         db,
-        [BACKENDS_STORE, BACKEND_CACHE_STORE, THREADS_STORE, DRAFTS_STORE, OUTBOX_STORE],
+        [
+          BACKENDS_STORE,
+          BACKEND_CACHE_STORE,
+          THREADS_STORE,
+          DRAFTS_STORE,
+          OUTBOX_STORE,
+          PUSH_STATE_STORE,
+        ],
         (tx) => {
           tx.objectStore(BACKENDS_STORE).delete(backendId);
           tx.objectStore(BACKEND_CACHE_STORE).delete(backendId);
+          tx.objectStore(PUSH_STATE_STORE).delete(backendId);
           deleteByBackendIndex(tx.objectStore(THREADS_STORE), backendId);
           deleteByBackendIndex(tx.objectStore(DRAFTS_STORE), backendId);
           deleteByBackendIndex(tx.objectStore(OUTBOX_STORE), backendId);

@@ -1,0 +1,334 @@
+import type { PushSubscriptionRequest } from "@unharness/protocol";
+import { deletePushSubscription, type FetchLike, registerPushSubscription } from "./api";
+import type { HistoryLike, LocationLike } from "./pairing";
+import {
+  deletePersistedPushState,
+  loadPersistedPushState,
+  type PersistedPushRecord,
+  savePersistedPushState,
+} from "./storage";
+import { registerAppShellServiceWorker } from "./sw";
+
+export interface OpenTarget {
+  sessionId: string;
+  targetId: string;
+}
+
+export type PushEnvironmentStatus = "needs_homescreen" | "denied" | "unsupported" | "ready";
+
+export interface PushUiState {
+  envStatus: PushEnvironmentStatus;
+  subscribed: boolean;
+  previewsEnabled: boolean;
+  subscriptionId: string | null;
+}
+
+function bytesToBase64Url(bytes: Uint8Array): string {
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 1) {
+    binary += String.fromCharCode(bytes[i] ?? 0);
+  }
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+}
+
+function base64UrlToUint8Array(input: string): Uint8Array<ArrayBuffer> {
+  const padded = input
+    .replace(/-/g, "+")
+    .replace(/_/g, "/")
+    .padEnd(Math.ceil(input.length / 4) * 4, "=");
+  const binary = atob(padded);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+/**
+ * Extract `#open=<session_id>/<target_id>` from a URL hash fragment.
+ */
+export function extractOpenTargetFromHash(hash: string): OpenTarget | null {
+  const raw = hash.startsWith("#") ? hash.slice(1) : hash;
+  if (raw.trim() === "") return null;
+  const openParam = new URLSearchParams(raw).get("open");
+  if (!openParam) return null;
+  const slash = openParam.indexOf("/");
+  if (slash <= 0 || slash >= openParam.length - 1) return null;
+  try {
+    const sessionId = decodeURIComponent(openParam.slice(0, slash)).trim();
+    const targetId = decodeURIComponent(openParam.slice(slash + 1)).trim();
+    return sessionId && targetId ? { sessionId, targetId } : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Read `#open=<session_id>/<target_id>` from `location.hash` and strip `open`
+ * from browser history via `history.replaceState` (`docs/protocol.md` §9).
+ */
+export function consumeOpenTargetFragment(
+  location: LocationLike,
+  history: HistoryLike,
+): OpenTarget | null {
+  const target = extractOpenTargetFromHash(location.hash);
+  if (target === null) return null;
+
+  const raw = location.hash.startsWith("#") ? location.hash.slice(1) : location.hash;
+  const params = new URLSearchParams(raw);
+  params.delete("open");
+  const remaining = params.toString();
+  const nextUrl = `${location.pathname}${location.search}${remaining.length > 0 ? `#${remaining}` : ""}`;
+  history.replaceState(null, "", nextUrl);
+  return target;
+}
+
+export interface PushEnvironmentProbe {
+  userAgent?: string;
+  maxTouchPoints?: number;
+  isStandalone?: boolean;
+  hasNotification?: boolean;
+  notificationPermission?: NotificationPermission;
+  hasServiceWorker?: boolean;
+  hasPushManager?: boolean;
+}
+
+/**
+ * Detect whether the current browser can subscribe to Web Push, or requires
+ * iOS Add-to-Home-Screen first (`docs/design.md` §8).
+ */
+export function getPushEnvironmentStatus(probe?: PushEnvironmentProbe): PushEnvironmentStatus {
+  const ua = probe?.userAgent ?? (typeof navigator !== "undefined" ? navigator.userAgent : "");
+  const touchPoints =
+    probe?.maxTouchPoints ?? (typeof navigator !== "undefined" ? navigator.maxTouchPoints || 0 : 0);
+  const isIos = /iPad|iPhone|iPod/.test(ua) || (/Macintosh/.test(ua) && touchPoints > 1);
+  const isStandalone =
+    probe?.isStandalone ??
+    (typeof window !== "undefined" &&
+      (window.matchMedia?.("(display-mode: standalone)").matches ||
+        (navigator as Navigator & { standalone?: boolean }).standalone === true));
+  const hasNotification = probe?.hasNotification ?? typeof Notification !== "undefined";
+  const hasServiceWorker =
+    probe?.hasServiceWorker ?? (typeof navigator !== "undefined" && "serviceWorker" in navigator);
+  const hasPushManager =
+    probe?.hasPushManager ?? (typeof window !== "undefined" && "PushManager" in window);
+
+  if (isIos && (!isStandalone || !hasNotification)) {
+    return "needs_homescreen";
+  }
+  if (!hasNotification || !hasServiceWorker || !hasPushManager) {
+    return "unsupported";
+  }
+  const permission = probe?.notificationPermission ?? Notification.permission;
+  if (permission === "denied") {
+    return "denied";
+  }
+  return "ready";
+}
+
+/**
+ * Generate a 256-bit random sealed-preview key:
+ * - imported as a non-extractable AES-256-GCM `CryptoKey` (`extractable: false`) for IndexedDB
+ * - base64url-encoded once for registration in `POST /usp/v0/push/subscriptions`
+ * - raw key bytes zeroed immediately after import/export.
+ */
+export async function generateSealedPreviewKey(): Promise<{
+  cryptoKey: CryptoKey;
+  base64UrlKey: string;
+}> {
+  const raw = new Uint8Array(32);
+  crypto.getRandomValues(raw);
+  try {
+    const base64UrlKey = bytesToBase64Url(raw);
+    const cryptoKey = await crypto.subtle.importKey("raw", raw, { name: "AES-GCM" }, false, [
+      "decrypt",
+    ]);
+    return { cryptoKey, base64UrlKey };
+  } finally {
+    raw.fill(0);
+  }
+}
+
+function serializePushSubscription(
+  sub: PushSubscription,
+  previewKey: string | null,
+): PushSubscriptionRequest {
+  const json = sub.toJSON();
+  const p256dh = json.keys?.p256dh ?? "";
+  const auth = json.keys?.auth ?? "";
+  if (!sub.endpoint || !p256dh || !auth) {
+    throw new Error("Browser returned an incomplete PushSubscription");
+  }
+  return {
+    endpoint: sub.endpoint,
+    keys: { p256dh, auth },
+    expirationTime: sub.expirationTime ?? null,
+    preview_key: previewKey,
+  };
+}
+
+async function getActiveRegistration(): Promise<ServiceWorkerRegistration> {
+  const existing = await navigator.serviceWorker.getRegistration("/");
+  if (existing) return existing;
+  const registered = await registerAppShellServiceWorker();
+  if (registered) return registered;
+  return navigator.serviceWorker.ready;
+}
+
+export async function loadPushUiState(backendId: string): Promise<PushUiState> {
+  const envStatus = getPushEnvironmentStatus();
+  const persisted = await loadPersistedPushState(backendId);
+  let hasBrowserSub = false;
+  if (envStatus === "ready" && typeof navigator !== "undefined" && "serviceWorker" in navigator) {
+    try {
+      const reg = await navigator.serviceWorker.getRegistration("/");
+      const sub = await reg?.pushManager?.getSubscription();
+      hasBrowserSub = sub !== null && sub !== undefined;
+    } catch {
+      hasBrowserSub = false;
+    }
+  }
+  const subscribed = Boolean(persisted?.subscriptionId && hasBrowserSub);
+  return {
+    envStatus,
+    subscribed,
+    previewsEnabled: subscribed ? Boolean(persisted?.previewsEnabled) : false,
+    subscriptionId: subscribed ? (persisted?.subscriptionId ?? null) : null,
+  };
+}
+
+/**
+ * Enable push notifications on explicit user gesture:
+ * requests `Notification.requestPermission()`, subscribes via `PushManager`,
+ * and registers with `POST /usp/v0/push/subscriptions`.
+ */
+export async function enablePushNotifications(input: {
+  backendId: string;
+  origin: string;
+  displayName: string;
+  vapidPublicKey: string;
+  sealedPreviewsSupported: boolean;
+  previewsEnabled?: boolean;
+  fetchFn?: FetchLike;
+}): Promise<PersistedPushRecord> {
+  const permission = await Notification.requestPermission();
+  if (permission !== "granted") {
+    throw new Error("Notification permission was not granted");
+  }
+
+  const reg = await getActiveRegistration();
+  let sub = await reg.pushManager.getSubscription();
+  if (!sub) {
+    sub = await reg.pushManager.subscribe({
+      userVisibleOnly: true,
+      applicationServerKey: base64UrlToUint8Array(input.vapidPublicKey),
+    });
+  }
+
+  const wantPreviews = input.previewsEnabled === true;
+  let cryptoKey: CryptoKey | null = null;
+  let base64UrlKey: string | null = null;
+  if (wantPreviews && input.sealedPreviewsSupported) {
+    const generated = await generateSealedPreviewKey();
+    cryptoKey = generated.cryptoKey;
+    base64UrlKey = generated.base64UrlKey;
+  }
+
+  const req = serializePushSubscription(sub, base64UrlKey);
+  const res = await registerPushSubscription(input.origin, req, input.fetchFn);
+
+  const record: PersistedPushRecord = {
+    backendId: input.backendId,
+    subscriptionId: res.subscription_id,
+    endpoint: sub.endpoint,
+    previewsEnabled: wantPreviews,
+    previewKey: cryptoKey,
+    displayName: input.displayName,
+    updatedAt: new Date().toISOString(),
+  };
+  await savePersistedPushState(record);
+  return record;
+}
+
+/**
+ * Toggle notification previews on/off:
+ * - On (with sealed_previews): generates a fresh non-extractable key and registers it.
+ * - Off: immediately deletes the local key from IDB and re-registers with `preview_key: null`
+ *   so the server deletes its copy immediately.
+ */
+export async function setPushPreviewsEnabled(input: {
+  backendId: string;
+  origin: string;
+  displayName: string;
+  sealedPreviewsSupported: boolean;
+  enabled: boolean;
+  fetchFn?: FetchLike;
+}): Promise<PersistedPushRecord> {
+  const reg = await getActiveRegistration();
+  const sub = await reg.pushManager.getSubscription();
+  if (!sub) {
+    throw new Error("No active push subscription");
+  }
+
+  let cryptoKey: CryptoKey | null = null;
+  let base64UrlKey: string | null = null;
+  if (input.enabled && input.sealedPreviewsSupported) {
+    const generated = await generateSealedPreviewKey();
+    cryptoKey = generated.cryptoKey;
+    base64UrlKey = generated.base64UrlKey;
+  }
+
+  // Delete local key immediately when toggling previews off before network round-trip.
+  if (!input.enabled) {
+    const existing = await loadPersistedPushState(input.backendId);
+    if (existing) {
+      await savePersistedPushState({
+        ...existing,
+        previewsEnabled: false,
+        previewKey: null,
+        updatedAt: new Date().toISOString(),
+      });
+    }
+  }
+
+  const req = serializePushSubscription(sub, base64UrlKey);
+  const res = await registerPushSubscription(input.origin, req, input.fetchFn);
+
+  const record: PersistedPushRecord = {
+    backendId: input.backendId,
+    subscriptionId: res.subscription_id,
+    endpoint: sub.endpoint,
+    previewsEnabled: input.enabled,
+    previewKey: cryptoKey,
+    displayName: input.displayName,
+    updatedAt: new Date().toISOString(),
+  };
+  await savePersistedPushState(record);
+  return record;
+}
+
+/**
+ * Unsubscribe push notifications and delete both server and local preview keys.
+ */
+export async function disablePushNotifications(input: {
+  backendId: string;
+  origin: string;
+  fetchFn?: FetchLike;
+}): Promise<void> {
+  const persisted = await loadPersistedPushState(input.backendId);
+  await deletePersistedPushState(input.backendId);
+
+  if (persisted?.subscriptionId) {
+    await deletePushSubscription(input.origin, persisted.subscriptionId, input.fetchFn);
+  }
+
+  try {
+    if (typeof navigator !== "undefined" && "serviceWorker" in navigator) {
+      const reg = await navigator.serviceWorker.getRegistration("/");
+      const sub = await reg?.pushManager?.getSubscription();
+      await sub?.unsubscribe();
+    }
+  } catch {
+    // Best-effort browser unsubscribe.
+  }
+}

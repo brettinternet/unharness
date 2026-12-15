@@ -564,6 +564,22 @@ export const ThreadView = memo(function ThreadView({
     }
   }, [session]);
 
+  // Scroll to target message on notification tap (`#open=<session_id>/<message_id>`).
+  const pendingOpenTarget = useAppStore((state) => state.pendingOpenTarget);
+  useEffect(() => {
+    if (!pendingOpenTarget || pendingOpenTarget.sessionId !== sessionId) return;
+    const container = scrollContainerRef.current;
+    if (!container) return;
+    const el = container.querySelector(
+      `[data-message-id="${CSS.escape(pendingOpenTarget.targetId)}"]`,
+    );
+    if (el instanceof HTMLElement) {
+      el.scrollIntoView({ block: "center" });
+      el.setAttribute("data-open-target", "true");
+      useAppStore.getState().setPendingOpenTarget(null);
+    }
+  }, [pendingOpenTarget, scrollContainerRef, sessionId, settledRows.length]);
+
   // Adjust sliding window when older history events are prepended at the top.
   useLayoutEffect(() => {
     const prev = prevHistoryMetaRef.current;

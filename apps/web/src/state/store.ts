@@ -13,6 +13,7 @@ import type {
 import { create } from "zustand";
 import { clearDraftEdits, purgeArtifactCache } from "../lib/artifacts";
 import { type ComposerAttachment, revokeAttachmentPreviews } from "../lib/attachments";
+import type { OpenTarget } from "../lib/push";
 import type {
   PersistedBackendCacheRecord,
   PersistedBackendRecord,
@@ -92,6 +93,8 @@ export interface AppStoreState {
   unpairBusy: boolean;
   unpairError: string | null;
   liveAnnouncement: string;
+  /** Target from `#open=<session_id>/<target_id>` or SW `notificationclick` postMessage. */
+  pendingOpenTarget: OpenTarget | null;
 
   setPhase: (phase: BootstrapPhase) => void;
   setTransportError: (message: string | null) => void;
@@ -146,6 +149,7 @@ export interface AppStoreState {
   setPairError: (message: string | null) => void;
   setUnpairBusy: (busy: boolean) => void;
   setUnpairError: (message: string | null) => void;
+  setPendingOpenTarget: (target: OpenTarget | null) => void;
   announce: (message: string) => void;
   purgeBackend: (backendId: string) => void;
   resetAll: () => void;
@@ -165,6 +169,7 @@ const INITIAL_STATE = {
   unpairBusy: false,
   unpairError: null as string | null,
   liveAnnouncement: "",
+  pendingOpenTarget: null as OpenTarget | null,
 };
 
 export function fromPersistedThreadRecord(record: PersistedThreadRecord): ThreadState {
@@ -690,6 +695,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   setPairError: (pairError) => set({ pairError }),
   setUnpairBusy: (unpairBusy) => set({ unpairBusy }),
   setUnpairError: (unpairError) => set({ unpairError }),
+  setPendingOpenTarget: (pendingOpenTarget) => set({ pendingOpenTarget }),
   announce: (liveAnnouncement) => set({ liveAnnouncement }),
 
   purgeBackend: (backendId) => {

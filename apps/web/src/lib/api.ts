@@ -8,6 +8,9 @@ import {
   PairResponseSchema,
   type ProblemDetails,
   ProblemDetailsSchema,
+  type PushSubscriptionRequest,
+  type PushSubscriptionResponse,
+  PushSubscriptionResponseSchema,
   type ReadCursorResponse,
   ReadCursorResponseSchema,
   type ResolveApprovalsRequest,
@@ -394,4 +397,66 @@ export async function resolveApprovals(
     );
   }
   return parsed.data;
+}
+
+export async function registerPushSubscription(
+  origin: string,
+  request: PushSubscriptionRequest,
+  fetchFn: FetchLike = fetch,
+): Promise<PushSubscriptionResponse> {
+  const url = buildHomeEndpoint(origin, "/push/subscriptions");
+  const response = await fetchFn(url, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "application/json",
+    },
+    body: JSON.stringify(request),
+  });
+
+  if (!response.ok) {
+    const problem = await readProblem(response);
+    throw new UspApiError(
+      response.status,
+      problem?.code ?? "push_register_failed",
+      problem?.detail ?? problem?.title ?? `Push registration failed (HTTP ${response.status})`,
+      problem,
+    );
+  }
+
+  const json: unknown = await response.json();
+  const parsed = PushSubscriptionResponseSchema.safeParse(json);
+  if (!parsed.success) {
+    throw new UspApiError(502, "invalid_response", "Invalid /push/subscriptions payload");
+  }
+  return parsed.data;
+}
+
+export async function deletePushSubscription(
+  origin: string,
+  subscriptionId: string,
+  fetchFn: FetchLike = fetch,
+): Promise<void> {
+  const url = buildHomeEndpoint(
+    origin,
+    `/push/subscriptions/${encodeURIComponent(subscriptionId)}`,
+  );
+  const response = await fetchFn(url, {
+    method: "DELETE",
+    credentials: "same-origin",
+    headers: { Accept: "application/json" },
+  });
+
+  if (response.status === 404 || response.status === 401 || response.ok) {
+    return;
+  }
+
+  const problem = await readProblem(response);
+  throw new UspApiError(
+    response.status,
+    problem?.code ?? "push_delete_failed",
+    problem?.detail ?? problem?.title ?? `Push unregister failed (HTTP ${response.status})`,
+    problem,
+  );
 }

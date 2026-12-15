@@ -191,7 +191,11 @@ describe("reference-server auth, pairing, CLI, and SQLite persistence", () => {
     expect(infoRes.status).toBe(200);
     const info = (await infoRes.json()) as InfoResponse;
     expect(info.scopes).toEqual(["send"]);
-    expect(info.capabilities.push).toBe(false);
+    expect(info.capabilities.push).not.toBe(false);
+    if (info.capabilities.push && typeof info.capabilities.push === "object") {
+      expect(info.capabilities.push.vapid_public_key.length).toBeGreaterThan(20);
+      expect(info.capabilities.push.sealed_previews).toBe(true);
+    }
 
     const forbiddenSessions = await fetch(`${handle.url}${USP_BASE_PATH}/sessions`, {
       headers: { Authorization: `Bearer ${sendDevice.token}` },

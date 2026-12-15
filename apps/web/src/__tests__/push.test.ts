@@ -1,0 +1,446 @@
+import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import type { PushDoorbell } from "@unharness/protocol";
+import {
+  base64UrlToBytes,
+  buildDeclarativePushMessage,
+  bytesToBase64Url,
+  sealPreview,
+} from "@unharness/protocol/server";
+import {
+  consumeOpenTargetFragment,
+  extractOpenTargetFromHash,
+  generateSealedPreviewKey,
+  getPushEnvironmentStatus,
+} from "../lib/push";
+
+describe("#open=<session_id>/<target_id> fragment handling", () => {
+  test("extracts and strips #open= while preserving unrelated hash params", () => {
+    expect(extractOpenTargetFromHash("#open=main/appr_01")).toEqual({
+      sessionId: "main",
+      targetId: "appr_01",
+    });
+    expect(extractOpenTargetFromHash("#open=sess%201/msg%2F2&foo=bar")).toEqual({
+      sessionId: "sess 1",
+      targetId: "msg/2",
+    });
+    expect(extractOpenTargetFromHash("#pair=abc")).toBeNull();
+    expect(extractOpenTargetFromHash("#open=onlysession")).toBeNull();
+
+    const calls: Array<{ url?: string | URL | null }> = [];
+    const target = consumeOpenTargetFragment(
+      {
+        href: "https://agent.example.com/#open=main/appr_01&keep=1",
+        origin: "https://agent.example.com",
+        pathname: "/",
+        search: "",
+        hash: "#open=main/appr_01&keep=1",
+      },
+      {
+        replaceState(_data, _unused, url) {
+          calls.push({ url });
+        },
+      },
+    );
+    expect(target).toEqual({ sessionId: "main", targetId: "appr_01" });
+    expect(calls).toEqual([{ url: "/#keep=1" }]);
+  });
+});
+
+describe("push environment detection & non-extractable sealed preview key", () => {
+  test("detects iOS Add-to-Home-Screen requirement, denied, unsupported, and ready states", () => {
+    expect(
+      getPushEnvironmentStatus({
+        userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_4 like Mac OS X) AppleWebKit/605.1.15",
+        isStandalone: false,
+        hasNotification: false,
+        hasServiceWorker: true,
+        hasPushManager: false,
+      }),
+    ).toBe("needs_homescreen");
+
+    expect(
+      getPushEnvironmentStatus({
+        userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_4 like Mac OS X) AppleWebKit/605.1.15",
+        isStandalone: true,
+        hasNotification: true,
+        notificationPermission: "default",
+        hasServiceWorker: true,
+        hasPushManager: true,
+      }),
+    ).toBe("ready");
+
+    expect(
+      getPushEnvironmentStatus({
+        userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)",
+        isStandalone: false,
+        hasNotification: true,
+        notificationPermission: "denied",
+        hasServiceWorker: true,
+        hasPushManager: true,
+      }),
+    ).toBe("denied");
+
+    expect(
+      getPushEnvironmentStatus({
+        userAgent: "Mozilla/5.0 (X11; Linux x86_64)",
+        hasNotification: false,
+        hasServiceWorker: false,
+        hasPushManager: false,
+      }),
+    ).toBe("unsupported");
+  });
+
+  test("generates a non-extractable AES-256-GCM CryptoKey that decrypts server-sealed previews", async () => {
+    const { cryptoKey, base64UrlKey } = await generateSealedPreviewKey();
+    expect(cryptoKey.extractable).toBe(false);
+    expect(cryptoKey.algorithm.name).toBe("AES-GCM");
+    expect(base64UrlToBytes(base64UrlKey).byteLength).toBe(32);
+
+    const doorbell: PushDoorbell = {
+      kind: "approval",
+      backend_id: "acme-personal",
+      session_id: "main",
+      target_id: "appr_01",
+      urgency: "high",
+      badge: 1,
+    };
+    const sealed = await sealPreview(base64UrlKey, doorbell, {
+      title: "Send invoice",
+      body: "Amount: $42",
+    });
+    expect(sealed.nonce.length).toBeGreaterThan(0);
+    expect(sealed.ciphertext.length).toBeGreaterThan(0);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Service Worker (`apps/web/public/sw.js`) runtime harness
+// ---------------------------------------------------------------------------
+
+interface SwHarnessOptions {
+  pushState?: {
+    backendId: string;
+    previewsEnabled: boolean;
+    previewKey: CryptoKey | null;
+    displayName: string;
+  } | null;
+  fetchImpl?: typeof fetch;
+  windowClients?: Array<{
+    url: string;
+    focus: () => Promise<void>;
+    postMessage: (msg: unknown) => void;
+  }>;
+}
+
+function loadServiceWorkerHarness(options: SwHarnessOptions = {}) {
+  const swPath = resolve(import.meta.dirname, "../../public/sw.js");
+  const swSource = readFileSync(swPath, "utf8");
+
+  const listeners = new Map<string, Array<(event: unknown) => void>>();
+  const shownNotifications: Array<{ title: string; options: Record<string, unknown> }> = [];
+  const badgeCalls: Array<{ method: "set" | "clear"; value?: number }> = [];
+  const openedWindows: string[] = [];
+
+  const mockIndexedDb = {
+    open() {
+      const req: Record<string, unknown> = {};
+      queueMicrotask(() => {
+        const db = {
+          objectStoreNames: {
+            contains: (name: string) => name === "pushState" || name === "backends",
+          },
+          transaction() {
+            const tx: Record<string, unknown> = {};
+            setTimeout(() => {
+              if (typeof tx.oncomplete === "function") {
+                (tx.oncomplete as () => void)();
+              }
+            }, 0);
+            return Object.assign(tx, {
+              objectStore(storeName: string) {
+                return {
+                  get(key: string) {
+                    const getReq: Record<string, unknown> = {};
+                    queueMicrotask(() => {
+                      if (storeName === "pushState" && options.pushState?.backendId === key) {
+                        getReq.result = options.pushState;
+                      } else if (storeName === "backends" && options.pushState?.backendId === key) {
+                        getReq.result = { displayName: options.pushState.displayName };
+                      } else {
+                        getReq.result = undefined;
+                      }
+                      if (typeof getReq.onsuccess === "function") {
+                        (getReq.onsuccess as () => void)();
+                      }
+                    });
+                    return getReq;
+                  },
+                };
+              },
+            });
+          },
+          close() {},
+        };
+        req.result = db;
+        if (typeof req.onsuccess === "function") {
+          (req.onsuccess as () => void)();
+        }
+      });
+      return req;
+    },
+  };
+
+  const mockSelf = {
+    location: new URL("https://agent.example.com/sw.js"),
+    navigator: {
+      setAppBadge: async (count: number) => {
+        badgeCalls.push({ method: "set", value: count });
+      },
+      clearAppBadge: async () => {
+        badgeCalls.push({ method: "clear" });
+      },
+    },
+    registration: {
+      showNotification: async (title: string, opts: Record<string, unknown>) => {
+        shownNotifications.push({ title, options: opts });
+      },
+    },
+    clients: {
+      claim: async () => {},
+      matchAll: async () => options.windowClients ?? [],
+      openWindow: async (url: string) => {
+        openedWindows.push(url);
+      },
+    },
+    skipWaiting: async () => {},
+    addEventListener(type: string, fn: (event: unknown) => void) {
+      const list = listeners.get(type) ?? [];
+      list.push(fn);
+      listeners.set(type, list);
+    },
+  };
+
+  const mockFetch =
+    options.fetchImpl ??
+    (async () => {
+      throw new Error("Backend unreachable");
+    });
+
+  const runner = new Function("self", "indexedDB", "fetch", swSource);
+  runner(mockSelf, mockIndexedDb, mockFetch);
+
+  const dispatch = async (type: string, event: Record<string, unknown>) => {
+    const promises: Promise<unknown>[] = [];
+    const fullEvent = {
+      ...event,
+      waitUntil: (p: Promise<unknown>) => {
+        promises.push(p);
+      },
+    };
+    for (const fn of listeners.get(type) ?? []) {
+      fn(fullEvent);
+    }
+    await Promise.all(promises);
+  };
+
+  return { dispatch, shownNotifications, badgeCalls, openedWindows };
+}
+
+describe("Service Worker push doorbell & notificationclick handling (apps/web/public/sw.js)", () => {
+  const baseDoorbell: PushDoorbell = {
+    kind: "approval",
+    backend_id: "acme-personal",
+    session_id: "main",
+    target_id: "appr_01",
+    urgency: "high",
+    badge: 3,
+  };
+
+  test("declarative push wake: decrypts sealed preview offline and NEVER calls navigator.setAppBadge", async () => {
+    const { cryptoKey, base64UrlKey } = await generateSealedPreviewKey();
+    const sealed = await sealPreview(base64UrlKey, baseDoorbell, {
+      title: "Send email to pat@example.com",
+      body: "Subject: Thursday",
+    });
+    const declarative = buildDeclarativePushMessage({
+      homeOrigin: "https://agent.example.com",
+      displayName: "Personal Assistant",
+      doorbell: { ...baseDoorbell, sealed },
+    });
+
+    const sw = loadServiceWorkerHarness({
+      pushState: {
+        backendId: "acme-personal",
+        previewsEnabled: true,
+        previewKey: cryptoKey,
+        displayName: "Personal Assistant",
+      },
+      // Backend is completely unreachable!
+      fetchImpl: (async () => {
+        throw new Error("Network offline");
+      }) as unknown as typeof fetch,
+    });
+
+    // Declarative push wake: event.notification !== null, event.data === null
+    await sw.dispatch("push", {
+      notification: declarative.notification,
+      data: null,
+      appBadge: declarative.app_badge,
+    });
+
+    // CRITICAL iOS WebKit rule: setAppBadge MUST NOT be called on declarative wake!
+    expect(sw.badgeCalls).toEqual([]);
+    expect(sw.shownNotifications.length).toBe(1);
+    expect(sw.shownNotifications[0]?.title).toBe("Send email to pat@example.com");
+    expect(sw.shownNotifications[0]?.options.body).toBe("Subject: Thursday");
+    expect(sw.shownNotifications[0]?.options.tag).toBe("main");
+  });
+
+  test("classic push wake: updates app badge from app_badge and decrypts sealed preview offline", async () => {
+    const { cryptoKey, base64UrlKey } = await generateSealedPreviewKey();
+    const sealed = await sealPreview(base64UrlKey, baseDoorbell, {
+      title: "Approve deploy",
+      body: "Production v2",
+    });
+    const declarative = buildDeclarativePushMessage({
+      homeOrigin: "https://agent.example.com",
+      displayName: "Personal Assistant",
+      doorbell: { ...baseDoorbell, sealed },
+    });
+
+    const sw = loadServiceWorkerHarness({
+      pushState: {
+        backendId: "acme-personal",
+        previewsEnabled: true,
+        previewKey: cryptoKey,
+        displayName: "Personal Assistant",
+      },
+    });
+
+    // Classic non-declarative push: event.data !== null, event.notification === null
+    await sw.dispatch("push", {
+      notification: null,
+      data: { json: () => declarative },
+    });
+
+    expect(sw.badgeCalls).toEqual([{ method: "set", value: 3 }]);
+    expect(sw.shownNotifications[0]?.title).toBe("Approve deploy");
+    expect(sw.shownNotifications[0]?.options.body).toBe("Production v2");
+  });
+
+  test("tampered ciphertext, missing key, or previews off falls back to generic prompt", async () => {
+    const { cryptoKey, base64UrlKey } = await generateSealedPreviewKey();
+    const sealed = await sealPreview(base64UrlKey, baseDoorbell, {
+      title: "Secret title",
+      body: "Secret body",
+    });
+
+    // Flip a bit in ciphertext
+    const ct = base64UrlToBytes(sealed.ciphertext);
+    ct[0] = (ct[0] ?? 0) ^ 0xff;
+    const tamperedDoorbell: PushDoorbell = {
+      ...baseDoorbell,
+      sealed: { ...sealed, ciphertext: bytesToBase64Url(ct) },
+    };
+
+    const swTampered = loadServiceWorkerHarness({
+      pushState: {
+        backendId: "acme-personal",
+        previewsEnabled: true,
+        previewKey: cryptoKey,
+        displayName: "Personal Assistant",
+      },
+    });
+    await swTampered.dispatch("push", {
+      notification: buildDeclarativePushMessage({
+        homeOrigin: "https://agent.example.com",
+        displayName: "Personal Assistant",
+        doorbell: tamperedDoorbell,
+      }).notification,
+      data: null,
+    });
+    expect(swTampered.shownNotifications[0]?.title).toBe("Approval waiting · Personal Assistant");
+    expect(swTampered.shownNotifications[0]?.options.body).toBe("Open to review");
+
+    // Previews off -> generic prompt even with valid sealed ciphertext & key
+    const swPreviewsOff = loadServiceWorkerHarness({
+      pushState: {
+        backendId: "acme-personal",
+        previewsEnabled: false,
+        previewKey: null,
+        displayName: "Personal Assistant",
+      },
+    });
+    await swPreviewsOff.dispatch("push", {
+      notification: buildDeclarativePushMessage({
+        homeOrigin: "https://agent.example.com",
+        displayName: "Personal Assistant",
+        doorbell: { ...baseDoorbell, sealed },
+      }).notification,
+      data: null,
+    });
+    expect(swPreviewsOff.shownNotifications[0]?.title).toBe(
+      "Approval waiting · Personal Assistant",
+    );
+
+    // Missing key -> generic prompt
+    const swMissingKey = loadServiceWorkerHarness({ pushState: null });
+    await swMissingKey.dispatch("push", {
+      notification: buildDeclarativePushMessage({
+        homeOrigin: "https://agent.example.com",
+        displayName: "Personal Assistant",
+        doorbell: { ...baseDoorbell, sealed },
+      }).notification,
+      data: null,
+    });
+    expect(swMissingKey.shownNotifications[0]?.title).toBe("Approval waiting · Unharness");
+  });
+
+  test("notificationclick focuses existing window and posts open message, or opens new window", async () => {
+    let focused = false;
+    const posted: unknown[] = [];
+
+    const swWithWindow = loadServiceWorkerHarness({
+      windowClients: [
+        {
+          url: "https://agent.example.com/",
+          focus: async () => {
+            focused = true;
+          },
+          postMessage: (msg) => {
+            posted.push(msg);
+          },
+        },
+      ],
+    });
+
+    await swWithWindow.dispatch("notificationclick", {
+      notification: {
+        close: () => {},
+        data: {
+          session_id: "main",
+          target_id: "appr_01",
+          navigate: "https://agent.example.com/#open=main/appr_01",
+        },
+      },
+    });
+
+    expect(focused).toBe(true);
+    expect(posted).toEqual([{ type: "unharness:open", sessionId: "main", targetId: "appr_01" }]);
+
+    const swNoWindow = loadServiceWorkerHarness({ windowClients: [] });
+    await swNoWindow.dispatch("notificationclick", {
+      notification: {
+        close: () => {},
+        data: {
+          session_id: "main",
+          target_id: "appr_01",
+          navigate: "https://agent.example.com/#open=main/appr_01",
+        },
+      },
+    });
+    expect(swNoWindow.openedWindows).toEqual(["https://agent.example.com/#open=main/appr_01"]);
+  });
+});
