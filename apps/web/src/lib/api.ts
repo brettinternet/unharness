@@ -10,6 +10,12 @@ import {
   ProblemDetailsSchema,
   type ReadCursorResponse,
   ReadCursorResponseSchema,
+  type SendMessageRequest,
+  type SendMessageResponse,
+  SendMessageResponseSchema,
+  type StopRequest,
+  type StopResponse,
+  StopResponseSchema,
   USP_BASE_PATH,
 } from "@unharness/protocol";
 
@@ -226,6 +232,76 @@ export async function advanceSessionReadCursor(
   const parsed = ReadCursorResponseSchema.safeParse(json);
   if (!parsed.success) {
     throw new UspApiError(502, "invalid_response", "Invalid /read payload from backend");
+  }
+  return parsed.data;
+}
+
+export async function sendSessionMessage(
+  origin: string,
+  sessionId: string,
+  request: SendMessageRequest,
+  fetchFn: FetchLike = fetch,
+): Promise<SendMessageResponse> {
+  const url = buildHomeEndpoint(origin, `/sessions/${encodeURIComponent(sessionId)}/messages`);
+  const response = await fetchFn(url, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "application/json",
+    },
+    body: JSON.stringify(request),
+  });
+
+  if (!response.ok) {
+    const problem = await readProblem(response);
+    throw new UspApiError(
+      response.status,
+      problem?.code ?? "invalid_request",
+      problem?.detail ?? problem?.title ?? `Send message failed (HTTP ${response.status})`,
+      problem,
+    );
+  }
+
+  const json: unknown = await response.json();
+  const parsed = SendMessageResponseSchema.safeParse(json);
+  if (!parsed.success) {
+    throw new UspApiError(502, "invalid_response", "Invalid /messages payload from backend");
+  }
+  return parsed.data;
+}
+
+export async function stopSessionWork(
+  origin: string,
+  sessionId: string,
+  request: StopRequest,
+  fetchFn: FetchLike = fetch,
+): Promise<StopResponse> {
+  const url = buildHomeEndpoint(origin, `/sessions/${encodeURIComponent(sessionId)}/stop`);
+  const response = await fetchFn(url, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "application/json",
+    },
+    body: JSON.stringify(request),
+  });
+
+  if (!response.ok) {
+    const problem = await readProblem(response);
+    throw new UspApiError(
+      response.status,
+      problem?.code ?? "invalid_request",
+      problem?.detail ?? problem?.title ?? `Stop request failed (HTTP ${response.status})`,
+      problem,
+    );
+  }
+
+  const json: unknown = await response.json();
+  const parsed = StopResponseSchema.safeParse(json);
+  if (!parsed.success) {
+    throw new UspApiError(502, "invalid_response", "Invalid /stop payload from backend");
   }
   return parsed.data;
 }

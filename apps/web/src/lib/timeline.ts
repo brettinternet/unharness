@@ -6,6 +6,7 @@ import {
   type DurableEventEnvelope,
   type KnownDurableEventEnvelope,
   type MessagePart,
+  type MessageQueueStatus,
 } from "@unharness/protocol";
 import type { LiveDraft, LiveToolProgress } from "../state/reducer";
 
@@ -56,12 +57,14 @@ export interface MessageRow {
   kind: "message";
   key: string;
   messageId: string;
+  idempotencyKey?: string;
   startSeq: number;
   endSeq: number;
   role: "user" | "assistant" | "system";
   origin: "user" | "schedule" | "proactive";
   channel?: string;
   disposition?: "started" | "steered" | "queued" | "handled";
+  queueStatus?: MessageQueueStatus;
   text: string;
   artifactRefs: ArtifactRef[];
   live?: boolean;
@@ -269,10 +272,18 @@ function toArtifactRef(artifactId: string, event?: ArtifactCreatedEvent): Artifa
  */
 export function buildSettledTimeline(
   events: readonly DurableEventEnvelope[],
+  externalMessageStatuses?: Readonly<Record<string, MessageQueueStatus>>,
 ): SettledTimelineResult {
   const rows: TimelineRow[] = [];
   const artifactsById = new Map<string, ArtifactCreatedEvent>();
   const artifacts: Record<string, ArtifactRef> = {};
+  const messageRowIndexById = new Map<string, number>();
+  const messageStatuses = new Map<string, MessageQueueStatus>();
+  if (externalMessageStatuses) {
+    for (const [id, status] of Object.entries(externalMessageStatuses)) {
+      messageStatuses.set(id, status);
+    }
+  }
 
   for (const env of events) {
     if (isKnownDurableEnvelope(env) && env.event === "artifact.created") {
@@ -280,7 +291,6 @@ export function buildSettledTimeline(
       artifacts[env.data.artifact_id] = toArtifactRef(env.data.artifact_id, env.data);
     }
   }
-
   let pending: PendingActivityBuilder | null = null as PendingActivityBuilder | null;
 
   const ensurePending = (seq: number): PendingActivityBuilder => {
@@ -467,22 +477,42 @@ export function buildSettledTimeline(
         flushPending();
 
         if (text.length > 0 || artifactRefs.length > 0) {
-          rows.push({
+          const msgRow: MessageRow = {
             kind: "message",
             key: `msg:${env.data.message_id}:${env.data.seq}`,
             messageId: env.data.message_id,
+            idempotencyKey: env.data.idempotency_key,
             startSeq: env.data.seq,
             endSeq: env.data.seq,
             role: env.data.role,
             origin: env.data.origin,
             channel: env.data.channel,
             disposition: env.data.disposition,
+            queueStatus: messageStatuses.get(env.data.message_id),
             text,
             artifactRefs,
-          });
+          };
+          messageRowIndexById.set(env.data.message_id, rows.length);
+          rows.push(msgRow);
         } else {
           extendLastRowSeq(env.data.seq);
         }
+        break;
+      }
+
+      case "message.updated": {
+        messageStatuses.set(env.data.message_id, env.data.status);
+        const existingIdx = messageRowIndexById.get(env.data.message_id);
+        if (existingIdx !== undefined) {
+          const prev = rows[existingIdx];
+          if (prev?.kind === "message") {
+            rows[existingIdx] = {
+              ...prev,
+              queueStatus: env.data.status,
+            };
+          }
+        }
+        extendLastRowSeq(env.data.seq);
         break;
       }
 

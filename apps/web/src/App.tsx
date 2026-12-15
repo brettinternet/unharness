@@ -3,6 +3,7 @@ import { ReplaceCredentialDialog } from "./components/Dialogs";
 import { InsecureTransportScreen, PairingScreen } from "./components/PairingScreen";
 import { Shell } from "./components/Shell";
 import { fetchHomeInfo, pairHomeBackend, UspApiError, unpairHomeBackend } from "./lib/api";
+import { flushOutboxForBackend } from "./lib/outbox";
 import {
   checkHomeOriginTransport,
   consumePairingFragment,
@@ -100,6 +101,7 @@ export function App() {
         if (existing?.connectionState === "unreachable") {
           streamManagerRef.current?.reconnectNow();
         }
+        void flushOutboxForBackend(infoRes.info.backend_id, origin);
 
         if (incomingPairCode !== null) {
           // Active credential already exists: ask for confirmation before replacing it.
@@ -157,6 +159,7 @@ export function App() {
         useAppStore.getState().hydrateBackend(snapshot.backend, snapshot.drafts, {
           cache: snapshot.cache,
           threads: snapshot.activeThread ? [snapshot.activeThread] : [],
+          outbox: snapshot.outbox,
           connectionState: "reconnecting",
         });
         useAppStore.getState().setPhase("ready");
@@ -254,6 +257,17 @@ export function App() {
     }
   }, [homeBackendId]);
 
+  const handleUnauthorized = useCallback(() => {
+    const id = useAppStore.getState().homeBackendId;
+    if (!id) return;
+    streamManagerRef.current?.close();
+    streamManagerRef.current = null;
+    void (async () => {
+      await purgeBackendStorage(id);
+      useAppStore.getState().purgeBackend(id);
+    })();
+  }, []);
+
   if (phase === "insecure_transport") {
     return (
       <InsecureTransportScreen message={transportError ?? "Use HTTPS for non-loopback hosts"} />
@@ -268,6 +282,7 @@ export function App() {
           unpairBusy={unpairBusy}
           unpairError={unpairError}
           onRetryConnection={handleRetryConnection}
+          onUnauthorized={handleUnauthorized}
           onUnpair={() => {
             void handleUnpair();
           }}

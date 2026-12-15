@@ -1,8 +1,10 @@
-import { type KeyboardEvent, useCallback, useEffect, useRef, useState } from "react";
-import { savePersistedDraft } from "../lib/storage";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { stopSessionWork } from "../lib/api";
 import type { ArtifactRef } from "../lib/timeline";
+import { generateUuidV7 } from "../lib/uuidv7";
 import { type BackendState, useAppStore } from "../state/store";
 import { ArtifactViewer } from "./ArtifactViewer";
+import { Composer } from "./Composer";
 import { DeviceDialog } from "./Dialogs";
 import { ThreadView } from "./ThreadView";
 
@@ -11,6 +13,7 @@ export interface ShellProps {
   unpairBusy: boolean;
   unpairError: string | null;
   onRetryConnection: () => void;
+  onUnauthorized?: () => void;
   onUnpair: () => void;
 }
 
@@ -19,13 +22,13 @@ export function Shell({
   unpairBusy,
   unpairError,
   onRetryConnection,
+  onUnauthorized,
   onUnpair,
 }: ShellProps) {
   const [deviceDialogOpen, setDeviceDialogOpen] = useState(false);
   const [openArtifact, setOpenArtifact] = useState<ArtifactRef | null>(null);
-  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const [cancelingIds, setCancelingIds] = useState<Record<string, boolean>>({});
   const scrollContainerRef = useRef<HTMLElement | null>(null);
-  const setComposerDraft = useAppStore((state) => state.setComposerDraft);
   const liveAnnouncement = useAppStore((state) => state.liveAnnouncement);
 
   const sessionId = backend.activeSessionId;
@@ -33,48 +36,54 @@ export function Shell({
   const activeThread = backend.threads[sessionId];
   const headerTitle = activeSession?.title || backend.displayName;
   const unreadCount = activeSession?.unread_count ?? 0;
-  const draft = backend.composerDrafts[sessionId] ?? "";
-  const hasDraft = draft.trim().length > 0;
+  const hasActiveRuns = activeThread ? Object.keys(activeThread.activeRuns).length > 0 : false;
+  const isRunActive = hasActiveRuns || activeSession?.status === "working";
+  const canStop = backend.scopes.includes("send") && backend.capabilities.stop === true;
 
   // Keep layout pinned cleanly above the virtual keyboard on iOS Safari (`docs/architecture.md` §5.3).
   useEffect(() => {
     const vv = window.visualViewport;
     if (!vv) return;
-    const syncHeight = () => {
+    const syncViewport = () => {
       document.documentElement.style.setProperty("--app-viewport-height", `${vv.height}px`);
+      document.documentElement.style.setProperty(
+        "--app-viewport-offset-top",
+        `${Math.max(0, vv.offsetTop)}px`,
+      );
     };
-    syncHeight();
-    vv.addEventListener("resize", syncHeight);
+    syncViewport();
+    vv.addEventListener("resize", syncViewport);
+    vv.addEventListener("scroll", syncViewport);
     return () => {
-      vv.removeEventListener("resize", syncHeight);
+      vv.removeEventListener("resize", syncViewport);
+      vv.removeEventListener("scroll", syncViewport);
       document.documentElement.style.removeProperty("--app-viewport-height");
+      document.documentElement.style.removeProperty("--app-viewport-offset-top");
     };
   }, []);
 
-  // Auto-resize composer textarea without layout jump.
-  useEffect(() => {
-    const el = textareaRef.current;
-    if (!el) return;
-    el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
-  }, [draft]);
-
-  function handleDraftChange(nextValue: string) {
-    setComposerDraft(backend.backendId, sessionId, nextValue);
-    void savePersistedDraft(backend.backendId, sessionId, nextValue);
-  }
-
-  function handleComposerKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
-    if (
-      event.key === "Enter" &&
-      !event.shiftKey &&
-      !event.altKey &&
-      !event.nativeEvent.isComposing
-    ) {
-      event.preventDefault();
-      // Message sending arrives in the thread/streaming milestone; keep draft intact for now.
-    }
-  }
+  const handleCancelQueued = useCallback(
+    (targetId: string) => {
+      if (!canStop || cancelingIds[targetId]) return;
+      setCancelingIds((prev) => ({ ...prev, [targetId]: true }));
+      void stopSessionWork(backend.origin, sessionId, {
+        idempotency_key: generateUuidV7(),
+        target_id: targetId,
+      })
+        .catch(() => {
+          // Non-fatal; SSE remains authoritative.
+        })
+        .finally(() => {
+          setCancelingIds((prev) => {
+            if (!(targetId in prev)) return prev;
+            const next = { ...prev };
+            delete next[targetId];
+            return next;
+          });
+        });
+    },
+    [backend.origin, canStop, cancelingIds, sessionId],
+  );
 
   const handleCloseArtifact = useCallback(() => {
     setOpenArtifact(null);
@@ -199,46 +208,41 @@ export function Shell({
                   <span className="truncate">{item.title}</span>
                 </div>
               ))}
-              {queuedItems.map((item) => (
-                <div
-                  key={item.id}
-                  className="touch-target flex items-center justify-between rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-3 text-[var(--text-sm)] text-[var(--text-secondary)]"
-                >
-                  <span className="truncate">{item.title}</span>
-                </div>
-              ))}
+              {queuedItems.map((item) => {
+                const targetId = item.targetId;
+                return (
+                  <div
+                    key={item.id}
+                    data-dock-group="queued"
+                    data-target-id={targetId}
+                    className="touch-target flex items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-3 text-[var(--text-sm)] text-[var(--text-secondary)]"
+                  >
+                    <span className="truncate">{item.title}</span>
+                    {canStop && targetId ? (
+                      <button
+                        type="button"
+                        aria-label="Cancel queued message"
+                        disabled={Boolean(cancelingIds[targetId])}
+                        onClick={() => handleCancelQueued(targetId)}
+                        className="touch-target state-transition shrink-0 rounded-xl px-2.5 text-[var(--text-xs)] font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)] disabled:opacity-40"
+                      >
+                        Cancel
+                      </button>
+                    ) : null}
+                  </div>
+                );
+              })}
             </div>
           ) : null}
         </section>
 
         {/* Region 3: Composer (always unlocked, single thumb-zone action button) */}
-        <footer
-          data-region="composer"
-          className="shrink-0 border-t border-[var(--border-subtle)] bg-[var(--surface-canvas)]"
-        >
-          <div className="mx-auto flex w-full max-w-[var(--column-max-width)] items-end gap-2 px-3 py-2.5 sm:px-4">
-            <textarea
-              ref={textareaRef}
-              id="composer-input"
-              name="message"
-              rows={1}
-              aria-label="Message"
-              placeholder="Message"
-              value={draft}
-              onChange={(event) => handleDraftChange(event.target.value)}
-              onKeyDown={handleComposerKeyDown}
-              className="min-h-[var(--touch-target-min)] max-h-40 flex-1 resize-none rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-3.5 py-2.5 text-[var(--text-base)] leading-[var(--leading-ui)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
-            />
-            <button
-              type="button"
-              disabled={!hasDraft}
-              aria-label="Send"
-              className="touch-target state-transition shrink-0 rounded-2xl bg-[var(--accent)] px-4 text-[var(--text-sm)] font-medium text-[var(--accent-fg)] hover:bg-[var(--accent-hover)] disabled:opacity-40"
-            >
-              Send
-            </button>
-          </div>
-        </footer>
+        <Composer
+          backend={backend}
+          sessionId={sessionId}
+          isRunActive={isRunActive}
+          onUnauthorized={onUnauthorized}
+        />
 
         {/* Polite live region for future approval/question announcements (`docs/design.md` §10) */}
         <div aria-live="polite" aria-atomic="true" className="sr-only">
