@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { stopSessionWork } from "../lib/api";
+import type { QuestionRequest } from "@unharness/protocol";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ArtifactRef } from "../lib/timeline";
-import { generateUuidV7 } from "../lib/uuidv7";
 import { type BackendState, useAppStore } from "../state/store";
 import { ArtifactViewer } from "./ArtifactViewer";
 import { Composer } from "./Composer";
 import { DeviceDialog } from "./Dialogs";
+import { Dock } from "./Dock";
 import { ThreadView } from "./ThreadView";
 
 export interface ShellProps {
@@ -27,7 +27,10 @@ export function Shell({
 }: ShellProps) {
   const [deviceDialogOpen, setDeviceDialogOpen] = useState(false);
   const [openArtifact, setOpenArtifact] = useState<ArtifactRef | null>(null);
-  const [cancelingIds, setCancelingIds] = useState<Record<string, boolean>>({});
+  const [explicitReplyQuestionId, setExplicitReplyQuestionId] = useState<string | null>(null);
+  const [dismissedQuestionIds, setDismissedQuestionIds] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
   const scrollContainerRef = useRef<HTMLElement | null>(null);
   const liveAnnouncement = useAppStore((state) => state.liveAnnouncement);
 
@@ -38,7 +41,8 @@ export function Shell({
   const unreadCount = activeSession?.unread_count ?? 0;
   const hasActiveRuns = activeThread ? Object.keys(activeThread.activeRuns).length > 0 : false;
   const isRunActive = hasActiveRuns || activeSession?.status === "working";
-  const canStop = backend.scopes.includes("send") && backend.capabilities.stop === true;
+  const canSend = backend.scopes.includes("send");
+  const canApprove = backend.scopes.includes("approve") && backend.capabilities.approvals !== false;
 
   // Keep layout pinned cleanly above the virtual keyboard on iOS Safari (`docs/architecture.md` §5.3).
   useEffect(() => {
@@ -62,28 +66,58 @@ export function Shell({
     };
   }, []);
 
-  const handleCancelQueued = useCallback(
-    (targetId: string) => {
-      if (!canStop || cancelingIds[targetId]) return;
-      setCancelingIds((prev) => ({ ...prev, [targetId]: true }));
-      void stopSessionWork(backend.origin, sessionId, {
-        idempotency_key: generateUuidV7(),
-        target_id: targetId,
-      })
-        .catch(() => {
-          // Non-fatal; SSE remains authoritative.
-        })
-        .finally(() => {
-          setCancelingIds((prev) => {
-            if (!(targetId in prev)) return prev;
-            const next = { ...prev };
-            delete next[targetId];
-            return next;
-          });
-        });
-    },
-    [backend.origin, canStop, cancelingIds, sessionId],
-  );
+  const replyTarget = useMemo<QuestionRequest | null>(() => {
+    if (explicitReplyQuestionId) {
+      const explicit = backend.openQuestions[explicitReplyQuestionId];
+      if (explicit?.allow_text) {
+        return explicit;
+      }
+    }
+    for (const question of Object.values(backend.openQuestions)) {
+      if (
+        question.session_id === sessionId &&
+        question.allow_text &&
+        !dismissedQuestionIds.has(question.question_id)
+      ) {
+        return question;
+      }
+    }
+    return null;
+  }, [backend.openQuestions, dismissedQuestionIds, explicitReplyQuestionId, sessionId]);
+
+  const replyTargetSessionTitle =
+    replyTarget && replyTarget.session_id !== sessionId
+      ? (backend.sessions[replyTarget.session_id]?.title ?? replyTarget.session_id)
+      : undefined;
+
+  const handleBindQuestionToComposer = useCallback((question: QuestionRequest) => {
+    if (!question.allow_text) return;
+    setDismissedQuestionIds((prev) => {
+      if (!prev.has(question.question_id)) return prev;
+      const next = new Set(prev);
+      next.delete(question.question_id);
+      return next;
+    });
+    setExplicitReplyQuestionId(question.question_id);
+    const input = document.getElementById("composer-input");
+    if (input instanceof HTMLTextAreaElement) {
+      input.focus();
+    }
+  }, []);
+
+  const handleDismissReplyTarget = useCallback(() => {
+    if (!replyTarget) return;
+    setDismissedQuestionIds((prev) => {
+      const next = new Set(prev);
+      next.add(replyTarget.question_id);
+      return next;
+    });
+    setExplicitReplyQuestionId((prev) => (prev === replyTarget.question_id ? null : prev));
+  }, [replyTarget]);
+
+  const handleReplySent = useCallback((questionId: string) => {
+    setExplicitReplyQuestionId((prev) => (prev === questionId ? null : prev));
+  }, []);
 
   const handleCloseArtifact = useCallback(() => {
     setOpenArtifact(null);
@@ -93,11 +127,6 @@ export function Shell({
   useEffect(() => {
     setOpenArtifact(null);
   }, [backend.backendId, sessionId]);
-
-  const needsYouItems = backend.dockItems.filter((item) => item.group === "needs_you");
-  const backgroundItems = backend.dockItems.filter((item) => item.group === "background");
-  const queuedItems = backend.dockItems.filter((item) => item.group === "queued");
-  const hasDockItems = backend.dockItems.length > 0;
 
   return (
     <div className="app-shell flex overflow-hidden bg-[var(--surface-canvas)] text-[var(--text-primary)]">
@@ -155,8 +184,15 @@ export function Shell({
               sessionId={sessionId}
               session={activeSession}
               thread={activeThread}
+              pendingApprovals={backend.pendingApprovals}
+              openQuestions={backend.openQuestions}
+              canApprove={canApprove}
+              canSend={canSend}
+              replyTargetQuestionId={replyTarget?.question_id ?? null}
               scrollContainerRef={scrollContainerRef}
               onOpenArtifact={setOpenArtifact}
+              onBindQuestionToComposer={handleBindQuestionToComposer}
+              onUnauthorized={onUnauthorized}
             />
           </div>
         </main>
@@ -183,64 +219,24 @@ export function Shell({
           </div>
         ) : null}
 
-        {/* Region 2: Dock (directly above composer; exists only when it has items, max 1/3 viewport) */}
-        <section
-          data-region="dock"
-          aria-label="Dock"
-          hidden={!hasDockItems}
-          className="max-h-[33dvh] shrink-0 overflow-y-auto border-t border-[var(--border-subtle)] bg-[var(--surface-elevated)]"
-        >
-          {hasDockItems ? (
-            <div className="mx-auto flex w-full max-w-[var(--column-max-width)] flex-col gap-1.5 px-3 py-2 sm:px-4">
-              {needsYouItems.map((item) => (
-                <div
-                  key={item.id}
-                  className="touch-target flex items-center justify-between rounded-xl border border-[var(--attention-border)] bg-[var(--attention-subtle)] px-3 text-[var(--text-sm)] text-[var(--attention-fg)]"
-                >
-                  <span className="truncate font-medium">{item.title}</span>
-                </div>
-              ))}
-              {backgroundItems.map((item) => (
-                <div
-                  key={item.id}
-                  className="touch-target flex items-center justify-between rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-3 text-[var(--text-sm)] text-[var(--text-secondary)]"
-                >
-                  <span className="truncate">{item.title}</span>
-                </div>
-              ))}
-              {queuedItems.map((item) => {
-                const targetId = item.targetId;
-                return (
-                  <div
-                    key={item.id}
-                    data-dock-group="queued"
-                    data-target-id={targetId}
-                    className="touch-target flex items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-3 text-[var(--text-sm)] text-[var(--text-secondary)]"
-                  >
-                    <span className="truncate">{item.title}</span>
-                    {canStop && targetId ? (
-                      <button
-                        type="button"
-                        aria-label="Cancel queued message"
-                        disabled={Boolean(cancelingIds[targetId])}
-                        onClick={() => handleCancelQueued(targetId)}
-                        className="touch-target state-transition shrink-0 rounded-xl px-2.5 text-[var(--text-xs)] font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)] disabled:opacity-40"
-                      >
-                        Cancel
-                      </button>
-                    ) : null}
-                  </div>
-                );
-              })}
-            </div>
-          ) : null}
-        </section>
+        {/* Region 2: Dock (directly above composer; disappears when empty, max 1/3 viewport) */}
+        <Dock
+          backend={backend}
+          sessionId={sessionId}
+          replyTargetQuestionId={replyTarget?.question_id ?? null}
+          onBindQuestionToComposer={handleBindQuestionToComposer}
+          onUnauthorized={onUnauthorized}
+        />
 
         {/* Region 3: Composer (always unlocked, single thumb-zone action button) */}
         <Composer
           backend={backend}
           sessionId={sessionId}
           isRunActive={isRunActive}
+          replyTarget={replyTarget}
+          replyTargetSessionTitle={replyTargetSessionTitle}
+          onDismissReplyTarget={handleDismissReplyTarget}
+          onReplySent={handleReplySent}
           onUnauthorized={onUnauthorized}
         />
 

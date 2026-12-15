@@ -1,4 +1,4 @@
-import type { SessionSummary } from "@unharness/protocol";
+import type { ApprovalRequest, QuestionRequest, SessionSummary } from "@unharness/protocol";
 import {
   Fragment,
   memo,
@@ -23,9 +23,11 @@ import {
 import type { OptimisticMessage, ThreadState } from "../state/reducer";
 import { useAppStore } from "../state/store";
 import { ActivityLine } from "./ActivityLine";
+import { ApprovalCard, CollapsedApprovalRow } from "./ApprovalCard";
 import { ArtifactChip } from "./ArtifactChip";
 import { DraftCard } from "./DraftCard";
 import { MarkdownContent } from "./MarkdownContent";
+import { CollapsedQuestionRow, QuestionCard } from "./QuestionCard";
 
 export const SCRIPT_START_MARK = "unharness:script-start";
 export const FIRST_THREAD_PAINT_MARK = "unharness:first-thread-paint";
@@ -48,8 +50,15 @@ export interface ThreadViewProps {
   sessionId: string;
   session: SessionSummary | undefined;
   thread: ThreadState | undefined;
+  pendingApprovals?: Readonly<Record<string, ApprovalRequest>>;
+  openQuestions?: Readonly<Record<string, QuestionRequest>>;
+  canApprove?: boolean;
+  canSend?: boolean;
+  replyTargetQuestionId?: string | null;
   scrollContainerRef: RefObject<HTMLElement | null>;
   onOpenArtifact?: (artifact: ArtifactRef) => void;
+  onBindQuestionToComposer?: (question: QuestionRequest) => void;
+  onUnauthorized?: () => void;
 }
 
 interface ScrollAnchor {
@@ -332,14 +341,28 @@ const SettledRowList = memo(function SettledRowList({
   backendId,
   origin,
   artifacts,
+  pendingApprovals,
+  openQuestions,
+  canApprove,
+  canSend,
+  replyTargetQuestionId,
   onOpenArtifact,
+  onBindQuestionToComposer,
+  onUnauthorized,
 }: {
   rows: readonly TimelineRow[];
   unreadDividerRowKey: string | null;
   backendId: string;
   origin: string;
   artifacts: Record<string, ArtifactRef>;
+  pendingApprovals?: Readonly<Record<string, ApprovalRequest>>;
+  openQuestions?: Readonly<Record<string, QuestionRequest>>;
+  canApprove: boolean;
+  canSend: boolean;
+  replyTargetQuestionId: string | null;
   onOpenArtifact?: (artifact: ArtifactRef) => void;
+  onBindQuestionToComposer?: (question: QuestionRequest) => void;
+  onUnauthorized?: () => void;
 }) {
   return (
     <>
@@ -359,6 +382,53 @@ const SettledRowList = memo(function SettledRowList({
             <MarkerRowView row={row} />
           ) : row.kind === "activity" ? (
             <ActivityLine row={row} artifacts={artifacts} onOpenArtifact={onOpenArtifact} />
+          ) : row.kind === "approval" ? (
+            row.resolution !== undefined ||
+            (pendingApprovals !== undefined && !(row.approval.approval_id in pendingApprovals)) ? (
+              <CollapsedApprovalRow row={row} />
+            ) : (
+              <div
+                data-row-kind="approval"
+                data-row-key={row.key}
+                data-approval-id={row.approval.approval_id}
+                data-approval-status="pending"
+                data-seq-end={row.endSeq}
+                className="thread-row"
+              >
+                <ApprovalCard
+                  origin={origin}
+                  approval={row.approval}
+                  canApprove={canApprove}
+                  surface="thread"
+                  onUnauthorized={onUnauthorized}
+                />
+              </div>
+            )
+          ) : row.kind === "question" ? (
+            row.resolution !== undefined ||
+            (openQuestions !== undefined && !(row.question.question_id in openQuestions)) ? (
+              <CollapsedQuestionRow row={row} />
+            ) : (
+              <div
+                data-row-kind="question"
+                data-row-key={row.key}
+                data-question-id={row.question.question_id}
+                data-question-status="open"
+                data-seq-end={row.endSeq}
+                className="thread-row"
+              >
+                <QuestionCard
+                  backendId={backendId}
+                  origin={origin}
+                  question={row.question}
+                  canSend={canSend}
+                  surface="thread"
+                  isBoundToComposer={replyTargetQuestionId === row.question.question_id}
+                  onBindToComposer={onBindQuestionToComposer}
+                  onUnauthorized={onUnauthorized}
+                />
+              </div>
+            )
           ) : (
             <MessageRowView
               row={row}
@@ -401,8 +471,15 @@ export const ThreadView = memo(function ThreadView({
   sessionId,
   session,
   thread,
+  pendingApprovals,
+  openQuestions,
+  canApprove = false,
+  canSend = false,
+  replyTargetQuestionId = null,
   scrollContainerRef,
   onOpenArtifact,
+  onBindQuestionToComposer,
+  onUnauthorized,
 }: ThreadViewProps) {
   const prependThreadHistory = useAppStore((s) => s.prependThreadHistory);
   const removeOptimisticMessage = useAppStore((s) => s.removeOptimisticMessage);
@@ -963,7 +1040,14 @@ export const ThreadView = memo(function ThreadView({
         backendId={backendId}
         origin={origin}
         artifacts={settledResult.artifacts}
+        pendingApprovals={pendingApprovals}
+        openQuestions={openQuestions}
+        canApprove={canApprove}
+        canSend={canSend}
+        replyTargetQuestionId={replyTargetQuestionId}
         onOpenArtifact={onOpenArtifact}
+        onBindQuestionToComposer={onBindQuestionToComposer}
+        onUnauthorized={onUnauthorized}
       />
 
       {atLiveTail && liveTail.mergedActivity ? (

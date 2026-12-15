@@ -25,6 +25,8 @@ export interface SendMessageParams extends OutboxDeliveryOptions {
   attachments?: Attachment[];
   mode?: BusyMode;
   input?: ClientContext["input"];
+  replyTo?: string;
+  optionId?: string;
 }
 
 type DeliveryOutcome = "delivered" | "retry" | "failed" | "unauthorized";
@@ -105,7 +107,12 @@ async function deliverOutboxRecord(
     if (record.attachments && record.attachments.length > 0) {
       request.attachments = record.attachments;
     }
-    if (record.mode !== undefined) {
+    if (record.replyTo !== undefined) {
+      request.reply_to = record.replyTo;
+      if (record.optionId !== undefined) {
+        request.option_id = record.optionId;
+      }
+    } else if (record.mode !== undefined) {
       request.mode = record.mode;
     }
     if (record.clientContext !== undefined) {
@@ -202,7 +209,9 @@ export function sendOrQueueMessage(params: SendMessageParams): {
     idempotencyKey,
     text: params.text,
     attachments,
-    mode: params.mode,
+    mode: params.replyTo !== undefined ? undefined : params.mode,
+    replyTo: params.replyTo,
+    optionId: params.optionId,
     createdAt,
     clientContext,
   };
@@ -215,7 +224,9 @@ export function sendOrQueueMessage(params: SendMessageParams): {
     sessionId: params.sessionId,
     text: params.text,
     attachmentNames,
-    mode: params.mode,
+    mode: record.mode,
+    replyTo: params.replyTo,
+    optionId: params.optionId,
     clientContext,
     createdAt,
     status: isOffline ? "waiting" : "sending",
@@ -276,6 +287,8 @@ export function flushOutboxForBackend(
                     idempotencyKey: opt.idempotencyKey,
                     text: opt.text,
                     mode: opt.mode,
+                    replyTo: opt.replyTo,
+                    optionId: opt.optionId,
                     clientContext: opt.clientContext,
                     createdAt: opt.createdAt,
                   },
@@ -310,6 +323,8 @@ export function flushOutboxForBackend(
             text: rec.text,
             attachmentNames: rec.attachments?.map((a) => a.name),
             mode: rec.mode,
+            replyTo: rec.replyTo,
+            optionId: rec.optionId,
             createdAt: rec.createdAt,
             status: "sending",
           });
