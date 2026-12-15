@@ -1,0 +1,148 @@
+import { describe, expect, test } from "bun:test";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { parseSessionStreamEvent } from "@unharness/protocol";
+import {
+  type ConformanceReport,
+  runConformanceCli,
+  runConformanceSuite,
+} from "@unharness/protocol/conformance";
+import { checkGoldenStreams, GOLDEN_DIR, type GoldenFrameRecord } from "../generate-golden";
+import { NAMED_SCENARIOS } from "../scenarios";
+import { startReferenceServer } from "../server";
+
+describe("USP conformance suite against reference-server", () => {
+  test("reference server passes 100% of conformance checks (including cookie CSRF, scopes, expiry, and approvals)", async () => {
+    const handle = await startReferenceServer({
+      hostname: "127.0.0.1",
+      port: 0,
+      dbPath: ":memory:",
+      scenario: "approval-race",
+      stepDelayMs: 15,
+      keepaliveIntervalMs: 60_000,
+    });
+
+    try {
+      const primaryLink = await handle.mintPairingCode({
+        scopes: ["read", "send", "approve"],
+      });
+
+      const report = await runConformanceSuite({
+        baseUrl: handle.url,
+        pairingLink: primaryLink.url,
+        mintPairingCode: async (opts) => {
+          const minted = await handle.mintPairingCode(opts);
+          return { code: minted.code, scopes: minted.scopes };
+        },
+        createExpiredApproval: async (sessionId) => {
+          const req = await handle.simulator.requestApproval(
+            {
+              session_id: sessionId,
+              tool_name: "expired_probe",
+              args: { probe: true },
+              title: "Expired conformance probe",
+              risk: "normal",
+              warnings: [],
+              expires_at: new Date(Date.now() - 1_000).toISOString(),
+              options: [{ id: "allow", label: "Allow", kind: "allow_once" }],
+            },
+            "direct_host",
+          );
+          return {
+            approval_id: req.approval_id,
+            option_id: "allow",
+            action_hash: req.action_hash,
+          };
+        },
+      });
+
+      const failures = report.checks.filter((c) => c.status === "fail");
+      expect(failures).toEqual([]);
+      expect(report.ok).toBe(true);
+      expect(report.summary.failed).toBe(0);
+      // Every check passes except the https-only TLS probe on loopback http://
+      const nonTlsSkipped = report.checks.filter(
+        (c) => c.status === "skip" && c.id !== "transport.tls_x25519mlkem768",
+      );
+      expect(nonTlsSkipped).toEqual([]);
+      expect(report.summary.passed).toBe(16);
+    } finally {
+      handle.stop();
+    }
+  });
+
+  test("one-command CLI runs against base URL + pairing link and emits machine-readable JSON", async () => {
+    const handle = await startReferenceServer({
+      hostname: "127.0.0.1",
+      port: 0,
+      dbPath: ":memory:",
+      scenario: "approval-race",
+      stepDelayMs: 15,
+      keepaliveIntervalMs: 60_000,
+    });
+
+    try {
+      const primary = await handle.mintPairingCode({ scopes: ["read", "send", "approve"] });
+      const cookie = await handle.mintPairingCode({ scopes: ["read", "send", "approve"] });
+      const readOnly = await handle.mintPairingCode({ scopes: ["read"] });
+      const sendOnly = await handle.mintPairingCode({ scopes: ["send"] });
+
+      const out: string[] = [];
+      const err: string[] = [];
+      const exitCode = await runConformanceCli(
+        [
+          "--url",
+          handle.url,
+          "--pair",
+          primary.url,
+          "--cookie-pair",
+          cookie.url,
+          "--read-only-pair",
+          readOnly.url,
+          "--send-only-pair",
+          sendOnly.url,
+          "--json",
+        ],
+        {
+          stdout: (line) => out.push(line),
+          stderr: (line) => err.push(line),
+        },
+      );
+
+      expect(err).toEqual([]);
+      expect(exitCode).toBe(0);
+      const parsed = JSON.parse(out.join("\n")) as ConformanceReport;
+      expect(parsed.ok).toBe(true);
+      expect(parsed.protocol).toBe("usp/0");
+      expect(parsed.summary.failed).toBe(0);
+      expect(parsed.summary.passed).toBe(16);
+    } finally {
+      handle.stop();
+    }
+  });
+
+  test("published golden JSONL streams match all 5 named scenarios with zero drift and valid USP schemas", async () => {
+    const drift = await checkGoldenStreams();
+    expect(drift.mismatches).toEqual([]);
+    expect(drift.ok).toBe(true);
+
+    for (const scenario of NAMED_SCENARIOS) {
+      const raw = await readFile(join(GOLDEN_DIR, `${scenario}.jsonl`), "utf8");
+      const lines = raw.trim().split("\n");
+      expect(lines.length).toBeGreaterThan(1);
+
+      for (const line of lines) {
+        const record = JSON.parse(line) as GoldenFrameRecord;
+        const parsed = parseSessionStreamEvent(record.event, record.data);
+        expect(parsed.ok).toBe(true);
+        if (parsed.ok) {
+          expect(parsed.value.known).toBe(true);
+        }
+      }
+
+      const lastRecord = JSON.parse(lines[lines.length - 1] ?? "{}") as GoldenFrameRecord;
+      expect(lastRecord.event).toBe("replay.complete");
+      expect(lastRecord.id).toBeUndefined();
+    }
+  });
+});

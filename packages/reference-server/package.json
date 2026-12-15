@@ -5,11 +5,13 @@
   "license": "MIT",
   "type": "module",
   "scripts": {
+    "check:golden": "bun run src/generate-golden.ts --check",
     "dev": "bun --watch src/index.ts",
-    "start": "bun src/index.ts",
-    "scenario": "bun src/index.ts scenario",
-    "pair": "bun src/index.ts pair",
     "devices": "bun src/index.ts devices",
+    "generate:golden": "bun run src/generate-golden.ts",
+    "pair": "bun src/index.ts pair",
+    "scenario": "bun src/index.ts scenario",
+    "start": "bun src/index.ts",
     "test": "bun test",
     "typecheck": "tsc --noEmit"
   },
