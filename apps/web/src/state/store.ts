@@ -11,6 +11,7 @@ import type {
   SessionSummary,
 } from "@unharness/protocol";
 import { create } from "zustand";
+import { clearDraftEdits, purgeArtifactCache } from "../lib/artifacts";
 import type {
   PersistedBackendCacheRecord,
   PersistedBackendRecord,
@@ -412,7 +413,9 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   setUnpairError: (unpairError) => set({ unpairError }),
   announce: (liveAnnouncement) => set({ liveAnnouncement }),
 
-  purgeBackend: (backendId) =>
+  purgeBackend: (backendId) => {
+    purgeArtifactCache(backendId);
+    clearDraftEdits(backendId);
     set((state) => {
       const nextBackends = { ...state.backends };
       delete nextBackends[backendId];
@@ -425,9 +428,14 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         pairConfirmationOpen: false,
         unpairError: null,
       };
-    }),
+    });
+  },
 
-  resetAll: () => set({ ...INITIAL_STATE }),
+  resetAll: () => {
+    purgeArtifactCache();
+    clearDraftEdits();
+    set({ ...INITIAL_STATE });
+  },
 }));
 
 export function toPersistedBackendRecord(backend: BackendState): PersistedBackendRecord {

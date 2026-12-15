@@ -1,5 +1,7 @@
 import {
   type ArtifactCreatedEvent,
+  type ArtifactDraft,
+  type ArtifactKind,
   DURABLE_EVENT_SCHEMAS,
   type DurableEventEnvelope,
   type KnownDurableEventEnvelope,
@@ -40,6 +42,16 @@ export interface ActivityRow {
   live?: boolean;
 }
 
+export interface ArtifactRef {
+  artifactId: string;
+  title: string;
+  kind: ArtifactKind;
+  mimeType: string;
+  byteSize: number;
+  inlinePreview?: string;
+  draft?: ArtifactDraft;
+}
+
 export interface MessageRow {
   kind: "message";
   key: string;
@@ -51,7 +63,7 @@ export interface MessageRow {
   channel?: string;
   disposition?: "started" | "steered" | "queued" | "handled";
   text: string;
-  artifactRefs: Array<{ artifactId: string; title: string }>;
+  artifactRefs: ArtifactRef[];
   live?: boolean;
 }
 
@@ -221,6 +233,29 @@ export interface SettledTimelineResult {
    * subsequent message or marker, so live thinking / tool progress can merge into it cleanly.
    */
   trailingOpenActivity: boolean;
+  /** Indexed metadata from `artifact.created` events for lazy viewing on user tap. */
+  artifacts: Record<string, ArtifactRef>;
+}
+
+function toArtifactRef(artifactId: string, event?: ArtifactCreatedEvent): ArtifactRef {
+  if (!event) {
+    return {
+      artifactId,
+      title: artifactId,
+      kind: "text",
+      mimeType: "text/plain; charset=utf-8",
+      byteSize: 0,
+    };
+  }
+  return {
+    artifactId: event.artifact_id,
+    title: event.title || event.artifact_id,
+    kind: event.kind,
+    mimeType: event.mime_type,
+    byteSize: event.byte_size,
+    inlinePreview: event.inline_preview,
+    draft: event.draft,
+  };
 }
 
 /**
@@ -237,6 +272,15 @@ export function buildSettledTimeline(
 ): SettledTimelineResult {
   const rows: TimelineRow[] = [];
   const artifactsById = new Map<string, ArtifactCreatedEvent>();
+  const artifacts: Record<string, ArtifactRef> = {};
+
+  for (const env of events) {
+    if (isKnownDurableEnvelope(env) && env.event === "artifact.created") {
+      artifactsById.set(env.data.artifact_id, env.data);
+      artifacts[env.data.artifact_id] = toArtifactRef(env.data.artifact_id, env.data);
+    }
+  }
+
   let pending: PendingActivityBuilder | null = null as PendingActivityBuilder | null;
 
   const ensurePending = (seq: number): PendingActivityBuilder => {
@@ -418,10 +462,7 @@ export function buildSettledTimeline(
 
         const text = extractTextFromParts(env.data.parts);
         const artifactIds = extractArtifactIdsFromParts(env.data.parts);
-        const artifactRefs = artifactIds.map((id) => ({
-          artifactId: id,
-          title: artifactsById.get(id)?.title ?? id,
-        }));
+        const artifactRefs = artifactIds.map((id) => toArtifactRef(id, artifactsById.get(id)));
 
         flushPending();
 
@@ -470,7 +511,7 @@ export function buildSettledTimeline(
   const trailingOpenActivity = pending !== null && pending.steps.length > 0;
   flushPending();
 
-  return { rows, trailingOpenActivity };
+  return { rows, trailingOpenActivity, artifacts };
 }
 
 export interface LiveTailResult {
