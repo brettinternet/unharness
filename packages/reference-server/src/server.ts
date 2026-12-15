@@ -1,0 +1,978 @@
+import {
+  type BusyMode,
+  CreateSessionRequestSchema,
+  type DurableEventType,
+  HistoryQuerySchema,
+  type InfoResponse,
+  PairRequestSchema,
+  type PairResponse,
+  ReadCursorRequestSchema,
+  ResolveApprovalsRequestSchema,
+  SendMessageRequestSchema,
+  StopRequestSchema,
+  USP_BASE_PATH,
+  USP_PROTOCOL_VERSION,
+} from "@unharness/protocol";
+import {
+  ApprovalManager,
+  buildClearCookieHeader,
+  buildSessionCookieHeader,
+  type CookieOptions,
+  DeviceRegistry,
+  type DurableEventPayload,
+  formatPairingUrl,
+  IdempotencyStore,
+  jsonResponse,
+  type MintedPairingCode,
+  type MintPairingCodeOptions,
+  problemResponse,
+  randomBase64Url,
+  sha256Hex,
+  UspSessionHub,
+} from "@unharness/protocol/server";
+import { type ScenarioName, seedScenario } from "./scenarios";
+import { REFERENCE_COMMANDS, ReferenceSimulator } from "./simulator";
+import { ReferenceStore } from "./store";
+
+export const DEFAULT_MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
+export const DEFAULT_BACKEND_ID = "unharness-reference";
+export const DEFAULT_DISPLAY_NAME = "Unharness Reference Server";
+
+const SUPPORTED_AUDIO_PREFIXES = [
+  "audio/webm",
+  "audio/mp4",
+  "audio/ogg",
+  "audio/wav",
+  "audio/mpeg",
+  "audio/x-m4a",
+];
+
+export interface ServerConfig {
+  hostname: string;
+  port: number;
+}
+
+export interface ReferenceServerOptions {
+  hostname?: string;
+  port?: number;
+  /** SQLite database path (default: `":memory:"` for scenarios, `".state/reference-server.sqlite"` otherwise). */
+  dbPath?: string;
+  /** Optional named deterministic scenario to seed on an empty/reset database. */
+  scenario?: ScenarioName;
+  /** Clear existing session/event state before seeding. */
+  reset?: boolean;
+  backendId?: string;
+  displayName?: string;
+  defaultBusyMode?: BusyMode;
+  maxAttachmentBytes?: number;
+  /** Additional exact allowed origins for cookie-auth CSRF checks and CORS. */
+  allowedOrigins?: readonly string[];
+  /** Cookie options (defaults to `HttpOnly; Secure; SameSite=Strict`). */
+  cookie?: CookieOptions;
+  /** SSE keepalive `: ping` interval in ms (default: 20_000). */
+  keepaliveIntervalMs?: number;
+  /** Simulated run step delay in ms (default: 20). */
+  stepDelayMs?: number;
+  /** Token delay for `fast-stream` runs in ms (default: 10 = 100 tokens/s). */
+  fastStreamTokenDelayMs?: number;
+  /** Snapshot event limit (default: 100). */
+  snapshotEventLimit?: number;
+  /** Optional retention cap per session log (for testing retention-eviction snapshot fallback). */
+  maxRetainedEvents?: number;
+}
+
+export interface MintedPairingLink extends MintedPairingCode {
+  url: string;
+}
+
+export interface ReferenceServerHandle {
+  readonly server: ReturnType<typeof Bun.serve>;
+  readonly hostname: string;
+  readonly port: number;
+  readonly url: string;
+  readonly dbPath: string;
+  readonly scenario?: ScenarioName;
+  readonly store: ReferenceStore;
+  readonly registry: DeviceRegistry;
+  readonly hub: UspSessionHub;
+  readonly simulator: ReferenceSimulator;
+  mintPairingCode: (
+    options?: MintPairingCodeOptions & { baseUrl?: string },
+  ) => Promise<MintedPairingLink>;
+  stop: () => void;
+}
+
+export function parsePort(raw: string | undefined, fallback: number): number {
+  if (raw === undefined || raw.trim() === "") {
+    return fallback;
+  }
+  const port = Number(raw);
+  if (!Number.isInteger(port) || port < 0 || port > 65535) {
+    throw new Error(`Invalid port: ${raw}`);
+  }
+  return port;
+}
+
+export function readServerConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
+  return {
+    hostname: env.APP_BIND_HOST || "127.0.0.1",
+    port: parsePort(env.API_PORT, 4174),
+  };
+}
+
+function normalizeOriginCandidate(value: string | undefined): string | null {
+  if (value === undefined || value.trim() === "") {
+    return null;
+  }
+  try {
+    const parsed = new URL(value);
+    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+      return parsed.origin;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function estimateDecodedBase64Bytes(data: string): number {
+  const cleaned = data.replace(/\s+/g, "");
+  let padding = 0;
+  if (cleaned.endsWith("==")) {
+    padding = 2;
+  } else if (cleaned.endsWith("=")) {
+    padding = 1;
+  }
+  return Math.max(0, Math.floor((cleaned.length * 3) / 4) - padding);
+}
+
+async function readBoundedJsonBody(
+  request: Request,
+  maxBytes: number,
+): Promise<{ ok: true; data: unknown } | { ok: false; status: 400 | 413; response: Response }> {
+  const contentLength = request.headers.get("content-length");
+  if (contentLength !== null) {
+    const declared = Number(contentLength);
+    if (Number.isFinite(declared) && declared > maxBytes) {
+      return {
+        ok: false,
+        status: 413,
+        response: problemResponse(413, "payload_too_large", {
+          detail: `Request body exceeds maximum size of ${maxBytes} bytes`,
+        }),
+      };
+    }
+  }
+
+  const buffer = new Uint8Array(await request.arrayBuffer());
+  if (buffer.byteLength > maxBytes) {
+    return {
+      ok: false,
+      status: 413,
+      response: problemResponse(413, "payload_too_large", {
+        detail: `Request body exceeds maximum size of ${maxBytes} bytes`,
+      }),
+    };
+  }
+
+  try {
+    const text = new TextDecoder().decode(buffer);
+    return { ok: true, data: JSON.parse(text) as unknown };
+  } catch {
+    return {
+      ok: false,
+      status: 400,
+      response: problemResponse(400, "invalid_request", {
+        detail: "Request body must be valid JSON",
+      }),
+    };
+  }
+}
+
+function stripDurableFields(data: Record<string, unknown>): Record<string, unknown> {
+  const { seq: _seq, ts: _ts, ...rest } = data;
+  return rest;
+}
+
+/**
+ * Create and start the Bun + SQLite USP reference server.
+ *
+ * Binds loopback (`127.0.0.1:4174`) by default, persists devices, sessions, durable events,
+ * artifacts, approvals, and questions in SQLite with a stable `epoch`, and serves the full
+ * USP v0 endpoint surface plus `/health`.
+ */
+export async function startReferenceServer(
+  options: ReferenceServerOptions = {},
+): Promise<ReferenceServerHandle> {
+  const envDefaults = readServerConfig();
+  const hostname = options.hostname ?? envDefaults.hostname;
+  const port = options.port ?? envDefaults.port;
+  const dbPath =
+    options.dbPath ??
+    (options.scenario !== undefined ? ":memory:" : ".state/reference-server.sqlite");
+  const backendId = options.backendId ?? DEFAULT_BACKEND_ID;
+  const displayName = options.displayName ?? DEFAULT_DISPLAY_NAME;
+  const defaultBusyMode: BusyMode = options.defaultBusyMode ?? "steer";
+  const maxAttachmentBytes = options.maxAttachmentBytes ?? DEFAULT_MAX_ATTACHMENT_BYTES;
+  const maxRequestBytes = Math.max(maxAttachmentBytes * 2, 1024 * 1024);
+  const cookieOptions: CookieOptions = options.cookie ?? {};
+
+  let scenarioClockMs: number | null = null;
+  const now = (): number => scenarioClockMs ?? Date.now();
+
+  const store = new ReferenceStore(dbPath);
+  if (options.reset) {
+    store.resetSessionState();
+  }
+
+  const registry = new DeviceRegistry({
+    store: store.devices,
+    cookie: cookieOptions,
+    now,
+  });
+
+  const idempotency = new IdempotencyStore({ now });
+
+  // Wire ApprovalManager -> Hub -> Simulator + SQLite
+  let simulator!: ReferenceSimulator;
+  const approvalManager = new ApprovalManager({
+    now,
+    onRequested: (approval) => {
+      if (simulator.isRehydrating()) {
+        return;
+      }
+      const session = hub.getSession(approval.session_id);
+      if (session !== null) {
+        simulator.appendDurable(session, "approval.requested", approval);
+      }
+    },
+    onResolved: (resolvedEvent, approval) => {
+      if (simulator.isRehydrating()) {
+        return;
+      }
+      const session = hub.getSession(resolvedEvent.session_id);
+      if (session !== null) {
+        simulator.appendDurable(session, "approval.resolved", resolvedEvent);
+      }
+      simulator.onApprovalResolved(resolvedEvent, approval);
+    },
+  });
+
+  const hub = new UspSessionHub({
+    now,
+    approvals: approvalManager,
+    defaultSnapshotEventLimit: options.snapshotEventLimit,
+    defaultMaxRetainedEvents: options.maxRetainedEvents,
+  });
+
+  simulator = new ReferenceSimulator({
+    hub,
+    store,
+    defaultBusyMode,
+    stepDelayMs: options.stepDelayMs,
+    fastStreamTokenDelayMs: options.fastStreamTokenDelayMs,
+    now,
+  });
+
+  // Rehydrate persisted SQLite state or seed the requested scenario.
+  const existingSessions = store.listSessions();
+  if (existingSessions.length > 0) {
+    simulator.setRehydrating(true);
+    try {
+      for (const row of existingSessions) {
+        const log = hub.createSession({
+          id: row.id,
+          title: row.title,
+          default: row.is_default,
+          epoch: row.epoch,
+        });
+        const storedEvents = store.listEvents(row.id);
+        for (const envelope of storedEvents) {
+          const eventType = envelope.event as DurableEventType;
+          const payload = stripDurableFields(envelope.data as Record<string, unknown>);
+          log.appendDurable(eventType, payload as DurableEventPayload<typeof eventType>, {
+            ts: envelope.data.ts,
+          });
+        }
+        if (row.read_seq > 0) {
+          log.advanceReadCursor(row.read_seq);
+        }
+      }
+      for (const pending of store.listPendingApprovals()) {
+        await hub.approvals.createApproval(pending.request);
+      }
+    } finally {
+      simulator.setRehydrating(false);
+    }
+  } else {
+    await seedScenario(options.scenario, {
+      hub,
+      store,
+      simulator,
+      setClock: (ms) => {
+        scenarioClockMs = ms;
+      },
+    });
+  }
+
+  const allowedOriginsSet = new Set<string>();
+  for (const candidate of options.allowedOrigins ?? []) {
+    const normalized = normalizeOriginCandidate(candidate);
+    if (normalized !== null) {
+      allowedOriginsSet.add(normalized);
+    }
+  }
+  const envAppOrigin = normalizeOriginCandidate(process.env.APP_URL);
+  if (envAppOrigin !== null) {
+    allowedOriginsSet.add(envAppOrigin);
+  }
+
+  const getAllowedOrigins = (): string[] => Array.from(allowedOriginsSet);
+
+  const applyCorsHeaders = (request: Request, response: Response): Response => {
+    const origin = request.headers.get("origin");
+    if (origin === null) {
+      return response;
+    }
+    const normalized = normalizeOriginCandidate(origin);
+    if (normalized === null || !allowedOriginsSet.has(normalized)) {
+      return response;
+    }
+    const headers = new Headers(response.headers);
+    headers.set("Access-Control-Allow-Origin", normalized);
+    headers.set("Access-Control-Allow-Credentials", "true");
+    headers.set("Access-Control-Allow-Headers", "Authorization, Content-Type, Last-Event-ID");
+    headers.set("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS");
+    headers.set("Vary", "Origin");
+    return new Response(response.body, {
+      status: response.status,
+      statusText: response.statusText,
+      headers,
+    });
+  };
+
+  const handleRequest = async (request: Request): Promise<Response> => {
+    const url = new URL(request.url);
+    const method = request.method.toUpperCase();
+    const pathname = url.pathname;
+
+    // Health check (compatible with hum.yaml and existing scaffold)
+    if (method === "GET" && pathname === "/health") {
+      return jsonResponse({
+        status: "ok",
+        protocol: USP_PROTOCOL_VERSION,
+        basePath: USP_BASE_PATH,
+        ...(options.scenario !== undefined ? { scenario: options.scenario } : {}),
+      });
+    }
+
+    // CORS preflight for explicitly allowlisted origins
+    if (method === "OPTIONS" && pathname.startsWith(`${USP_BASE_PATH}/`)) {
+      const origin = request.headers.get("origin");
+      const normalized = origin !== null ? normalizeOriginCandidate(origin) : null;
+      if (normalized !== null && allowedOriginsSet.has(normalized)) {
+        return applyCorsHeaders(request, new Response(null, { status: 204 }));
+      }
+      return problemResponse(403, "forbidden", {
+        title: "Origin Rejected",
+        detail: "Preflight Origin is not in the server's allowlist",
+      });
+    }
+
+    if (!pathname.startsWith(`${USP_BASE_PATH}/`) && pathname !== USP_BASE_PATH) {
+      return new Response("Not Found", { status: 404 });
+    }
+
+    const subPath = pathname.slice(USP_BASE_PATH.length);
+
+    // Unauthenticated route: POST /usp/v0/pair
+    if (method === "POST" && subPath === "/pair") {
+      const bodyResult = await readBoundedJsonBody(request, 16 * 1024);
+      if (!bodyResult.ok) {
+        return bodyResult.response;
+      }
+      const parsed = PairRequestSchema.safeParse(bodyResult.data);
+      if (!parsed.success) {
+        return problemResponse(400, "invalid_request", {
+          title: "Invalid Pairing Request",
+          detail: "Request must include code, device_name, and credential ('cookie' or 'bearer')",
+        });
+      }
+      const req = parsed.data;
+      const nowMs = now();
+      const consumed = await store.consumePairingCode(req.code, nowMs);
+      if (consumed === null) {
+        return problemResponse(401, "pairing_invalid", {
+          title: "Invalid or Expired Pairing Code",
+          detail: "The pairing code is unknown, expired, or has already been used",
+        });
+      }
+
+      const token = randomBase64Url(32);
+      const tokenHash = await sha256Hex(token);
+      const deviceId = `dev_${randomBase64Url(12)}`;
+      const createdAt = new Date(nowMs).toISOString();
+
+      store.devices.save({
+        device_id: deviceId,
+        device_name: req.device_name,
+        token_hash: tokenHash,
+        scopes: [...consumed.scopes],
+        credential: req.credential,
+        created_at: createdAt,
+        revoked_at: null,
+      });
+
+      if (req.credential === "cookie") {
+        const body: PairResponse = {
+          device_id: deviceId,
+          scopes: [...consumed.scopes],
+        };
+        return jsonResponse(body, 200, {
+          "Set-Cookie": buildSessionCookieHeader(token, cookieOptions),
+        });
+      }
+
+      const body: PairResponse = {
+        device_id: deviceId,
+        token,
+        scopes: [...consumed.scopes],
+      };
+      return jsonResponse(body, 200);
+    }
+
+    // All remaining /usp/v0/* routes require authentication.
+
+    // GET /usp/v0/info (any valid credential)
+    if (method === "GET" && subPath === "/info") {
+      const auth = await registry.authenticateRequest(request, {
+        requiredScope: null,
+        allowedOrigins: getAllowedOrigins(),
+      });
+      if (!auth.ok) {
+        return auth.response();
+      }
+      const info: InfoResponse = {
+        protocol: USP_PROTOCOL_VERSION,
+        backend_id: backendId,
+        display_name: displayName,
+        default_busy_mode: defaultBusyMode,
+        max_attachment_bytes: maxAttachmentBytes,
+        scopes: [...auth.device.scopes],
+        commands: [...REFERENCE_COMMANDS],
+        capabilities: {
+          create_session: true,
+          steer: true,
+          follow_up: true,
+          stop: true,
+          approvals: true,
+          batch_approvals: true,
+          questions: true,
+          artifacts: true,
+          voice_stt: true,
+          push: false,
+        },
+      };
+      return jsonResponse(info, 200);
+    }
+
+    // DELETE /usp/v0/devices/current (any valid credential)
+    if (method === "DELETE" && subPath === "/devices/current") {
+      const auth = await registry.authenticateRequest(request, {
+        requiredScope: null,
+        allowedOrigins: getAllowedOrigins(),
+      });
+      if (!auth.ok) {
+        return auth.response();
+      }
+      registry.revokeDevice(auth.device.device_id);
+      const headers =
+        auth.authMode === "cookie"
+          ? { "Set-Cookie": buildClearCookieHeader(cookieOptions) }
+          : undefined;
+      return new Response(null, { status: 204, headers });
+    }
+
+    // GET /usp/v0/sessions (scope: read)
+    if (method === "GET" && subPath === "/sessions") {
+      const auth = await registry.authenticateRequest(request, {
+        requiredScope: "read",
+        allowedOrigins: getAllowedOrigins(),
+      });
+      if (!auth.ok) {
+        return auth.response();
+      }
+      await hub.approvals.expirePendingApprovals();
+      return jsonResponse({ sessions: hub.listSessions() }, 200);
+    }
+
+    // POST /usp/v0/sessions (scope: send)
+    if (method === "POST" && subPath === "/sessions") {
+      const auth = await registry.authenticateRequest(request, {
+        requiredScope: "send",
+        allowedOrigins: getAllowedOrigins(),
+      });
+      if (!auth.ok) {
+        return auth.response();
+      }
+      const bodyResult = await readBoundedJsonBody(request, 64 * 1024);
+      if (!bodyResult.ok) {
+        return bodyResult.response;
+      }
+      const parsed = CreateSessionRequestSchema.safeParse(bodyResult.data);
+      if (!parsed.success) {
+        return problemResponse(400, "invalid_request", {
+          detail: parsed.error.message,
+        });
+      }
+      const req = parsed.data;
+      const result = await idempotency.execute(
+        {
+          deviceId: auth.device.device_id,
+          route: "POST /usp/v0/sessions",
+          idempotencyKey: req.idempotency_key,
+        },
+        req,
+        () => {
+          const sessionId = `sess_${randomBase64Url(9)}`;
+          const title = req.title?.trim() || "New Session";
+          const log = hub.createSession({ id: sessionId, title });
+          const summary = log.getSummary();
+          store.saveSession({
+            id: summary.id,
+            title: summary.title,
+            status: summary.status,
+            is_default: summary.default === true,
+            epoch: summary.epoch,
+            last_seq: summary.last_seq,
+            read_seq: summary.read_seq,
+            updated_at: summary.updated_at,
+          });
+          return { session: summary };
+        },
+      );
+      if (result.status === "conflict") {
+        return problemResponse(409, "invalid_request", {
+          title: result.problem.title,
+          detail: result.problem.detail,
+        });
+      }
+      return jsonResponse(result.value, 201);
+    }
+
+    // GET /usp/v0/attention (scope: read)
+    if (method === "GET" && subPath === "/attention") {
+      const auth = await registry.authenticateRequest(request, {
+        requiredScope: "read",
+        allowedOrigins: getAllowedOrigins(),
+      });
+      if (!auth.ok) {
+        return auth.response();
+      }
+      await hub.approvals.expirePendingApprovals();
+      return jsonResponse(hub.getAttention(), 200);
+    }
+
+    // GET /usp/v0/events (scope: read)
+    if (method === "GET" && subPath === "/events") {
+      const auth = await registry.authenticateRequest(request, {
+        requiredScope: "read",
+        allowedOrigins: getAllowedOrigins(),
+      });
+      if (!auth.ok) {
+        return auth.response();
+      }
+      await hub.approvals.expirePendingApprovals();
+      return hub.openBackendStream({
+        keepaliveIntervalMs: options.keepaliveIntervalMs,
+        signal: request.signal,
+      });
+    }
+
+    // POST /usp/v0/approvals/resolve (scope: approve)
+    if (method === "POST" && subPath === "/approvals/resolve") {
+      const auth = await registry.authenticateRequest(request, {
+        requiredScope: "approve",
+        allowedOrigins: getAllowedOrigins(),
+      });
+      if (!auth.ok) {
+        return auth.response();
+      }
+      const bodyResult = await readBoundedJsonBody(request, 256 * 1024);
+      if (!bodyResult.ok) {
+        return bodyResult.response;
+      }
+      const parsed = ResolveApprovalsRequestSchema.safeParse(bodyResult.data);
+      if (!parsed.success) {
+        return problemResponse(400, "invalid_request", {
+          detail: parsed.error.message,
+        });
+      }
+      const req = parsed.data;
+      const execResult = await idempotency.execute(
+        {
+          deviceId: auth.device.device_id,
+          route: "POST /usp/v0/approvals/resolve",
+          idempotencyKey: req.idempotency_key,
+        },
+        req,
+        async () => {
+          const batch = await hub.approvals.resolveBatch(req, {
+            allowBatch: true,
+            resolvedBy: auth.device.device_id,
+          });
+          if (!batch.ok) {
+            return { status: batch.status, body: batch.problem, isProblem: true as const };
+          }
+          return {
+            status: 200 as const,
+            body: { results: batch.results },
+            isProblem: false as const,
+          };
+        },
+      );
+      if (execResult.status === "conflict") {
+        return problemResponse(409, "invalid_request", {
+          title: execResult.problem.title,
+          detail: execResult.problem.detail,
+        });
+      }
+      if (execResult.value.isProblem) {
+        return problemResponse(execResult.value.status, execResult.value.body.code, {
+          title: execResult.value.body.title,
+          detail: execResult.value.body.detail,
+        });
+      }
+      return jsonResponse(execResult.value.body, 200);
+    }
+
+    // GET /usp/v0/artifacts/:id (scope: read)
+    const artifactMatch = /^\/artifacts\/([^/]+)$/.exec(subPath);
+    if (method === "GET" && artifactMatch?.[1] !== undefined) {
+      const auth = await registry.authenticateRequest(request, {
+        requiredScope: "read",
+        allowedOrigins: getAllowedOrigins(),
+      });
+      if (!auth.ok) {
+        return auth.response();
+      }
+      const artifactId = decodeURIComponent(artifactMatch[1]);
+      const stored = store.getArtifact(artifactId);
+      if (stored === null) {
+        return problemResponse(404, "not_found", {
+          detail: `Artifact "${artifactId}" not found`,
+        });
+      }
+      const headers = new Headers({
+        "Content-Type": stored.metadata.mime_type,
+        ETag: stored.etag,
+        "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy": "sandbox; default-src 'none'",
+        "Cache-Control": "private, max-age=31536000, immutable",
+      });
+      if (request.headers.get("if-none-match") === stored.etag) {
+        return new Response(null, { status: 304, headers });
+      }
+      return new Response(Buffer.from(stored.body), { status: 200, headers });
+    }
+
+    // POST /usp/v0/transcribe (scope: send)
+    if (method === "POST" && subPath === "/transcribe") {
+      const auth = await registry.authenticateRequest(request, {
+        requiredScope: "send",
+        allowedOrigins: getAllowedOrigins(),
+      });
+      if (!auth.ok) {
+        return auth.response();
+      }
+      const contentType = (request.headers.get("content-type") ?? "").toLowerCase();
+      const isSupported = SUPPORTED_AUDIO_PREFIXES.some((prefix) => contentType.startsWith(prefix));
+      if (!isSupported) {
+        return problemResponse(400, "invalid_request", {
+          detail: `Unsupported audio Content-Type "${contentType || "(missing)"}"`,
+        });
+      }
+      const audioBytes = new Uint8Array(await request.arrayBuffer());
+      if (audioBytes.byteLength === 0) {
+        return problemResponse(400, "invalid_request", {
+          detail: "Audio payload must not be empty",
+        });
+      }
+      if (audioBytes.byteLength > maxAttachmentBytes) {
+        return problemResponse(413, "payload_too_large", {
+          detail: `Audio payload exceeds maximum size of ${maxAttachmentBytes} bytes`,
+        });
+      }
+      const digest = await sha256Hex(audioBytes);
+      return jsonResponse(
+        {
+          text: `Check this afternoon's calendar conflicts and draft a reply. [mock-stt:${audioBytes.byteLength}B:${digest.slice(0, 8)}]`,
+        },
+        200,
+      );
+    }
+
+    // Push endpoints (deferred to push work)
+    if (
+      (method === "POST" && subPath === "/push/subscriptions") ||
+      (method === "DELETE" && /^\/push\/subscriptions\/[^/]+$/.test(subPath))
+    ) {
+      const auth = await registry.authenticateRequest(request, {
+        requiredScope: "read",
+        allowedOrigins: getAllowedOrigins(),
+      });
+      if (!auth.ok) {
+        return auth.response();
+      }
+      return problemResponse(501, "capability_unsupported", {
+        detail: "Push notifications are not enabled on this backend",
+      });
+    }
+
+    // Session-scoped routes: /sessions/:id/{events,history,messages,read,stop}
+    const sessionMatch = /^\/sessions\/([^/]+)\/(events|history|messages|read|stop)$/.exec(subPath);
+    if (sessionMatch?.[1] !== undefined && sessionMatch[2] !== undefined) {
+      const sessionId = decodeURIComponent(sessionMatch[1]);
+      const action = sessionMatch[2];
+
+      if (method === "GET" && action === "events") {
+        const auth = await registry.authenticateRequest(request, {
+          requiredScope: "read",
+          allowedOrigins: getAllowedOrigins(),
+        });
+        if (!auth.ok) {
+          return auth.response();
+        }
+        await hub.approvals.expirePendingApprovals();
+        const streamResponse = hub.openSessionStream(sessionId, request, {
+          keepaliveIntervalMs: options.keepaliveIntervalMs,
+        });
+        if (streamResponse === null) {
+          return problemResponse(404, "not_found", {
+            detail: `Session "${sessionId}" not found`,
+          });
+        }
+        return streamResponse;
+      }
+
+      if (method === "GET" && action === "history") {
+        const auth = await registry.authenticateRequest(request, {
+          requiredScope: "read",
+          allowedOrigins: getAllowedOrigins(),
+        });
+        if (!auth.ok) {
+          return auth.response();
+        }
+        const session = hub.getSession(sessionId);
+        if (session === null) {
+          return problemResponse(404, "not_found", {
+            detail: `Session "${sessionId}" not found`,
+          });
+        }
+        const rawQuery: Record<string, unknown> = {};
+        const beforeSeqParam = url.searchParams.get("before_seq");
+        const limitParam = url.searchParams.get("limit");
+        if (beforeSeqParam !== null) {
+          rawQuery.before_seq = Number(beforeSeqParam);
+        }
+        if (limitParam !== null) {
+          rawQuery.limit = Number(limitParam);
+        }
+        const parsedQuery = HistoryQuerySchema.safeParse(rawQuery);
+        if (!parsedQuery.success) {
+          return problemResponse(400, "invalid_request", {
+            detail: parsedQuery.error.message,
+          });
+        }
+        return jsonResponse(session.getHistory(parsedQuery.data), 200);
+      }
+
+      if (method === "POST" && action === "messages") {
+        const auth = await registry.authenticateRequest(request, {
+          requiredScope: "send",
+          allowedOrigins: getAllowedOrigins(),
+        });
+        if (!auth.ok) {
+          return auth.response();
+        }
+        const session = hub.getSession(sessionId);
+        if (session === null) {
+          return problemResponse(404, "not_found", {
+            detail: `Session "${sessionId}" not found`,
+          });
+        }
+        const bodyResult = await readBoundedJsonBody(request, maxRequestBytes);
+        if (!bodyResult.ok) {
+          return bodyResult.response;
+        }
+        const parsed = SendMessageRequestSchema.safeParse(bodyResult.data);
+        if (!parsed.success) {
+          return problemResponse(400, "invalid_request", {
+            detail: parsed.error.message,
+          });
+        }
+        const req = parsed.data;
+        if (req.attachments !== undefined) {
+          for (const attachment of req.attachments) {
+            const decodedSize = estimateDecodedBase64Bytes(attachment.data);
+            if (decodedSize > maxAttachmentBytes) {
+              return problemResponse(413, "payload_too_large", {
+                detail: `Attachment "${attachment.name}" exceeds max_attachment_bytes (${maxAttachmentBytes})`,
+              });
+            }
+          }
+        }
+
+        const execResult = await idempotency.execute(
+          {
+            deviceId: auth.device.device_id,
+            route: `POST /usp/v0/sessions/${sessionId}/messages`,
+            idempotencyKey: req.idempotency_key,
+          },
+          req,
+          () => simulator.handleSendMessage(session, req, auth.device.device_id),
+        );
+        if (execResult.status === "conflict") {
+          return problemResponse(409, "invalid_request", {
+            title: execResult.problem.title,
+            detail: execResult.problem.detail,
+          });
+        }
+        const outcome = execResult.value;
+        if (!outcome.ok) {
+          return problemResponse(outcome.status, outcome.problem.code, {
+            title: outcome.problem.title,
+            detail: outcome.problem.detail,
+          });
+        }
+        return jsonResponse(outcome.body, outcome.status);
+      }
+
+      if (method === "POST" && action === "read") {
+        const auth = await registry.authenticateRequest(request, {
+          requiredScope: "read",
+          allowedOrigins: getAllowedOrigins(),
+        });
+        if (!auth.ok) {
+          return auth.response();
+        }
+        const session = hub.getSession(sessionId);
+        if (session === null) {
+          return problemResponse(404, "not_found", {
+            detail: `Session "${sessionId}" not found`,
+          });
+        }
+        const bodyResult = await readBoundedJsonBody(request, 16 * 1024);
+        if (!bodyResult.ok) {
+          return bodyResult.response;
+        }
+        const parsed = ReadCursorRequestSchema.safeParse(bodyResult.data);
+        if (!parsed.success) {
+          return problemResponse(400, "invalid_request", {
+            detail: parsed.error.message,
+          });
+        }
+        const readSeq = session.advanceReadCursor(parsed.data.seq);
+        store.updateSessionReadSeq(session.id, readSeq);
+        return jsonResponse({ read_seq: readSeq }, 200);
+      }
+
+      if (method === "POST" && action === "stop") {
+        const auth = await registry.authenticateRequest(request, {
+          requiredScope: "send",
+          allowedOrigins: getAllowedOrigins(),
+        });
+        if (!auth.ok) {
+          return auth.response();
+        }
+        const session = hub.getSession(sessionId);
+        if (session === null) {
+          return problemResponse(404, "not_found", {
+            detail: `Session "${sessionId}" not found`,
+          });
+        }
+        const bodyResult = await readBoundedJsonBody(request, 16 * 1024);
+        if (!bodyResult.ok) {
+          return bodyResult.response;
+        }
+        const parsed = StopRequestSchema.safeParse(bodyResult.data);
+        if (!parsed.success) {
+          return problemResponse(400, "invalid_request", {
+            detail: parsed.error.message,
+          });
+        }
+        const req = parsed.data;
+        const execResult = await idempotency.execute(
+          {
+            deviceId: auth.device.device_id,
+            route: `POST /usp/v0/sessions/${sessionId}/stop`,
+            idempotencyKey: req.idempotency_key,
+          },
+          req,
+          () => simulator.handleStop(session, req.target_id),
+        );
+        if (execResult.status === "conflict") {
+          return problemResponse(409, "invalid_request", {
+            title: execResult.problem.title,
+            detail: execResult.problem.detail,
+          });
+        }
+        return jsonResponse(execResult.value, 200);
+      }
+    }
+
+    return problemResponse(404, "not_found", {
+      detail: `Unknown USP endpoint: ${method} ${pathname}`,
+    });
+  };
+
+  const server = Bun.serve({
+    hostname,
+    port,
+    async fetch(request) {
+      const response = await handleRequest(request);
+      return applyCorsHeaders(request, response);
+    },
+  });
+
+  const boundHost = server.hostname ?? hostname;
+  const boundPort = server.port ?? port;
+  const serverUrl = `http://${boundHost}:${boundPort}`;
+  allowedOriginsSet.add(serverUrl);
+  if (boundHost === "127.0.0.1") {
+    allowedOriginsSet.add(`http://localhost:${boundPort}`);
+  }
+
+  let stopped = false;
+
+  return {
+    server,
+    hostname: boundHost,
+    port: boundPort,
+    url: serverUrl,
+    dbPath,
+    scenario: options.scenario,
+    store,
+    registry,
+    hub,
+    simulator,
+    async mintPairingCode(mintOptions = {}): Promise<MintedPairingLink> {
+      const minted = await store.mintPairingCode(mintOptions);
+      const baseUrl = mintOptions.baseUrl ?? serverUrl;
+      return {
+        ...minted,
+        url: formatPairingUrl(baseUrl, minted.code),
+      };
+    },
+    stop(): void {
+      if (stopped) {
+        return;
+      }
+      stopped = true;
+      simulator.shutdown();
+      hub.closeAllStreams();
+      void server.stop(true);
+      store.close();
+    },
+  };
+}
