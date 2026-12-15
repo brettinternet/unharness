@@ -31,8 +31,8 @@ It is built first for people who run a self-hosted, always-on assistant and reac
 app today, and second for people who want their coding agents in the same pocket client through a
 bridge.
 
-**Status:** Early workspace scaffold (`packages/protocol`, `packages/reference-server`,
-`apps/web`). The protocol is a draft (`usp/1`) and changes freely until it has carried daily use.
+**Status:** Stable `usp/1` wire contract (`packages/protocol`, `packages/reference-server`,
+`apps/web`), verified end-to-end on real iPhone PWA and desktop deployments.
 
 ## Documentation
 
@@ -46,6 +46,9 @@ bridge.
 - [Security Model](docs/security.md) — Transport & post-quantum verification, pairing and
   header-only auth, scoped credentials, on-device `action_hash` verification, exfiltration-safe
   rendering, and content-free push with sealed previews.
+- [Household Container Deployment Guide](docs/deployment.md) — Hardened 1-container-per-person
+  deployment behind Traefik + Cloudflare Tunnel or Tailscale Serve, hybrid post-quantum TLS/SSH
+  verification, `/usp/v1/pair` rate-limiting, and iPhone PWA + sealed-preview setup.
 - [Personal Agent Integration Guide](docs/agent-integration.md) — Refactoring a durable personal
   agent onto USP and containerizing per household member.
 - [iOS Shortcut Recipe](docs/ios-shortcut.md) — Minting a `send`-only device token and sharing
