@@ -69,6 +69,7 @@ export interface MessageRow {
   channel?: string;
   disposition?: "started" | "steered" | "queued" | "handled";
   queueStatus?: MessageQueueStatus;
+  timestamp?: string;
   text: string;
   artifactRefs: ArtifactRef[];
   live?: boolean;
@@ -525,6 +526,7 @@ export function buildSettledTimeline(
             disposition: env.data.disposition,
             queueStatus: messageStatuses.get(env.data.message_id),
             text,
+            timestamp: env.data.ts,
             artifactRefs,
           };
           messageRowIndexById.set(env.data.message_id, rows.length);

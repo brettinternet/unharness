@@ -20,12 +20,14 @@ import {
   type MessageRow,
   type TimelineRow,
 } from "../lib/timeline";
+import { useCopyFeedback } from "../lib/useCopyFeedback";
 import type { OptimisticMessage, ThreadState } from "../state/reducer";
 import { useAppStore } from "../state/store";
 import { ActivityLine } from "./ActivityLine";
 import { ApprovalCard, CollapsedApprovalRow } from "./ApprovalCard";
 import { ArtifactChip } from "./ArtifactChip";
 import { DraftCard } from "./DraftCard";
+import { CheckIcon, CopyIcon } from "./Icons";
 import { MarkdownContent } from "./MarkdownContent";
 import { CollapsedQuestionRow, QuestionCard } from "./QuestionCard";
 
@@ -149,7 +151,7 @@ const MessageRowView = memo(function MessageRowView({
           <span className="text-[var(--text-xs)] text-[var(--text-muted)]">{channelLabel}</span>
         ) : null}
         <div
-          className={`max-w-[85%] whitespace-pre-wrap break-words rounded-2xl bg-[var(--surface-user-bubble)] px-3.5 py-2 text-[var(--text-base)] leading-[var(--leading-prose)] ${
+          className={`max-w-[85%] whitespace-pre-wrap break-words rounded-[1.25rem] rounded-br-[0.375rem] bg-[var(--surface-user-bubble)] px-3.5 py-2 text-[var(--text-base)] leading-[var(--leading-prose)] ${
             isCanceled
               ? "text-[var(--text-muted)] line-through opacity-75"
               : "text-[var(--text-primary)]"
@@ -238,9 +240,42 @@ const MessageRowView = memo(function MessageRowView({
             ))}
         </div>
       ) : null}
+      {!row.live && row.text.length > 0 ? (
+        <MessageActions text={row.text} timestamp={row.timestamp} />
+      ) : null}
     </article>
   );
 });
+
+const timeFormatter = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
+
+function formatMessageTime(timestamp: string | undefined): string | null {
+  if (!timestamp) return null;
+  const ms = Date.parse(timestamp);
+  return Number.isNaN(ms) ? null : timeFormatter.format(ms);
+}
+
+function MessageActions({ text, timestamp }: { text: string; timestamp?: string }) {
+  const { copied, copy } = useCopyFeedback(text);
+  const time = formatMessageTime(timestamp);
+  return (
+    <div
+      data-testid="message-actions"
+      className="flex items-center gap-1 text-[var(--text-xs)] text-[var(--text-muted)]"
+    >
+      <button
+        type="button"
+        data-testid="copy-message-button"
+        aria-label="Copy message"
+        onClick={copy}
+        className="state-transition flex h-7 w-7 items-center justify-center rounded-lg hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
+      >
+        {copied ? <CheckIcon size={14} /> : <CopyIcon size={14} />}
+      </button>
+      {time ? <time dateTime={timestamp}>{time}</time> : null}
+    </div>
+  );
+}
 
 const OptimisticMessageRowView = memo(function OptimisticMessageRowView({
   item,
@@ -287,7 +322,7 @@ const OptimisticMessageRowView = memo(function OptimisticMessageRowView({
       className="flex flex-col items-end gap-1"
     >
       <div
-        className={`max-w-[85%] whitespace-pre-wrap break-words rounded-2xl bg-[var(--surface-user-bubble)] px-3.5 py-2 text-[var(--text-base)] leading-[var(--leading-prose)] text-[var(--text-primary)] ${
+        className={`max-w-[85%] whitespace-pre-wrap break-words rounded-[1.25rem] rounded-br-[0.375rem] bg-[var(--surface-user-bubble)] px-3.5 py-2 text-[var(--text-base)] leading-[var(--leading-prose)] text-[var(--text-primary)] ${
           item.status === "waiting" ? "opacity-75" : ""
         }`}
       >
@@ -1048,7 +1083,7 @@ export const ThreadView = memo(function ThreadView({
       data-window-start={effectiveStart}
       data-window-end={effectiveEnd}
       data-has-more-history={thread?.hasMoreHistory ? "true" : "false"}
-      className="relative flex flex-col gap-3"
+      className="relative flex flex-col gap-5"
     >
       <SettledRowList
         rows={visibleSettledRows}

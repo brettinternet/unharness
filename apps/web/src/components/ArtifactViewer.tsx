@@ -11,6 +11,7 @@ import {
 } from "../lib/artifacts";
 import type { ArtifactRef } from "../lib/timeline";
 import { DraftCard } from "./DraftCard";
+import { CloseIcon } from "./Icons";
 import { MarkdownContent } from "./MarkdownContent";
 
 export interface ArtifactViewerProps {
@@ -372,7 +373,7 @@ export const ArtifactViewer = memo(function ArtifactViewer({
               onClick={onClose}
               className="touch-target state-transition flex items-center justify-center rounded-xl text-[var(--text-lg)] text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
             >
-              ×
+              <CloseIcon />
             </button>
           </div>
         </header>

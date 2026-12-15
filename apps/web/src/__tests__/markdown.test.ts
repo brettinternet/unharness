@@ -14,6 +14,17 @@ function renderMd(markdown: string): string {
   return renderToStaticMarkup(createElement(MarkdownContent, { text: markdown }));
 }
 
+describe("Markdown code block copy bar", () => {
+  test("renders language label and copy button with escaped code", () => {
+    const html = renderMd('```ts\nconst a = "<script>";\n```');
+    expect(html).toContain('data-testid="copy-code-button"');
+    expect(html).toContain('aria-label="Copy code"');
+    expect(html).toContain("ts</span>");
+    expect(html).toContain("&lt;script&gt;");
+    expect(html).not.toMatch(/<script\b/i);
+  });
+});
+
 describe("Markdown XSS and exfiltration defenses", () => {
   test("strips raw HTML tags, scripts, styles, comments, and event-handler vectors", () => {
     const vectors = [

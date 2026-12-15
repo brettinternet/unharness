@@ -25,6 +25,7 @@ import { generateUuidV7 } from "../lib/uuidv7";
 import { mergeTranscriptIntoDraft } from "../lib/voice";
 import { type BackendState, useAppStore } from "../state/store";
 import { AttachmentChips } from "./AttachmentChips";
+import { CloseIcon } from "./Icons";
 import { VoiceRecorder } from "./VoiceRecorder";
 
 const LONG_PRESS_MS = 450;
@@ -644,7 +645,7 @@ export function Composer({
               onClick={onDismissReplyTarget}
               className="state-transition flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[var(--attention-fg)] hover:bg-[var(--surface-canvas)]/50"
             >
-              ×
+              <CloseIcon />
             </button>
           </div>
         ) : null}

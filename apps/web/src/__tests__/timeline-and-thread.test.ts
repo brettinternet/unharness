@@ -119,6 +119,7 @@ describe("timeline builder and activity line collapsing", () => {
       expect(message.text).toBe("Good morning! You have 3 meetings.");
       // Covers trailing non-visual run.finished at seq 7 so scrolling to bottom clears unread.
       expect(message.endSeq).toBe(7);
+      expect(message.timestamp).toBe("2026-12-14T15:00:43.000Z");
     }
   });
 

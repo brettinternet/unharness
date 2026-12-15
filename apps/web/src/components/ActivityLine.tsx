@@ -5,6 +5,7 @@ import {
   type ArtifactRef,
   formatDurationMs,
 } from "../lib/timeline";
+import { ChevronDownIcon, ChevronRightIcon } from "./Icons";
 
 function getStepDuration(step: ActivityStep): string | null {
   if (!step.startedAt || !step.completedAt) return null;
@@ -75,7 +76,15 @@ const ActivityStepItem = memo(function ActivityStepItem({
             aria-hidden="true"
             className="shrink-0 text-[var(--text-xs)] text-[var(--text-muted)]"
           >
-            {expandable ? (open ? "▾" : "▸") : "·"}
+            {expandable ? (
+              open ? (
+                <ChevronDownIcon size={12} />
+              ) : (
+                <ChevronRightIcon size={12} />
+              )
+            ) : (
+              "·"
+            )}
           </span>
           <span className="truncate">{step.label}</span>
         </span>
@@ -173,12 +182,12 @@ export const ActivityLine = memo(function ActivityLine({
         className="touch-target state-transition flex w-full items-center gap-2 rounded-xl px-1 text-left text-[var(--text-xs)] text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-secondary)]"
       >
         <span aria-hidden="true" className="shrink-0">
-          {expanded ? "▾" : "▸"}
+          {expanded ? <ChevronDownIcon size={12} /> : <ChevronRightIcon size={12} />}
         </span>
         {row.active ? (
           <span
             aria-hidden="true"
-            className="inline-block h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--accent)]"
+            className="inline-block h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--accent)] animate-calm-pulse"
           />
         ) : null}
         <span className="truncate">{row.summary}</span>

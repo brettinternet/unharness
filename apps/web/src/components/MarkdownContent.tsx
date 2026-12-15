@@ -5,6 +5,35 @@ import {
   parseMarkdownBlock,
   splitMarkdownBlocks,
 } from "../lib/markdown";
+import { useCopyFeedback } from "../lib/useCopyFeedback";
+import { CheckIcon, CopyIcon } from "./Icons";
+
+function CodeBlock({ lang, code }: { lang: string; code: string }) {
+  const { copied, copy } = useCopyFeedback(code);
+  return (
+    <div
+      data-code-lang={lang || undefined}
+      className="my-2 overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-code)]"
+    >
+      <div className="flex items-center justify-between bg-[var(--surface-code-header)] py-1 pr-1.5 pl-3 text-[var(--text-xs)] text-[var(--text-muted)]">
+        <span className="font-mono">{lang || "code"}</span>
+        <button
+          type="button"
+          data-testid="copy-code-button"
+          aria-label="Copy code"
+          onClick={copy}
+          className="state-transition flex items-center gap-1 rounded-lg px-2 py-1 hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
+        >
+          {copied ? <CheckIcon size={14} /> : <CopyIcon size={14} />}
+          {copied ? "Copied" : "Copy"}
+        </button>
+      </div>
+      <pre className="overflow-x-auto p-3 text-[var(--text-sm)] leading-[1.5] text-[var(--text-primary)]">
+        <code>{code}</code>
+      </pre>
+    </div>
+  );
+}
 
 function extractPlainText(nodes: readonly InlineNode[]): string {
   let out = "";
@@ -42,7 +71,7 @@ function renderInlineNodes(
         return (
           <code
             key={key}
-            className="rounded bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[0.875em] text-[var(--text-primary)]"
+            className="rounded-md border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[0.875em] text-[var(--text-primary)]"
           >
             {node.text}
           </code>
@@ -151,17 +180,10 @@ function renderBlock(block: MarkdownBlock, keyPrefix: string) {
       }
     }
     case "code":
-      return (
-        <pre
-          data-code-lang={block.lang || undefined}
-          className="my-2 overflow-x-auto rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-3 text-[var(--text-sm)] leading-[1.5] text-[var(--text-primary)]"
-        >
-          <code>{block.code}</code>
-        </pre>
-      );
+      return <CodeBlock lang={block.lang} code={block.code} />;
     case "blockquote":
       return (
-        <blockquote className="my-2 border-l-2 border-[var(--border-strong)] pl-3 text-[var(--text-secondary)]">
+        <blockquote className="my-2 border-l-[3px] border-[var(--border-strong)] pl-3.5 text-[var(--text-secondary)]">
           {block.blocks.map((inner, idx) => (
             <Fragment key={`${keyPrefix}-bq-${idx}`}>
               {renderBlock(inner, `${keyPrefix}-bq-${idx}`)}
@@ -197,7 +219,7 @@ function renderBlock(block: MarkdownBlock, keyPrefix: string) {
       return <hr className="my-3 border-0 border-t border-[var(--border-subtle)]" />;
     case "table":
       return (
-        <div className="my-2 overflow-x-auto">
+        <div className="my-2 overflow-x-auto rounded-xl border border-[var(--border-subtle)]">
           <table className="w-full border-collapse text-left text-[var(--text-sm)]">
             <thead>
               <tr className="border-b border-[var(--border-strong)]">
