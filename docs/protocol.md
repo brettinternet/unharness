@@ -447,11 +447,17 @@ next open.
 ```
 
 - `kind` is `approval | question | message`; `target_id` names the card or message to open.
-- `badge` is the backend's current count of pending approvals plus open questions. The worker sets
-  the app badge from it.
+- `badge` is the backend's current count of pending approvals plus open questions. On declarative
+  engines the top-level `app_badge` integer sets the icon badge directly; on non-declarative
+  engines the worker sets it from `badge` via `navigator.setAppBadge()`.
 - Every doorbell MUST produce a visible notification. iOS revokes subscriptions that receive silent
   pushes, so push is never used for background sync.
-- Notifications use `session_id` as their `tag` so repeated doorbells collapse.
+- Notifications use `session_id` as their `tag` so repeated doorbells collapse on engines that
+  coalesce tags (note: iOS 18.4+ currently stacks matching tags in Notification Center per WebKit
+  bug 319860, so clients should not depend on tag replacement to hide stale prompts).
+- Backends MUST set the VAPID `sub` claim to a real `https://` origin (such as the home backend's
+  HTTPS URL) or a real `mailto:` domain; Apple APNs (`web.push.apple.com`) rejects synthetic
+  `.test` domains.
 - `POST /push/subscriptions` takes the browser's `PushSubscription` JSON plus an optional
   `preview_key`, and is idempotent by `(device_id, endpoint)`: re-registering updates and returns
   the existing subscription ID. Re-registering with `preview_key: null` (or omitted) deletes any
@@ -476,20 +482,31 @@ What a notification says is the device's choice, made in client settings:
    tag, expired doorbell, unreachable backend), the worker shows a fixed prompt built from cached
    backend metadata (_"Approval waiting · Personal Assistant"_).
 
-### Delivery Format (Provisional)
+### Delivery Format
 
-The push message body is a declarative push message (W3C Push API): top-level `web_push: 8030` and a
-`notification` object with `mutable: true`, fixed generic `title` and `body` strings chosen by
-`kind`, `navigate: "<home origin>/#open=<session_id>/<target_id>"`, `tag: "<session_id>"`,
-`app_badge` set from `badge`, and `data` holding the doorbell. Engines with declarative support show
-the generic notification and update the badge even when the service worker never runs, which removes
-the revocation risk above; when the worker does run on `notification.mutable: true`, Safari hands
-the proposed notification on `event.notification` (with `event.data === null`) and the worker
-replaces it as described under Notification Text. Engines without declarative support hand the same
-JSON to the worker on `event.data`. The client strips `#open=` from history like `#pair=`.
+The push message body is a declarative push message (W3C Push API):
 
-This wrapper and sealed previews are unproven on iOS. A push spike on a real iPhone confirms or
-replaces them before the push work starts.
+- Top-level `web_push: 8030`, `mutable: true`, and integer `app_badge` set from `badge` (putting
+  `app_badge` only inside `notification` leaves `event.appBadge === null` on iOS WebKit).
+- A `notification` object with `mutable: true` (retained alongside top-level `mutable: true` for
+  Safari 18.4+ compatibility), fixed generic `title` and `body` strings chosen by `kind`, a **full
+  absolute HTTPS** `navigate: "<home origin>/#open=<session_id>/<target_id>"` (origin-relative
+  `/#open=...` is rejected by WebKit's declarative parser and falls back to classic push),
+  `tag: "<session_id>"`, and `data` holding the doorbell.
+
+Engines with declarative support show the generic notification and update the Home Screen badge
+even when the service worker fails or is absent, which removes the silent-push revocation risk.
+When the worker runs on a mutable declarative push, Safari hands the proposed notification on
+`event.notification` (with `event.data === null` and `event.appBadge` populated from top-level
+`app_badge`) and the worker replaces it via `registration.showNotification(...)` as described under
+Notification Text. **Do not await `navigator.setAppBadge()` inside a declarative push SW handler
+(`event.notification !== null`):** on iOS WebKit it hangs inside `event.waitUntil()`, causing a
+timeout back to the generic fallback; rely on top-level `app_badge` instead, and call
+`navigator.setAppBadge()` only on the classic non-declarative path (`event.data !== null`). Engines
+without declarative support hand the same JSON to the worker on `event.data`. Tapping the
+notification opens or focuses the installed PWA with `#open=<session_id>/<target_id>` (delivered on
+load or via `hashchange`), and the client strips `#open=` from history with
+`history.replaceState` like `#pair=`.
 
 ## 10. Bridging ACP
 

@@ -131,13 +131,14 @@ Every string returned by an LLM or tool is treated as untrusted input:
   `backend_id`, `session_id`, `target_id`, `urgency`, `expires_at`, `badge`) and fixed generic
   notification strings. Content is fetched directly from the user's backend over private HTTPS once
   the client wakes.
-- **Sealed previews** (design; unproven on iOS until the push spike): A device that wants
-  notification text generates a 256-bit key, keeps it as a non-extractable AES-GCM key in IndexedDB,
-  and registers it once with its push subscription over the hybrid TLS session. The backend seals a short title and body with AES-256-GCM under a fresh
+- **Sealed previews:** A device that wants notification text generates a 256-bit key, keeps it as a
+  non-extractable AES-GCM key in IndexedDB, and registers it once with its push subscription over
+  the hybrid TLS session. The backend seals a short title and body with AES-256-GCM under a fresh
   96-bit random nonce, with the doorbell metadata as associated data so a preview cannot be spliced
   onto another doorbell. Relays hold only ciphertext, and a recorded push stays sealed even if the
-  classical Web Push envelope is later broken. The key is deleted with the subscription or the
-  device. Previews are off unless the device registers a key.
+  classical Web Push envelope is later broken. Verified on iOS Home Screen PWAs with the backend
+  unreachable. The key is deleted with the subscription or the device. Previews are off unless the
+  device registers a key.
 - **Native distribution needs a relay:** APNs accepts pushes only from the app publisher's key. A
   self-built app with a personal `.p8` key needs no relay; a publicly distributed native client
   needs a stateless doorbell relay, which would see only the same content-free metadata and sealed
