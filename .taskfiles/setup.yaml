@@ -4,16 +4,21 @@ version: "3"
 
 tasks:
   init:
-    desc: Install tools, workspace dependencies, local env files, and Git hooks
+    desc: Install tools, workspace dependencies, browsers, local env files, and Git hooks
     cmds:
       - task: mise
       - task: deps
+      - task: browsers
       - task: env:init
       - task: lefthook
 
   deps:
     desc: Install Bun workspace dependencies from lockfile
     cmd: mise exec bun -- bun install --frozen-lockfile
+
+  browsers:
+    desc: Install Playwright Chromium for E2E checks
+    cmd: mise exec bun -- bunx playwright install chromium
 
   mise:
     desc: Trust this repo's mise config and install pinned tools

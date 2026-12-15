@@ -19,6 +19,8 @@
       "packages/**/*.jsx",
       "scripts/**/*.ts",
       "scripts/**/*.js",
+      "e2e/**/*.ts",
+      "e2e/**/*.json",
       "apps/**/*.json",
       "packages/**/*.json",
       "*.json",

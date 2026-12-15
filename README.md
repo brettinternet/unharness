@@ -119,6 +119,56 @@ bun run --cwd apps/web dev
 task check:web-bundle
 ```
 
+## E2E and performance checks (`task e2e`)
+
+`task e2e` builds `apps/web/dist`, starts `packages/reference-server` in named scenarios serving the
+built client same-origin at `/`, and runs Playwright checks in `e2e/`:
+
+- `e2e/fast-stream.test.ts` — Traces `fast-stream` (100 tokens/s) at 4x CPU throttle and fails if
+  any main-thread task exceeds 50 ms or the view fails to stay pinned to the end.
+- `e2e/long-thread.test.ts` — Pages through `long-thread` (2,000 durable events) and fails if
+  rendered rows (> 80), DOM nodes (> 1,500), or scroll-anchor jump (> 2 px) exceed budget.
+- `e2e/offline-resume.test.ts` — Guards `offline-resume` live-to-durable replacement and reload
+  resume without duplicate messages.
+- `e2e/markdown-injection.test.ts` — Guards against raw HTML/script execution, `javascript:`/`data:`
+  links, and automatic remote Markdown image fetches.
+
+Install Playwright's Chromium binary once per machine with `task setup:browsers` (included in
+`task init`).
+
+### Adding a scenario check
+
+Keep `e2e/` small: each client item adds the one check that proves its critical path. Create a new
+file `e2e/<scenario>.test.ts` using `launchE2EBrowser` and `withScenario` from `e2e/helpers.ts`:
+
+```ts
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import type { Browser } from "playwright";
+import { launchE2EBrowser, withScenario } from "./helpers";
+
+let browser: Browser;
+
+beforeAll(async () => {
+    browser = await launchE2EBrowser();
+});
+
+afterAll(async () => {
+    await browser?.close();
+});
+
+describe("E2E: approval-race", () => {
+    test("verifies action_hash binding and resolves once", async () => {
+        await withScenario(browser, { scenario: "approval-race" }, async ({ page }) => {
+            // Assert the critical user-visible invariant on the built client.
+            expect(await page.locator('[data-testid="thread-items"]').isVisible()).toBe(true);
+        });
+    });
+});
+```
+
+Run `task e2e` to execute all `e2e/*.test.ts` files against a fresh production build (`task ci` runs
+`task e2e` automatically).
+
 ## Fast feedback & checks
 
 ```sh
@@ -127,9 +177,10 @@ task check:scripts    # Biome + ShellCheck
 task check:format     # Prettier (YAML & Markdown)
 task check:web-bundle # Build apps/web and enforce strict CSP + <150 KB gzipped JS budget
 task check:backlog    # Validate native bl backlog
-task typecheck        # TypeScript strict check across scripts and workspaces
+task typecheck        # TypeScript strict check across scripts, E2E checks, and workspaces
 task security         # Betterleaks secret scan
 task test             # Automated tests (scripts + workspaces)
+task e2e              # Playwright scenario & performance budget checks against reference-server
 task ci               # Full local & CI gate
 task fix              # Auto-format Biome + Prettier
 ```
