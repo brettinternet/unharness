@@ -48,6 +48,8 @@ bridge.
   rendering, and content-free push with sealed previews.
 - [Personal Agent Integration Guide](docs/agent-integration.md) — Refactoring a durable personal
   agent onto USP and containerizing per household member.
+- [iOS Shortcut Recipe](docs/ios-shortcut.md) — Minting a `send`-only device token and sharing
+  text, URLs, images, and Action Button prompts over Tailscale HTTPS.
 
 ## Quick start
 
@@ -132,6 +134,9 @@ built client same-origin at `/`, and runs Playwright checks in `e2e/`:
   resume without duplicate messages.
 - `e2e/markdown-injection.test.ts` — Guards against raw HTML/script execution, `javascript:`/`data:`
   links, and automatic remote Markdown image fetches.
+- `e2e/voice-and-shortcut.test.ts` — Guards cross-browser voice recording codec probing,
+  `/usp/v0/transcribe` review flow, cancel/permission-denial handling, and `send`-scoped Shortcut
+  token isolation.
 
 Install Playwright's Chromium binary once per machine with `task setup:browsers` (included in
 `task init`).
