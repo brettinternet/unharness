@@ -4,7 +4,11 @@ import { App } from "./App";
 import { SCRIPT_START_MARK } from "./components/ThreadView";
 import { preloadColdStartSnapshot } from "./lib/storage";
 import { registerAppShellServiceWorker } from "./lib/sw";
+import { applyTheme, getStoredTheme } from "./lib/theme";
 import "./styles/tokens.css";
+
+// Apply the stored override before first render (no inline script: strict CSP).
+applyTheme(getStoredTheme());
 
 try {
   performance.mark(SCRIPT_START_MARK);

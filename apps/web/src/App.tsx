@@ -1,5 +1,4 @@
-import { useCallback, useEffect, useRef } from "react";
-import { ReplaceCredentialDialog } from "./components/Dialogs";
+import { lazy, Suspense, useCallback, useEffect, useRef } from "react";
 import { InsecureTransportScreen, PairingScreen } from "./components/PairingScreen";
 import { Shell } from "./components/Shell";
 import { fetchHomeInfo, pairHomeBackend, UspApiError, unpairHomeBackend } from "./lib/api";
@@ -14,6 +13,10 @@ import { consumeOpenTargetFragment, type OpenTarget } from "./lib/push";
 import { consumeColdStartSnapshot, purgeBackendStorage, savePersistedBackend } from "./lib/storage";
 import { BackendStreamManager } from "./lib/stream-manager";
 import { toPersistedBackendRecord, useAppStore } from "./state/store";
+
+const ReplaceCredentialDialog = lazy(() =>
+  import("./components/Dialogs").then((m) => ({ default: m.ReplaceCredentialDialog })),
+);
 
 export function App() {
   const phase = useAppStore((s) => s.phase);
@@ -314,14 +317,16 @@ export function App() {
             void handleUnpair();
           }}
         />
-        <ReplaceCredentialDialog
-          open={pairConfirmationOpen}
-          displayName={homeBackend.displayName}
-          busy={pairBusy}
-          error={pairError}
-          onConfirm={handleConfirmReplaceCredential}
-          onCancel={handleCancelReplaceCredential}
-        />
+        <Suspense fallback={null}>
+          <ReplaceCredentialDialog
+            open={pairConfirmationOpen}
+            displayName={homeBackend.displayName}
+            busy={pairBusy}
+            error={pairError}
+            onConfirm={handleConfirmReplaceCredential}
+            onCancel={handleCancelReplaceCredential}
+          />
+        </Suspense>
       </>
     );
   }

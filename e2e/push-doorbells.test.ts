@@ -108,8 +108,12 @@ describe("E2E: push doorbells, sealed preview key lifecycle, #open= tap-through,
         expect(initialCalls).toBe(0);
         expect(server.pushRegistry.listAll().length).toBe(0);
 
-        // 2. Open Device settings -> click Enable notifications (explicit user gesture).
-        await page.getByRole("button", { name: "Device settings" }).click();
+        // 2. Open Settings via the nav menu -> click Enable notifications (explicit user gesture).
+        const settingsButton = page.locator('[data-testid="open-settings-button"]');
+        if (!(await settingsButton.isVisible())) {
+          await page.locator('[data-testid="nav-drawer-button"]').click();
+        }
+        await settingsButton.click();
         const enableBtn = page.locator('[data-testid="push-toggle"]');
         await enableBtn.waitFor({ state: "visible", timeout: 10000 });
         expect(await enableBtn.textContent()).toBe("Enable");

@@ -1,0 +1,403 @@
+import { type ReactNode, useCallback, useEffect, useState } from "react";
+import {
+  disablePushNotifications,
+  enablePushNotifications,
+  loadPushUiState,
+  type PushUiState,
+  setPushPreviewsEnabled,
+} from "../lib/push";
+import { getStoredTheme, setThemePreference, type ThemePreference } from "../lib/theme";
+import type { BackendState } from "../state/store";
+import { ChevronLeftIcon, CloseIcon } from "./Icons";
+import { CONNECTION_LABEL } from "./SessionSwitcher";
+
+export interface SettingsViewProps {
+  backend: BackendState;
+  unpairBusy: boolean;
+  unpairError: string | null;
+  onUnpair: () => void;
+  onClose: () => void;
+}
+
+const THEME_OPTIONS: { value: ThemePreference; label: string }[] = [
+  { value: "system", label: "System" },
+  { value: "light", label: "Light" },
+  { value: "dark", label: "Dark" },
+];
+
+const SHORTCUTS: [string, string][] = [
+  ["Send", "Enter"],
+  ["New line", "Shift+Enter"],
+  ["Send as steer", "Opt+Enter"],
+  ["Stop run", "Cmd+."],
+  ["Commands", "/"],
+  ["Switch session", "Cmd+K"],
+];
+
+const rowButton =
+  "touch-target state-transition rounded-xl border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-3 text-[var(--text-xs)] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] disabled:opacity-50";
+
+function Section({
+  title,
+  children,
+  className = "",
+}: {
+  title: string;
+  children: ReactNode;
+  className?: string;
+}) {
+  return (
+    <section className={className}>
+      <h2 className="px-4 pb-1.5 text-[var(--text-xs)] font-medium uppercase tracking-wide text-[var(--text-muted)]">
+        {title}
+      </h2>
+      <div className="divide-y divide-[var(--border-subtle)] overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-canvas)]">
+        {children}
+      </div>
+    </section>
+  );
+}
+
+function Row({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="flex min-h-11 items-center justify-between gap-4 px-4 py-2 text-[var(--text-sm)]">
+      <span className="text-[var(--text-secondary)]">{label}</span>
+      <span className="min-w-0 truncate text-right">{children}</span>
+    </div>
+  );
+}
+
+function NotificationsSection({ backend }: { backend: BackendState }) {
+  const pushCap =
+    typeof backend.capabilities.push === "object" && backend.capabilities.push !== null
+      ? backend.capabilities.push
+      : null;
+
+  const [pushState, setPushState] = useState<PushUiState | null>(null);
+  const [pushBusy, setPushBusy] = useState(false);
+  const [pushError, setPushError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!pushCap) return;
+    let cancelled = false;
+    setPushError(null);
+    void loadPushUiState(backend.backendId).then((next) => {
+      if (!cancelled) setPushState(next);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [backend.backendId, pushCap]);
+
+  const handleTogglePush = useCallback(async () => {
+    if (!pushCap || pushBusy) return;
+    setPushBusy(true);
+    setPushError(null);
+    try {
+      if (pushState?.subscribed) {
+        await disablePushNotifications({
+          backendId: backend.backendId,
+          origin: backend.origin,
+        });
+      } else {
+        await enablePushNotifications({
+          backendId: backend.backendId,
+          origin: backend.origin,
+          displayName: backend.displayName,
+          vapidPublicKey: pushCap.vapid_public_key,
+          sealedPreviewsSupported: pushCap.sealed_previews === true,
+          previewsEnabled: false,
+        });
+      }
+      setPushState(await loadPushUiState(backend.backendId));
+    } catch (err) {
+      setPushError(err instanceof Error ? err.message : "Push update failed");
+    } finally {
+      setPushBusy(false);
+    }
+  }, [backend.backendId, backend.displayName, backend.origin, pushBusy, pushCap, pushState]);
+
+  const handleTogglePreviews = useCallback(async () => {
+    if (!pushCap || pushBusy || !pushState?.subscribed) return;
+    setPushBusy(true);
+    setPushError(null);
+    try {
+      await setPushPreviewsEnabled({
+        backendId: backend.backendId,
+        origin: backend.origin,
+        displayName: backend.displayName,
+        sealedPreviewsSupported: pushCap.sealed_previews === true,
+        enabled: !pushState.previewsEnabled,
+      });
+      setPushState(await loadPushUiState(backend.backendId));
+    } catch (err) {
+      setPushError(err instanceof Error ? err.message : "Preview setting failed");
+    } finally {
+      setPushBusy(false);
+    }
+  }, [backend.backendId, backend.displayName, backend.origin, pushBusy, pushCap, pushState]);
+
+  if (!pushCap || !pushState) return null;
+
+  return (
+    <Section title="Notifications">
+      <div data-testid="push-settings" className="divide-y divide-[var(--border-subtle)]">
+        {pushState.envStatus === "needs_homescreen" ? (
+          <div
+            data-testid="push-ios-homescreen"
+            className="flex min-h-11 items-center justify-between gap-3 px-4 py-2 text-[var(--text-sm)]"
+          >
+            <span className="text-[var(--text-secondary)]">Notifications</span>
+            <span className="text-[var(--text-xs)] text-[var(--text-muted)]">
+              Share → Add to Home Screen
+            </span>
+          </div>
+        ) : pushState.envStatus === "ready" ? (
+          <>
+            <div className="flex min-h-11 items-center justify-between gap-3 px-4 py-2 text-[var(--text-sm)]">
+              <span>Notifications</span>
+              <button
+                type="button"
+                data-testid="push-toggle"
+                disabled={pushBusy}
+                onClick={() => {
+                  void handleTogglePush();
+                }}
+                className={rowButton}
+              >
+                {pushState.subscribed ? "Disable" : "Enable"}
+              </button>
+            </div>
+            {pushState.subscribed ? (
+              <div className="flex min-h-11 items-center justify-between gap-3 px-4 py-2 text-[var(--text-sm)]">
+                <span>{pushCap.sealed_previews ? "Sealed previews" : "Previews"}</span>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={pushState.previewsEnabled}
+                  data-testid="push-previews-toggle"
+                  disabled={pushBusy}
+                  onClick={() => {
+                    void handleTogglePreviews();
+                  }}
+                  className={rowButton}
+                >
+                  {pushState.previewsEnabled ? "On" : "Off"}
+                </button>
+              </div>
+            ) : null}
+          </>
+        ) : (
+          <div className="flex min-h-11 items-center justify-between gap-3 px-4 py-2 text-[var(--text-sm)]">
+            <span className="text-[var(--text-secondary)]">Notifications</span>
+            <span className="text-[var(--text-xs)] text-[var(--text-muted)]">
+              {pushState.envStatus === "denied" ? "Blocked" : "Unavailable"}
+            </span>
+          </div>
+        )}
+        {pushError ? (
+          <p role="alert" className="px-4 py-2 text-[var(--text-xs)] text-[var(--attention)]">
+            {pushError}
+          </p>
+        ) : null}
+      </div>
+    </Section>
+  );
+}
+
+export function SettingsView({
+  backend,
+  unpairBusy,
+  unpairError,
+  onUnpair,
+  onClose,
+}: SettingsViewProps) {
+  const [theme, setTheme] = useState<ThemePreference>(getStoredTheme);
+  const [confirmOpen, setConfirmOpen] = useState(false);
+
+  // `Esc` closes the topmost layer only; it never touches an active run.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (confirmOpen) {
+        if (!unpairBusy) setConfirmOpen(false);
+      } else {
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [confirmOpen, unpairBusy, onClose]);
+
+  return (
+    <div
+      data-region="settings"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Settings"
+      className="fixed inset-0 z-40 flex flex-col bg-[var(--surface-grouped)] text-[var(--text-primary)]"
+      style={{
+        paddingTop: "env(safe-area-inset-top)",
+        paddingBottom: "env(safe-area-inset-bottom)",
+      }}
+    >
+      <header className="shrink-0 border-b border-[var(--border-subtle)] bg-[var(--surface-header-glass)] backdrop-blur-md">
+        <div className="mx-auto grid h-12 w-full max-w-xl grid-cols-[1fr_auto_1fr] items-center px-2">
+          <button
+            type="button"
+            data-testid="settings-back-button"
+            onClick={onClose}
+            className="touch-target state-transition flex items-center justify-self-start rounded-xl pr-3 text-[var(--text-sm)] font-medium text-[var(--accent)] hover:bg-[var(--surface-subtle)]"
+          >
+            <ChevronLeftIcon size={20} />
+            Back
+          </button>
+          <h1 className="text-[var(--text-base)] font-semibold">Settings</h1>
+          <button
+            type="button"
+            aria-label="Close settings"
+            onClick={onClose}
+            className="touch-target state-transition hidden items-center justify-center justify-self-end rounded-xl text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] md:flex"
+          >
+            <CloseIcon />
+          </button>
+        </div>
+      </header>
+
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+        <div className="mx-auto flex w-full max-w-xl flex-col gap-6 px-4 py-6">
+          <Section title="Appearance">
+            <div className="p-2">
+              <div
+                role="radiogroup"
+                aria-label="Appearance"
+                data-testid="theme-selector"
+                className="grid grid-cols-3 gap-1 rounded-xl bg-[var(--surface-subtle)] p-1"
+              >
+                {THEME_OPTIONS.map((option) => {
+                  const selected = theme === option.value;
+                  return (
+                    // biome-ignore lint/a11y/useSemanticElements: segmented control styled as buttons
+                    <button
+                      key={option.value}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      data-theme-option={option.value}
+                      onClick={() => {
+                        setTheme(option.value);
+                        setThemePreference(option.value);
+                      }}
+                      className={`touch-target state-transition rounded-lg text-[var(--text-sm)] font-medium ${
+                        selected
+                          ? "bg-[var(--surface-canvas)] text-[var(--text-primary)] shadow-sm"
+                          : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                      }`}
+                    >
+                      {option.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </Section>
+
+          <NotificationsSection backend={backend} />
+
+          <Section title="Connection">
+            <Row label="Backend">{backend.displayName}</Row>
+            <Row label="Backend ID">
+              <span className="font-mono text-[var(--text-xs)]">{backend.backendId}</span>
+            </Row>
+            <Row label="Status">
+              <span data-testid="settings-connection-status">
+                {CONNECTION_LABEL[backend.connectionState]}
+              </span>
+            </Row>
+            {backend.deviceId ? (
+              <Row label="Device ID">
+                <span className="font-mono text-[var(--text-xs)]">{backend.deviceId}</span>
+              </Row>
+            ) : null}
+            <Row label="Scopes">
+              <span className="font-mono text-[var(--text-xs)]">{backend.scopes.join(", ")}</span>
+            </Row>
+          </Section>
+
+          <Section title="Shortcuts" className="hidden md:block">
+            {SHORTCUTS.map(([label, keys]) => (
+              <Row key={label} label={label}>
+                <kbd className="font-mono text-[var(--text-xs)]">{keys}</kbd>
+              </Row>
+            ))}
+          </Section>
+
+          <Section title="Danger Zone">
+            <div className="p-2">
+              <button
+                type="button"
+                data-testid="unpair-device-button"
+                disabled={unpairBusy}
+                onClick={() => setConfirmOpen(true)}
+                className="touch-target state-transition w-full rounded-xl px-3 text-left text-[var(--text-sm)] font-medium text-[var(--attention-fg)] hover:bg-[var(--attention-subtle)] disabled:opacity-50"
+              >
+                Unpair device…
+              </button>
+            </div>
+          </Section>
+          {unpairError && !confirmOpen ? (
+            <p role="alert" className="px-4 text-[var(--text-sm)] text-[var(--attention)]">
+              {unpairError}
+            </p>
+          ) : null}
+        </div>
+      </div>
+
+      {confirmOpen ? (
+        <div
+          data-testid="unpair-confirm-dialog"
+          role="alertdialog"
+          aria-modal="true"
+          aria-labelledby="unpair-confirm-title"
+          className="fixed inset-0 z-50 flex items-center justify-center px-4"
+        >
+          <div className="fixed inset-0 bg-black/45" aria-hidden="true" />
+          <div className="relative w-full max-w-sm rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-canvas)] p-5 shadow-lg">
+            <h2 id="unpair-confirm-title" className="text-[var(--text-lg)] font-semibold">
+              Unpair this device?
+            </h2>
+            <p className="mt-2 text-[var(--text-sm)] text-[var(--text-secondary)]">
+              {backend.displayName} will revoke this device and local data will be cleared.
+            </p>
+            {unpairError ? (
+              <p role="alert" className="mt-3 text-[var(--text-sm)] text-[var(--attention)]">
+                {unpairError}
+              </p>
+            ) : null}
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={unpairBusy}
+                onClick={() => setConfirmOpen(false)}
+                className="touch-target state-transition rounded-xl border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-4 text-[var(--text-sm)] font-medium hover:bg-[var(--surface-subtle)] disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                data-testid="unpair-confirm-button"
+                disabled={unpairBusy}
+                onClick={onUnpair}
+                className="touch-target state-transition rounded-xl bg-[var(--attention)] px-4 text-[var(--text-sm)] font-medium text-white hover:opacity-90 disabled:opacity-50"
+              >
+                {unpairBusy ? "Unpairing…" : "Unpair"}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}
