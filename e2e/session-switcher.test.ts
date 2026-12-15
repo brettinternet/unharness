@@ -1,0 +1,213 @@
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import type { Browser } from "playwright";
+import { launchE2EBrowser, withScenario } from "./helpers";
+
+let browser: Browser;
+
+beforeAll(async () => {
+  browser = await launchE2EBrowser();
+});
+
+afterAll(async () => {
+  await browser?.close();
+});
+
+describe("E2E: multi-session switcher, pins, Cmd+K, mobile drawer, and single backend stream", () => {
+  test("hides switcher completely when backend lists only one session", async () => {
+    await withScenario(browser, { scenario: "fast-stream" }, async ({ page }) => {
+      await expect(page.locator('[data-region="session-sidebar"]').count()).resolves.toBe(0);
+      await expect(page.locator('[data-testid="mobile-sessions-button"]').count()).resolves.toBe(0);
+      await page.keyboard.press("Meta+k");
+      await page.keyboard.press("Control+k");
+      await expect(page.locator('[data-testid="session-palette"]').count()).resolves.toBe(0);
+    });
+  });
+
+  test("renders desktop sidebar, pins first, stable order during runs, Cmd+K switching, live badges without per-session SSE fan-out, and mobile drawer", async () => {
+    const sseRequests: string[] = [];
+
+    await withScenario(
+      browser,
+      {
+        scenario: "offline-resume",
+        viewport: { width: 1120, height: 740 },
+        beforeNavigate: async (server, page) => {
+          const createExtraSession = (id: string, title: string, text: string, ts: string) => {
+            const log = server.hub.createSession({ id, title, default: false });
+            const initial = log.getSummary();
+            server.store.saveSession({
+              id: initial.id,
+              title: initial.title,
+              status: initial.status,
+              is_default: false,
+              epoch: initial.epoch,
+              last_seq: initial.last_seq,
+              read_seq: initial.read_seq,
+              updated_at: ts,
+            });
+            server.simulator.appendDurable(
+              log,
+              "message.created",
+              {
+                message_id: `msg_${id}_1`,
+                role: "assistant",
+                origin: "user",
+                parts: [{ type: "text", text }],
+              },
+              { ts },
+            );
+          };
+
+          createExtraSession(
+            "ops",
+            "Homelab Ops",
+            "Homelab Ops session ready.",
+            "2026-12-15T10:00:00.000Z",
+          );
+          createExtraSession(
+            "research",
+            "Research Notes",
+            "Research Notes session ready.",
+            "2026-12-15T09:00:00.000Z",
+          );
+
+          page.on("request", (req) => {
+            const url = req.url();
+            if (url.includes("/usp/v1/") && url.endsWith("/events")) {
+              sseRequests.push(new URL(url).pathname);
+            }
+          });
+        },
+      },
+      async ({ server, page }) => {
+        const sidebar = page.locator('[data-region="session-sidebar"]');
+        await sidebar.waitFor({ state: "visible", timeout: 10000 });
+
+        // 1. Verify initial order (default/most recent first) and single backend stream + single active session stream.
+        const rowIds = async () =>
+          sidebar
+            .locator('[data-testid="session-row"]')
+            .evaluateAll((els) => els.map((el) => el.getAttribute("data-session-id") ?? ""));
+
+        const initialOrder = await rowIds();
+        expect(initialOrder).toHaveLength(3);
+        expect(sseRequests.filter((p) => p === "/usp/v1/events")).toHaveLength(1);
+        expect(sseRequests.some((p) => p === "/usp/v1/sessions/ops/events")).toBe(false);
+        expect(sseRequests.some((p) => p === "/usp/v1/sessions/research/events")).toBe(false);
+
+        // 2. Pin `research` — it moves to the top in the Pinned group.
+        await sidebar
+          .locator(
+            '[data-testid="session-row"][data-session-id="research"] [data-testid="session-pin-button"]',
+          )
+          .click();
+
+        await page.waitForFunction(() => {
+          const first = document.querySelector(
+            '[data-region="session-sidebar"] [data-testid="session-row"]',
+          );
+          return first?.getAttribute("data-session-id") === "research";
+        });
+        const pinnedOrder = await rowIds();
+        expect(pinnedOrder[0]).toBe("research");
+
+        // 3. Start and stop a run + create an approval in inactive session `ops`:
+        //    badges and activity dot update live from `/usp/v1/events` with ZERO row reordering
+        //    and ZERO `/usp/v1/sessions/ops/events` SSE request!
+        const opsLog = server.hub.getSession("ops");
+        if (!opsLog) throw new Error("expected ops session");
+
+        opsLog.appendDurable("run.started", { run_id: "run_ops_live", trigger: "event" });
+        opsLog.appendDurable("message.created", {
+          message_id: "msg_ops_2",
+          role: "assistant",
+          origin: "proactive",
+          parts: [{ type: "text", text: "Disk check alert on ops." }],
+        });
+        await server.hub.approvals.createApproval({
+          session_id: "ops",
+          tool_name: "restart_service",
+          title: "Restart Traefik",
+          risk: "normal",
+          args: { service: "traefik" },
+          expires_at: "2030-12-15T12:00:00.000Z",
+          options: [
+            { id: "allow_once", label: "Approve", kind: "allow_once" },
+            { id: "deny", label: "Deny", kind: "reject_once" },
+          ],
+        });
+
+        const opsRow = sidebar.locator('[data-testid="session-row"][data-session-id="ops"]');
+        await opsRow.locator('[data-testid="session-activity-dot"][data-active="true"]').waitFor({
+          state: "visible",
+          timeout: 5000,
+        });
+        await opsRow.locator('[data-testid="session-needs-you-badge"]').waitFor({
+          state: "visible",
+          timeout: 5000,
+        });
+        await opsRow.locator('[data-testid="session-unread-badge"]').waitFor({
+          state: "visible",
+          timeout: 5000,
+        });
+
+        // Order did NOT change when run started.
+        expect(await rowIds()).toEqual(pinnedOrder);
+
+        opsLog.appendDurable("run.finished", { run_id: "run_ops_live", status: "completed" });
+        await opsRow.locator('[data-testid="session-activity-dot"][data-active="false"]').waitFor({
+          state: "attached",
+          timeout: 5000,
+        });
+        // Order did NOT change when run stopped, and no SSE was opened for `ops` yet.
+        expect(await rowIds()).toEqual(pinnedOrder);
+        expect(sseRequests.some((p) => p === "/usp/v1/sessions/ops/events")).toBe(false);
+
+        // 4. `Cmd+K` / `Ctrl+K` filters and switches sessions via keyboard; `Esc` closes palette cleanly.
+        await page.keyboard.press("Control+k");
+        const palette = page.locator('[data-testid="session-palette"]');
+        await palette.waitFor({ state: "visible", timeout: 5000 });
+        await page.keyboard.press("Escape");
+        await palette.waitFor({ state: "detached", timeout: 5000 });
+
+        await page.keyboard.press("Control+k");
+        await palette.waitFor({ state: "visible", timeout: 5000 });
+        await page.locator('[data-testid="session-palette-input"]').fill("Homelab");
+        await page.keyboard.press("Enter");
+        await palette.waitFor({ state: "detached", timeout: 5000 });
+
+        await page.waitForFunction(
+          () => document.querySelector("header h1")?.textContent?.trim() === "Homelab Ops",
+        );
+
+        // 5. Reload reopens the last-viewed session (`ops`) and preserves pin (`research`).
+        await page.waitForTimeout(150);
+        await page.reload({ waitUntil: "domcontentloaded" });
+        await page.waitForFunction(
+          () => document.querySelector("header h1")?.textContent?.trim() === "Homelab Ops",
+        );
+        expect(await rowIds()).toEqual(pinnedOrder);
+
+        // 6. Mobile viewport (`390x844`): sidebar hidden, drawer button meets >=44px touch target, drawer switches session.
+        await page.setViewportSize({ width: 390, height: 844 });
+        const mobileBtn = page.locator('[data-testid="mobile-sessions-button"]');
+        await mobileBtn.waitFor({ state: "visible", timeout: 5000 });
+        const btnBox = await mobileBtn.boundingBox();
+        expect(btnBox?.height ?? 0).toBeGreaterThanOrEqual(44);
+        expect(btnBox?.width ?? 0).toBeGreaterThanOrEqual(44);
+
+        await mobileBtn.click();
+        const drawer = page.locator('[data-region="session-drawer"]');
+        await drawer.waitFor({ state: "visible", timeout: 5000 });
+        await drawer
+          .locator('[data-testid="session-row"][data-session-id="research"] button')
+          .first()
+          .click();
+        await drawer.waitFor({ state: "detached", timeout: 5000 });
+        await page.waitForFunction(
+          () => document.querySelector("header h1")?.textContent?.trim() === "Research Notes",
+        );
+      },
+    );
+  });
+});

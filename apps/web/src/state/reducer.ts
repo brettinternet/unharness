@@ -90,6 +90,7 @@ export type LiveDeltaItem =
 export interface ReducibleBackendState {
   activeSessionId: string;
   sessions: Record<string, SessionSummary>;
+  sessionRecency?: Record<string, string>;
   threads: Record<string, ThreadState>;
   pendingApprovals: Record<string, ApprovalRequest>;
   openQuestions: Record<string, QuestionRequest>;
@@ -712,9 +713,15 @@ function applySessionStreamEvent<T extends ReducibleBackendState>(
         ...backend.sessions,
         [event.data.id]: event.data,
       };
+      const prevRecency = backend.sessionRecency ?? {};
+      const nextRecency =
+        event.data.id in prevRecency
+          ? prevRecency
+          : { ...prevRecency, [event.data.id]: event.data.updated_at };
       const nextState: T = {
         ...backend,
         sessions: nextSessions,
+        sessionRecency: nextRecency,
       };
       return {
         ...nextState,
@@ -851,8 +858,12 @@ function applyBackendStreamEvent<T extends ReducibleBackendState>(
   switch (event.event) {
     case "sessions.snapshot": {
       const sessions: Record<string, SessionSummary> = {};
+      const prevRecency = backend.sessionRecency ?? {};
+      const nextRecency: Record<string, string> = {};
       for (const s of event.data.sessions) {
         sessions[s.id] = s;
+        // Preserve initial recency rank so rows never jump when runs start or stop (`docs/design.md` §2).
+        nextRecency[s.id] = prevRecency[s.id] ?? s.updated_at;
       }
       const pendingApprovals: Record<string, ApprovalRequest> = {};
       for (const appr of event.data.pending_approvals) {
@@ -867,6 +878,7 @@ function applyBackendStreamEvent<T extends ReducibleBackendState>(
         ...backend,
         activeSessionId,
         sessions,
+        sessionRecency: nextRecency,
         pendingApprovals,
         openQuestions,
       };
@@ -881,11 +893,17 @@ function applyBackendStreamEvent<T extends ReducibleBackendState>(
         ...backend.sessions,
         [event.data.id]: event.data,
       };
+      const prevRecency = backend.sessionRecency ?? {};
+      const nextRecency =
+        event.data.id in prevRecency
+          ? prevRecency
+          : { ...prevRecency, [event.data.id]: event.data.updated_at };
       const activeSessionId = selectActiveSessionId(backend.activeSessionId, sessions);
       const nextState: T = {
         ...backend,
         activeSessionId,
         sessions,
+        sessionRecency: nextRecency,
       };
       return {
         ...nextState,

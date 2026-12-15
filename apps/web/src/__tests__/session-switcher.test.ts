@@ -1,0 +1,165 @@
+import { describe, expect, test } from "bun:test";
+import { parseBackendStreamEvent, type SessionSummary } from "@unharness/protocol";
+import { countNeedsYouBySession, filterSessions, orderSessions } from "../lib/sessions";
+import { type ReducibleBackendState, reduceBackendEvent } from "../state/reducer";
+
+function makeSession(overrides: Partial<SessionSummary> & { id: string }): SessionSummary {
+  return {
+    id: overrides.id,
+    title: overrides.title ?? overrides.id,
+    default: overrides.default ?? false,
+    status: overrides.status ?? "idle",
+    epoch: overrides.epoch ?? "ep_01",
+    last_seq: overrides.last_seq ?? 1,
+    read_seq: overrides.read_seq ?? 1,
+    unread_count: overrides.unread_count ?? 0,
+    pending_approvals: overrides.pending_approvals ?? 0,
+    open_questions: overrides.open_questions ?? 0,
+    updated_at: overrides.updated_at ?? "2026-12-15T10:00:00.000Z",
+  };
+}
+
+function mustParseBackend(event: string, data: unknown) {
+  const parsed = parseBackendStreamEvent(event, data);
+  if (!parsed.ok) throw new Error(`parse failed for ${event}: ${parsed.error.message}`);
+  return parsed.value;
+}
+
+describe("session switcher ordering, pinning, and stable recency", () => {
+  test("orders pinned sessions first (in pin order), then unpinned by recency desc", () => {
+    const sessions: Record<string, SessionSummary> = {
+      main: makeSession({ id: "main", title: "Main", updated_at: "2026-12-15T12:00:00.000Z" }),
+      ops: makeSession({ id: "ops", title: "Ops", updated_at: "2026-12-15T11:00:00.000Z" }),
+      design: makeSession({
+        id: "design",
+        title: "Design",
+        updated_at: "2026-12-15T13:00:00.000Z",
+      }),
+    };
+    const recency = {
+      main: "2026-12-15T12:00:00.000Z",
+      ops: "2026-12-15T11:00:00.000Z",
+      design: "2026-12-15T13:00:00.000Z",
+    };
+
+    const ordered = orderSessions(sessions, ["ops"], recency, { design: 2 });
+    expect(ordered.pinned.map((i) => i.session.id)).toEqual(["ops"]);
+    expect(ordered.recent.map((i) => i.session.id)).toEqual(["design", "main"]);
+    expect(ordered.all.map((i) => i.session.id)).toEqual(["ops", "design", "main"]);
+    expect(ordered.all.find((i) => i.session.id === "design")?.needsYouCount).toBe(2);
+  });
+
+  test("rows never change group or position when runs start or stop", () => {
+    let state: ReducibleBackendState = {
+      activeSessionId: "main",
+      sessions: {},
+      sessionRecency: {},
+      threads: {},
+      pendingApprovals: {},
+      openQuestions: {},
+      dockItems: [],
+    };
+
+    const snap = mustParseBackend("sessions.snapshot", {
+      sessions: [
+        makeSession({
+          id: "main",
+          title: "Main",
+          default: true,
+          updated_at: "2026-12-15T12:00:00.000Z",
+        }),
+        makeSession({ id: "ops", title: "Ops", updated_at: "2026-12-15T11:00:00.000Z" }),
+        makeSession({ id: "infra", title: "Infra", updated_at: "2026-12-15T10:00:00.000Z" }),
+      ],
+      pending_approvals: [],
+      open_questions: [],
+    });
+    state = reduceBackendEvent(state, { stream: "backend", event: snap });
+
+    const beforeOrder = orderSessions(
+      state.sessions,
+      ["infra"],
+      state.sessionRecency ?? {},
+    ).all.map((i) => i.session.id);
+    expect(beforeOrder).toEqual(["infra", "main", "ops"]);
+
+    // Run starts in `ops` with a newer updated_at and working status.
+    const started = mustParseBackend(
+      "session.updated",
+      makeSession({
+        id: "ops",
+        title: "Ops",
+        status: "working",
+        last_seq: 5,
+        unread_count: 2,
+        updated_at: "2026-12-15T15:00:00.000Z",
+      }),
+    );
+    state = reduceBackendEvent(state, { stream: "backend", event: started });
+
+    const duringOrder = orderSessions(
+      state.sessions,
+      ["infra"],
+      state.sessionRecency ?? {},
+    ).all.map((i) => i.session.id);
+    expect(duringOrder).toEqual(["infra", "main", "ops"]);
+    expect(state.sessions.ops?.status).toBe("working");
+    expect(state.sessions.ops?.unread_count).toBe(2);
+
+    // Run stops in `ops`.
+    const stopped = mustParseBackend(
+      "session.updated",
+      makeSession({
+        id: "ops",
+        title: "Ops",
+        status: "idle",
+        last_seq: 6,
+        unread_count: 3,
+        updated_at: "2026-12-15T15:01:00.000Z",
+      }),
+    );
+    state = reduceBackendEvent(state, { stream: "backend", event: stopped });
+
+    const afterOrder = orderSessions(state.sessions, ["infra"], state.sessionRecency ?? {}).all.map(
+      (i) => i.session.id,
+    );
+    expect(afterOrder).toEqual(["infra", "main", "ops"]);
+  });
+
+  test("filters sessions case-insensitively by title or id and counts Needs You per session", () => {
+    const sessions = {
+      main: makeSession({ id: "main", title: "Personal Assistant" }),
+      deploy: makeSession({ id: "sess_deploy", title: "Homelab Deploy" }),
+    };
+    const counts = countNeedsYouBySession(
+      {
+        appr_1: {
+          approval_id: "appr_1",
+          session_id: "sess_deploy",
+          tool_name: "deploy",
+          title: "Deploy stack",
+          risk: "high",
+          warnings: ["Modifies running services"],
+          args: {},
+          action_hash: "a".repeat(64),
+          options: [{ id: "allow_once", label: "Approve", kind: "allow_once" }],
+          expires_at: "2026-12-15T12:10:00.000Z",
+        },
+      },
+      {
+        q_1: {
+          question_id: "q_1",
+          session_id: "sess_deploy",
+          prompt: "Proceed?",
+          options: [{ id: "yes", label: "Yes" }],
+          allow_text: false,
+        },
+      },
+    );
+    expect(counts).toEqual({ sess_deploy: 2 });
+
+    const ordered = orderSessions(sessions, [], {}, counts);
+    expect(filterSessions(ordered.all, "home").map((i) => i.session.id)).toEqual(["sess_deploy"]);
+    expect(filterSessions(ordered.all, "MAIN").map((i) => i.session.id)).toEqual(["main"]);
+  });
+});

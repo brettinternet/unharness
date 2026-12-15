@@ -36,6 +36,8 @@ function makeBackendState(overrides: Partial<BackendState> = {}): BackendState {
     maxAttachmentBytes: null,
     connectionState: "live",
     activeSessionId: "main",
+    pinnedSessionIds: [],
+    sessionRecency: {},
     sessions: {},
     threads: {},
     pendingApprovals: {},

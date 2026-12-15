@@ -135,6 +135,8 @@ export class BackendStreamManager {
         return;
       }
       if (backend.activeSessionId !== this.activeSessionId) {
+        this.dirtyBackendRecord = true;
+        this.schedulePersistence();
         this.syncSessionStream();
       }
     });
