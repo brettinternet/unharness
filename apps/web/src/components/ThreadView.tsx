@@ -20,7 +20,7 @@ import {
   type MessageRow,
   type TimelineRow,
 } from "../lib/timeline";
-import type { ThreadState } from "../state/reducer";
+import type { OptimisticMessage, ThreadState } from "../state/reducer";
 import { useAppStore } from "../state/store";
 import { ActivityLine } from "./ActivityLine";
 import { ArtifactChip } from "./ArtifactChip";
@@ -98,15 +98,39 @@ const MessageRowView = memo(function MessageRowView({
 }) {
   const seqEnd = Number.isFinite(row.endSeq) ? row.endSeq : undefined;
 
+  // A handled slash command renders as a compact system row, not a conversation bubble (`docs/design.md` §5).
+  if (row.role === "user" && row.disposition === "handled") {
+    return (
+      <div
+        data-row-kind="message"
+        data-role="user"
+        data-disposition="handled"
+        data-compact-system="true"
+        data-row-key={row.key}
+        data-message-id={row.messageId}
+        data-seq-end={seqEnd}
+        className="thread-row whitespace-pre-wrap break-words rounded-xl bg-[var(--surface-subtle)] px-3 py-1 font-mono text-[var(--text-xs)] text-[var(--text-muted)]"
+      >
+        {row.text}
+      </div>
+    );
+  }
+
   if (row.role === "user") {
     const channelLabel = row.channel ?? null;
-    const dispositionLabel =
-      row.disposition === "steered" || row.disposition === "queued" ? row.disposition : null;
+    const isCanceled = row.queueStatus === "canceled";
+    const dispositionLabel = isCanceled
+      ? "canceled"
+      : row.disposition === "steered" || row.disposition === "queued"
+        ? row.disposition
+        : null;
 
     return (
       <div
         data-row-kind="message"
         data-role="user"
+        data-disposition={row.disposition}
+        data-queue-status={row.queueStatus}
         data-row-key={row.key}
         data-message-id={row.messageId}
         data-seq-end={seqEnd}
@@ -115,11 +139,22 @@ const MessageRowView = memo(function MessageRowView({
         {channelLabel ? (
           <span className="text-[var(--text-xs)] text-[var(--text-muted)]">{channelLabel}</span>
         ) : null}
-        <div className="max-w-[85%] whitespace-pre-wrap break-words rounded-2xl bg-[var(--surface-user-bubble)] px-3.5 py-2 text-[var(--text-base)] leading-[var(--leading-prose)] text-[var(--text-primary)]">
+        <div
+          className={`max-w-[85%] whitespace-pre-wrap break-words rounded-2xl bg-[var(--surface-user-bubble)] px-3.5 py-2 text-[var(--text-base)] leading-[var(--leading-prose)] ${
+            isCanceled
+              ? "text-[var(--text-muted)] line-through opacity-75"
+              : "text-[var(--text-primary)]"
+          }`}
+        >
           {row.text}
         </div>
         {dispositionLabel ? (
-          <span className="text-[var(--text-xs)] text-[var(--text-muted)]">{dispositionLabel}</span>
+          <span
+            data-testid="message-disposition"
+            className="text-[var(--text-xs)] text-[var(--text-muted)]"
+          >
+            {dispositionLabel}
+          </span>
         ) : null}
       </div>
     );
@@ -130,6 +165,7 @@ const MessageRowView = memo(function MessageRowView({
       <div
         data-row-kind="message"
         data-role="system"
+        data-compact-system="true"
         data-row-key={row.key}
         data-message-id={row.messageId}
         data-seq-end={seqEnd}
@@ -194,6 +230,82 @@ const MessageRowView = memo(function MessageRowView({
         </div>
       ) : null}
     </article>
+  );
+});
+
+const OptimisticMessageRowView = memo(function OptimisticMessageRowView({
+  item,
+  onDismiss,
+}: {
+  item: OptimisticMessage;
+  onDismiss: (idempotencyKey: string) => void;
+}) {
+  if (item.disposition === "handled") {
+    return (
+      <div
+        data-row-kind="message"
+        data-role="user"
+        data-optimistic="true"
+        data-disposition="handled"
+        data-compact-system="true"
+        data-idempotency-key={item.idempotencyKey}
+        data-row-key={`opt:${item.idempotencyKey}`}
+        className="whitespace-pre-wrap break-words rounded-xl bg-[var(--surface-subtle)] px-3 py-1 font-mono text-[var(--text-xs)] text-[var(--text-muted)]"
+      >
+        {item.text}
+      </div>
+    );
+  }
+
+  const label =
+    item.status === "failed"
+      ? (item.error ?? "Failed to send")
+      : item.status === "waiting"
+        ? "waiting"
+        : item.disposition === "steered" || item.disposition === "queued"
+          ? item.disposition
+          : null;
+
+  return (
+    <div
+      data-row-kind="message"
+      data-role="user"
+      data-optimistic="true"
+      data-optimistic-status={item.status}
+      data-disposition={item.disposition}
+      data-idempotency-key={item.idempotencyKey}
+      data-row-key={`opt:${item.idempotencyKey}`}
+      className="flex flex-col items-end gap-1"
+    >
+      <div
+        className={`max-w-[85%] whitespace-pre-wrap break-words rounded-2xl bg-[var(--surface-user-bubble)] px-3.5 py-2 text-[var(--text-base)] leading-[var(--leading-prose)] text-[var(--text-primary)] ${
+          item.status === "waiting" ? "opacity-75" : ""
+        }`}
+      >
+        {item.text}
+      </div>
+      {label ? (
+        <div className="flex items-center gap-2 text-[var(--text-xs)]">
+          <span
+            data-testid="message-disposition"
+            className={
+              item.status === "failed" ? "text-[var(--attention)]" : "text-[var(--text-muted)]"
+            }
+          >
+            {label}
+          </span>
+          {item.status === "failed" ? (
+            <button
+              type="button"
+              onClick={() => onDismiss(item.idempotencyKey)}
+              className="text-[var(--text-secondary)] underline hover:text-[var(--text-primary)]"
+            >
+              Dismiss
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
   );
 });
 
@@ -276,6 +388,7 @@ export const ThreadView = memo(function ThreadView({
   onOpenArtifact,
 }: ThreadViewProps) {
   const prependThreadHistory = useAppStore((s) => s.prependThreadHistory);
+  const removeOptimisticMessage = useAppStore((s) => s.removeOptimisticMessage);
 
   const [windowRange, setWindowRange] = useState<{ start: number; end: number } | null>(null);
   const [unreadDividerAfterSeq, setUnreadDividerAfterSeq] = useState<number | null>(null);
@@ -297,7 +410,10 @@ export const ThreadView = memo(function ThreadView({
   const sessionKey = `${backendId}:${sessionId}`;
 
   // 1. Build settled timeline from durable events only (memoized independent of live deltas).
-  const settledResult = useMemo(() => buildSettledTimeline(thread?.events ?? []), [thread?.events]);
+  const settledResult = useMemo(
+    () => buildSettledTimeline(thread?.events ?? [], thread?.messageStatuses),
+    [thread?.events, thread?.messageStatuses],
+  );
 
   const hasLiveDrafts = thread ? Object.keys(thread.drafts).length > 0 : false;
   const hasLiveToolProgress = thread ? Object.keys(thread.toolProgress).length > 0 : false;
@@ -407,9 +523,32 @@ export const ThreadView = memo(function ThreadView({
     return firstUnread?.key ?? null;
   }, [visibleSettledRows, unreadDividerAfterSeq]);
 
+  const optimisticMessages = useMemo(() => {
+    const raw = thread?.optimisticMessages ?? [];
+    if (raw.length === 0) return raw;
+    const settledKeys = new Set<string>();
+    const settledIds = new Set<string>();
+    for (const row of settledResult.rows) {
+      if (row.kind === "message") {
+        settledIds.add(row.messageId);
+        if (row.idempotencyKey) {
+          settledKeys.add(row.idempotencyKey);
+        }
+      }
+    }
+    return raw.filter(
+      (opt) =>
+        !settledKeys.has(opt.idempotencyKey) &&
+        (opt.messageId === undefined || !settledIds.has(opt.messageId)),
+    );
+  }, [settledResult.rows, thread?.optimisticMessages]);
+
   const hasVisibleContent =
     visibleSettledRows.length > 0 ||
-    (atLiveTail && (liveTail.mergedActivity !== null || liveTail.draftRows.length > 0));
+    (atLiveTail &&
+      (liveTail.mergedActivity !== null ||
+        liveTail.draftRows.length > 0 ||
+        optimisticMessages.length > 0));
 
   // Evaluate which durable rows are scrolled into view and advance the read cursor.
   const evaluateReadCursor = useCallback(() => {
@@ -575,7 +714,14 @@ export const ThreadView = memo(function ThreadView({
     }
   });
 
-  // Auto-pin to bottom when new durable events or live stream deltas arrive while pinned.
+  const handleDismissOptimistic = useCallback(
+    (idempotencyKey: string) => {
+      removeOptimisticMessage(backendId, sessionId, idempotencyKey);
+    },
+    [backendId, removeOptimisticMessage, sessionId],
+  );
+
+  // Auto-pin to bottom when new durable events, live deltas, or optimistic bubbles arrive while pinned.
   const liveTextSignature = liveTail.draftRows.map((d) => d.text.length).join(":");
   const liveActivitySummary = liveTail.mergedActivity?.summary ?? "";
 
@@ -592,6 +738,7 @@ export const ThreadView = memo(function ThreadView({
     atLiveTail,
     liveActivitySummary,
     liveTextSignature,
+    optimisticMessages.length,
     scrollContainerRef,
     sessionKey,
     settledRows.length,
@@ -778,7 +925,9 @@ export const ThreadView = memo(function ThreadView({
   const totalEvents = thread?.events.length ?? 0;
   const renderedRowCount =
     visibleSettledRows.length +
-    (atLiveTail ? (liveTail.mergedActivity ? 1 : 0) + liveTail.draftRows.length : 0);
+    (atLiveTail
+      ? (liveTail.mergedActivity ? 1 : 0) + liveTail.draftRows.length + optimisticMessages.length
+      : 0);
 
   return (
     <div
@@ -816,6 +965,16 @@ export const ThreadView = memo(function ThreadView({
               backendId={backendId}
               origin={origin}
               onOpenArtifact={onOpenArtifact}
+            />
+          ))
+        : null}
+
+      {atLiveTail
+        ? optimisticMessages.map((item) => (
+            <OptimisticMessageRowView
+              key={item.idempotencyKey}
+              item={item}
+              onDismiss={handleDismissOptimistic}
             />
           ))
         : null}

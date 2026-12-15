@@ -15,6 +15,7 @@ import { clearDraftEdits, purgeArtifactCache } from "../lib/artifacts";
 import type {
   PersistedBackendCacheRecord,
   PersistedBackendRecord,
+  PersistedOutboxRecord,
   PersistedThreadRecord,
 } from "../lib/storage";
 import {
@@ -23,7 +24,9 @@ import {
   createEmptyThreadState,
   type DockItem,
   deriveDockItems,
+  hasDurableMessageByKey,
   type LiveDeltaItem,
+  type OptimisticMessage,
   prependHistoryToThread,
   reduceBackendEvent,
   type StreamReducerAction,
@@ -36,6 +39,8 @@ export type {
   LiveDeltaItem,
   LiveDraft,
   LiveToolProgress,
+  OptimisticMessage,
+  OptimisticMessageStatus,
   StreamReducerAction,
   ThreadState,
 } from "./reducer";
@@ -65,6 +70,7 @@ export type BootstrapPhase = "booting" | "ready" | "unpaired" | "insecure_transp
 export interface HydrateBackendOptions {
   cache?: PersistedBackendCacheRecord | null;
   threads?: PersistedThreadRecord[];
+  outbox?: PersistedOutboxRecord[];
   connectionState?: ConnectionState;
 }
 
@@ -111,6 +117,14 @@ export interface AppStoreState {
   setActiveSession: (backendId: string, sessionId: string) => void;
   setConnectionState: (backendId: string, connectionState: ConnectionState) => void;
   setComposerDraft: (backendId: string, sessionId: string, text: string) => void;
+  addOptimisticMessage: (backendId: string, sessionId: string, message: OptimisticMessage) => void;
+  updateOptimisticMessage: (
+    backendId: string,
+    sessionId: string,
+    idempotencyKey: string,
+    patch: Partial<Pick<OptimisticMessage, "status" | "messageId" | "disposition" | "error">>,
+  ) => void;
+  removeOptimisticMessage: (backendId: string, sessionId: string, idempotencyKey: string) => void;
   setPendingPair: (code: string | null, requireConfirmation?: boolean) => void;
   setPairBusy: (busy: boolean) => void;
   setPairError: (message: string | null) => void;
@@ -197,6 +211,30 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         if (!(threadRecord.sessionId in threads)) {
           threads[threadRecord.sessionId] = fromPersistedThreadRecord(threadRecord);
         }
+      }
+
+      for (const item of normalized.outbox ?? []) {
+        const current = threads[item.sessionId] ?? createEmptyThreadState(item.sessionId);
+        if (
+          hasDurableMessageByKey(current.events, item.idempotencyKey) ||
+          current.optimisticMessages.some((m) => m.idempotencyKey === item.idempotencyKey)
+        ) {
+          continue;
+        }
+        threads[item.sessionId] = {
+          ...current,
+          optimisticMessages: [
+            ...current.optimisticMessages,
+            {
+              idempotencyKey: item.idempotencyKey,
+              sessionId: item.sessionId,
+              text: item.text,
+              mode: item.mode,
+              createdAt: item.createdAt,
+              status: "waiting",
+            },
+          ],
+        };
       }
 
       const activeSessionId =
@@ -395,6 +433,115 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
             composerDrafts: {
               ...existing.composerDrafts,
               [sessionId]: text,
+            },
+          },
+        },
+      };
+    }),
+
+  addOptimisticMessage: (backendId, sessionId, message) =>
+    set((state) => {
+      const existing = state.backends[backendId];
+      if (!existing) return state;
+      const currentThread = existing.threads[sessionId] ?? createEmptyThreadState(sessionId);
+      if (
+        hasDurableMessageByKey(currentThread.events, message.idempotencyKey, message.messageId) ||
+        currentThread.optimisticMessages.some((m) => m.idempotencyKey === message.idempotencyKey)
+      ) {
+        return state;
+      }
+      return {
+        backends: {
+          ...state.backends,
+          [backendId]: {
+            ...existing,
+            threads: {
+              ...existing.threads,
+              [sessionId]: {
+                ...currentThread,
+                optimisticMessages: [...currentThread.optimisticMessages, message],
+              },
+            },
+          },
+        },
+      };
+    }),
+
+  updateOptimisticMessage: (backendId, sessionId, idempotencyKey, patch) =>
+    set((state) => {
+      const existing = state.backends[backendId];
+      if (!existing) return state;
+      const currentThread = existing.threads[sessionId];
+      if (!currentThread) return state;
+      const idx = currentThread.optimisticMessages.findIndex(
+        (m) => m.idempotencyKey === idempotencyKey,
+      );
+      if (idx === -1) return state;
+      // If SSE already echoed this message_id durably, reconcile it out immediately.
+      if (
+        patch.messageId !== undefined &&
+        hasDurableMessageByKey(currentThread.events, idempotencyKey, patch.messageId)
+      ) {
+        return {
+          backends: {
+            ...state.backends,
+            [backendId]: {
+              ...existing,
+              threads: {
+                ...existing.threads,
+                [sessionId]: {
+                  ...currentThread,
+                  optimisticMessages: currentThread.optimisticMessages.filter(
+                    (m) => m.idempotencyKey !== idempotencyKey,
+                  ),
+                },
+              },
+            },
+          },
+        };
+      }
+      const nextList = currentThread.optimisticMessages.slice();
+      const prev = nextList[idx];
+      if (!prev) return state;
+      nextList[idx] = { ...prev, ...patch };
+      return {
+        backends: {
+          ...state.backends,
+          [backendId]: {
+            ...existing,
+            threads: {
+              ...existing.threads,
+              [sessionId]: {
+                ...currentThread,
+                optimisticMessages: nextList,
+              },
+            },
+          },
+        },
+      };
+    }),
+
+  removeOptimisticMessage: (backendId, sessionId, idempotencyKey) =>
+    set((state) => {
+      const existing = state.backends[backendId];
+      if (!existing) return state;
+      const currentThread = existing.threads[sessionId];
+      if (!currentThread) return state;
+      const nextList = currentThread.optimisticMessages.filter(
+        (m) => m.idempotencyKey !== idempotencyKey,
+      );
+      if (nextList.length === currentThread.optimisticMessages.length) return state;
+      return {
+        backends: {
+          ...state.backends,
+          [backendId]: {
+            ...existing,
+            threads: {
+              ...existing.threads,
+              [sessionId]: {
+                ...currentThread,
+                optimisticMessages: nextList,
+              },
             },
           },
         },

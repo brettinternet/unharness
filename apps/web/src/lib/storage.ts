@@ -3,6 +3,7 @@ import type {
   ApprovalRequest,
   BusyMode,
   Capabilities,
+  ClientContext,
   CommandInfo,
   DurableEventEnvelope,
   MessageQueueStatus,
@@ -12,11 +13,12 @@ import type {
 } from "@unharness/protocol";
 
 const DB_NAME = "unharness-client";
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 const BACKENDS_STORE = "backends";
 const BACKEND_CACHE_STORE = "backendCache";
 const THREADS_STORE = "threads";
 const DRAFTS_STORE = "drafts";
+const OUTBOX_STORE = "outbox";
 
 export interface PersistedBackendRecord {
   backendId: string;
@@ -58,11 +60,64 @@ export interface PersistedDraftRecord {
   text: string;
 }
 
+export interface PersistedOutboxRecord {
+  backendId: string;
+  sessionId: string;
+  idempotencyKey: string;
+  text: string;
+  mode?: BusyMode;
+  createdAt: string;
+  clientContext?: ClientContext;
+}
+
 export interface ColdStartSnapshot {
   backend: PersistedBackendRecord;
   cache: PersistedBackendCacheRecord | null;
   activeThread: PersistedThreadRecord | null;
   drafts: Record<string, string>;
+  outbox: PersistedOutboxRecord[];
+}
+
+function draftLocalStoragePrefix(backendId: string): string {
+  return `unharness:${backendId}:draft:`;
+}
+
+function draftLocalStorageKey(backendId: string, sessionId: string): string {
+  return `${draftLocalStoragePrefix(backendId)}${sessionId}`;
+}
+
+function readLocalStorageDrafts(backendId: string): Record<string, string> {
+  const result: Record<string, string> = {};
+  try {
+    if (typeof localStorage === "undefined") return result;
+    const prefix = draftLocalStoragePrefix(backendId);
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const key = localStorage.key(i);
+      if (key?.startsWith(prefix)) {
+        const value = localStorage.getItem(key);
+        if (value !== null && value.length > 0) {
+          result[key.slice(prefix.length)] = value;
+        }
+      }
+    }
+  } catch {
+    // Ignore storage access errors in restricted environments.
+  }
+  return result;
+}
+
+function writeLocalStorageDraft(backendId: string, sessionId: string, text: string): void {
+  try {
+    if (typeof localStorage === "undefined") return;
+    const key = draftLocalStorageKey(backendId, sessionId);
+    if (text.length === 0) {
+      localStorage.removeItem(key);
+    } else {
+      localStorage.setItem(key, text);
+    }
+  } catch {
+    // Ignore quota or private-mode errors.
+  }
 }
 
 let cachedDbPromise: Promise<IDBDatabase | null> | null = null;
@@ -102,6 +157,13 @@ function openDb(): Promise<IDBDatabase | null> {
           keyPath: ["backendId", "sessionId"],
         });
         store.createIndex("by_backend", "backendId", { unique: false });
+      }
+      if (!db.objectStoreNames.contains(OUTBOX_STORE)) {
+        const store = db.createObjectStore(OUTBOX_STORE, {
+          keyPath: ["backendId", "idempotencyKey"],
+        });
+        store.createIndex("by_backend", "backendId", { unique: false });
+        store.createIndex("by_session", ["backendId", "sessionId"], { unique: false });
       }
     };
     request.onsuccess = () => {
@@ -171,7 +233,7 @@ export async function loadColdStartSnapshot(origin: string): Promise<ColdStartSn
   try {
     return await new Promise<ColdStartSnapshot | null>((resolve, reject) => {
       const tx = db.transaction(
-        [BACKENDS_STORE, BACKEND_CACHE_STORE, THREADS_STORE, DRAFTS_STORE],
+        [BACKENDS_STORE, BACKEND_CACHE_STORE, THREADS_STORE, DRAFTS_STORE, OUTBOX_STORE],
         "readonly",
       );
 
@@ -179,6 +241,7 @@ export async function loadColdStartSnapshot(origin: string): Promise<ColdStartSn
       let cache: PersistedBackendCacheRecord | null = null;
       let activeThread: PersistedThreadRecord | null = null;
       const drafts: Record<string, string> = {};
+      let outbox: PersistedOutboxRecord[] = [];
 
       const backendsReq = tx.objectStore(BACKENDS_STORE).getAll() as IDBRequest<
         PersistedBackendRecord[]
@@ -218,6 +281,16 @@ export async function loadColdStartSnapshot(origin: string): Promise<ColdStartSn
             drafts[row.sessionId] = row.text;
           }
         };
+
+        const outboxReq = tx
+          .objectStore(OUTBOX_STORE)
+          .index("by_backend")
+          .getAll(match.backendId) as IDBRequest<PersistedOutboxRecord[]>;
+        outboxReq.onsuccess = () => {
+          outbox = (outboxReq.result ?? []).sort((a, b) =>
+            a.idempotencyKey.localeCompare(b.idempotencyKey),
+          );
+        };
       };
 
       tx.oncomplete = () => {
@@ -225,11 +298,13 @@ export async function loadColdStartSnapshot(origin: string): Promise<ColdStartSn
           resolve(null);
           return;
         }
+        const mergedDrafts = { ...drafts, ...readLocalStorageDrafts(homeBackend.backendId) };
         resolve({
           backend: homeBackend,
           cache,
           activeThread,
-          drafts,
+          drafts: mergedDrafts,
+          outbox,
         });
       };
       tx.onerror = () => reject(tx.error ?? new Error("IndexedDB cold-start read failed"));
@@ -273,8 +348,9 @@ export async function loadPersistedBackends(): Promise<PersistedBackendRecord[]>
 }
 
 export async function loadPersistedDrafts(backendId: string): Promise<Record<string, string>> {
+  const localDrafts = readLocalStorageDrafts(backendId);
   const db = await openDb();
-  if (!db) return {};
+  if (!db) return localDrafts;
   try {
     const rows = await runReadTx<PersistedDraftRecord[]>(db, [DRAFTS_STORE], (tx) =>
       tx.objectStore(DRAFTS_STORE).index("by_backend").getAll(backendId),
@@ -283,9 +359,49 @@ export async function loadPersistedDrafts(backendId: string): Promise<Record<str
     for (const row of rows ?? []) {
       drafts[row.sessionId] = row.text;
     }
-    return drafts;
+    return { ...drafts, ...localDrafts };
   } catch {
-    return {};
+    return localDrafts;
+  }
+}
+
+export async function loadPersistedOutbox(backendId: string): Promise<PersistedOutboxRecord[]> {
+  const db = await openDb();
+  if (!db) return [];
+  try {
+    const rows = await runReadTx<PersistedOutboxRecord[]>(db, [OUTBOX_STORE], (tx) =>
+      tx.objectStore(OUTBOX_STORE).index("by_backend").getAll(backendId),
+    );
+    return (rows ?? []).sort((a, b) => a.idempotencyKey.localeCompare(b.idempotencyKey));
+  } catch {
+    return [];
+  }
+}
+
+export async function savePersistedOutboxItem(record: PersistedOutboxRecord): Promise<void> {
+  const db = await openDb();
+  if (!db) return;
+  try {
+    await runWriteTx(db, [OUTBOX_STORE], (tx) => {
+      tx.objectStore(OUTBOX_STORE).put(record);
+    });
+  } catch {
+    // Non-fatal.
+  }
+}
+
+export async function deletePersistedOutboxItem(
+  backendId: string,
+  idempotencyKey: string,
+): Promise<void> {
+  const db = await openDb();
+  if (!db) return;
+  try {
+    await runWriteTx(db, [OUTBOX_STORE], (tx) => {
+      tx.objectStore(OUTBOX_STORE).delete([backendId, idempotencyKey]);
+    });
+  } catch {
+    // Non-fatal.
   }
 }
 
@@ -348,6 +464,8 @@ export async function savePersistedDraft(
   sessionId: string,
   text: string,
 ): Promise<void> {
+  // Mirror synchronously to localStorage so unsent text survives instant reloads or OS termination.
+  writeLocalStorageDraft(backendId, sessionId, text);
   const db = await openDb();
   if (!db) return;
   try {
@@ -386,12 +504,13 @@ export async function purgeBackendStorage(backendId: string): Promise<void> {
     try {
       await runWriteTx(
         db,
-        [BACKENDS_STORE, BACKEND_CACHE_STORE, THREADS_STORE, DRAFTS_STORE],
+        [BACKENDS_STORE, BACKEND_CACHE_STORE, THREADS_STORE, DRAFTS_STORE, OUTBOX_STORE],
         (tx) => {
           tx.objectStore(BACKENDS_STORE).delete(backendId);
           tx.objectStore(BACKEND_CACHE_STORE).delete(backendId);
           deleteByBackendIndex(tx.objectStore(THREADS_STORE), backendId);
           deleteByBackendIndex(tx.objectStore(DRAFTS_STORE), backendId);
+          deleteByBackendIndex(tx.objectStore(OUTBOX_STORE), backendId);
         },
       );
     } catch {

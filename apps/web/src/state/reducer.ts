@@ -1,8 +1,11 @@
 import {
   type ActiveRun,
   type ApprovalRequest,
+  type BusyMode,
+  type ClientContext,
   type DurableEventEnvelope,
   formatEventId,
+  type MessageDisposition,
   type MessagePart,
   type MessageQueueStatus,
   type ParsedBackendStreamEvent,
@@ -19,6 +22,26 @@ export interface DockItem {
   group: "needs_you" | "background" | "queued";
   title: string;
   sessionTitle?: string;
+  /** Target ID for `POST /sessions/:id/stop` (e.g. queued `message_id` or `subagent_id`). */
+  targetId?: string;
+}
+
+export type OptimisticMessageStatus = "sending" | "waiting" | "sent" | "failed";
+
+export interface OptimisticMessage {
+  idempotencyKey: string;
+  sessionId: string;
+  text: string;
+  mode?: BusyMode;
+  clientContext?: ClientContext;
+  createdAt: string;
+  status: OptimisticMessageStatus;
+  /** Server-assigned `message_id` once `POST /messages` returns 202. */
+  messageId?: string;
+  /** Server-returned disposition once `POST /messages` returns 202. */
+  disposition?: MessageDisposition;
+  /** Permanent 4xx rejection reason, if any. */
+  error?: string;
 }
 
 export interface LiveDraft {
@@ -48,6 +71,8 @@ export interface ThreadState {
   activeRuns: Record<string, ActiveRun>;
   /** Durable queue transitions (`message.updated`) keyed by `message_id`. */
   messageStatuses: Record<string, MessageQueueStatus>;
+  /** Same-frame optimistic user messages reconciled via `idempotency_key` (or `message_id`). */
+  optimisticMessages: OptimisticMessage[];
   /** True when older durable events may exist before `events[0]?.data.seq`. */
   hasMoreHistory: boolean;
   /** True between stream open/snapshot and `replay.complete`. */
@@ -91,9 +116,33 @@ export function createEmptyThreadState(sessionId: string): ThreadState {
     toolProgress: {},
     activeRuns: {},
     messageStatuses: {},
+    optimisticMessages: [],
     hasMoreHistory: false,
     replaying: false,
   };
+}
+
+export function hasDurableMessageByKey(
+  events: readonly DurableEventEnvelope[],
+  idempotencyKey?: string,
+  messageId?: string,
+): boolean {
+  for (let i = events.length - 1; i >= 0; i -= 1) {
+    const env = events[i];
+    if (env?.event !== "message.created") continue;
+    const data = env.data;
+    if (
+      idempotencyKey !== undefined &&
+      "idempotency_key" in data &&
+      data.idempotency_key === idempotencyKey
+    ) {
+      return true;
+    }
+    if (messageId !== undefined && "message_id" in data && data.message_id === messageId) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function hasDurableMessage(events: readonly DurableEventEnvelope[], messageId: string): boolean {
@@ -298,12 +347,29 @@ export function applyDurableEventToThread(
   let toolProgress = base.toolProgress;
   let activeRuns = base.activeRuns;
   let messageStatuses = base.messageStatuses;
+  let optimisticMessages = base.optimisticMessages;
 
   switch (envelope.event) {
     case "message.created": {
       const data = envelope.data;
-      if ("message_id" in data && typeof data.message_id === "string") {
-        drafts = omitKey(drafts, data.message_id);
+      const msgId =
+        "message_id" in data && typeof data.message_id === "string" ? data.message_id : undefined;
+      const idemKey =
+        "idempotency_key" in data && typeof data.idempotency_key === "string"
+          ? data.idempotency_key
+          : undefined;
+      if (msgId !== undefined) {
+        drafts = omitKey(drafts, msgId);
+      }
+      if (optimisticMessages.length > 0 && (idemKey !== undefined || msgId !== undefined)) {
+        const filtered = optimisticMessages.filter(
+          (opt) =>
+            (idemKey === undefined || opt.idempotencyKey !== idemKey) &&
+            (msgId === undefined || opt.messageId !== msgId),
+        );
+        if (filtered.length !== optimisticMessages.length) {
+          optimisticMessages = filtered;
+        }
       }
       break;
     }
@@ -372,6 +438,7 @@ export function applyDurableEventToThread(
     toolProgress,
     activeRuns,
     messageStatuses,
+    optimisticMessages,
   };
 }
 
@@ -453,6 +520,7 @@ export function deriveDockItems(state: ReducibleBackendState): DockItem[] {
         id: `subagent:${subagentId}`,
         group: "background",
         title: label,
+        targetId: subagentId,
       });
     }
 
@@ -461,6 +529,7 @@ export function deriveDockItems(state: ReducibleBackendState): DockItem[] {
         id: `queued:${msg.id}`,
         group: "queued",
         title: msg.title,
+        targetId: msg.id,
       });
     }
   }
@@ -502,6 +571,7 @@ function applySessionSnapshot<T extends ReducibleBackendState>(
       ? {
           ...createEmptyThreadState(sessionId),
           epoch: snapshot.epoch,
+          optimisticMessages: existing.optimisticMessages,
           replaying: true,
         }
       : {
