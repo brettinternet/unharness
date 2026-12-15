@@ -1,0 +1,110 @@
+---
+# Hardened personal durable agent container serving the Unharness PWA same-origin.
+# Modeled on a single-host homelab behind Traefik (`websecure`) + Cloudflare Tunnel.
+#
+# Run alongside compose.yaml:
+#   docker compose -f compose.yaml -f compose.agent.yaml up -d
+
+x-options: &options
+  networks: [default]
+  environment: &environment
+    TZ: "${TIMEZONE:-UTC}"
+  restart: unless-stopped
+
+services:
+  agent:
+    <<: *options
+    image: "${AGENT_IMAGE:-ghcr.io/example/agent:latest}"
+    container_name: agent
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,noexec,nosuid
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 30s
+    environment:
+      <<: *environment
+      AGENT_STATE_DIR: /app/.state
+      AGENT_SHUTDOWN_DRAIN_MS: "25000"
+      AGENT_PROVIDER: "${AGENT_PROVIDER:-openai}"
+      OPENAI_API_KEY: "${OPENAI_API_KEY:-}"
+      OPENROUTER_API_KEY: "${OPENROUTER_API_KEY:-}"
+      ANTHROPIC_API_KEY: "${ANTHROPIC_API_KEY:-}"
+      AGENT_VOICE_ALLOW_CLOUD_FALLBACK: "true"
+      UNHARNESS_ENABLED: "true"
+      UNHARNESS_BIND: 0.0.0.0
+      UNHARNESS_PORT: "4174"
+      UNHARNESS_PUBLIC_URL: "https://agent.${PUBLIC_DOMAIN:-example.com}"
+      UNHARNESS_WEB_DIST_DIR: /srv/unharness-web
+    volumes:
+      # Owner-only (UID 1000, chmod 0700) SQLite state, hashed device keys, and artifacts
+      - "${CONFIG_DIR:-./data}/agent:/app/.state"
+      # Optional member-specific config & persona overrides (read-only)
+      # - "./agent.local.yaml:/app/agent.local.yaml:ro"
+      # - "./SOUL.local.md:/app/SOUL.local.md:ro"
+      # Optional: mount a locally built PWA bundle instead of baking /srv/unharness-web into the image
+      # - "../../apps/web/dist:/srv/unharness-web:ro"
+    labels:
+      traefik.enable: "true"
+      # Primary router: static Unharness PWA + /usp/v1/* API & resumable SSE
+      traefik.http.routers.agent.rule: Host(`agent.${PUBLIC_DOMAIN:-example.com}`)
+      traefik.http.routers.agent.entrypoints: websecure
+      traefik.http.routers.agent.service: agent
+      # Tighter rate limit on the only unauthenticated API endpoint (POST /usp/v1/pair)
+      traefik.http.routers.agent-pair.rule: Host(`agent.${PUBLIC_DOMAIN:-example.com}`) && Path(`/usp/v1/pair`)
+      traefik.http.routers.agent-pair.entrypoints: websecure
+      traefik.http.routers.agent-pair.priority: "100"
+      traefik.http.routers.agent-pair.middlewares: agent-pair-ratelimit
+      traefik.http.routers.agent-pair.service: agent
+      traefik.http.middlewares.agent-pair-ratelimit.ratelimit.average: "5"
+      traefik.http.middlewares.agent-pair-ratelimit.ratelimit.burst: "10"
+      traefik.http.middlewares.agent-pair-ratelimit.ratelimit.period: 1m
+      # Flush SSE token deltas promptly without proxy buffering
+      traefik.http.services.agent.loadbalancer.server.port: "4174"
+      traefik.http.services.agent.loadbalancer.responseforwarding.flushinterval: 100ms
+
+  # Household isolation: run a separate container, `.state` directory, secrets,
+  # scoped `agent.local.yaml`, and subdomain for each household member.
+  #
+  # agent-member-b:
+  #   <<: *options
+  #   image: "${AGENT_IMAGE:-ghcr.io/example/agent:latest}"
+  #   container_name: agent-member-b
+  #   read_only: true
+  #   tmpfs:
+  #     - /tmp:size=64m,noexec,nosuid
+  #   cap_drop:
+  #     - ALL
+  #   security_opt:
+  #     - no-new-privileges:true
+  #   stop_grace_period: 30s
+  #   environment:
+  #     <<: *environment
+  #     AGENT_STATE_DIR: /app/.state
+  #     AGENT_SHUTDOWN_DRAIN_MS: "25000"
+  #     AGENT_PROVIDER: "${AGENT_PROVIDER:-openai}"
+  #     OPENAI_API_KEY: "${MEMBER_B_OPENAI_API_KEY:-}"
+  #     AGENT_VOICE_ALLOW_CLOUD_FALLBACK: "true"
+  #     UNHARNESS_ENABLED: "true"
+  #     UNHARNESS_BIND: 0.0.0.0
+  #     UNHARNESS_PORT: "4174"
+  #     UNHARNESS_PUBLIC_URL: "https://member-b.${PUBLIC_DOMAIN:-example.com}"
+  #     UNHARNESS_WEB_DIST_DIR: /srv/unharness-web
+  #   volumes:
+  #     - "${CONFIG_DIR:-./data}/agent-member-b:/app/.state"
+  #     - "./deploy/member-b/agent.local.yaml:/app/agent.local.yaml:ro"
+  #     - "./deploy/member-b/SOUL.local.md:/app/SOUL.local.md:ro"
+  #   labels:
+  #     traefik.enable: "true"
+  #     traefik.http.routers.agent-member-b.rule: Host(`member-b.${PUBLIC_DOMAIN:-example.com}`)
+  #     traefik.http.routers.agent-member-b.entrypoints: websecure
+  #     traefik.http.routers.agent-member-b.service: agent-member-b
+  #     traefik.http.routers.agent-member-b-pair.rule: Host(`member-b.${PUBLIC_DOMAIN:-example.com}`) && Path(`/usp/v1/pair`)
+  #     traefik.http.routers.agent-member-b-pair.entrypoints: websecure
+  #     traefik.http.routers.agent-member-b-pair.priority: "100"
+  #     traefik.http.routers.agent-member-b-pair.middlewares: agent-pair-ratelimit
+  #     traefik.http.routers.agent-member-b-pair.service: agent-member-b
+  #     traefik.http.services.agent-member-b.loadbalancer.server.port: "4174"
+  #     traefik.http.services.agent-member-b.loadbalancer.responseforwarding.flushinterval: 100ms

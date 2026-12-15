@@ -1,82 +1,48 @@
-# Unharness + Agent behind Traefik and Cloudflare Tunnel
+# Minimal Traefik + Cloudflare Tunnel Stack
 
-Minimal reference deployment exposing a self-hosted USP agent (serving the Unharness PWA bundle
-same-origin) on a public HTTPS domain via **Cloudflare Tunnel → Traefik → Agent container**, with
-zero open inbound ports on your home router.
+Single-file Docker Compose stack exposing any USP agent container (mounting a locally built
+`apps/web/dist` bundle at `/srv/unharness-web`) on a public HTTPS domain via **Cloudflare Tunnel →
+Traefik v3**, with zero open inbound router ports.
 
-## Architecture
+For a production homelab layout with filtered Docker `socket-proxy`, `websecure` HTTPS, a
+multi-stage `Dockerfile` baking the PWA into the image, and per-member `agent.local.yaml` + Mac host
+MCP bridge config, see [`../homelab-agent/`](../homelab-agent/).
 
 ```text
-iPhone / Desktop PWA (HTTPS, TLS 1.3 + X25519MLKEM768)
+iPhone / Desktop PWA (HTTPS · TLS 1.3 + X25519MLKEM768)
         │
         ▼
-Cloudflare Edge ──▶ cloudflared (outbound QUIC tunnel)
-                          │
-                          ▼
-                      Traefik v3
-                  • SSE flush (100ms)
-                  • Rate-limit /usp/v1/pair
-                          │
-                          ▼
-               agent container (127.0.0.1 / internal network)
-                  • GET /           -> Unharness PWA (apps/web/dist, strict CSP)
-                  • /usp/v1/*       -> USP API + resumable SSE
-                  • .state/ volume  -> owner-only SQLite + hashed device credentials
+Cloudflare Edge ──▶ cloudflared (PQ QUIC tunnel) ──▶ Traefik v3 (100ms SSE flush · /pair limit)
+                                                           │
+                                                           ▼
+                                                    agent-primary (:4174)
 ```
-
-## Authentication Model
-
-This deployment relies on **USP's built-in per-device authentication** rather than an outer HTTP
-Basic Auth or interactive SSO login wall:
-
-- **Pairing:** Run your backend's CLI inside the container to mint a 90-second single-use 256-bit
-  `#pair=<code>` link:
-
-    ```bash
-    docker compose exec agent-primary bun scripts/pair.ts --url https://agent.example.com
-    ```
-
-- **Device credentials:** Pairing issues a 256-bit random token stored server-side strictly as
-  `SHA-256(token)` and delivered to the same-origin PWA as an `HttpOnly; SameSite=Strict; Secure`
-  cookie (or `Authorization: Bearer` for iOS Shortcuts). Every `/usp/v1/*` route fails closed with
-  `401` when unpaired, and cookie requests enforce exact `Origin` and `Sec-Fetch-Site: same-origin`
-  checks.
-- **Avoid interactive SSO / Basic Auth redirects on this origin:** iOS Home Screen PWAs and
-  background Service Workers cannot complete browser login redirects. When an outer SSO cookie
-  expires in the background, `/manifest.webmanifest`, `/sw.js`, SSE reconnects, and iOS Shortcuts
-  receive `302` HTML login pages instead of JSON.
-- **Public-edge hardening:** Keep the Traefik `pair-ratelimit` middleware on `/usp/v1/pair` and, if
-  you want an extra transport gate that does not expire mid-session, use Cloudflare mTLS client
-  certificates or restrict the Traefik router to LAN/VPN subnets with `ipAllowList`.
 
 ## Quick Start
 
-1. Build the Unharness production PWA bundle once:
+1. Build the static Unharness PWA bundle once:
 
-    ```bash
-    bun run --cwd apps/web build
+    ```sh
+    bun run --cwd ../../apps/web build
     ```
 
-2. Copy `.env.example` to `.env` and set `PUBLIC_DOMAIN`, `UNHARNESS_WEB_DIST_DIR`, and
+2. Copy `.env.example` to `.env` and fill in `PUBLIC_DOMAIN`, `AGENT_IMAGE`, and
    `CLOUDFLARE_TUNNEL_TOKEN`.
-3. In the Cloudflare Zero Trust dashboard, point your tunnel's public hostname
-   `agent.<PUBLIC_DOMAIN>` to `http://traefik:80` (Cloudflare terminates external HTTPS and forwards
-   `X-Forwarded-Proto: https` to Traefik).
-4. Start the stack and pair your first device:
+3. In Cloudflare Zero Trust, route `agent.<PUBLIC_DOMAIN>` to `http://traefik:80` (do **not** add
+   an interactive SSO/Basic Auth login wall in front—see
+   [`docs/deployment.md`](../../docs/deployment.md)).
+4. Start the stack and mint a 90-second single-use pairing link:
 
-    ```bash
+    ```sh
     docker compose up -d
-    docker compose exec agent-primary bun scripts/pair.ts --url "https://agent.${PUBLIC_DOMAIN}"
+    docker compose exec agent-primary agent pair --url "https://agent.${PUBLIC_DOMAIN}"
     ```
 
-5. Open the printed `#pair=` link on your iPhone in Safari, tap **Share → Add to Home Screen**,
-   launch the installed app, and enable notifications in Settings.
+5. On iPhone: open `https://agent.<PUBLIC_DOMAIN>` in Safari, tap **Share → Add to Home Screen**,
+   launch the installed icon, pair with the link/code, and enable notifications in Settings.
 
 ## Household Isolation
 
-Never share one agent container across household members. Run **one container per person** (see the
-commented `agent-member-b` service in `docker-compose.yml`) with its own subdomain, `.state/`
-volume, secrets, and scoped MCP endpoints.
-
-For full household hardening, Tailscale Serve HTTPS, hybrid post-quantum TLS/SSH verification, and
-iPhone PWA + sealed-preview setup, see [`docs/deployment.md`](../../docs/deployment.md).
+Never share one agent container across household members. Uncomment `agent-member-b` in
+`docker-compose.yml` to run an isolated container, `.state` volume, and subdomain per person. Full
+hardening and post-quantum TLS verification live in [`docs/deployment.md`](../../docs/deployment.md).

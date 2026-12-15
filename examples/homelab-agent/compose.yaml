@@ -1,0 +1,71 @@
+---
+# Homelab edge stack: filtered Docker socket-proxy + Traefik v3 + post-quantum Cloudflare Tunnel.
+# Combine with compose.agent.yaml:
+#   docker compose -f compose.yaml -f compose.agent.yaml up -d
+
+x-service: &service
+  networks: [default]
+  environment: &environment
+    TZ: "${TIMEZONE:-UTC}"
+  restart: unless-stopped
+
+networks:
+  default: {}
+  # Isolated bridge for Docker API consumers so app containers on `default` cannot
+  # query socket-proxy (CONTAINERS=1 exposes container Config.Env secrets).
+  socket-proxy: {}
+
+services:
+  socket-proxy:
+    <<: *service
+    image: lscr.io/linuxserver/socket-proxy:3.4.9-r0-ls109
+    container_name: socket-proxy
+    networks: [socket-proxy]
+    environment:
+      <<: *environment
+      CONTAINERS: 1
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    read_only: true
+    tmpfs: [/run]
+
+  cloudflared-tunnel:
+    <<: *service
+    image: cloudflare/cloudflared:2026.12.0
+    container_name: cloudflared-tunnel
+    environment:
+      <<: *environment
+      TUNNEL_POST_QUANTUM: "true"
+      TUNNEL_TRANSPORT_PROTOCOL: quic
+      NO_AUTOUPDATE: "true"
+      NO_TLS_VERIFY: "true"
+      TUNNEL_TOKEN: "${CLOUDFLARE_TUNNEL_TOKEN:?set CLOUDFLARE_TUNNEL_TOKEN}"
+      TUNNEL_URL: https://traefik
+    command: [tunnel, run]
+    healthcheck:
+      test: [CMD, cloudflared, tunnel, ready]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+  traefik:
+    <<: *service
+    image: traefik:v3.8
+    container_name: traefik
+    networks: [default, socket-proxy]
+    depends_on: [socket-proxy]
+    ports:
+      - 80:80
+      - 443:443
+    volumes:
+      - "${CONFIG_DIR:-./data}/traefik/conf:/etc/traefik"
+    command:
+      - --providers.docker=true
+      - --providers.docker.endpoint=tcp://socket-proxy:2375
+      - --providers.docker.exposedbydefault=false
+      - --entrypoints.web.address=:80
+      - --entrypoints.web.http.redirections.entrypoint.to=websecure
+      - --entrypoints.web.http.redirections.entrypoint.scheme=https
+      - --entrypoints.websecure.address=:443
+      - --entrypoints.websecure.forwardedHeaders.trustedIPs=10.0.0.0/8,172.16.0.0/12,192.168.0.0/16

@@ -1,0 +1,40 @@
+---
+# Private tailnet-only agent container behind Tailscale Serve HTTPS (zero public DNS).
+# Expose loopback port 4174 with:
+#   tailscale serve --bg --https=443 http://127.0.0.1:4174
+
+services:
+  agent:
+    image: "${AGENT_IMAGE:-ghcr.io/example/agent:latest}"
+    container_name: agent
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,noexec,nosuid
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 30s
+    ports:
+      # Bind strictly to host loopback; Tailscale Serve terminates HTTPS on the tailnet
+      - "127.0.0.1:4174:4174"
+    environment:
+      TZ: "${TIMEZONE:-UTC}"
+      AGENT_STATE_DIR: /app/.state
+      AGENT_SHUTDOWN_DRAIN_MS: "25000"
+      OPENAI_API_KEY: "${OPENAI_API_KEY:-}"
+      ANTHROPIC_API_KEY: "${ANTHROPIC_API_KEY:-}"
+      AGENT_VOICE_ALLOW_CLOUD_FALLBACK: "true"
+      UNHARNESS_ENABLED: "true"
+      UNHARNESS_BIND: "0.0.0.0"
+      UNHARNESS_PORT: "4174"
+      UNHARNESS_PUBLIC_URL: "https://${TAILSCALE_HOST:-agent.acme.ts.net}"
+      UNHARNESS_WEB_DIST_DIR: /srv/unharness-web
+    volumes:
+      - agent_state:/app/.state
+      # Optional: mount a locally built PWA bundle instead of baking /srv/unharness-web
+      # - "../../apps/web/dist:/srv/unharness-web:ro"
+
+volumes:
+  agent_state:

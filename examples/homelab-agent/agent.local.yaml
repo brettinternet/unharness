@@ -1,0 +1,56 @@
+---
+# Public-safe per-member agent configuration override (mount read-only at /app/agent.local.yaml).
+# Keep API keys and secrets in environment variables, never in this file.
+
+model:
+  provider: openai # openai | anthropic | openrouter | google
+  thinking: low
+  deep:
+    thinking: high
+
+channels:
+  unharness:
+    enabled: true
+    backend_id: personal-agent
+    display_name: Personal Assistant
+
+policy:
+  # Narrow Tier-1 auto-allow lists; everything else mutating prompts an approval card in Unharness.
+  allow_calendars: []
+  allow_reminder_lists:
+    - Agent
+
+mcp:
+  servers:
+    # Example 1: Remote Streamable HTTP MCP (OAuth 2.1 + PKCE)
+    home_calendar:
+      enabled: true
+      transport: http
+      url: https://calendar-mcp.example.com/mcp
+      auth:
+        type: oauth
+      allow_tools:
+        - list_events
+        - create_event
+      approve_tools:
+        - create_event
+
+    # Example 2: Outbound post-quantum SSH stdio bridge to a Mac workstation
+    # (keeps macOS EventKit/Notes/Mail and Herdr supervision outside the Linux container)
+    # mac_host:
+    #   enabled: true
+    #   host: mac-host
+    #   lazy: true
+    #   command:
+    #     - ssh
+    #     - -o
+    #     - BatchMode=yes
+    #     - -o
+    #     - KexAlgorithms=mlkem768x25519-sha256
+    #     - mac-host.acme.ts.net
+    #     - bun /Users/example/dev/agent/scripts/host-mcp-bridge.ts --groups macos,herdr
+    #   allow_tools:
+    #     - calendar_events
+    #     - herdr_snapshot
+    #   approve_tools:
+    #     - calendar_create

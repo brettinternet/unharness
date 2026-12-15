@@ -20,6 +20,22 @@ screen needs them to make sense, the layout is wrong.
 
 ## 2. Layout
 
+```text
+Mobile                               Desktop (>1 session + artifact open)
+┌─────────────────────────┐          ┌────────┬──────────────────────┬─────────────┐
+│ Personal Assistant  [⚙] │          │Sessions│ Personal Assistant   │ Draft [×]   │
+├─────────────────────────┤          │● main  ├──────────────────────┤             │
+│                         │          │  work  │ Assistant prose…     │ To: Alex    │
+│  Thread (prose +        │          │        │ ▸ Calendar · 4s      │ Running 10m │
+│  collapsed activity)    │          │        │          Reply  ◄─── │ late today. │
+│                         │          │        ├──────────────────────┤             │
+├─────────────────────────┤          │        │ NEEDS YOU (Dock)     │ [Share][Cp] │
+│ NEEDS YOU (Dock)        │          │        ├──────────────────────┤             │
+├─────────────────────────┤          │        │ Composer      [Send] │             │
+│ Composer     [🎤] [Send]│          └────────┴──────────────────────┴─────────────┘
+└─────────────────────────┘
+```
+
 - **The thread is the app.** Launch opens straight into the session marked `default` (or the last
   one viewed). There is no home screen to get past.
 - **Three fixed regions:** the thread, the dock (§4), and the composer (§5). On a phone the thread

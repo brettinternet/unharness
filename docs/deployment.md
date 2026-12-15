@@ -4,31 +4,34 @@ Unharness runs without a central hub or multi-tenant database. For a household, 
 agent container per person**, each serving the static Unharness PWA bundle (`apps/web/dist`)
 same-origin alongside its own `/usp/v1/*` API.
 
-Every example below uses synthetic placeholders (`example.com`, `acme.ts.net`, `member-a`,
-`member-b`). Substitute your own domain or tailnet name locally.
+Every example uses synthetic placeholders (`example.com`, `acme.ts.net`, `member-a`, `member-b`).
+
+| Pattern                      | Best for                                                       | Reference example                                                 |
+| ---------------------------- | -------------------------------------------------------------- | ----------------------------------------------------------------- |
+| Homelab Traefik + Cloudflare | Always-on home server, `socket-proxy`, baked PWA, multi-member | [`examples/homelab-agent/`](../examples/homelab-agent/)           |
+| Minimal Traefik + Cloudflare | Single-file stack mounting a locally built `apps/web/dist`     | [`examples/traefik-cloudflare/`](../examples/traefik-cloudflare/) |
+| Tailscale Serve HTTPS        | Private tailnet only, zero public DNS, iPhone VPN On Demand    | [`examples/tailscale-serve/`](../examples/tailscale-serve/)       |
 
 ---
 
 ## 1. Per-Household-Member Isolation
 
 Never share an agent process, SQLite database, secret file, or MCP credential across household
-members. Give each person an independent container with four hard boundaries:
+members. Give each person four hard boundaries:
 
-1. **Dedicated container & subdomain** — e.g. `agent-a.example.com` and `agent-b.example.com` (or
-   separate Tailscale Serve hosts/ports). Because the PWA is served same-origin per container, each
-   person's `HttpOnly; SameSite=Strict; Secure` session cookie and IndexedDB cache stay strictly
-   isolated by browser origin.
-2. **Dedicated state volume** — separate named volume or bind mount at `/app/.state` (`0700`
-   directory, `0600` SQLite database and artifacts). No shared volumes between member containers.
-3. **Dedicated secrets** — mount or inject separate LLM keys, VAPID keys, and calendar/mail/MCP
-   tokens per container. Never bake API keys into container images.
-4. **Scoped MCP endpoints** — grant each container access only to that member's tools (for example,
-   an explicit MCP token or allowlisted tool set per host bridge).
+1. **Dedicated container & origin** (`agent-a.example.com`, `agent-b.example.com`, or separate
+   `*.ts.net` nodes) — isolates `HttpOnly; SameSite=Strict; Secure` cookies and IndexedDB per
+   browser origin.
+2. **Dedicated `.state/` volume** (`UID 1000`, `0700` directory, `0600` SQLite DB & artifacts) — no
+   shared volumes between members.
+3. **Dedicated secrets** — inject LLM keys, VAPID keys, and MCP tokens via per-container env/files,
+   never baked into images.
+4. **Scoped MCP endpoints** — expose only that member's allowlisted tools.
 
 ### Container Hardening Baseline
 
-Apply the same least-privilege runtime flags to every member container (matching
-[`examples/traefik-cloudflare/docker-compose.yml`](../examples/traefik-cloudflare/docker-compose.yml)):
+Apply these runtime flags to every member container (shown in
+[`examples/homelab-agent/compose.agent.yaml`](../examples/homelab-agent/compose.agent.yaml)):
 
 ```yaml
 read_only: true
@@ -38,34 +41,31 @@ cap_drop:
     - ALL
 security_opt:
     - no-new-privileges:true
+stop_grace_period: 30s
 ```
 
-Run as a non-root user inside the image, bind to `127.0.0.1` when using Tailscale Serve on the host
-or to an internal Docker bridge network (`edge`) when fronting with Traefik, and mount the built PWA
-bundle read-only (`:ro`) at `/srv/unharness-web`.
+Run as a non-root user (`USER bun`), drain in-flight turns on `SIGTERM` (`AGENT_SHUTDOWN_DRAIN_MS:
+"25000"`), and serve `/srv/unharness-web` read-only (either baked into the image via
+[`Dockerfile.agent`](../examples/homelab-agent/Dockerfile.agent) or mounted `:ro`).
 
 ---
 
 ## 2. Deployment Topologies
 
-Choose either **Traefik + Cloudflare Tunnel** (public HTTPS domain, zero open router ports, works on
-any phone without installing a VPN client) or **Tailscale Serve HTTPS** (private tailnet only,
-requires Tailscale on each device).
+### Option A: Traefik v3 + Cloudflare Tunnel (Recommended for Household Phones)
 
-### Option A: Traefik + Cloudflare Tunnel (Recommended for Household Phones)
-
-Reference stack: [`examples/traefik-cloudflare/`](../examples/traefik-cloudflare/).
+Zero open inbound router ports; works on any phone without requiring a VPN client.
 
 ```text
-iPhone / Desktop PWA (HTTPS, TLS 1.3 + X25519MLKEM768)
+iPhone / Desktop PWA (HTTPS · TLS 1.3 + X25519MLKEM768)
         │
         ▼
-Cloudflare Edge ──▶ cloudflared (outbound QUIC tunnel, zero inbound router ports)
+Cloudflare Edge ──▶ cloudflared (TUNNEL_POST_QUANTUM=true · QUIC)
                           │
                           ▼
-                      Traefik v3
-                  • SSE flushinterval: 100ms
-                  • Rate-limit POST /usp/v1/pair
+                      Traefik v3 (Docker labels via read-only socket-proxy)
+                  • flushinterval: 100ms (unbuffered SSE)
+                  • priority 100 rate limit on POST /usp/v1/pair
                           │
         ┌─────────────────┴─────────────────┐
         ▼                                   ▼
@@ -73,96 +73,100 @@ Cloudflare Edge ──▶ cloudflared (outbound QUIC tunnel, zero inbound router
   (own .state, secrets, MCP)          (own .state, secrets, MCP)
 ```
 
-Key Traefik rules (all present in `examples/traefik-cloudflare/docker-compose.yml`):
+Three Traefik settings matter most:
 
-- **Forwarded headers:** Trust `X-Forwarded-*` only from private Docker bridge subnets
-  (`--entrypoints.web.forwardedHeaders.trustedIPs=10.0.0.0/8,172.16.0.0/12,192.168.0.0/16`) so the
-  backend sees `X-Forwarded-Proto: https` and issues `Secure` cookies.
-- **Unbuffered SSE streaming:** Set
-  `traefik.http.services.<svc>.loadbalancer.responseforwarding.flushinterval: "100ms"` so token
-  deltas, tool progress, and `: ping` keepalives flush immediately instead of stalling behind proxy
-  buffers.
-- **Rate-limit `/usp/v1/pair`:** `POST /usp/v1/pair` is the only unauthenticated `/usp/v1/*` route
-  (all other routes fail closed with `401`). Attach a dedicated higher-priority router and rate-limit
-  middleware per member host:
+- **Trust forwarded headers only from Docker bridge subnets:**
+  `--entrypoints.websecure.forwardedHeaders.trustedIPs=10.0.0.0/8,172.16.0.0/12,192.168.0.0/16` so
+  the backend sees `X-Forwarded-Proto: https` and sets `Secure` cookies.
+- **Unbuffered SSE streaming:** set `responseforwarding.flushinterval: 100ms` so token deltas and
+  `: ping` keepalives flush immediately.
+- **Rate-limit `POST /usp/v1/pair`:** the only unauthenticated `/usp/v1/*` route (all others fail
+  closed with `401`). Attach a priority-100 router per member host:
 
 ```yaml
-traefik.http.routers.agent-primary-pair.rule: "Host(`agent.example.com`) && Path(`/usp/v1/pair`)"
-traefik.http.routers.agent-primary-pair.priority: "100"
-traefik.http.routers.agent-primary-pair.middlewares: "agent-pair-ratelimit"
-traefik.http.middlewares.agent-pair-ratelimit.ratelimit.average: "5"
-traefik.http.middlewares.agent-pair-ratelimit.ratelimit.burst: "10"
-traefik.http.middlewares.agent-pair-ratelimit.ratelimit.period: "1m"
+labels:
+    traefik.enable: "true"
+    traefik.http.routers.agent.rule: Host(`agent.example.com`)
+    traefik.http.routers.agent.entrypoints: websecure
+    traefik.http.routers.agent.service: agent
+    traefik.http.routers.agent-pair.rule: Host(`agent.example.com`) && Path(`/usp/v1/pair`)
+    traefik.http.routers.agent-pair.entrypoints: websecure
+    traefik.http.routers.agent-pair.priority: "100"
+    traefik.http.routers.agent-pair.middlewares: agent-pair-ratelimit
+    traefik.http.routers.agent-pair.service: agent
+    traefik.http.middlewares.agent-pair-ratelimit.ratelimit.average: "5"
+    traefik.http.middlewares.agent-pair-ratelimit.ratelimit.burst: "10"
+    traefik.http.middlewares.agent-pair-ratelimit.ratelimit.period: 1m
+    traefik.http.services.agent.loadbalancer.server.port: "4174"
+    traefik.http.services.agent.loadbalancer.responseforwarding.flushinterval: 100ms
 ```
 
-Replicate the router + `/usp/v1/pair` rate-limit router for each household member's subdomain.
+See [`examples/homelab-agent/`](../examples/homelab-agent/) for the complete `socket-proxy` +
+Traefik + `cloudflared` + agent stack, or
+[`examples/traefik-cloudflare/`](../examples/traefik-cloudflare/) for a minimal single-file stack.
 
 ### Option B: Tailscale Serve HTTPS (Private Network Only)
 
-When every device is on your tailnet and you want zero public DNS exposure:
+Zero public DNS exposure. Reference stack:
+[`examples/tailscale-serve/`](../examples/tailscale-serve/).
 
-1. Bind each member container only to a distinct loopback port on the host (e.g.
-   `127.0.0.1:4174` for member A, `127.0.0.1:4175` for member B — or separate Tailscale sidecars
-   with distinct `<member>.<tailnet>.ts.net` hostnames so cookies never share a host).
-2. Expose via Tailscale Serve HTTPS:
+```sh
+# 1. Bind the container strictly to 127.0.0.1:4174 with UNHARNESS_PUBLIC_URL=https://agent-a.acme.ts.net
+docker compose up -d
 
-```bash
+# 2. Terminate HTTPS on your tailnet
 tailscale serve --bg --https=443 http://127.0.0.1:4174
 ```
 
-3. Set `UNHARNESS_PUBLIC_URL=https://agent-a.acme.ts.net` so pairing links, Web Push `navigate`
-   URLs, and exact `Origin` allowlists match the `*.ts.net` origin.
-4. **Same-site CSRF note (`*.ts.net`):** Because `ts.net` is on the Public Suffix List, sibling
-   hosts on the same tailnet (`agent-a.acme.ts.net` and `agent-b.acme.ts.net`) are same-site to
-   browsers and send `SameSite=Strict` cookies on cross-origin requests. USP backends enforce exact
-   `Origin` and `Sec-Fetch-Site: same-origin` validation on all cookie-authenticated routes
-   ([`docs/security.md`](./security.md) §3). Keep one hostname per household member and verify with
-   the conformance suite's `--cookie-pair` check.
+**`*.ts.net` same-site CSRF note:** Because `ts.net` is on the Public Suffix List, sibling hosts
+(`agent-a.acme.ts.net` and `agent-b.acme.ts.net`) are same-site to browsers and send
+`SameSite=Strict` cookies across origins. Give each household member a distinct node hostname so
+exact `Origin` and `Sec-Fetch-Site: same-origin` checks ([`docs/security.md`](./security.md) §3)
+isolate every member cleanly.
 
 ---
 
-## 3. Hybrid Post-Quantum TLS & SSH Settings
+## 3. Hybrid Post-Quantum TLS & SSH Verification
 
-Unharness treats post-quantum transport as a verified deployment property, not an assumption
-([`docs/security.md`](./security.md) §2). Do **not** rely on WireGuard or Tailscale tunnels alone
-for post-quantum protection — terminate hybrid TLS 1.3 end to end.
+Do **not** rely on WireGuard or Tailscale tunnels alone for post-quantum protection — terminate
+hybrid TLS 1.3 (`X25519MLKEM768`, group `0x11ec`) end to end ([`docs/security.md`](./security.md)
+§2).
 
-### TLS 1.3 with `X25519MLKEM768` (`0x11ec`)
+- **Cloudflare Edge:** Enable TLS 1.3 + Post-Quantum Key Agreement (`X25519MLKEM768`) under
+  **SSL/TLS → Edge Certificates** (enabled by default on modern zones), and set
+  `TUNNEL_POST_QUANTUM: "true"` on `cloudflared`.
+- **Direct terminators (Traefik / Caddy / Nginx / Go 1.24+ / OpenSSL 3.5+):** Require TLS 1.3 with
+  `X25519MLKEM768` preferred (default in Go 1.24+).
 
-- **Cloudflare Edge:** Enable TLS 1.3 and **Post-Quantum Key Agreement (`X25519MLKEM768`)** on your
-  zone (enabled by default on modern Cloudflare zones; verify under **SSL/TLS → Edge Certificates**).
-- **Direct TLS terminators (Traefik / Caddy / Nginx / Go 1.24+ / OpenSSL 3.5+):** Require TLS 1.3
-  and include `X25519MLKEM768` as the preferred key exchange group. Go 1.24+ enables
-  `X25519MLKEM768` by default when TLS 1.3 is active (`minVersion: VersionTLS13`, default curves).
+### Verify Over Native TCP with the Conformance Suite
 
-### Verify with the Conformance TLS Probe
+Browser JavaScript cannot observe the negotiated TLS group. Run the built-in native TCP probe
+(which sends a TLS 1.3 `ClientHello` offering **only** `0x11ec`) against every deployed `https://`
+origin:
 
-Browser JavaScript cannot inspect the negotiated TLS group. Run the built-in native TCP probe in
-`@unharness/protocol` against every deployed `https://` origin — it sends a TLS 1.3 `ClientHello`
-offering **only** group `0x11ec` (`X25519MLKEM768`) and fails if the endpoint downgrades or
-rejects hybrid KEX:
+```sh
+# Mint a fresh 90-second pairing link inside the container
+docker compose exec agent agent pair --url https://agent.example.com
 
-```bash
-# Mint a fresh 90s pairing link inside the container
-docker compose exec agent-primary agent pair --url https://agent.example.com
-
-# Run the full USP v1 conformance suite + native X25519MLKEM768 TLS probe
+# Verify full usp/1 conformance + X25519MLKEM768 handshake
 bun run --cwd packages/protocol conformance \
   --url https://agent.example.com \
   --pair 'https://agent.example.com/#pair=<code>' \
   --json
 ```
 
-Confirm `"id": "tls.pq_x25519mlkem768"` reports `"status": "pass"` in the JSON output.
+Expected TLS probe entry in the JSON output:
+
+```json
+{ "id": "transport.tls_x25519mlkem768", "status": "pass" }
+```
 
 ### Hybrid Post-Quantum SSH for Host MCP Bridges
 
-If a containerized agent reaches host-side tools (for example, macOS calendar/mail/reminders MCP
-bridges) over an SSH tunnel, pin OpenSSH 9.9+ hybrid post-quantum key exchange in both client and
-server SSH configs:
+When a Linux agent container invokes macOS or workstation tools over SSH stdio, pin OpenSSH 9.9+
+hybrid KEX on both client and server:
 
 ```sshconfig
-# Client (~/.ssh/config or container ssh_config)
 Host mac-mcp-bridge
   HostName host.acme.ts.net
   User mcpbridge
@@ -173,8 +177,8 @@ Host mac-mcp-bridge
   ExitOnForwardFailure yes
 ```
 
-On the bridge host (`/etc/ssh/sshd_config.d/99-pq.conf`), enforce the same `KexAlgorithms
-mlkem768x25519-sha256` and restrict the key with `command="/bin/false",no-pty,permitopen="127.0.0.1:<mcp-port>"`.
+On the bridge host (`/etc/ssh/sshd_config.d/99-pq.conf`), enforce `KexAlgorithms
+mlkem768x25519-sha256` and restrict the key with a forced command or `permitopen`.
 
 ---
 
@@ -183,62 +187,46 @@ mlkem768x25519-sha256` and restrict the key with `command="/bin/false",no-pty,pe
 Do **not** wrap your Unharness origin in Cloudflare Access interactive login, Authelia/Authentik
 ForwardAuth redirects, or HTTP Basic Auth:
 
-- **iOS Home Screen PWAs cannot complete outer login redirects:** Once an outer SSO session cookie
-  expires in the background, iOS standalone PWAs and background Service Workers receive `302` HTML
-  login pages for `/manifest.webmanifest`, `/sw.js`, `/usp/v1/events`, and push wake fetches
-  instead of JSON or SSE streams, breaking reconnects and notifications silently.
-- **iOS Shortcuts break on redirects:** Send-scoped Shortcut tokens (`Authorization: Bearer ...`)
-  cannot solve interactive SSO challenges ([`docs/ios-shortcut.md`](./ios-shortcut.md)).
-- **USP already provides per-device cryptographic auth:** Every `/usp/v1/*` route (except
-  rate-limited `POST /usp/v1/pair`) rejects unauthenticated requests with `401`. Credentials are
-  256-bit CSPRNG tokens stored server-side strictly as `SHA-256(token)` and delivered to the PWA as
-  `HttpOnly; Secure; SameSite=Strict` cookies.
+- **iOS Home Screen PWAs cannot complete outer redirects:** Once an SSO cookie expires in the
+  background, standalone PWAs and Service Workers receive `302` HTML login pages for
+  `/manifest.webmanifest`, `/sw.js`, `/usp/v1/events`, and push wakes instead of JSON/SSE.
+- **iOS Shortcuts break on redirects:** `send`-scoped bearer tokens cannot complete interactive
+  browser logins ([`docs/ios-shortcut.md`](./ios-shortcut.md)).
+- **USP already enforces per-device cryptographic auth:** Every `/usp/v1/*` route except
+  rate-limited `POST /usp/v1/pair` returns `401` without a 256-bit device token (stored as
+  `SHA-256(token)`, delivered as `HttpOnly; Secure; SameSite=Strict` cookies).
 
-If you still want an additional non-expiring transport gate on a public domain, use **Cloudflare
-mTLS client certificates** installed as an iOS configuration profile, or restrict the Traefik
-router to LAN/VPN subnets with `ipAllowList` — never a redirecting login wall.
+If you want an extra non-expiring transport gate on a public domain, use **Cloudflare mTLS client
+certificates** (installed as an iOS profile) or a Traefik `ipAllowList` — never a redirecting login
+wall.
 
 ---
 
 ## 5. Phone Setup (iPhone / iOS Safari PWA)
 
-1. **Mint a pairing link** inside that household member's container (valid for 90 seconds,
-   single-use):
+1. **Install to the Home Screen first:** Open `https://agent.example.com` in Safari, tap
+   **Share → Add to Home Screen**, and open the installed **Unharness** icon. _(iOS gives Safari
+   and the Home Screen PWA separate cookie jars and IndexedDB; pair inside the installed icon.)_
+2. **Mint a 90-second single-use pairing link** inside the member's container and paste the link or
+   code into the installed PWA:
 
-    ```bash
-    docker compose exec agent-primary agent pair --url https://agent.example.com
+    ```sh
+    docker compose exec agent agent pair --url https://agent.example.com
     ```
 
-2. **Install to the Home Screen first:** Open `https://agent.example.com` in Safari on iPhone, tap
-   **Share → Add to Home Screen**, and launch the installed **Unharness** icon.
-    - _Why install before pairing:_ iOS gives Safari and the standalone Home Screen PWA **separate**
-      cookie jars and IndexedDB storage. Pairing inside Safari does not pair the installed icon.
-3. **Pair inside the installed PWA:** Paste or open the `#pair=<code>` link (or enter the pairing
-   code in the PWA's pairing screen). The client strips `#pair=` from history immediately via
-   `history.replaceState` and exchanges it over HTTPS `POST /usp/v1/pair` for an `HttpOnly` cookie.
-4. **Opt in to Push Notifications & Sealed Previews:**
-    - Open the device settings dialog inside the installed PWA and tap **Enable notifications** (iOS
-      requires an explicit user gesture inside the Home Screen PWA; push is unavailable in plain
-      Safari tabs).
-    - Enable **Sealed previews** if you want short notification titles/bodies on the lock screen:
-      the device generates a non-extractable 256-bit `AES-256-GCM` `CryptoKey` in IndexedDB and
-      registers it once over your hybrid TLS session. Push relays only ever see opaque ciphertext
-      bound to doorbell metadata, and the Service Worker decrypts previews even when offline.
-    - Turning previews off, unsubscribing, or revoking the device deletes the preview key on both
-      client and backend.
-5. **Verify device management & revocation:**
+3. **Enable Push & Sealed Previews (Settings):**
+    - Tap **Enable notifications** inside the installed PWA (iOS requires a user gesture inside the
+      Home Screen app).
+    - Toggle **Sealed previews** on if you want titles/bodies on the lock screen: the phone generates
+      a non-extractable `AES-256-GCM` key in IndexedDB and registers it over hybrid TLS. Push relays
+      only see opaque ciphertext, and the Service Worker decrypts previews even when offline.
+4. **Revoke a lost device independently:**
 
-    ```bash
-    docker compose exec agent-primary agent devices list
-    # If a phone is lost, revoke only that device:
-    docker compose exec agent-primary agent devices revoke <device_id>
+    ```sh
+    docker compose exec agent agent devices list
+    docker compose exec agent agent devices revoke <device_id>
     ```
 
-6. **Optional: VPN On Demand for Private-Network (`*.ts.net` / WireGuard) Deployments**
-    - If you deployed with **Option B (Tailscale Serve)** or a LAN-only Traefik `ipAllowList`, enable
-      **VPN On Demand** on each household member's iPhone (in the **Tailscale** iOS app under
-      **Settings → VPN On Demand**, or in the **WireGuard** iOS app under **On-Demand Activation**
-      for Cellular + untrusted Wi-Fi).
-    - With VPN On Demand enabled, opening the Home Screen PWA, tapping a push notification, or
-      triggering an iOS Share Sheet / Action Button Shortcut automatically brings up the private
-      tunnel before the HTTPS request runs — with zero manual VPN toggling.
+5. **Private-network VPN On Demand (Tailscale / WireGuard):** Enable **Tailscale → Settings → VPN
+   On Demand** (or WireGuard On-Demand Activation) so opening the PWA, tapping a push doorbell, or
+   running an iOS Shortcut brings up the tunnel automatically.

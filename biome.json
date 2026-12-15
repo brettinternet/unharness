@@ -17,6 +17,7 @@
       "packages/**/*.tsx",
       "packages/**/*.js",
       "packages/**/*.jsx",
+      "examples/**/*.ts",
       "scripts/**/*.ts",
       "scripts/**/*.js",
       "e2e/**/*.ts",

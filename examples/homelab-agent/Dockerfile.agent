@@ -1,0 +1,54 @@
+# syntax=docker/dockerfile:1.7
+# Reference multi-stage Dockerfile for a Bun-based durable personal agent that bakes
+# `@unharness/protocol` and the built Unharness PWA (`apps/web/dist`) into one image.
+#
+# Build from your agent repo alongside a sibling `../unharness` checkout:
+#   bun run --cwd ../unharness/apps/web build
+#   docker buildx build \
+#     -f Dockerfile.agent \
+#     --build-context unharness-protocol=../unharness/packages/protocol \
+#     --build-context unharness-web=../unharness/apps/web/dist \
+#     -t ghcr.io/example/agent:latest .
+
+FROM scratch AS unharness-protocol
+FROM scratch AS unharness-web
+
+FROM oven/bun:1.4.5-slim AS deps
+WORKDIR /app
+COPY package.json bun.lock ./
+RUN bun install --frozen-lockfile --production
+
+FROM oven/bun:1.4.5-slim AS runtime
+WORKDIR /app
+
+COPY --from=deps /app/node_modules ./node_modules
+COPY package.json tsconfig.json agent.yaml SOUL.md ./
+COPY src ./src
+COPY scripts ./scripts
+
+# Mount `@unharness/protocol` alongside the app so workspace/path imports resolve cleanly.
+COPY --from=unharness-protocol . /unharness/packages/protocol
+RUN rm -rf /unharness/packages/protocol/node_modules \
+    && ln -s /app/node_modules /unharness/packages/protocol/node_modules \
+    && mkdir -p /app/.state \
+    && chown bun:bun /app/.state \
+    && chmod 0700 /app/.state
+
+# Bake the static Unharness PWA bundle into `/srv/unharness-web` (same-origin at `/`).
+COPY --from=unharness-web . /srv/unharness-web
+
+# Optional unified CLI wrapper on PATH (`agent serve|pair|doctor|healthcheck`).
+COPY --chmod=0755 scripts/agent /usr/local/bin/agent
+
+ENV NODE_ENV=production \
+    AGENT_STATE_DIR=/app/.state \
+    UNHARNESS_WEB_DIST_DIR=/srv/unharness-web
+
+USER bun
+EXPOSE 4174
+STOPSIGNAL SIGTERM
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+  CMD ["agent", "healthcheck"]
+
+CMD ["agent", "serve"]

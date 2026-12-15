@@ -1,211 +1,151 @@
 # Personal Durable Agent Integration Guide
 
-This document defines how a self-hosted durable personal assistant (such as a Bun + SQLite
-`@earendil-works/pi-durable` agent) integrates with **Unharness** via **USP**, replacing Telegram
-as the primary daily interface while preserving fail-closed host security and enabling clean
-containerization.
+How a self-hosted durable personal assistant (such as a Bun + SQLite `@earendil-works/pi-durable`
+agent) integrates with **Unharness** via **USP** (`usp/1`), replacing Telegram as the daily
+interface while preserving fail-closed host security and clean containerization.
 
-## 1. Refactoring Surface Inside the Personal Agent
+For a complete, runnable single-file example built on `@unharness/protocol/server`, see
+[`examples/minimal-usp-server/server.ts`](../examples/minimal-usp-server/server.ts). For a
+production homelab container setup, see [`examples/homelab-agent/`](../examples/homelab-agent/).
 
-Add Unharness as a **first-class channel** (e.g. `src/channels/unharness.ts`) built on
-`@unharness/protocol/server` and running alongside Telegram during cutover. Wire the channel right
-after the protocol milestone and run it first as a **read-only mirror**: Telegram keeps handling
-input while an installed PWA shows the same conversation live, which validates `pi-durable`
-streaming against the real runtime on a real phone at no risk. Both channels feed the same durable
-session, so messages sent from Telegram appear in the Unharness thread with `channel: "telegram"`
-and nothing forks. Replying, approvals, and push move over next; Telegram is retired last (§4).
+## 1. Wiring Unharness as a First-Class Channel
+
+Add Unharness alongside any existing channel (e.g. `src/channels/unharness.ts`) using
+`@unharness/protocol/server`. Both channels feed the same durable session, so messages from Telegram
+appear in Unharness with `channel: "telegram"` and nothing forks during cutover.
 
 ### Mapping Agent Primitives to USP
 
-| Personal Agent Primitive                                      | USP Surface                                                                                                                                                                                                                                                                                            |
-| ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Primary durable conversation (`pi-durable`)                   | Session `main` with `default: true` (opened on launch)                                                                                                                                                                                                                                                 |
-| Durable entry log                                             | Durable events with per-session `seq`; `epoch` regenerated when `.state/` is reset or restored                                                                                                                                                                                                         |
-| `text_delta` / `thinking_delta` harness events                | Live `text.delta` / `thinking.delta`, then a durable `message.created` with final `parts[]`                                                                                                                                                                                                            |
-| Narrow Tier-1 tools (`calendar_*`, `watch_*`)                 | `tool.started` / `tool.completed` with compact summary + optional lazy artifact                                                                                                                                                                                                                        |
-| Background deep worker (`run_deep_task`)                      | `subagent.started` / `subagent.completed` (`run_id` optional when running outside an active root turn; shown in the activity line and dock while running)                                                                                                                                              |
-| `when_busy: steer \| followUp`                                | `default_busy_mode`; per-message `mode: "steer" \| "follow_up"`                                                                                                                                                                                                                                        |
-| `/stop` command                                               | `POST /usp/v1/sessions/main/stop`                                                                                                                                                                                                                                                                      |
-| `PolicyGate` Tier-2 approvals                                 | `approval.requested` with full `args`; `hashToolInvocation` already computes `SHA-256(tool \0 canonicalJson(args))`                                                                                                                                                                                    |
-| Approve → host-executed tool or single-use grant              | `POST /usp/v1/approvals/resolve` verifies `action_hash`, resolves atomically, broadcasts `approval.resolved`, returns `200`, and runs `resolveApproval` async: direct host tools emit `tool.started`/`tool.completed` with `approval_id` (no `run_id`), while Harness-dependent tools run a retry turn |
-| "Approve all" inline button                                   | `batch_approvals: true`; one resolution per approval (`allow_once`), each with its own hash                                                                                                                                                                                                            |
-| `CROSS-HOST WARNING` / `restricted` badges                    | `approval.requested.host_badge` & `approval.requested.warnings[]`                                                                                                                                                                                                                                      |
-| Clarifying questions _(deferred; optional)_                   | Day 1 advertises `capabilities.questions: false`; later add a non-blocking `ask_user` tool (see below)                                                                                                                                                                                                 |
-| `<copy>` outbound drafts & large excerpts                     | `artifact.created` (`kind: "draft" \| "markdown" \| "diff" \| "image"`)                                                                                                                                                                                                                                |
-| Schedules, reminders, Watch/Herdr deltas                      | Server-originated `run.started` / `message.created` (`origin: "schedule" \| "proactive"`) + doorbell (sealed preview when the device registered a key)                                                                                                                                                 |
-| Local `mlx_whisper` / Whisper STT                             | `POST /usp/v1/transcribe` returning a transcript the user reviews before sending                                                                                                                                                                                                                       |
-| Tell / Pushover critical escalations                          | Unchanged siren. Resolving an approval (`approve` scope) or advancing the read cursor (`read` scope) acknowledges escalations and cancels Pushover tags; `POST /usp/v1/sessions/main/messages` with a `send`-only token MUST NOT silence escalations                                                   |
-| Host slash commands (`/status`, `/usage`, `/new`, …)          | `commands[]` in `info`; a `/name` message is answered with `disposition: "handled"` and a `role: "system"` reply, with no model turn                                                                                                                                                                   |
-| `/approve`, `/deny`, `/approvals`                             | Not exposed as commands. Approvals resolve only through `POST /usp/v1/approvals/resolve` with the echoed hash; the dock lists what is pending                                                                                                                                                          |
-| `/new`, idle rollover, compaction                             | `marker.created` (`context_reset` \| `context_compacted`)                                                                                                                                                                                                                                              |
-| Schedule inline-keyboard buttons (pause, resume, run, delete) | Plain language (those schedule tools are Tier 1) or the `/schedules` reply                                                                                                                                                                                                                             |
-| iOS Shortcut / Action Button trigger                          | `POST /usp/v1/sessions/main/messages` with a `send`-scoped device token minted by the agent CLI                                                                                                                                                                                                        |
-| Telegram `/pair`-style bootstrap                              | Agent CLI (or Telegram during cutover) mints the `#pair=` link                                                                                                                                                                                                                                         |
+| Agent Primitive                               | USP Surface                                                                                                                                                                             |
+| --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Primary durable session (`pi-durable`)        | Session `main` with `default: true` (opened on launch)                                                                                                                                  |
+| Durable entry log                             | Per-session monotonic `seq`; `epoch` regenerated when `.state/` is reset or restored                                                                                                    |
+| `text_delta` / `thinking_delta` stream events | Live `text.delta` / `thinking.delta`, then one durable `message.created` with final `parts[]`                                                                                           |
+| Tier-1 tools (`calendar_*`, `watch_*`)        | `tool.started` / `tool.completed` with compact summary + optional lazy artifact                                                                                                         |
+| Background deep worker (`run_deep_task`)      | `subagent.started` / `subagent.completed` (`run_id` optional outside a root turn; shown in activity line & dock)                                                                        |
+| `when_busy: steer \| followUp`                | `default_busy_mode`; per-message `mode: "steer" \| "follow_up"`                                                                                                                         |
+| `/stop`                                       | `POST /usp/v1/sessions/main/stop`                                                                                                                                                       |
+| `PolicyGate` Tier-2 approvals                 | `approval.requested` with full `args` and `action_hash = "sha256:" + SHA-256(tool \0 JCS(args))`                                                                                        |
+| Approve → execute tool or grant               | `POST /usp/v1/approvals/resolve` verifies `action_hash`, consumes atomically, broadcasts `approval.resolved`, returns `200`, runs async (direct tools omit `run_id` with `approval_id`) |
+| "Approve all" button                          | `batch_approvals: true`; per-item `allow_once` resolution, each with its own echoed `action_hash`                                                                                       |
+| `CROSS-HOST WARNING` / `restricted` badges    | `approval.requested.host_badge` & `approval.requested.warnings[]`                                                                                                                       |
+| Clarifying questions _(optional)_             | Advertise `capabilities.questions: false` until a non-blocking `ask_user` tool is added                                                                                                 |
+| Outbound drafts & large excerpts (`<copy>`)   | `artifact.created` (`kind: "draft" \| "markdown" \| "diff" \| "image"`)                                                                                                                 |
+| Schedules, reminders, Watch/Herdr alerts      | Server-originated `run.started` / `message.created` (`origin: "schedule" \| "proactive"`) + doorbell                                                                                    |
+| Local `mlx_whisper` / cloud STT               | `POST /usp/v1/transcribe` returning a transcript for composer review before sending                                                                                                     |
+| Critical escalations (Tell / Pushover)        | Resolving an approval (`approve` scope) or advancing read cursor (`read` scope) cancels escalations; `send`-only `POST /messages` MUST NOT silence escalations                          |
+| Host slash commands (`/status`, `/new`, …)    | `commands[]` in `GET /info`; answered with `disposition: "handled"` + `role: "system"` reply (no LLM turn)                                                                              |
+| `/approve`, `/deny`, `/approvals`             | Never exposed as commands; approvals resolve only through `POST /approvals/resolve` with echoed `action_hash`                                                                           |
+| `/new`, idle rollover, compaction             | `marker.created` (`context_reset` \| `context_compacted`)                                                                                                                               |
+| iOS Share Sheet / Action Button               | `POST /usp/v1/sessions/main/messages` with a `send`-scoped bearer token ([`docs/ios-shortcut.md`](./ios-shortcut.md))                                                                   |
 
-PolicyGate's `canonicalJson` sorts object keys by UTF-16 code unit and serializes leaves with
-`JSON.stringify`, which matches RFC 8785 for valid JSON values, so the channel only adds the
-`sha256:` prefix. The divergence is `undefined` (object members with `undefined` serialize as
-invalid JSON instead of being omitted, and array `undefined` elements do not become `null`). Hash
-the parsed JSON arguments (as stored in `argsJson`), never post-processed objects with `undefined`.
-
-The agent should also read `client_context`: a voice message from a phone wants a short answer, and
-`timezone` keeps scheduling correct while traveling.
+**`action_hash` detail:** Hash the parsed JSON arguments (`argsJson`), never objects containing
+JavaScript `undefined` properties, so `SHA-256(tool_name || 0x00 || JCS(args))` matches RFC 8785
+identically on client and server. Read `client_context` (`device`, `input`, `timezone`) to keep
+mobile/voice answers concise and schedules accurate while traveling.
 
 ### Server-Helper Persistence Notes (`@unharness/protocol/server`)
 
 - **Out-of-band CLI pairing:** Pass a shared SQLite `pairingStore` (`PairingCodeStore`) alongside
-  `store` (`DeviceStore`) into `DeviceRegistry` so a separate `task pair` CLI process can mint
-  90-second single-use hashed pairing codes while the daemon is already running.
-- **SQLite replay hydration:** When rebuilding a `SessionEventLog` on startup from a pruned SQLite
-  `session_events` log, pass `initialLastSeq` / `initialReadSeq` (or append retained rows with
-  explicit `options.seq`) so SSE `Last-Event-ID` cursors keep exact durable sequence numbers without
-  forcing an epoch reset.
-
-### Deferred `ask_user` Design (Optional Capability)
-
-Because `capabilities.questions` is optional in USP, the personal agent does not need `ask_user`
-for initial channel wiring or Telegram cutover (`capabilities.questions: false` on day 1). When
-added in the personal agent repository, `ask_user` should be **non-blocking**—matching `PolicyGate`
-and `run_deep_task` rather than holding an LLM turn open for hours:
-
-1. Persist a pending question row in SQLite (`question_id`, `prompt`, `options`, `allow_text`,
-   `expires_at`, `status`), emit `question.requested` to Unharness (and inline keyboard buttons to
-   Telegram if still active), and return immediately so the model ends its turn cleanly.
-2. When the user replies (`POST /usp/v1/sessions/main/messages` with `reply_to` and optional
-   `option_id`), atomically close the question (`question.resolved`), append the user message, and
-   submit the answer into the durable conversation to start the next turn.
+  `store` (`DeviceStore`) into `DeviceRegistry` so a separate `agent pair` CLI process can mint
+  90-second single-use hashed codes while the daemon is running.
+- **SQLite replay hydration:** When rebuilding `SessionEventLog` on startup from a pruned SQLite
+  `session_events` table, pass `initialLastSeq` / `initialReadSeq` (or append retained rows with
+  explicit `options.seq`) so `Last-Event-ID` cursors preserve sequence numbers without forcing an
+  epoch reset.
+- **Non-blocking `ask_user` (optional):** If enabling `capabilities.questions: true`, persist the
+  question row in SQLite, emit `question.requested`, and return immediately so the model ends its
+  turn cleanly. Resolve atomically on `POST /messages` with `reply_to` and start the next turn.
 
 ## 2. Same-Origin Serving (Zero-CORS Default)
 
-The simplest, most reliable self-hosted deployment serves `apps/web/dist` directly from the agent's
-HTTP server behind Tailscale Serve HTTPS. That makes the agent the client's **home backend**: it
-owns the push subscription and issues an `HttpOnly` cookie credential.
-
-- `GET /` and static assets -> Unharness PWA bundle (`dist/`)
-- `/usp/v1/*` -> USP API & resumable SSE endpoints
-- **Benefits:** Single HTTPS origin (`https://agent.example.ts.net`), zero CORS configuration,
-  `HttpOnly; SameSite=Strict; Secure` cookie credential, and iOS Home Screen Web Push readiness.
-
-Build the production PWA bundle once (`bun run --cwd apps/web build` -> `apps/web/dist`), then embed
-it in any Fetch-compatible backend with one helper call from `@unharness/protocol/server`:
+Serve `apps/web/dist` directly from the agent's HTTP server at `/` alongside `/usp/v1/*`. That makes
+the agent the client's **home backend**: single HTTPS origin, zero CORS, `HttpOnly; SameSite=Strict;
+Secure` cookies, and iOS Home Screen Web Push readiness.
 
 ```ts
 import { createStaticBundleHandler } from "@unharness/protocol/server";
 
 const serveWebBundle = createStaticBundleHandler({
-    rootDir: "/path/to/apps/web/dist",
+    rootDir: process.env.UNHARNESS_WEB_DIST_DIR ?? "/srv/unharness-web",
 });
 
 Bun.serve({
-    hostname: "127.0.0.1",
-    port: 4174,
+    hostname: process.env.UNHARNESS_BIND ?? "127.0.0.1",
+    port: Number(process.env.UNHARNESS_PORT ?? 4174),
     async fetch(request) {
-        const url = new URL(request.url);
-        if (url.pathname.startsWith("/usp/v1/")) {
+        if (new URL(request.url).pathname.startsWith("/usp/v1/")) {
             return handleUspRequest(request);
         }
-
-        const staticResponse = await serveWebBundle(request);
-        if (staticResponse !== null) {
-            return staticResponse;
-        }
-
-        return new Response("Not Found", { status: 404 });
+        return (await serveWebBundle(request)) ?? new Response("Not Found", { status: 404 });
     },
 });
 ```
 
-`createStaticBundleHandler` enforces the security and caching invariants automatically:
+`createStaticBundleHandler` enforces all static invariants automatically:
 
-- **Strict CSP & security headers:** Applies `STRICT_CSP_HEADER` (zero inline scripts, zero
-  third-party origins, `frame-ancestors 'none'`), `X-Content-Type-Options: nosniff`,
-  `Referrer-Policy: no-referrer`, and `X-Frame-Options: DENY` on every response.
-- **Path-traversal & symlink confinement:** Rejects `..`, percent-encoded traversal, backslashes,
-  NUL bytes, and symlinks pointing outside `rootDir`.
-- **PWA caching:** Sets `Cache-Control: no-cache` on `index.html`, `sw.js`, and
-  `manifest.webmanifest`, `Cache-Control: public, max-age=31536000, immutable` on hashed
-  `/assets/*` files, and weak `ETag` / `304 Not Modified` revalidation.
-- **SPA fallback without swallowing API routes:** Falls back extensionless `GET`/`HEAD` paths to
-  `index.html`, returns `404` for missing static files with extensions, and returns `null` for
-  `/usp/v1/*` (configurable via `excludePrefixes`) and non-`GET`/`HEAD` methods.
-
-Because only the home backend can wake the phone, the personal agent is also where attention from
-other systems should converge. It already watches Herdr; a coding session that needs the user
-becomes a proactive message or question in `main`, which the doorbell can deliver.
+- **Strict CSP & security headers** (`STRICT_CSP_HEADER`, `nosniff`, `no-referrer`, `DENY`).
+- **Path-traversal & symlink confinement** inside `rootDir`.
+- **PWA caching:** `no-cache` on `index.html`, `sw.js`, and `manifest.webmanifest`; `immutable` on
+  hashed `/assets/*`; weak `ETag` / `304` revalidation.
+- **SPA fallback** on extensionless `GET`/`HEAD` paths while returning `null` for `/usp/v1/*`.
 
 ## 3. Containerized Server + Thin Mac Host Bridges
 
-When moving the personal agent off a laptop onto an always-on server while keeping macOS and coding
-integrations intact:
+Run the durable agent on an always-on Linux server while keeping macOS-native tools (EventKit/JXA,
+Herdr, Watch, Tell) on a Mac behind an allowlisted stdio MCP bridge over post-quantum SSH:
 
 ```text
-  Home Server (Docker + Tailscale)                 Workstation (thin host bridges)
+  Home Server (Docker + Traefik / Tailscale)       Workstation (thin host bridge)
   ┌──────────────────────────────────────┐        ┌────────────────────────────────┐
-  │ Container: personal-agent            │──SSH──▶│ macOS MCP (argv-only JXA)      │
-  │  • Bun + SQLite (.state/ volume)     │ML-KEM  │ herdr MCP (worktrees/panes)    │
-  │  • USP + embedded Unharness PWA      │        │ watch-pull + tell bridge       │
+  │ Container: personal-agent            │──SSH──▶│ host-mcp-bridge.ts             │
+  │  • Bun + SQLite (.state/ volume)     │ML-KEM  │  • --groups macos,herdr,watch  │
+  │  • USP + baked /srv/unharness-web    │        │  • argv-only, fail-closed      │
   ├──────────────────────────────────────┤        └────────────────────────────────┘
   │ Container: household-member-agent    │──HTTP─▶ Shared Family MCP only
-  │  • Isolated .state/, keys, memory    │         (family calendar, home, web)
+  │  • Isolated .state/, keys, memory    │         (calendar, home, web)
   │  • Zero path to workstation bridges  │
   └──────────────────────────────────────┘
 ```
 
-### Container Checklist
+Build a self-contained image baking `@unharness/protocol` and `apps/web/dist` with BuildKit named
+contexts (full template in
+[`examples/homelab-agent/Dockerfile.agent`](../examples/homelab-agent/Dockerfile.agent)):
 
-1. **Decouple local host tools behind MCP:** Move macOS EventKit/JXA, Herdr, and Watch tools behind
-   narrow stdio-over-SSH (or authenticated Tailscale HTTP) MCP servers so the agent container needs
-   zero host-OS privileges.
-2. **Preserve `trust_profile: restricted` enforcement at the bridge boundary:** Restricted host
-   allowlists, Watch preview stripping, and vault path confinement remain enforced in deterministic
-   TypeScript code—never delegated to prompts.
-3. **One container per household member:** Each container gets its own `.state/` bind volume,
-   `.env.local` secrets, `SOUL.local.md`, and strictly scoped `mcp.servers` config.
+```sh
+bun run --cwd ../unharness/apps/web build
+docker buildx build \
+  --build-context unharness-protocol=../unharness/packages/protocol \
+  --build-context unharness-web=../unharness/apps/web/dist \
+  -t ghcr.io/example/agent:latest .
+```
 
-## 4. Cutover Gates
+Key container rules:
 
-Telegram is retired in three steps. Each is proven on a real iPhone and a desktop, with the USP
-conformance suite (`packages/protocol`) passing against the agent's `/usp/v1` endpoint throughout.
+1. **Fail-closed host bridges:** Expose zero host tools unless explicitly listed in `--groups` /
+   `allow_tools`. Preserve `trust_profile: restricted`, vault path confinement, and argv-only
+   execution in deterministic TypeScript on the host.
+2. **One container per household member:** Separate `.state/` bind/volume (`0700`), secrets,
+   `agent.local.yaml`, `SOUL.local.md`, and subdomain.
 
-**Mirror** (Telegram still handles input):
+## 4. Production Lessons Learned (Live Cutover Checklist)
 
-- Pairing a phone from a `#pair=` link, then revoking it without affecting the desktop.
-- The installed PWA shows the live conversation, including messages sent from Telegram.
-- Cold-start hydration and `Last-Event-ID` catch-up after killing and reopening the iOS PWA,
-  including reopening mid-answer (`message.partial`).
-- The thread stays readable with Tailscale off and recovers when it returns.
+Before cutting over from Telegram or another chat frontend, verify the USP conformance suite passes
+and guard against five real-world failure modes surfaced during live homelab + iPhone cutover:
 
-**Parity** (Unharness does everything Telegram does daily):
-
-- Mid-run `steer` and `stop` responsiveness during a multi-tool turn and a background deep worker.
-- Cross-device approval race (opening one approval on desktop + phone, approving on phone, verifying
-  instant dismissal on desktop and `already_resolved` on duplicate resolve).
-- Reading the thread on one device clears the badge on the other and cancels a pending Pushover
-  escalation.
-- Unsolicited scheduled briefing + Watch alert waking the closed iOS PWA via push and opening the
-  target.
-
-**Cutover (`usp/1` declared):**
-
-- Both channels validated end-to-end; Telegram polling is optional/disabled once running directly on
-  Unharness, and the wire contract is declared stable as `usp/1` under `/usp/v1`.
-- **Refinements folded in from the live homelab + iPhone cutover:**
-    1. **Single durable sequence source:** Route _every_ durable event (including `POST /messages`,
-       slash command replies, and `message.updated` transitions) through the backend's SQLite-backed
-       event log rather than appending directly to an in-memory `SessionEventLog`. Otherwise a
-       container restart rewinds `seq` below a browser's IndexedDB `last_seq` and causes clients to
-       drop new user messages or leave optimistic bubbles stranded below replies.
-    2. **Inline visual artifacts:** Attach visual `artifact_id`s produced by tool calls directly onto
-       the assistant `message.created.parts` array (not only `tool.completed.artifact_id`) so images
-       and charts render inline without requiring the user to expand collapsed tool activity.
-    3. **Filter synthetic harness prompts and `<harness>` blocks:** Never emit internal reminder,
-       schedule, Watch, or Inbox prompts as `role: "user"` chat bubbles, and omit internal
-       `<harness>` / `Approval required (...)` tool-error rows that duplicate the dedicated
-       `approval.requested` card.
-    4. **Relative reminder delays:** Prefer `delay_seconds` (and reject past `due_iso`) on reminder
-       tools so models never compute stale timestamps that fire instantaneously.
-    5. **Container ergonomics:** Bake the built Unharness PWA bundle into `/srv/unharness-web`, expose
-       a unified `/usr/local/bin/agent` CLI (`serve`, `pair`, `doctor`, `healthcheck`, `version`)
-       using `exec bun` so the daemon stays PID 1, and support cloud voice STT fallback (OpenRouter
-       first when `OPENROUTER_API_KEY` is present, falling back to OpenAI) for slim Linux containers
-       without local Whisper binaries.
+1. **Single durable sequence source:** Route _every_ durable event (`POST /messages`, slash-command
+   replies, `message.updated`) through the SQLite-backed event log rather than appending only to an
+   in-memory `SessionEventLog`. Otherwise a container restart rewinds `seq` below a browser's
+   IndexedDB `last_seq` and strands optimistic user bubbles.
+2. **Inline visual artifacts:** Attach visual `artifact_id`s produced by tool calls directly onto
+   the assistant `message.created.parts` array (not only `tool.completed.artifact_id`) so images and
+   charts render inline without expanding collapsed activity lines.
+3. **Filter synthetic harness prompts & internal tool-error blocks:** Never emit internal reminder,
+   schedule, Watch, or Inbox prompts as `role: "user"` chat bubbles, and omit internal `<harness>` /
+   `Approval required (...)` tool-error rows that duplicate the dedicated `approval.requested` card.
+4. **Relative reminder delays:** Prefer `delay_seconds` (and reject past `due_iso`) on reminder
+   tools so models cannot compute stale timestamps that fire immediately.
+5. **Slim-container ergonomics:** Bake `apps/web/dist` into `/srv/unharness-web`, install a unified
+   `agent` CLI (`serve`, `pair`, `doctor`, `healthcheck`) using `exec bun` so the daemon stays PID 1
+   and handles `SIGTERM` turn draining cleanly, and enable cloud STT fallback for Linux containers
+   without local Whisper binaries.

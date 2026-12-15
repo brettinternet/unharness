@@ -89,6 +89,12 @@ Primary threats considered in design:
 
 - Every pending approval carries an immutable server-computed `action_hash` over the full bound
   arguments: `SHA-256(tool_name || 0x00 || JCS(args))` (RFC 8785 canonical JSON).
+
+```text
+Hash input:   calendar_create\x00{"calendar":"Personal","start":"2026-04-20T15:00:00Z","title":"Dentist"}
+action_hash:  sha256:8c4f...  (recomputed on-device from rendered args, echoed on POST /approvals/resolve)
+```
+
 - The client recomputes that hash from the exact `args` it renders and refuses to offer approval on
   mismatch. The preview is derived on the device from those bound arguments—never from a
   server-supplied summary alone—so an injected payload cannot hide behind a benign title or a

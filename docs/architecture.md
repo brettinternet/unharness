@@ -118,18 +118,13 @@ assumptions and keeps the initial JS bundle under **150 KB gzipped**.
 
 Budgets are outcomes measured against a named scenario, not mechanisms.
 
-| Metric               | Budget                                                                                                                     | Measured by                                                                                                  |
-| -------------------- | -------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| Cold start           | `< 500 ms` from Home Screen PWA tap to first paint of cached thread (`< 100 ms` script-to-paint in Chromium `long-thread`) | Measured `<= 500 ms` on real iPhone Home Screen PWA (M2 mirror gate); `performance.measure` in `long-thread` |
-| Initial JS (gzip)    | `< 150 KB`                                                                                                                 | Bundle size check in `task ci`                                                                               |
-| Streaming smoothness | No main-thread task over 50 ms while streaming; the view stays pinned to the end                                           | Trace of `fast-stream` (100 tokens/s) at 4x CPU throttle in `task e2e`                                       |
-| Long thread          | Rendered DOM node count stays bounded as history grows                                                                     | `long-thread` (2,000 durable events) in `task e2e`                                                           |
-| Replay payload       | No deltas replayed; inline previews at most 4 KiB; full artifacts fetched lazily                                           | Conformance suite                                                                                            |
-
-During the M2 mirror gate (`UNH-20`) on a real iPhone installed as a Home Screen PWA over
-Cloudflare Tunnel + Traefik, observed cold start from icon tap to first paint of the cached thread
-was `<= 500 ms`, setting the revised iOS PWA cold-start budget to `< 500 ms` (while keeping the
-`< 100 ms` script-to-paint target in Chromium `long-thread`).
+| Metric               | Budget                                                                                                        | Measured by                                                                     |
+| -------------------- | ------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| Cold start           | `< 500 ms` on iPhone Home Screen PWA to first paint of cached thread (`< 100 ms` script-to-paint in Chromium) | Real iPhone Home Screen PWA measurement; `performance.measure` in `long-thread` |
+| Initial JS (gzip)    | `< 150 KB`                                                                                                    | Bundle size check in `task ci`                                                  |
+| Streaming smoothness | No main-thread task over 50 ms while streaming; the view stays pinned to the end                              | Trace of `fast-stream` (100 tokens/s) at 4x CPU throttle in `task e2e`          |
+| Long thread          | Rendered DOM node count stays bounded as history grows                                                        | `long-thread` (2,000 durable events) in `task e2e`                              |
+| Replay payload       | No deltas replayed; inline previews at most 4 KiB; full artifacts fetched lazily                              | Conformance suite                                                               |
 
 Starting approach, kept only while the budgets hold:
 
@@ -186,9 +181,10 @@ assistive tech, and reverse-scroll virtualization is still unreliable on iOS Saf
 ## 6. Multi-Scenario Topologies
 
 1. **Solo Personal Assistant (Containerized):** One lightweight Bun + SQLite agent container on a
-   home server serving the Unharness PWA same-origin over Tailscale HTTPS as the home backend,
-   connecting outward over SSH/Tailscale MCP to narrow host bridges (macOS EventKit/JXA, Herdr,
-   Watch, Tell).
+   home server serving the Unharness PWA same-origin over Cloudflare Tunnel + Traefik
+   ([`examples/homelab-agent/`](../examples/homelab-agent/)) or Tailscale Serve HTTPS
+   ([`examples/tailscale-serve/`](../examples/tailscale-serve/)), connecting outward over PQ SSH MCP
+   to narrow host bridges (macOS EventKit/JXA, Herdr, Watch, Tell).
 2. **Segregated Household Access:** One isolated container per household member (separate SQLite
    volume, secrets, `SOUL.local.md`, and strictly scoped MCP servers—e.g. shared family calendar
    only, zero access to personal work/dev bridges). Each person installs the PWA from their own
@@ -201,7 +197,7 @@ assistive tech, and reverse-scroll virtualization is still unreliable on iOS Saf
    an answer or approval.
 5. **Third-Party Agent Adoption:** Any custom backend (Bun, Go, Python, Rust) implementing the ten
    required USP endpoints and passing the `packages/protocol` conformance suite works out of the box
-   with the Unharness client.
+   with the Unharness client (see [`examples/minimal-usp-server/`](../examples/minimal-usp-server/)).
 
 ## 7. Agent Experience
 
