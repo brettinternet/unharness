@@ -99,6 +99,11 @@ the Needs You count.
 - **Nothing typed is lost:** Unsent text persists per session across reloads, and messages sent
   offline wait in an IndexedDB outbox and retry with the same `idempotency_key` when the network
   returns.
+- **Attachments:** Images and files attach from the system picker, mobile camera, clipboard paste,
+  or drag-and-drop, render as removable chips (with local thumbnails for images) above the input,
+  and travel through the offline outbox as inline `attachments`. Files over `max_attachment_bytes`
+  are refused before sending, and a `413 payload_too_large` response restores the message and its
+  attachments to the composer.
 
 ## 6. Approval Cards
 

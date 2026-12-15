@@ -1,6 +1,7 @@
 import type {
   ActiveRun,
   ApprovalRequest,
+  Attachment,
   BusyMode,
   Capabilities,
   ClientContext,
@@ -30,6 +31,7 @@ export interface PersistedBackendRecord {
   capabilities: Capabilities;
   commands: CommandInfo[];
   defaultBusyMode: BusyMode;
+  maxAttachmentBytes?: number | null;
   activeSessionId: string | null;
   updatedAt: string;
 }
@@ -65,6 +67,7 @@ export interface PersistedOutboxRecord {
   sessionId: string;
   idempotencyKey: string;
   text: string;
+  attachments?: Attachment[];
   mode?: BusyMode;
   createdAt: string;
   clientContext?: ClientContext;

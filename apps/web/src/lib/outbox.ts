@@ -1,11 +1,13 @@
-import type { BusyMode, ClientContext, SendMessageRequest } from "@unharness/protocol";
+import type { Attachment, BusyMode, ClientContext, SendMessageRequest } from "@unharness/protocol";
 import { hasDurableMessageByKey } from "../state/reducer";
 import { useAppStore } from "../state/store";
 import { type FetchLike, sendSessionMessage, UspApiError } from "./api";
+import { restoreComposerAttachments } from "./attachments";
 import {
   deletePersistedOutboxItem,
   loadPersistedOutbox,
   type PersistedOutboxRecord,
+  savePersistedDraft,
   savePersistedOutboxItem,
 } from "./storage";
 import { generateUuidV7 } from "./uuidv7";
@@ -20,6 +22,7 @@ export interface SendMessageParams extends OutboxDeliveryOptions {
   origin: string;
   sessionId: string;
   text: string;
+  attachments?: Attachment[];
   mode?: BusyMode;
   input?: ClientContext["input"];
 }
@@ -29,6 +32,15 @@ type DeliveryOutcome = "delivered" | "retry" | "failed" | "unauthorized";
 const inFlightFlushes = new Map<string, Promise<void>>();
 const pendingReflush = new Set<string>();
 const inFlightKeys = new Set<string>();
+const inMemoryOutbox = new Map<string, PersistedOutboxRecord>();
+
+function outboxRecordKey(backendId: string, idempotencyKey: string): string {
+  return `${backendId}:${idempotencyKey}`;
+}
+
+export function clearInMemoryOutbox(): void {
+  inMemoryOutbox.clear();
+}
 
 export function buildClientContext(input: ClientContext["input"] = "text"): ClientContext {
   const ctx: ClientContext = {
@@ -53,6 +65,10 @@ export function buildClientContext(input: ClientContext["input"] = "text"): Clie
   return ctx;
 }
 
+function isPayloadTooLargeError(err: UspApiError): boolean {
+  return err.status === 413 || err.code === "payload_too_large";
+}
+
 function isPermanentClientError(err: UspApiError): boolean {
   return err.status >= 400 && err.status < 500 && err.status !== 408 && err.status !== 429;
 }
@@ -62,7 +78,7 @@ async function deliverOutboxRecord(
   origin: string,
   options: OutboxDeliveryOptions = {},
 ): Promise<DeliveryOutcome> {
-  const key = `${record.backendId}:${record.idempotencyKey}`;
+  const key = outboxRecordKey(record.backendId, record.idempotencyKey);
   if (inFlightKeys.has(key)) {
     return "delivered";
   }
@@ -70,6 +86,7 @@ async function deliverOutboxRecord(
   const store = useAppStore.getState();
   const thread = store.backends[record.backendId]?.threads[record.sessionId];
   if (thread && hasDurableMessageByKey(thread.events, record.idempotencyKey)) {
+    inMemoryOutbox.delete(key);
     await deletePersistedOutboxItem(record.backendId, record.idempotencyKey);
     useAppStore
       .getState()
@@ -81,8 +98,13 @@ async function deliverOutboxRecord(
   try {
     const request: SendMessageRequest = {
       idempotency_key: record.idempotencyKey,
-      text: record.text,
     };
+    if (record.text.length > 0) {
+      request.text = record.text;
+    }
+    if (record.attachments && record.attachments.length > 0) {
+      request.attachments = record.attachments;
+    }
     if (record.mode !== undefined) {
       request.mode = record.mode;
     }
@@ -92,6 +114,7 @@ async function deliverOutboxRecord(
 
     const res = await sendSessionMessage(origin, record.sessionId, request, options.fetchFn);
 
+    inMemoryOutbox.delete(key);
     await deletePersistedOutboxItem(record.backendId, record.idempotencyKey);
     useAppStore
       .getState()
@@ -108,7 +131,33 @@ async function deliverOutboxRecord(
         options.onUnauthorized?.();
         return "unauthorized";
       }
+      if (isPayloadTooLargeError(err)) {
+        inMemoryOutbox.delete(key);
+        await deletePersistedOutboxItem(record.backendId, record.idempotencyKey);
+        const latest = useAppStore.getState();
+        latest.removeOptimisticMessage(record.backendId, record.sessionId, record.idempotencyKey);
+        const currentDraft =
+          latest.backends[record.backendId]?.composerDrafts[record.sessionId] ?? "";
+        if (record.text.length > 0 && currentDraft.length === 0) {
+          latest.setComposerDraft(record.backendId, record.sessionId, record.text);
+          void savePersistedDraft(record.backendId, record.sessionId, record.text);
+        }
+        if (record.attachments && record.attachments.length > 0) {
+          latest.addComposerAttachments(
+            record.backendId,
+            record.sessionId,
+            restoreComposerAttachments(record.attachments),
+          );
+        }
+        latest.setComposerError(
+          record.backendId,
+          record.sessionId,
+          err.message || "Attachments exceed the server payload limit",
+        );
+        return "failed";
+      }
       if (isPermanentClientError(err)) {
+        inMemoryOutbox.delete(key);
         await deletePersistedOutboxItem(record.backendId, record.idempotencyKey);
         useAppStore
           .getState()
@@ -143,22 +192,29 @@ export function sendOrQueueMessage(params: SendMessageParams): {
   const createdAt = new Date().toISOString();
   const clientContext = buildClientContext(params.input ?? "text");
   const isOffline = typeof navigator !== "undefined" && navigator.onLine === false;
+  const attachments =
+    params.attachments && params.attachments.length > 0 ? params.attachments : undefined;
+  const attachmentNames = attachments ? attachments.map((a) => a.name) : undefined;
 
   const record: PersistedOutboxRecord = {
     backendId: params.backendId,
     sessionId: params.sessionId,
     idempotencyKey,
     text: params.text,
+    attachments,
     mode: params.mode,
     createdAt,
     clientContext,
   };
+
+  inMemoryOutbox.set(outboxRecordKey(params.backendId, idempotencyKey), record);
 
   // Same-frame optimistic bubble before any async I/O.
   useAppStore.getState().addOptimisticMessage(params.backendId, params.sessionId, {
     idempotencyKey,
     sessionId: params.sessionId,
     text: params.text,
+    attachmentNames,
     mode: params.mode,
     clientContext,
     createdAt,
@@ -211,15 +267,19 @@ export function flushOutboxForBackend(
           for (const thread of Object.values(backend.threads)) {
             for (const opt of thread.optimisticMessages) {
               if (opt.status === "waiting" && !byKey.has(opt.idempotencyKey)) {
-                byKey.set(opt.idempotencyKey, {
-                  backendId,
-                  sessionId: thread.sessionId,
-                  idempotencyKey: opt.idempotencyKey,
-                  text: opt.text,
-                  mode: opt.mode,
-                  clientContext: opt.clientContext,
-                  createdAt: opt.createdAt,
-                });
+                const memRec = inMemoryOutbox.get(outboxRecordKey(backendId, opt.idempotencyKey));
+                byKey.set(
+                  opt.idempotencyKey,
+                  memRec ?? {
+                    backendId,
+                    sessionId: thread.sessionId,
+                    idempotencyKey: opt.idempotencyKey,
+                    text: opt.text,
+                    mode: opt.mode,
+                    clientContext: opt.clientContext,
+                    createdAt: opt.createdAt,
+                  },
+                );
               }
             }
           }
@@ -235,6 +295,7 @@ export function flushOutboxForBackend(
 
           const thread = latestBackend.threads[rec.sessionId];
           if (thread && hasDurableMessageByKey(thread.events, rec.idempotencyKey)) {
+            inMemoryOutbox.delete(outboxRecordKey(backendId, rec.idempotencyKey));
             await deletePersistedOutboxItem(backendId, rec.idempotencyKey);
             useAppStore
               .getState()
@@ -247,6 +308,7 @@ export function flushOutboxForBackend(
             idempotencyKey: rec.idempotencyKey,
             sessionId: rec.sessionId,
             text: rec.text,
+            attachmentNames: rec.attachments?.map((a) => a.name),
             mode: rec.mode,
             createdAt: rec.createdAt,
             status: "sending",

@@ -282,7 +282,24 @@ const OptimisticMessageRowView = memo(function OptimisticMessageRowView({
           item.status === "waiting" ? "opacity-75" : ""
         }`}
       >
-        {item.text}
+        {item.text.length > 0 ? <div>{item.text}</div> : null}
+        {item.attachmentNames && item.attachmentNames.length > 0 ? (
+          <div
+            data-testid="optimistic-attachments"
+            className={`flex flex-wrap gap-1.5 text-[var(--text-xs)] text-[var(--text-secondary)] ${
+              item.text.length > 0 ? "mt-1.5" : ""
+            }`}
+          >
+            {item.attachmentNames.map((name, idx) => (
+              <span
+                key={`${name}-${idx}`}
+                className="rounded-lg bg-[var(--surface-subtle)] px-2 py-0.5 font-medium"
+              >
+                {name}
+              </span>
+            ))}
+          </div>
+        ) : null}
       </div>
       {label ? (
         <div className="flex items-center gap-2 text-[var(--text-xs)]">
