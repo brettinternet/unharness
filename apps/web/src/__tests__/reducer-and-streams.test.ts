@@ -474,7 +474,7 @@ describe("BackendStreamManager resume and connection state transitions", () => {
     useAppStore.getState().upsertHomeBackendFromInfo(
       origin,
       {
-        protocol: "usp/0",
+        protocol: "usp/1",
         backend_id: "home-resume",
         display_name: "Personal Assistant",
         scopes: ["read", "send", "approve"],
@@ -610,7 +610,7 @@ describe("BackendStreamManager resume and connection state transitions", () => {
     useAppStore.getState().upsertHomeBackendFromInfo(
       origin,
       {
-        protocol: "usp/0",
+        protocol: "usp/1",
         backend_id: "home-unreach",
         display_name: "Personal Assistant",
         scopes: ["read", "send", "approve"],

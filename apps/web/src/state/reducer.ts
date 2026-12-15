@@ -163,7 +163,7 @@ function hasDurableMessage(events: readonly DurableEventEnvelope[], messageId: s
 }
 
 /**
- * Prepend older durable events loaded from `GET /usp/v0/sessions/:id/history`,
+ * Prepend older durable events loaded from `GET /usp/v1/sessions/:id/history`,
  * deduplicating by `seq` and keeping ascending `seq` order.
  */
 export function prependHistoryToThread(

@@ -88,7 +88,7 @@ describe("USP request, response, and error schemas", () => {
       extra_server_field: "kept-for-forward-compat",
     });
 
-    expect(parsed.protocol).toBe("usp/0");
+    expect(parsed.protocol).toBe("usp/1");
     expect((parsed as Record<string, unknown>).extra_server_field).toBe("kept-for-forward-compat");
   });
 
@@ -105,7 +105,7 @@ describe("USP request, response, and error schemas", () => {
 
     expect(
       InfoResponseSchema.safeParse({
-        protocol: "usp/0",
+        protocol: "usp/1",
         backend_id: "acme",
         display_name: "Acme",
         scopes: ["admin"],

@@ -215,7 +215,7 @@ describe("timeline approval/question rows and question reply_to delivery", () =>
   test("sendOrQueueMessage sends reply_to and option_id without busy mode for question answers", async () => {
     useAppStore.getState().resetAll();
     useAppStore.getState().upsertHomeBackendFromInfo("http://127.0.0.1:4174", {
-      protocol: "usp/0",
+      protocol: "usp/1",
       backend_id: "b_q",
       display_name: "Assistant",
       scopes: ["read", "send", "approve"],

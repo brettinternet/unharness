@@ -32,7 +32,7 @@ app today, and second for people who want their coding agents in the same pocket
 bridge.
 
 **Status:** Early workspace scaffold (`packages/protocol`, `packages/reference-server`,
-`apps/web`). The protocol is a draft (`usp/0`) and changes freely until it has carried daily use.
+`apps/web`). The protocol is a draft (`usp/1`) and changes freely until it has carried daily use.
 
 ## Documentation
 
@@ -71,9 +71,9 @@ mise exec backlog -- bl next --explain
 
 ## Reference server (`packages/reference-server`)
 
-A deterministic Bun + SQLite USP (`usp/0`) backend binding `127.0.0.1:4174` by default. When
+A deterministic Bun + SQLite USP (`usp/1`) backend binding `127.0.0.1:4174` by default. When
 `apps/web/dist` is built (`task check:web-bundle`), it also serves the production PWA bundle
-same-origin at `/` beside `/usp/v0/*` with strict CSP headers via `createStaticBundleHandler`:
+same-origin at `/` beside `/usp/v1/*` with strict CSP headers via `createStaticBundleHandler`:
 
 ```sh
 # Start the default SQLite-backed dev server (or one of the 5 named scenarios)
@@ -92,7 +92,7 @@ bun run --cwd packages/reference-server devices revoke <device_id>
 
 ## Conformance suite (`packages/protocol`)
 
-Run the executable USP (`usp/0`) conformance suite against any backend URL and pairing link:
+Run the executable USP (`usp/1`) conformance suite against any backend URL and pairing link:
 
 ```sh
 # Human-readable or machine-readable JSON report
@@ -114,7 +114,7 @@ Installable Desktop + Mobile PWA built with Vite, React 19, Tailwind CSS v4, Bas
 with system font stacks, strict CSP, and an offline app-shell service worker:
 
 ```sh
-# Start the Vite dev server (proxies /usp/v0 to API_URL for same-origin cookie pairing)
+# Start the Vite dev server (proxies /usp/v1 to API_URL for same-origin cookie pairing)
 bun run --cwd apps/web dev
 
 # Build production bundle and verify strict CSP, PWA assets, and <150 KB gzipped initial JS
@@ -135,7 +135,7 @@ built client same-origin at `/`, and runs Playwright checks in `e2e/`:
 - `e2e/markdown-injection.test.ts` — Guards against raw HTML/script execution, `javascript:`/`data:`
   links, and automatic remote Markdown image fetches.
 - `e2e/voice-and-shortcut.test.ts` — Guards cross-browser voice recording codec probing,
-  `/usp/v0/transcribe` review flow, cancel/permission-denial handling, and `send`-scoped Shortcut
+  `/usp/v1/transcribe` review flow, cancel/permission-denial handling, and `send`-scoped Shortcut
   token isolation.
 
 Install Playwright's Chromium binary once per machine with `task setup:browsers` (included in

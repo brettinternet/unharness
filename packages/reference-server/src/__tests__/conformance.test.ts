@@ -113,7 +113,7 @@ describe("USP conformance suite against reference-server", () => {
       expect(exitCode).toBe(0);
       const parsed = JSON.parse(out.join("\n")) as ConformanceReport;
       expect(parsed.ok).toBe(true);
-      expect(parsed.protocol).toBe("usp/0");
+      expect(parsed.protocol).toBe("usp/1");
       expect(parsed.summary.failed).toBe(0);
       expect(parsed.summary.passed).toBe(16);
     } finally {

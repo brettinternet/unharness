@@ -63,7 +63,7 @@ export async function mintBearerToken(
   deviceName = "e2e-api",
 ): Promise<string> {
   const pair = await server.mintPairingCode();
-  const response = await fetch(`${server.url}/usp/v0/pair`, {
+  const response = await fetch(`${server.url}/usp/v1/pair`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({

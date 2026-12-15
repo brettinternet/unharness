@@ -137,7 +137,7 @@ describe("E2E: composer attachments (picker, camera, paste, drop, 413, offline o
 
         // 6. Send inline attachments and verify POST /messages carries all 3 attachments
         let capturedAttachments: Array<{ name: string; mime_type: string; data: string }> = [];
-        await page.route("**/usp/v0/sessions/*/messages", async (route) => {
+        await page.route("**/usp/v1/sessions/*/messages", async (route) => {
           const body = route.request().postDataJSON() as {
             attachments?: Array<{ name: string; mime_type: string; data: string }>;
           };
@@ -159,10 +159,10 @@ describe("E2E: composer attachments (picker, camera, paste, drop, 413, offline o
           "camera.png",
           "pasted.png",
         ]);
-        await page.unroute("**/usp/v0/sessions/*/messages");
+        await page.unroute("**/usp/v1/sessions/*/messages");
 
         // 7. Server 413 payload_too_large leaves message text and attachments in the composer
-        await page.route("**/usp/v0/sessions/*/messages", async (route) => {
+        await page.route("**/usp/v1/sessions/*/messages", async (route) => {
           await route.fulfill({
             status: 413,
             contentType: "application/problem+json",
@@ -196,14 +196,14 @@ describe("E2E: composer attachments (picker, camera, paste, drop, 413, offline o
             .getAttribute("data-attachment-name"),
         ).toBe("keep-me.png");
         expect(await page.locator('[data-optimistic="true"]').count()).toBe(0);
-        await page.unroute("**/usp/v0/sessions/*/messages");
+        await page.unroute("**/usp/v1/sessions/*/messages");
 
         // 8. Offline send with attachment waits in outbox and delivers once when network returns
         let offline = true;
         const offlineDeliveredKeys: string[] = [];
         const offlineDeliveredNames: string[][] = [];
 
-        await page.route("**/usp/v0/sessions/*/messages", async (route) => {
+        await page.route("**/usp/v1/sessions/*/messages", async (route) => {
           if (offline) {
             await route.abort("internetdisconnected");
             return;

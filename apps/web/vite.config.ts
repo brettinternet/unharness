@@ -8,7 +8,7 @@ import { readWebServerConfig } from "./src/dev-server.ts";
 import { DEV_CSP_HEADER, STRICT_CSP, STRICT_CSP_HEADER } from "./src/lib/csp.ts";
 
 const WEB_APP_TITLE = "Unharness";
-const WEB_PROTOCOL_VERSION = "usp/0";
+const WEB_PROTOCOL_VERSION = "usp/1";
 
 function unharnessPwaPlugin(config: ReturnType<typeof readWebServerConfig>): Plugin {
   let outDir = resolve(import.meta.dirname, "dist");
@@ -132,7 +132,7 @@ export default defineConfig(() => {
       port: serverConfig.port,
       strictPort: true,
       proxy: {
-        "/usp/v0": {
+        "/usp/v1": {
           target: serverConfig.apiUrl,
           changeOrigin: false,
         },
@@ -143,7 +143,7 @@ export default defineConfig(() => {
       port: serverConfig.port,
       strictPort: true,
       proxy: {
-        "/usp/v0": {
+        "/usp/v1": {
           target: serverConfig.apiUrl,
           changeOrigin: false,
         },

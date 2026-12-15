@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://unharness.dev/schemas/usp/v0/events/session.updated.schema.json",
+  "$id": "https://unharness.dev/schemas/usp/v1/events/session.updated.schema.json",
   "title": "session.updated",
   "type": "object",
   "properties": {

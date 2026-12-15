@@ -5,11 +5,12 @@ Backend**.
 
 ## Status
 
-Draft. The wire version is `usp/0` under `/usp/v0`. It changes freely, with no compatibility shims,
-until a real backend has carried daily use through the Telegram cutover. `usp/1` and `/usp/v1` are
-declared then, and later changes are additive. The normative machine-readable contract is generated
-from `packages/protocol` and committed under `packages/protocol/schemas/` (per-event JSON Schema
-Draft 2020-12 in `events/*.schema.json` and OpenAPI 3.2 in `openapi.json`).
+**Stable `usp/1`** under `/usp/v1`. Declared after live real-device cutover against the personal
+agent container on iPhone Home Screen PWA and desktop Chrome. Future changes within `usp/1` are
+strictly additive (unknown event types and unknown fields are tolerated by clients). The normative
+machine-readable contract is generated from `packages/protocol` and committed under
+`packages/protocol/schemas/` (per-event JSON Schema Draft 2020-12 in `events/*.schema.json` and
+OpenAPI 3.2 in `openapi.json`).
 
 ## Why Another Protocol
 
@@ -33,13 +34,13 @@ Design lineage:
 
 ## 1. Conventions
 
-- **Base path:** `/usp/v0`, namespaced so a backend can mount USP beside its own API on one origin.
+- **Base path:** `/usp/v1`, namespaced so a backend can mount USP beside its own API on one origin.
   Paths in this document are relative to it.
 - **Content type:** `application/json; charset=utf-8`, except SSE (`text/event-stream`), audio
   uploads (`POST /transcribe`), and artifact bodies (`GET /artifacts/:id`, served with the
   artifact's MIME type).
-- **Authentication:** `POST /pair` is the only unauthenticated `/usp/v0/*` route (gated by its
-  one-time pairing code). Every other `/usp/v0/*` endpoint (including `GET /info`) fails closed with
+- **Authentication:** `POST /pair` is the only unauthenticated `/usp/v1/*` route (gated by its
+  one-time pairing code). Every other `/usp/v1/*` endpoint (including `GET /info`) fails closed with
   `401 unauthorized` unless authenticated via `Authorization: Bearer <device token>` (including SSE,
   read with `fetch()` streaming) or the same-origin `HttpOnly; Secure; SameSite=Strict` cookie
   issued at pairing (§2.1). **Credentials MUST NEVER appear in URL query strings.** Cookie-auth
@@ -63,7 +64,7 @@ Design lineage:
 
 | Method & Path                    | Required         | Purpose                                                          |
 | -------------------------------- | ---------------- | ---------------------------------------------------------------- |
-| `GET /info`                      | Yes              | Backend identity, protocol version (`usp/0`), capabilities       |
+| `GET /info`                      | Yes              | Backend identity, protocol version (`usp/1`), capabilities       |
 | `POST /pair`                     | Yes              | Exchange a one-time pairing code for a device credential         |
 | `DELETE /devices/current`        | Yes              | Revoke the calling device's credential                           |
 | `GET /sessions`                  | Yes              | Session index with attention and unread counts                   |
@@ -87,7 +88,7 @@ Backends declare what they support; the client hides controls for anything absen
 
 ```json
 {
-    "protocol": "usp/0",
+    "protocol": "usp/1",
     "backend_id": "acme-personal",
     "display_name": "Personal Assistant",
     "default_busy_mode": "steer",

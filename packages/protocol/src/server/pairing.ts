@@ -122,7 +122,7 @@ export type PairExchangeResult =
       device: PublicDeviceInfo;
       /** Plaintext 256-bit token (returned once; never stored by the registry). */
       token: string;
-      /** JSON response body for `POST /usp/v0/pair` (`token` omitted when `credential: "cookie"`). */
+      /** JSON response body for `POST /usp/v1/pair` (`token` omitted when `credential: "cookie"`). */
       response: PairResponse;
       /** `Set-Cookie` header value when `credential === "cookie"`. */
       setCookieHeader?: string;
@@ -293,7 +293,7 @@ export function parseCookieHeader(header: string | null): Map<string, string> {
 /** Build the `HttpOnly; SameSite=Strict` session `Set-Cookie` header value. */
 export function buildSessionCookieHeader(token: string, options: CookieOptions = {}): string {
   const name = options.name ?? DEFAULT_SESSION_COOKIE_NAME;
-  const path = options.path ?? "/usp/v0";
+  const path = options.path ?? "/usp/v1";
   const secure = options.secure ?? true;
   const parts = [`${name}=${token}`, `Path=${path}`, "HttpOnly", "SameSite=Strict"];
   if (secure) {

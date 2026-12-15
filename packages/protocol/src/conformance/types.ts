@@ -21,7 +21,7 @@ export interface ConformanceSummary {
 }
 
 export interface ConformanceReport {
-  protocol: "usp/0";
+  protocol: "usp/1";
   target: string;
   started_at: string;
   finished_at: string;

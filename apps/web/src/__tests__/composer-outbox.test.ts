@@ -34,7 +34,7 @@ describe("optimistic messages, dispositions, and message.updated timeline", () =
   it("reconciles optimistic messages via idempotency_key without duplication even when SSE beats HTTP 202", () => {
     const store = useAppStore.getState();
     store.upsertHomeBackendFromInfo("http://127.0.0.1:4174", {
-      protocol: "usp/0",
+      protocol: "usp/1",
       backend_id: "test-backend",
       display_name: "Test",
       default_busy_mode: "steer",
@@ -194,7 +194,7 @@ describe("offline outbox retry and idempotent deduplication", () => {
       port: 0,
       async fetch(request) {
         const url = new URL(request.url);
-        if (request.method === "POST" && url.pathname === "/usp/v0/sessions/main/messages") {
+        if (request.method === "POST" && url.pathname === "/usp/v1/sessions/main/messages") {
           const raw = await request.json();
           const parsed = SendMessageRequestSchema.parse(raw);
           const result = await idempotency.execute(
@@ -222,7 +222,7 @@ describe("offline outbox retry and idempotent deduplication", () => {
 
     try {
       useAppStore.getState().upsertHomeBackendFromInfo(baseUrl, {
-        protocol: "usp/0",
+        protocol: "usp/1",
         backend_id: "outbox-backend",
         display_name: "Outbox Test",
         default_busy_mode: "steer",
@@ -286,7 +286,7 @@ describe("offline outbox retry and idempotent deduplication", () => {
       expect(createdCount).toBe(1);
 
       // Re-sending the same idempotency_key directly returns the exact same message_id (no duplication).
-      const retryRes = await fetch(`${baseUrl}/usp/v0/sessions/main/messages`, {
+      const retryRes = await fetch(`${baseUrl}/usp/v1/sessions/main/messages`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

@@ -48,13 +48,13 @@ services:
     labels:
       traefik.enable: "true"
 
-      # Primary router: static PWA + /usp/v0/* API & resumable SSE
+      # Primary router: static PWA + /usp/v1/* API & resumable SSE
       traefik.http.routers.agent-primary.rule: "Host(`agent.${PUBLIC_DOMAIN:-example.com}`)"
       traefik.http.routers.agent-primary.entrypoints: "web"
       traefik.http.routers.agent-primary.service: "agent-primary"
 
-      # Tighter rate limit on the only unauthenticated API endpoint (POST /usp/v0/pair)
-      traefik.http.routers.agent-primary-pair.rule: "Host(`agent.${PUBLIC_DOMAIN:-example.com}`) && Path(`/usp/v0/pair`)"
+      # Tighter rate limit on the only unauthenticated API endpoint (POST /usp/v1/pair)
+      traefik.http.routers.agent-primary-pair.rule: "Host(`agent.${PUBLIC_DOMAIN:-example.com}`) && Path(`/usp/v1/pair`)"
       traefik.http.routers.agent-primary-pair.entrypoints: "web"
       traefik.http.routers.agent-primary-pair.priority: "100"
       traefik.http.routers.agent-primary-pair.middlewares: "agent-pair-ratelimit"

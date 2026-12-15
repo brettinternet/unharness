@@ -269,7 +269,7 @@ async function fetchBoundedPreviewTitle(doorbell, displayName) {
   const timer = setTimeout(() => controller.abort(), FETCH_PREVIEW_TIMEOUT_MS);
   try {
     if (doorbell.kind === "approval" || doorbell.kind === "question") {
-      const res = await fetch("/usp/v0/attention", {
+      const res = await fetch("/usp/v1/attention", {
         method: "GET",
         credentials: "same-origin",
         headers: { Accept: "application/json" },
@@ -293,7 +293,7 @@ async function fetchBoundedPreviewTitle(doorbell, displayName) {
     }
 
     if (doorbell.kind === "message") {
-      const res = await fetch("/usp/v0/sessions", {
+      const res = await fetch("/usp/v1/sessions", {
         method: "GET",
         credentials: "same-origin",
         headers: { Accept: "application/json" },

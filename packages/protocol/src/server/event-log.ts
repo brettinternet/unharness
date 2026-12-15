@@ -486,7 +486,7 @@ export class SessionEventLog {
   }
 
   /**
-   * Open a resumable session SSE stream (`GET /usp/v0/sessions/:id/events`).
+   * Open a resumable session SSE stream (`GET /usp/v1/sessions/:id/events`).
    *
    * Replays missed durable events or falls back to `session.snapshot`, then sends active
    * `message.partial` and latest `tool.progress` frames, then `replay.complete`, and stays
@@ -658,7 +658,7 @@ export class UspSessionHub {
     return this.approvals.createApproval(input);
   }
 
-  /** Open `GET /usp/v0/sessions/:id/events`, reading `Last-Event-ID` from a `Request` or string. */
+  /** Open `GET /usp/v1/sessions/:id/events`, reading `Last-Event-ID` from a `Request` or string. */
   openSessionStream(
     sessionId: string,
     requestOrLastEventId?: Request | string | null,
@@ -679,7 +679,7 @@ export class UspSessionHub {
   }
 
   /**
-   * Open the backend stream (`GET /usp/v0/events`).
+   * Open the backend stream (`GET /usp/v1/events`).
    *
    * Sends an immediate non-durable `sessions.snapshot`, then streams `session.updated` and
    * cross-session attention events (`approval.*`, `question.*`) with `: ping` keepalives.

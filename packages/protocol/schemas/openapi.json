@@ -3,13 +3,13 @@
   "jsonSchemaDialect": "https://json-schema.org/draft/2020-12/schema",
   "info": {
     "title": "Unharness Session Protocol (USP)",
-    "version": "usp/0",
+    "version": "usp/1",
     "summary": "Minimal HTTP + resumable SSE protocol for durable personal AI assistants",
-    "description": "Canonical wire contract for USP (usp/0) under /usp/v0. Credentials are passed only via Authorization: Bearer header or same-origin HttpOnly cookie, never in URL query strings."
+    "description": "Canonical wire contract for USP (usp/1) under /usp/v1. Credentials are passed only via Authorization: Bearer header or same-origin HttpOnly cookie, never in URL query strings."
   },
   "servers": [
     {
-      "url": "/usp/v0",
+      "url": "/usp/v1",
       "description": "USP v0 base path mounted on the backend origin"
     }
   ],
@@ -1738,7 +1738,7 @@
         "properties": {
           "protocol": {
             "type": "string",
-            "const": "usp/0"
+            "const": "usp/1"
           },
           "backend_id": {
             "type": "string",

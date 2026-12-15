@@ -34,7 +34,7 @@ export interface StaticBundleOptions {
   csp?: string;
   /**
    * URL path prefixes excluded from static serving so API routes never fall back to `index.html`.
-   * Defaults to `["/usp/v0"]`.
+   * Defaults to `["/usp/v1"]`.
    */
   excludePrefixes?: readonly string[];
   /**
@@ -177,14 +177,14 @@ function isInsideRoot(canonicalRoot: string, candidatePath: string): boolean {
 /**
  * Create a same-origin static file handler for the production Unharness PWA bundle (`apps/web/dist`).
  *
- * Mount this beside `/usp/v0/*` so any USP backend becomes a home backend with zero CORS:
+ * Mount this beside `/usp/v1/*` so any USP backend becomes a home backend with zero CORS:
  * - Applies `STRICT_CSP_HEADER` (`frame-ancestors 'none'`), `X-Content-Type-Options: nosniff`,
  *   `Referrer-Policy: no-referrer`, and `X-Frame-Options: DENY` to every response.
  * - Rejects path traversal (literal, percent-encoded, backslash, NUL) and symlink escapes.
  * - Serves `index.html`, `sw.js`, and `manifest.webmanifest` with `Cache-Control: no-cache`,
  *   and content-hashed `/assets/*` files with `Cache-Control: public, max-age=31536000, immutable`.
  * - Falls back extensionless GET/HEAD routes to `index.html` while returning `404` for missing
- *   static assets and `null` for excluded API prefixes (default `/usp/v0`) and non-GET/HEAD methods.
+ *   static assets and `null` for excluded API prefixes (default `/usp/v1`) and non-GET/HEAD methods.
  */
 export function createStaticBundleHandler(options: StaticBundleOptions): StaticBundleHandler {
   const configuredRoot = path.resolve(options.rootDir);

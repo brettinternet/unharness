@@ -198,7 +198,7 @@ export function clearDraftEdits(backendId?: string): void {
 }
 
 /**
- * Lazily fetch an artifact body from `GET /usp/v0/artifacts/:id` with ETag (`If-None-Match` / `304`)
+ * Lazily fetch an artifact body from `GET /usp/v1/artifacts/:id` with ETag (`If-None-Match` / `304`)
  * and `Cache-Control` support. Never embeds credentials in URLs.
  */
 export async function fetchArtifactBody(

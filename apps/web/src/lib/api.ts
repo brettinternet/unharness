@@ -97,7 +97,7 @@ export async function fetchHomeInfo(
   const json: unknown = await response.json();
   const parsed = InfoResponseSchema.safeParse(json);
   if (!parsed.success) {
-    return { status: "unreachable", message: "Invalid /usp/v0/info payload from backend" };
+    return { status: "unreachable", message: "Invalid /usp/v1/info payload from backend" };
   }
   return { status: "ok", info: parsed.data };
 }
@@ -135,7 +135,7 @@ export async function pairHomeBackend(
   const json: unknown = await response.json();
   const parsed = PairResponseSchema.safeParse(json);
   if (!parsed.success) {
-    throw new UspApiError(502, "invalid_response", "Invalid /usp/v0/pair payload from backend");
+    throw new UspApiError(502, "invalid_response", "Invalid /usp/v1/pair payload from backend");
   }
   return parsed.data;
 }

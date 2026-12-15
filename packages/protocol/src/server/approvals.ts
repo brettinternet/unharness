@@ -247,7 +247,7 @@ export class ApprovalManager {
   }
 
   /**
-   * Resolve one or more approvals (`POST /usp/v0/approvals/resolve`), returning per-item results.
+   * Resolve one or more approvals (`POST /usp/v1/approvals/resolve`), returning per-item results.
    *
    * All state transitions execute synchronously before any `onResolved` callbacks are awaited,
    * preserving atomic single-use consumption under concurrent batch or single resolves.

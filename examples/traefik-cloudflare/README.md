@@ -15,12 +15,12 @@ Cloudflare Edge ──▶ cloudflared (outbound QUIC tunnel)
                           ▼
                       Traefik v3
                   • SSE flush (100ms)
-                  • Rate-limit /usp/v0/pair
+                  • Rate-limit /usp/v1/pair
                           │
                           ▼
                agent container (127.0.0.1 / internal network)
                   • GET /           -> Unharness PWA (apps/web/dist, strict CSP)
-                  • /usp/v0/*       -> USP API + resumable SSE
+                  • /usp/v1/*       -> USP API + resumable SSE
                   • .state/ volume  -> owner-only SQLite + hashed device credentials
 ```
 
@@ -38,14 +38,14 @@ Basic Auth or interactive SSO login wall:
 
 - **Device credentials:** Pairing issues a 256-bit random token stored server-side strictly as
   `SHA-256(token)` and delivered to the same-origin PWA as an `HttpOnly; SameSite=Strict; Secure`
-  cookie (or `Authorization: Bearer` for iOS Shortcuts). Every `/usp/v0/*` route fails closed with
+  cookie (or `Authorization: Bearer` for iOS Shortcuts). Every `/usp/v1/*` route fails closed with
   `401` when unpaired, and cookie requests enforce exact `Origin` and `Sec-Fetch-Site: same-origin`
   checks.
 - **Avoid interactive SSO / Basic Auth redirects on this origin:** iOS Home Screen PWAs and
   background Service Workers cannot complete browser login redirects. When an outer SSO cookie
   expires in the background, `/manifest.webmanifest`, `/sw.js`, SSE reconnects, and iOS Shortcuts
   receive `302` HTML login pages instead of JSON.
-- **Public-edge hardening:** Keep the Traefik `pair-ratelimit` middleware on `/usp/v0/pair` and, if
+- **Public-edge hardening:** Keep the Traefik `pair-ratelimit` middleware on `/usp/v1/pair` and, if
   you want an extra transport gate that does not expire mid-session, use Cloudflare mTLS client
   certificates or restrict the Traefik router to LAN/VPN subnets with `ipAllowList`.
 

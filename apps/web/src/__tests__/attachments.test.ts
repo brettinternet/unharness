@@ -18,7 +18,7 @@ const SAMPLE_PNG_BYTES = new Uint8Array([
 
 function setupBackend(origin: string, maxAttachmentBytes: number | null = 1024) {
   useAppStore.getState().upsertHomeBackendFromInfo(origin, {
-    protocol: "usp/0",
+    protocol: "usp/1",
     backend_id: "att-backend",
     display_name: "Attachment Test",
     default_busy_mode: "steer",
@@ -96,7 +96,7 @@ describe("413 payload_too_large recovery", () => {
       port: 0,
       fetch(request) {
         const url = new URL(request.url);
-        if (request.method === "POST" && url.pathname === "/usp/v0/sessions/main/messages") {
+        if (request.method === "POST" && url.pathname === "/usp/v1/sessions/main/messages") {
           return problemResponse(413, "payload_too_large", {
             detail: "Combined attachment payload exceeds server limit",
           });
@@ -153,7 +153,7 @@ describe("offline outbox delivery with inline attachments", () => {
       port: 0,
       async fetch(request) {
         const url = new URL(request.url);
-        if (request.method === "POST" && url.pathname === "/usp/v0/sessions/main/messages") {
+        if (request.method === "POST" && url.pathname === "/usp/v1/sessions/main/messages") {
           const parsed = SendMessageRequestSchema.parse(await request.json());
           const result = await idempotency.execute(
             {

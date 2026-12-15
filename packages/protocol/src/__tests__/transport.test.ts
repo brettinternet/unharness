@@ -3,10 +3,10 @@ import { assertSecureUspUrl, isLoopbackHostname, UspTransportError } from "../tr
 
 describe("USP transport URL security invariants", () => {
   test("allows https:// for any host", () => {
-    expect(assertSecureUspUrl("https://agent.example.ts.net/usp/v0/events").protocol).toBe(
+    expect(assertSecureUspUrl("https://agent.example.ts.net/usp/v1/events").protocol).toBe(
       "https:",
     );
-    expect(assertSecureUspUrl("https://192.168.1.50:8443/usp/v0/info").hostname).toBe(
+    expect(assertSecureUspUrl("https://192.168.1.50:8443/usp/v1/info").hostname).toBe(
       "192.168.1.50",
     );
   });
@@ -16,20 +16,20 @@ describe("USP transport URL security invariants", () => {
     expect(isLoopbackHostname("[::1]")).toBe(true);
     expect(isLoopbackHostname("localhost")).toBe(true);
 
-    expect(assertSecureUspUrl("http://127.0.0.1:4000/usp/v0/events").hostname).toBe("127.0.0.1");
-    expect(assertSecureUspUrl("http://[::1]:4000/usp/v0/events").hostname).toBe("[::1]");
-    expect(assertSecureUspUrl("http://localhost:4000/usp/v0/events").hostname).toBe("localhost");
+    expect(assertSecureUspUrl("http://127.0.0.1:4000/usp/v1/events").hostname).toBe("127.0.0.1");
+    expect(assertSecureUspUrl("http://[::1]:4000/usp/v1/events").hostname).toBe("[::1]");
+    expect(assertSecureUspUrl("http://localhost:4000/usp/v1/events").hostname).toBe("localhost");
   });
 
   test("rejects plaintext http:// for all non-loopback hosts", () => {
     const forbidden = [
-      "http://agent.example.ts.net/usp/v0/events",
-      "http://example.com/usp/v0/info",
-      "http://192.168.1.50/usp/v0/events",
-      "http://10.0.0.5:8080/usp/v0/events",
-      "http://127.0.0.2:8080/usp/v0/events",
-      "http://localhost.evil.test/usp/v0/events",
-      "http://0.0.0.0:3000/usp/v0/events",
+      "http://agent.example.ts.net/usp/v1/events",
+      "http://example.com/usp/v1/info",
+      "http://192.168.1.50/usp/v1/events",
+      "http://10.0.0.5:8080/usp/v1/events",
+      "http://127.0.0.2:8080/usp/v1/events",
+      "http://localhost.evil.test/usp/v1/events",
+      "http://0.0.0.0:3000/usp/v1/events",
     ];
 
     for (const url of forbidden) {
@@ -43,17 +43,17 @@ describe("USP transport URL security invariants", () => {
   });
 
   test("rejects non-HTTP(S) schemes and credentials in URLs", () => {
-    expect(() => assertSecureUspUrl("ws://localhost:4000/usp/v0/events")).toThrow(
+    expect(() => assertSecureUspUrl("ws://localhost:4000/usp/v1/events")).toThrow(
       UspTransportError,
     );
-    const withUserinfo = new URL("https://agent.example.test/usp/v0/events");
+    const withUserinfo = new URL("https://agent.example.test/usp/v1/events");
     withUserinfo.username = "alice";
     expect(() => assertSecureUspUrl(withUserinfo)).toThrow(UspTransportError);
     expect(() =>
-      assertSecureUspUrl("https://agent.example.test/usp/v0/events?token=secret123"),
+      assertSecureUspUrl("https://agent.example.test/usp/v1/events?token=secret123"),
     ).toThrow(UspTransportError);
     expect(() =>
-      assertSecureUspUrl("https://agent.example.test/usp/v0/events?access_token=secret123"),
+      assertSecureUspUrl("https://agent.example.test/usp/v1/events?access_token=secret123"),
     ).toThrow(UspTransportError);
   });
 });

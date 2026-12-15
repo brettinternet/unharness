@@ -129,7 +129,7 @@ export function getPushEnvironmentStatus(probe?: PushEnvironmentProbe): PushEnvi
 /**
  * Generate a 256-bit random sealed-preview key:
  * - imported as a non-extractable AES-256-GCM `CryptoKey` (`extractable: false`) for IndexedDB
- * - base64url-encoded once for registration in `POST /usp/v0/push/subscriptions`
+ * - base64url-encoded once for registration in `POST /usp/v1/push/subscriptions`
  * - raw key bytes zeroed immediately after import/export.
  */
 export async function generateSealedPreviewKey(): Promise<{
@@ -200,7 +200,7 @@ export async function loadPushUiState(backendId: string): Promise<PushUiState> {
 /**
  * Enable push notifications on explicit user gesture:
  * requests `Notification.requestPermission()`, subscribes via `PushManager`,
- * and registers with `POST /usp/v0/push/subscriptions`.
+ * and registers with `POST /usp/v1/push/subscriptions`.
  */
 export async function enablePushNotifications(input: {
   backendId: string;

@@ -63,7 +63,7 @@ describe("lazy artifact fetching, ETag 304 revalidation, and cache control", () 
     expect(first.source).toBe("network");
     expect(decodeArtifactText(first.entry.bytes)).toBe("hello artifact body");
     expect(requests).toHaveLength(1);
-    expect(requests[0]?.url).toBe("http://127.0.0.1:4174/usp/v0/artifacts/art_1");
+    expect(requests[0]?.url).toBe("http://127.0.0.1:4174/usp/v1/artifacts/art_1");
     expect(requests[0]?.url).not.toContain("token=");
     expect(requests[0]?.credentials).toBe("same-origin");
 

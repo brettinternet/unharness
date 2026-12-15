@@ -881,7 +881,7 @@ export const ThreadView = memo(function ThreadView({
     }
   }, [atLiveTail, scheduleReadCursorCheck, sessionKey, thread?.lastSeq]);
 
-  // Load older history from GET /usp/v0/sessions/:id/history when scrolling near top.
+  // Load older history from GET /usp/v1/sessions/:id/history when scrolling near top.
   const loadOlderHistory = useCallback(async () => {
     if (historyLoadingRef.current || !thread || !thread.hasMoreHistory) return;
     const oldestSeq = thread.events[0]?.data.seq;

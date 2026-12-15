@@ -280,7 +280,7 @@ export class ReferenceSimulator {
   }
 
   /**
-   * Handle `POST /usp/v0/sessions/:id/messages`.
+   * Handle `POST /usp/v1/sessions/:id/messages`.
    * Supports commands, question answers, idle starts, mid-run `steer`, and `follow_up` queuing.
    */
   handleSendMessage(
@@ -550,7 +550,7 @@ export class ReferenceSimulator {
   }
 
   /**
-   * Handle `POST /usp/v0/sessions/:id/stop`.
+   * Handle `POST /usp/v1/sessions/:id/stop`.
    * Supports stopping the active run, a running subagent, a running tool, or a queued message.
    */
   async handleStop(session: SessionEventLog, targetId?: string): Promise<StopResponse> {
