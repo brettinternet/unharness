@@ -48,9 +48,16 @@ export interface ThreadState {
   activeRuns: Record<string, ActiveRun>;
   /** Durable queue transitions (`message.updated`) keyed by `message_id`. */
   messageStatuses: Record<string, MessageQueueStatus>;
+  /** True when older durable events may exist before `events[0]?.data.seq`. */
+  hasMoreHistory: boolean;
   /** True between stream open/snapshot and `replay.complete`. */
   replaying: boolean;
 }
+
+export type LiveDeltaItem =
+  | { kind: "text"; run_id: string; message_id: string; delta: string }
+  | { kind: "thinking"; run_id: string; message_id: string; delta: string }
+  | { kind: "tool_progress"; tool_call_id: string; run_id?: string; text: string };
 
 export interface ReducibleBackendState {
   activeSessionId: string;
@@ -84,8 +91,138 @@ export function createEmptyThreadState(sessionId: string): ThreadState {
     toolProgress: {},
     activeRuns: {},
     messageStatuses: {},
+    hasMoreHistory: false,
     replaying: false,
   };
+}
+
+function hasDurableMessage(events: readonly DurableEventEnvelope[], messageId: string): boolean {
+  for (let i = events.length - 1; i >= 0; i -= 1) {
+    const env = events[i];
+    if (
+      env?.event === "message.created" &&
+      "message_id" in env.data &&
+      env.data.message_id === messageId
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Prepend older durable events loaded from `GET /usp/v0/sessions/:id/history`,
+ * deduplicating by `seq` and keeping ascending `seq` order.
+ */
+export function prependHistoryToThread(
+  thread: ThreadState,
+  olderEvents: readonly DurableEventEnvelope[],
+  hasMore: boolean,
+): ThreadState {
+  if (olderEvents.length === 0) {
+    const oldestSeq = thread.events[0]?.data.seq ?? 1;
+    const nextHasMore = hasMore && oldestSeq > 1;
+    return thread.hasMoreHistory === nextHasMore
+      ? thread
+      : { ...thread, hasMoreHistory: nextHasMore };
+  }
+
+  const existingSeqs = new Set<number>();
+  for (const env of thread.events) {
+    existingSeqs.add(env.data.seq);
+  }
+
+  const toPrepend: DurableEventEnvelope[] = [];
+  let messageStatuses = thread.messageStatuses;
+
+  for (const env of olderEvents) {
+    if (existingSeqs.has(env.data.seq)) continue;
+    existingSeqs.add(env.data.seq);
+    toPrepend.push(env);
+
+    if (
+      env.event === "message.updated" &&
+      "message_id" in env.data &&
+      typeof env.data.message_id === "string" &&
+      "status" in env.data &&
+      (env.data.status === "started" || env.data.status === "canceled") &&
+      !(env.data.message_id in messageStatuses)
+    ) {
+      messageStatuses = {
+        ...messageStatuses,
+        [env.data.message_id]: env.data.status,
+      };
+    }
+  }
+
+  if (toPrepend.length === 0) {
+    const oldestSeq = thread.events[0]?.data.seq ?? 1;
+    const nextHasMore = hasMore && oldestSeq > 1;
+    return thread.hasMoreHistory === nextHasMore
+      ? thread
+      : { ...thread, hasMoreHistory: nextHasMore };
+  }
+
+  const merged = [...toPrepend, ...thread.events].sort((a, b) => a.data.seq - b.data.seq);
+  const oldestSeq = merged[0]?.data.seq ?? 1;
+
+  return {
+    ...thread,
+    events: merged,
+    messageStatuses,
+    hasMoreHistory: hasMore && oldestSeq > 1,
+  };
+}
+
+/** Apply a frame's coalesced live deltas (`text.delta`, `thinking.delta`, `tool.progress`) in one pass. */
+export function applyLiveDeltaBatchToThread(
+  thread: ThreadState,
+  deltas: readonly LiveDeltaItem[],
+): ThreadState {
+  if (deltas.length === 0) {
+    return thread;
+  }
+
+  let drafts = thread.drafts;
+  let toolProgress = thread.toolProgress;
+  let changed = false;
+
+  for (const item of deltas) {
+    if (item.kind === "tool_progress") {
+      const prev = toolProgress[item.tool_call_id];
+      if (prev && prev.text === item.text && prev.run_id === item.run_id) {
+        continue;
+      }
+      if (toolProgress === thread.toolProgress) {
+        toolProgress = { ...thread.toolProgress };
+      }
+      toolProgress[item.tool_call_id] = {
+        tool_call_id: item.tool_call_id,
+        run_id: item.run_id,
+        text: item.text,
+      };
+      changed = true;
+      continue;
+    }
+
+    if (hasDurableMessage(thread.events, item.message_id)) {
+      continue;
+    }
+
+    const prevDraft = drafts[item.message_id];
+    const nextParts = appendDeltaPart(prevDraft?.parts ?? [], item.kind, item.delta);
+    if (drafts === thread.drafts) {
+      drafts = { ...thread.drafts };
+    }
+    drafts[item.message_id] = {
+      message_id: item.message_id,
+      run_id: item.run_id,
+      parts: nextParts,
+    };
+    changed = true;
+  }
+
+  return changed ? { ...thread, drafts, toolProgress } : thread;
 }
 
 function appendDeltaPart(
@@ -391,6 +528,7 @@ function applySessionSnapshot<T extends ReducibleBackendState>(
     lastSeq: authoritativeLastSeq,
     lastEventId: formatEventId(snapshot.epoch, authoritativeLastSeq),
     activeRuns,
+    hasMoreHistory: (nextThread.events[0]?.data.seq ?? 1) > 1,
   };
 
   // Reconcile pending approvals and open questions for this session.
@@ -530,6 +668,9 @@ function applySessionStreamEvent<T extends ReducibleBackendState>(
 
     case "message.partial": {
       const existing = backend.threads[sessionId] ?? createEmptyThreadState(sessionId);
+      if (hasDurableMessage(existing.events, event.data.message_id)) {
+        return backend;
+      }
       const draft: LiveDraft = {
         message_id: event.data.message_id,
         run_id: event.data.run_id,
@@ -552,6 +693,9 @@ function applySessionStreamEvent<T extends ReducibleBackendState>(
 
     case "text.delta": {
       const existing = backend.threads[sessionId] ?? createEmptyThreadState(sessionId);
+      if (hasDurableMessage(existing.events, event.data.message_id)) {
+        return backend;
+      }
       const prevDraft = existing.drafts[event.data.message_id];
       const draft: LiveDraft = {
         message_id: event.data.message_id,
@@ -575,6 +719,9 @@ function applySessionStreamEvent<T extends ReducibleBackendState>(
 
     case "thinking.delta": {
       const existing = backend.threads[sessionId] ?? createEmptyThreadState(sessionId);
+      if (hasDurableMessage(existing.events, event.data.message_id)) {
+        return backend;
+      }
       const prevDraft = existing.drafts[event.data.message_id];
       const draft: LiveDraft = {
         message_id: event.data.message_id,

@@ -4,6 +4,7 @@ import type {
   BusyMode,
   Capabilities,
   CommandInfo,
+  DurableEventEnvelope,
   InfoResponse,
   QuestionRequest,
   Scope,
@@ -16,10 +17,13 @@ import type {
   PersistedThreadRecord,
 } from "../lib/storage";
 import {
+  applyLiveDeltaBatchToThread,
   type ConnectionState,
   createEmptyThreadState,
   type DockItem,
   deriveDockItems,
+  type LiveDeltaItem,
+  prependHistoryToThread,
   reduceBackendEvent,
   type StreamReducerAction,
   type ThreadState,
@@ -28,6 +32,7 @@ import {
 export type {
   ConnectionState,
   DockItem,
+  LiveDeltaItem,
   LiveDraft,
   LiveToolProgress,
   StreamReducerAction,
@@ -91,6 +96,17 @@ export interface AppStoreState {
     options?: { deviceId?: string | null; connectionState?: ConnectionState },
   ) => BackendState;
   applyStreamEvent: (backendId: string, action: StreamReducerAction) => void;
+  applyLiveDeltaBatch: (
+    backendId: string,
+    sessionId: string,
+    deltas: readonly LiveDeltaItem[],
+  ) => void;
+  prependThreadHistory: (
+    backendId: string,
+    sessionId: string,
+    events: readonly DurableEventEnvelope[],
+    hasMore: boolean,
+  ) => void;
   setActiveSession: (backendId: string, sessionId: string) => void;
   setConnectionState: (backendId: string, connectionState: ConnectionState) => void;
   setComposerDraft: (backendId: string, sessionId: string, text: string) => void;
@@ -125,14 +141,16 @@ export function fromPersistedThreadRecord(record: PersistedThreadRecord): Thread
   for (const run of record.activeRuns ?? []) {
     activeRuns[run.run_id] = run;
   }
+  const events = record.events ?? [];
   return {
     ...createEmptyThreadState(record.sessionId),
     epoch: record.epoch,
     lastSeq: record.lastSeq,
     lastEventId: record.lastEventId,
-    events: record.events ?? [],
+    events,
     activeRuns,
     messageStatuses: { ...(record.messageStatuses ?? {}) },
+    hasMoreHistory: (events[0]?.data.seq ?? 1) > 1,
   };
 }
 
@@ -286,6 +304,49 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         backends: {
           ...state.backends,
           [backendId]: updated,
+        },
+      };
+    }),
+
+  applyLiveDeltaBatch: (backendId, sessionId, deltas) =>
+    set((state) => {
+      const existing = state.backends[backendId];
+      if (!existing || deltas.length === 0) return state;
+      const currentThread = existing.threads[sessionId] ?? createEmptyThreadState(sessionId);
+      const nextThread = applyLiveDeltaBatchToThread(currentThread, deltas);
+      if (nextThread === currentThread) return state;
+      return {
+        backends: {
+          ...state.backends,
+          [backendId]: {
+            ...existing,
+            threads: {
+              ...existing.threads,
+              [sessionId]: nextThread,
+            },
+          },
+        },
+      };
+    }),
+
+  prependThreadHistory: (backendId, sessionId, events, hasMore) =>
+    set((state) => {
+      const existing = state.backends[backendId];
+      if (!existing) return state;
+      const currentThread = existing.threads[sessionId];
+      if (!currentThread) return state;
+      const nextThread = prependHistoryToThread(currentThread, events, hasMore);
+      if (nextThread === currentThread) return state;
+      return {
+        backends: {
+          ...state.backends,
+          [backendId]: {
+            ...existing,
+            threads: {
+              ...existing.threads,
+              [sessionId]: nextThread,
+            },
+          },
         },
       };
     }),

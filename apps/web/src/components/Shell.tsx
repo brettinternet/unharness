@@ -21,6 +21,7 @@ export function Shell({
 }: ShellProps) {
   const [deviceDialogOpen, setDeviceDialogOpen] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const scrollContainerRef = useRef<HTMLElement | null>(null);
   const setComposerDraft = useAppStore((state) => state.setComposerDraft);
   const liveAnnouncement = useAppStore((state) => state.liveAnnouncement);
 
@@ -28,6 +29,7 @@ export function Shell({
   const activeSession = backend.sessions[sessionId];
   const activeThread = backend.threads[sessionId];
   const headerTitle = activeSession?.title || backend.displayName;
+  const unreadCount = activeSession?.unread_count ?? 0;
   const draft = backend.composerDrafts[sessionId] ?? "";
   const hasDraft = draft.trim().length > 0;
 
@@ -81,10 +83,20 @@ export function Shell({
       {/* Minimal header: title + quiet reconnecting dot + device control */}
       <header className="shrink-0 border-b border-[var(--border-subtle)] bg-[var(--surface-canvas)]">
         <div className="mx-auto flex h-12 w-full max-w-[var(--column-max-width)] items-center justify-between gap-2 px-3 sm:px-4">
-          <div className="flex min-w-0 items-center gap-2">
+          <div className="flex min-w-0 items-center gap-2" data-unread-count={unreadCount}>
             <h1 className="truncate text-[var(--text-base)] font-semibold leading-[var(--leading-ui)]">
               {headerTitle}
             </h1>
+            {unreadCount > 0 ? (
+              <span
+                role="status"
+                data-testid="unread-badge"
+                aria-label={`${unreadCount} unread`}
+                className="inline-flex shrink-0 items-center rounded-full bg-[var(--accent-subtle)] px-2 py-0.5 text-[var(--text-xs)] font-medium text-[var(--accent)]"
+              >
+                {unreadCount}
+              </span>
+            ) : null}
             {backend.connectionState === "reconnecting" ? (
               <span
                 role="status"
@@ -107,14 +119,22 @@ export function Shell({
 
       {/* Region 1: Thread (fills viewport above dock & composer; empty thread carries no copy) */}
       <main
+        ref={scrollContainerRef}
         data-region="thread"
         role="log"
         aria-label="Thread"
         aria-live="off"
-        className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
+        className="thread-scroll-container min-h-0 flex-1 overflow-y-auto overscroll-contain"
       >
         <div className="mx-auto flex min-h-full w-full max-w-[var(--column-max-width)] flex-col px-3 py-4 sm:px-4">
-          <ThreadView thread={activeThread} />
+          <ThreadView
+            backendId={backend.backendId}
+            origin={backend.origin}
+            sessionId={sessionId}
+            session={activeSession}
+            thread={activeThread}
+            scrollContainerRef={scrollContainerRef}
+          />
         </div>
       </main>
 

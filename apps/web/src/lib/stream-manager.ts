@@ -10,6 +10,7 @@ import {
 } from "@unharness/protocol";
 import {
   DEFAULT_SESSION_ID,
+  type LiveDeltaItem,
   toPersistedBackendCacheRecord,
   toPersistedBackendRecord,
   toPersistedThreadRecord,
@@ -66,6 +67,14 @@ export class BackendStreamManager {
   private dirtyBackendCache = false;
   private dirtyBackendRecord = false;
   private persistTimer: ReturnType<typeof setTimeout> | null = null;
+
+  /**
+   * Pending coalescable live deltas accumulated outside React/Zustand state and flushed
+   * once per animation frame (`docs/architecture.md` §4).
+   */
+  private pendingDeltas = new Map<string, LiveDeltaItem[]>();
+  private deltaFlushHandle: number | ReturnType<typeof setTimeout> | null = null;
+  private deltaFlushIsRaf = false;
 
   constructor(options: StreamManagerOptions) {
     this.backendId = options.backendId;
@@ -189,6 +198,7 @@ export class BackendStreamManager {
 
   close(): void {
     if (this.closed) return;
+    this.flushPendingDeltas();
     this.flushPersistence();
     this.closed = true;
 
@@ -280,6 +290,41 @@ export class BackendStreamManager {
       onKeepaliveTimeout: () => this.handleKeepaliveTimeout(),
       onEvent: (event) => {
         if (this.closed) return;
+
+        if (event.known && !event.durable) {
+          if (event.event === "text.delta") {
+            this.enqueueLiveDelta(sessionId, {
+              kind: "text",
+              run_id: event.data.run_id,
+              message_id: event.data.message_id,
+              delta: event.data.delta,
+            });
+            return;
+          }
+          if (event.event === "thinking.delta") {
+            this.enqueueLiveDelta(sessionId, {
+              kind: "thinking",
+              run_id: event.data.run_id,
+              message_id: event.data.message_id,
+              delta: event.data.delta,
+            });
+            return;
+          }
+          if (event.event === "tool.progress") {
+            this.enqueueLiveDelta(sessionId, {
+              kind: "tool_progress",
+              tool_call_id: event.data.tool_call_id,
+              run_id: event.data.run_id,
+              text: event.data.text,
+            });
+            return;
+          }
+        }
+
+        // Flush any queued live deltas before applying durable/control/partial events so
+        // ordering remains deterministic and message.created cleanly replaces the draft.
+        this.flushPendingDeltas(sessionId);
+
         const epoch = stream.getState().epoch;
         useAppStore.getState().applyStreamEvent(this.backendId, {
           stream: "session",
@@ -350,6 +395,89 @@ export class BackendStreamManager {
         ? "unreachable"
         : "reconnecting";
     useAppStore.getState().setConnectionState(this.backendId, nextState);
+  }
+
+  private enqueueLiveDelta(sessionId: string, item: LiveDeltaItem): void {
+    let queue = this.pendingDeltas.get(sessionId);
+    if (!queue) {
+      queue = [];
+      this.pendingDeltas.set(sessionId, queue);
+    }
+
+    const last = queue.at(-1);
+    if (
+      last &&
+      item.kind !== "tool_progress" &&
+      last.kind === item.kind &&
+      last.message_id === item.message_id
+    ) {
+      last.delta += item.delta;
+    } else if (
+      last &&
+      item.kind === "tool_progress" &&
+      last.kind === "tool_progress" &&
+      last.tool_call_id === item.tool_call_id
+    ) {
+      last.text = item.text;
+    } else {
+      queue.push({ ...item });
+    }
+
+    this.scheduleDeltaFlush();
+  }
+
+  private scheduleDeltaFlush(): void {
+    if (this.deltaFlushHandle !== null) {
+      return;
+    }
+    const useRaf =
+      typeof requestAnimationFrame === "function" &&
+      (typeof document === "undefined" || document.visibilityState !== "hidden");
+    if (useRaf) {
+      this.deltaFlushIsRaf = true;
+      this.deltaFlushHandle = requestAnimationFrame(() => {
+        this.deltaFlushHandle = null;
+        this.flushPendingDeltas();
+      });
+    } else {
+      this.deltaFlushIsRaf = false;
+      this.deltaFlushHandle = setTimeout(() => {
+        this.deltaFlushHandle = null;
+        this.flushPendingDeltas();
+      }, 16);
+    }
+  }
+
+  private flushPendingDeltas(onlySessionId?: string): void {
+    if (this.pendingDeltas.size === 0) {
+      return;
+    }
+
+    if (onlySessionId !== undefined) {
+      const queue = this.pendingDeltas.get(onlySessionId);
+      if (!queue || queue.length === 0) return;
+      this.pendingDeltas.delete(onlySessionId);
+      useAppStore.getState().applyLiveDeltaBatch(this.backendId, onlySessionId, queue);
+      return;
+    }
+
+    if (this.deltaFlushHandle !== null) {
+      if (this.deltaFlushIsRaf && typeof cancelAnimationFrame === "function") {
+        cancelAnimationFrame(this.deltaFlushHandle as number);
+      } else {
+        clearTimeout(this.deltaFlushHandle as ReturnType<typeof setTimeout>);
+      }
+      this.deltaFlushHandle = null;
+    }
+
+    const entries = Array.from(this.pendingDeltas.entries());
+    this.pendingDeltas.clear();
+    const store = useAppStore.getState();
+    for (const [sid, queue] of entries) {
+      if (queue.length > 0) {
+        store.applyLiveDeltaBatch(this.backendId, sid, queue);
+      }
+    }
   }
 
   private schedulePersistence(): void {
