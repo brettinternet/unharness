@@ -12,9 +12,10 @@ Read [`docs/architecture.md`](./docs/architecture.md), [`docs/protocol.md`](./do
 and [`docs/security.md`](./docs/security.md) before changing protocol contracts, client state, or
 security boundaries, and [`docs/design.md`](./docs/design.md) before changing anything a user sees.
 
-The protocol is stable (`usp/1` under `/usp/v1`); future changes within `usp/1` are additive, and
-any contract update must update `docs/protocol.md` and regenerate `packages/protocol/schemas/` in
-the same change.
+The project is in pre-release, single-user development on `usp/1` (`/usp/v1`). Do not bump the
+protocol version or add backwards-compatibility shims for pre-release changes—modify `usp/1` in
+place, update `docs/protocol.md`, and regenerate `packages/protocol/schemas/` in the same change
+until an explicit public release freezes the contract.
 
 ## Tooling & Fast Feedback
 

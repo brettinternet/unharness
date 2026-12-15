@@ -1,8 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import {
   buildClearCookieHeader,
+  buildRefreshCookieHeader,
+  buildSessionCookieHeader,
   constantTimeEqual,
   constantTimeEqualBytes,
+  DEFAULT_SESSION_COOKIE_MAX_AGE_SECONDS,
+  DEFAULT_SESSION_COOKIE_PATH,
   DeviceRegistry,
   formatPairingUrl,
   InMemoryDeviceStore,
@@ -140,10 +144,26 @@ describe("pairing codes and device registry", () => {
     }
     expect(result.response.token).toBeUndefined();
     expect(result.setCookieHeader).toContain(`usp_session=${result.token}`);
+    expect(result.setCookieHeader).toContain(`Path=${DEFAULT_SESSION_COOKIE_PATH}`);
+    expect(result.setCookieHeader).toContain(`Max-Age=${DEFAULT_SESSION_COOKIE_MAX_AGE_SECONDS}`);
     expect(result.setCookieHeader).toContain("HttpOnly");
     expect(result.setCookieHeader).toContain("Secure");
     expect(result.setCookieHeader).toContain("SameSite=Strict");
-    expect(buildClearCookieHeader()).toContain("Max-Age=0");
+    expect(
+      buildSessionCookieHeader(result.token, { maxAgeSeconds: null }).includes("Max-Age="),
+    ).toBe(false);
+    const refreshed = buildRefreshCookieHeader(
+      new Request("https://agent.example.test/usp/v1/info", {
+        headers: { Cookie: `usp_session=${result.token}` },
+      }),
+    );
+    expect(refreshed).toBe(result.setCookieHeader ?? null);
+    expect(buildRefreshCookieHeader(new Request("https://agent.example.test/usp/v1/info"))).toBe(
+      null,
+    );
+    const cleared = buildClearCookieHeader();
+    expect(cleared).toContain(`Path=${DEFAULT_SESSION_COOKIE_PATH}`);
+    expect(cleared).toContain("Max-Age=0");
   });
 
   test("enforces scopes with 403 forbidden, rejects query-string tokens, and supports admin list/revoke", async () => {

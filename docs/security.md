@@ -70,9 +70,11 @@ Primary threats considered in design:
   `POST /usp/v1/pair`. If the home origin is already paired, the client asks for confirmation before
   replacing the active credential.
 - **Cookie for the home backend, bearer for the rest:** The backend that serves the client issues
-  an `HttpOnly; Secure; SameSite=Strict` cookie, so even a successful XSS cannot read and exfiltrate
-  the credential. Cross-origin backends (and CLI/Shortcuts callers) receive bearer tokens; the
-  client stores cross-origin bearer tokens in IndexedDB.
+  a persistent `HttpOnly; Secure; SameSite=Strict` cookie (`Path=/usp`, default 365-day `Max-Age`),
+  so even a successful XSS cannot read and exfiltrate the credential and browser/PWA restarts do
+  not drop pairing (revocation is always enforced immediately server-side via `revoked_at`).
+  Cross-origin backends (and CLI/Shortcuts callers) receive bearer tokens; the client stores
+  cross-origin bearer tokens in IndexedDB.
 - **Same-site CSRF defense (`*.ts.net`):** Because `ts.net` is on the Public Suffix List, sibling
   hosts on the same tailnet (`a.<tailnet>.ts.net` and `b.<tailnet>.ts.net`) are **same-site** and
   receive `SameSite=Strict` cookies on cross-origin requests. Backends MUST validate exact `Origin`

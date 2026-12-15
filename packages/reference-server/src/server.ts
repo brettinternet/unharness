@@ -18,6 +18,7 @@ import {
 import {
   ApprovalManager,
   buildClearCookieHeader,
+  buildRefreshCookieHeader,
   buildSessionCookieHeader,
   bytesToBase64Url,
   type CookieOptions,
@@ -616,7 +617,9 @@ export async function startReferenceServer(
               : false,
         },
       };
-      return jsonResponse(info, 200);
+      const refreshCookie =
+        auth.authMode === "cookie" ? buildRefreshCookieHeader(request, cookieOptions) : null;
+      return jsonResponse(info, 200, refreshCookie ? { "Set-Cookie": refreshCookie } : undefined);
     }
 
     // DELETE /usp/v1/devices/current (any valid credential)
