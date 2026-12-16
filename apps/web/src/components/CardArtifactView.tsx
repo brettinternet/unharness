@@ -14,8 +14,8 @@ import {
   parseCardArtifact,
   parseSafeCardUrl,
 } from "@unharness/protocol";
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { copyTextToClipboard, formatByteSize } from "../lib/artifacts";
+import { memo, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { copyTextToClipboard } from "../lib/artifacts";
 import type { ArtifactRef } from "../lib/timeline";
 import { ArtifactChip } from "./ArtifactChip";
 import { HighlightedCode } from "./HighlightedCode";
@@ -34,6 +34,8 @@ export interface CardActionHandlers {
 export interface CardArtifactViewProps extends CardActionHandlers {
   card: CardArtifact;
   compact?: boolean;
+  /** Optional inline accessory placed beside the header badge (e.g. expand button). */
+  headerAccessory?: ReactNode;
 }
 
 const TONE_BADGE_CLASS: Record<CardTone, string> = {
@@ -96,12 +98,14 @@ function CardHeaderBand({
   badge,
   tone = "neutral",
   marker,
+  accessory,
 }: {
   title?: string;
   subtitle?: string;
   badge?: string;
   tone?: CardTone;
   marker: string;
+  accessory?: ReactNode;
 }) {
   return (
     <div
@@ -121,7 +125,12 @@ function CardHeaderBand({
           </p>
         ) : null}
       </div>
-      {badge ? <CardToneBadge text={badge} tone={tone} /> : null}
+      {badge || accessory ? (
+        <div className="flex shrink-0 items-center gap-1">
+          {badge ? <CardToneBadge text={badge} tone={tone} /> : null}
+          {accessory}
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -609,7 +618,7 @@ function CardBlockRenderer({
           data-card-block="callout"
           data-card-tone={block.tone}
           role={block.tone === "warn" || block.tone === "error" ? "status" : "note"}
-          className={`rounded-xl border border-[var(--border-subtle)] border-l-4 px-3 py-2.5 text-sm leading-[var(--leading-prose)] ${TONE_CALLOUT_CLASS[block.tone]}`}
+          className={`whitespace-pre-line rounded-xl border border-[var(--border-subtle)] border-l-4 px-3 py-2.5 text-sm leading-[var(--leading-prose)] ${TONE_CALLOUT_CLASS[block.tone]}`}
         >
           {block.text}
         </div>
@@ -629,6 +638,7 @@ function CardBlockRenderer({
 export const CardArtifactView = memo(function CardArtifactView({
   card,
   compact = false,
+  headerAccessory,
   onSendMessage,
   onOpenArtifactById,
   availableArtifactIds,
@@ -643,6 +653,9 @@ export const CardArtifactView = memo(function CardArtifactView({
   );
 
   const hasRootHeader = Boolean(card.title || card.subtitle || card.badge);
+  const firstBlockHeader =
+    !hasRootHeader && card.blocks[0]?.type === "header" ? card.blocks[0] : null;
+  const bodyBlocks = firstBlockHeader ? card.blocks.slice(1) : card.blocks;
 
   return (
     <div
@@ -658,9 +671,19 @@ export const CardArtifactView = memo(function CardArtifactView({
           badge={card.badge}
           tone={card.tone}
           marker="root"
+          accessory={headerAccessory}
+        />
+      ) : firstBlockHeader ? (
+        <CardHeaderBand
+          title={firstBlockHeader.title}
+          subtitle={firstBlockHeader.subtitle}
+          badge={firstBlockHeader.badge}
+          tone={firstBlockHeader.tone}
+          marker="block"
+          accessory={headerAccessory}
         />
       ) : null}
-      {card.blocks.map((block, idx) => (
+      {bodyBlocks.map((block, idx) => (
         <CardBlockRenderer
           key={`${idx}:${block.type}`}
           block={block}
@@ -698,42 +721,41 @@ export const InlineCardPreview = memo(function InlineCardPreview({
     return <ArtifactChip artifact={artifact} onOpen={onOpen} />;
   }
 
+  const cardHasHeader = Boolean(
+    parsed.title || parsed.subtitle || parsed.badge || parsed.blocks[0]?.type === "header",
+  );
+  const expandButton = (
+    <button
+      type="button"
+      data-artifact-ref={artifact.artifactId}
+      aria-label="Open card"
+      title="Open card"
+      onClick={() => onOpen(artifact)}
+      className="state-transition flex h-7 w-7 items-center justify-center rounded-lg text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
+    >
+      <ExpandIcon />
+    </button>
+  );
+
   return (
     <div
       data-inline-artifact-preview={artifact.artifactId}
       data-artifact-kind="card"
       className="w-full max-w-xl overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)]"
     >
-      <div className="flex items-center gap-2 border-b border-[var(--border-subtle)] pl-3 pr-1">
-        <span className="min-w-0 flex-1 truncate text-sm font-medium text-[var(--text-primary)]">
-          {artifact.title}
-        </span>
-        <span className="shrink-0 rounded-md bg-[var(--surface-subtle)] px-1.5 py-0.5 text-xs text-[var(--text-muted)]">
-          Card
-        </span>
-        {artifact.byteSize > 0 ? (
-          <span className="shrink-0 font-mono text-xs text-[var(--text-muted)]">
-            {formatByteSize(artifact.byteSize)}
-          </span>
-        ) : null}
-        <button
-          type="button"
-          data-artifact-ref={artifact.artifactId}
-          onClick={() => onOpen(artifact)}
-          className="touch-target state-transition rounded-xl px-2 text-sm font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
-        >
-          Open
-        </button>
-        <button
-          type="button"
-          aria-label="View full screen"
-          onClick={() => onOpen(artifact, { fullscreen: true })}
-          className="touch-target state-transition flex items-center justify-center rounded-xl text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
-        >
-          <ExpandIcon />
-        </button>
-      </div>
-      <CardArtifactView card={parsed} compact {...cardActions} />
+      {cardHasHeader ? (
+        <CardArtifactView card={parsed} compact headerAccessory={expandButton} {...cardActions} />
+      ) : (
+        <>
+          <div className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-3 py-1.5">
+            <span className="min-w-0 flex-1 truncate text-sm font-medium text-[var(--text-primary)]">
+              {artifact.title}
+            </span>
+            {expandButton}
+          </div>
+          <CardArtifactView card={parsed} compact {...cardActions} />
+        </>
+      )}
     </div>
   );
 });
