@@ -11,6 +11,7 @@ import {
 import {
   type CalloutKind,
   extractPlainText,
+  formatDisplayHost,
   formatTableAsDelimited,
   type InlineNode,
   type MarkdownBlock,
@@ -280,6 +281,21 @@ function TableBlock({
   );
 }
 
+const LINK_CLASS = "group text-[var(--text-link)] no-underline hover:text-[var(--text-link-hover)]";
+const LINK_LABEL_CLASS =
+  "underline decoration-[var(--text-link)]/40 underline-offset-2 group-hover:decoration-[var(--text-link-hover)]";
+
+function renderHostPill(host: string): ReactNode {
+  return (
+    <span className="ml-1 inline-flex items-center gap-0.5 whitespace-nowrap rounded-full border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-1.5 py-0.5 text-xs font-normal leading-tight text-[var(--text-muted)] group-hover:text-[var(--text-secondary)]">
+      {host}
+      <span aria-hidden="true" className="opacity-75">
+        ↗
+      </span>
+    </span>
+  );
+}
+
 function renderInlineNodes(
   nodes: readonly InlineNode[],
   keyPrefix: string,
@@ -316,7 +332,8 @@ function renderInlineNodes(
           return <Fragment key={key}>{renderInlineNodes(node.children, key, true)}</Fragment>;
         }
         const visibleText = extractPlainText(node.children).toLowerCase();
-        const showHost = node.host.length > 0 && !visibleText.includes(node.host.toLowerCase());
+        const displayHost = formatDisplayHost(node.host);
+        const showHost = displayHost.length > 0 && !visibleText.includes(displayHost.toLowerCase());
         return (
           <a
             key={key}
@@ -325,14 +342,10 @@ function renderInlineNodes(
             rel="noopener noreferrer nofollow"
             title={node.href}
             data-link-host={node.host}
-            className="text-[var(--accent)] underline decoration-[var(--accent)]/40 underline-offset-2 hover:decoration-[var(--accent)]"
+            className={LINK_CLASS}
           >
-            {renderInlineNodes(node.children, key, true)}
-            {showHost ? (
-              <span className="ml-1 text-xs text-[var(--text-muted)] no-underline">
-                ({node.host})
-              </span>
-            ) : null}
+            <span className={LINK_LABEL_CLASS}>{renderInlineNodes(node.children, key, true)}</span>
+            {showHost ? renderHostPill(displayHost) : null}
           </a>
         );
       }
@@ -348,10 +361,10 @@ function renderInlineNodes(
               title={node.href}
               data-inert-image="true"
               data-link-host={node.host}
-              className="inline-flex items-baseline gap-1 rounded bg-[var(--surface-subtle)] px-1.5 py-0.5 text-sm text-[var(--accent)] underline decoration-[var(--accent)]/40 underline-offset-2 hover:decoration-[var(--accent)]"
+              className={`${LINK_CLASS} text-sm`}
             >
-              <span>{label}</span>
-              <span className="text-xs text-[var(--text-muted)] no-underline">({node.host})</span>
+              <span className={LINK_LABEL_CLASS}>{label}</span>
+              {renderHostPill(formatDisplayHost(node.host))}
             </a>
           );
         }
