@@ -6,17 +6,22 @@ import { ArtifactBodyContent } from "../components/ArtifactViewer";
 import { DraftCard } from "../components/DraftCard";
 import { InlineArtifactPreview } from "../components/InlineArtifactPreview";
 import {
+  buildDraftRevisePrompt,
   buildMailtoHref,
   buildSmsHref,
   clearDraftEdits,
   decodeArtifactText,
+  deleteDraftEdit,
   fetchArtifactBody,
   formatByteSize,
   formatJsonArtifact,
   getCachedArtifact,
+  getDraftEdit,
+  hydrateDraftEdits,
   isInlinePreviewComplete,
   parseDiffLines,
   purgeArtifactCache,
+  setDraftEdit,
 } from "../lib/artifacts";
 import { type ArtifactRef, buildSettledTimeline } from "../lib/timeline";
 
@@ -221,6 +226,53 @@ describe("Draft Cards and channel hand-off builders", () => {
     );
     expect(otherHtml).toContain('data-draft-handoff="share"');
     expect(otherHtml).toContain("Share");
+  });
+
+  test("renders DraftCard Reset control when edited, Ask agent to revise handoff, and builds revise prompts", () => {
+    const emailDraft: ArtifactRef = {
+      artifactId: "art_email_edit",
+      title: "Email Pat",
+      kind: "draft",
+      mimeType: "text/plain; charset=utf-8",
+      byteSize: 12,
+      inlinePreview: "Hello Pat...",
+      draft: { channel: "email", to: "pat@example.com", subject: "Hello" },
+    };
+
+    expect(buildDraftRevisePrompt(emailDraft)).toBe(
+      'Revise the "Email Pat" draft (email to pat@example.com): ',
+    );
+
+    // Without edits, Reset is hidden; Ask agent to revise renders when onRevise is supplied.
+    const cleanHtml = renderToStaticMarkup(
+      createElement(DraftCard, {
+        backendId: "b1",
+        origin: "http://127.0.0.1:4174",
+        artifact: emailDraft,
+        onRevise: () => {},
+      }),
+    );
+    expect(cleanHtml).not.toContain('data-draft-reset="art_email_edit"');
+    expect(cleanHtml).toContain('data-draft-revise="art_email_edit"');
+
+    // Hydrated/edited draft renders edited text and Reset button.
+    hydrateDraftEdits("b1", { art_email_edit: "Updated body text" });
+    expect(getDraftEdit("b1", "art_email_edit")).toBe("Updated body text");
+    const editedHtml = renderToStaticMarkup(
+      createElement(DraftCard, {
+        backendId: "b1",
+        origin: "http://127.0.0.1:4174",
+        artifact: emailDraft,
+        onRevise: () => {},
+      }),
+    );
+    expect(editedHtml).toContain("Updated body text");
+    expect(editedHtml).toContain('data-draft-reset="art_email_edit"');
+
+    setDraftEdit("b1", "art_email_edit", "Second edit");
+    expect(getDraftEdit("b1", "art_email_edit")).toBe("Second edit");
+    deleteDraftEdit("b1", "art_email_edit");
+    expect(getDraftEdit("b1", "art_email_edit")).toBeUndefined();
   });
 });
 

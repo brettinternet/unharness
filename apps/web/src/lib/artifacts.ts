@@ -7,6 +7,11 @@ import {
   USP_BASE_PATH,
 } from "@unharness/protocol";
 import { type FetchLike, UspApiError } from "./api";
+import {
+  deletePersistedDraftEdit,
+  loadPersistedDraftEdit,
+  savePersistedDraftEdit,
+} from "./storage";
 import type { ArtifactRef } from "./timeline";
 
 const MAX_CACHE_ENTRIES = 32;
@@ -176,12 +181,60 @@ export function purgeArtifactCache(backendId?: string): void {
   }
 }
 
+export function hydrateDraftEdits(backendId: string, edits: Record<string, string>): void {
+  for (const [artifactId, text] of Object.entries(edits)) {
+    const key = cacheKey(backendId, artifactId);
+    if (!draftEdits.has(key)) {
+      draftEdits.set(key, text);
+    }
+  }
+}
+
 export function getDraftEdit(backendId: string, artifactId: string): string | undefined {
   return draftEdits.get(cacheKey(backendId, artifactId));
 }
 
+export async function loadDraftEdit(
+  backendId: string,
+  artifactId: string,
+): Promise<string | undefined> {
+  const key = cacheKey(backendId, artifactId);
+  const existing = draftEdits.get(key);
+  if (existing !== undefined) return existing;
+  const persisted = await loadPersistedDraftEdit(backendId, artifactId);
+  if (persisted !== null) {
+    if (!draftEdits.has(key)) {
+      draftEdits.set(key, persisted);
+    }
+    return draftEdits.get(key);
+  }
+  return undefined;
+}
+
 export function setDraftEdit(backendId: string, artifactId: string, text: string): void {
   draftEdits.set(cacheKey(backendId, artifactId), text);
+  void savePersistedDraftEdit(backendId, artifactId, text);
+}
+
+export function deleteDraftEdit(backendId: string, artifactId: string): void {
+  draftEdits.delete(cacheKey(backendId, artifactId));
+  void deletePersistedDraftEdit(backendId, artifactId);
+}
+
+export function buildDraftRevisePrompt(artifact: ArtifactRef): string {
+  const channel = artifact.draft?.channel;
+  const to = artifact.draft?.to?.trim();
+  const details: string[] = [];
+  if (channel === "email") {
+    details.push("email");
+  } else if (channel === "sms") {
+    details.push("SMS");
+  }
+  if (to) {
+    details.push(`to ${to}`);
+  }
+  const context = details.length > 0 ? ` (${details.join(" ")})` : "";
+  return `Revise the "${artifact.title}" draft${context}: `;
 }
 
 export function clearDraftEdits(backendId?: string): void {

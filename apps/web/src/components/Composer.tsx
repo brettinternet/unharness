@@ -14,7 +14,6 @@ import { stopSessionWork } from "../lib/api";
 import {
   type ComposerAttachment,
   extractFilesFromDataTransfer,
-  hasFilesInDataTransfer,
   processAttachmentFiles,
   toProtocolAttachments,
   validateAttachmentsLimit,
@@ -74,7 +73,6 @@ export function Composer({
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
-  const dragDepthRef = useRef(0);
   const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const longPressOriginRef = useRef<{ x: number; y: number } | null>(null);
   const longPressFiredRef = useRef(false);
@@ -83,7 +81,6 @@ export function Composer({
 
   const [stopBusy, setStopBusy] = useState(false);
   const [longPressing, setLongPressing] = useState(false);
-  const [dropActive, setDropActive] = useState(false);
   const [paletteDismissed, setPaletteDismissed] = useState(false);
   const [selectedCommandIdx, setSelectedCommandIdx] = useState(0);
   const [voiceActive, setVoiceActive] = useState(false);
@@ -143,15 +140,13 @@ export function Composer({
     el.style.height = `${Math.min(el.scrollHeight, 192)}px`;
   }, [draft]);
 
-  // Reset palette, voice, input-source, and drop state when switching sessions.
+  // Reset palette, voice, and input-source state when switching sessions.
   useEffect(() => {
     setPaletteDismissed(false);
     setSelectedCommandIdx(0);
     setVoiceActive(false);
     setDraftInput("text");
     setMenuOpen(false);
-    dragDepthRef.current = 0;
-    setDropActive(false);
   }, [sessionId]);
 
   // `+` menu: Esc and outside press close it (Esc never stops a run); focus lands on the first item.
@@ -234,55 +229,6 @@ export function Composer({
     },
     [handleFiles],
   );
-
-  useEffect(() => {
-    const footer = footerRef.current;
-    if (!footer) return;
-
-    const onDragEnter = (event: globalThis.DragEvent) => {
-      if (!canSend || !hasFilesInDataTransfer(event.dataTransfer)) return;
-      event.preventDefault();
-      dragDepthRef.current += 1;
-      setDropActive(true);
-    };
-
-    const onDragOver = (event: globalThis.DragEvent) => {
-      if (!canSend || !hasFilesInDataTransfer(event.dataTransfer)) return;
-      event.preventDefault();
-      if (event.dataTransfer) {
-        event.dataTransfer.dropEffect = "copy";
-      }
-    };
-
-    const onDragLeave = (event: globalThis.DragEvent) => {
-      if (!hasFilesInDataTransfer(event.dataTransfer)) return;
-      dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
-      if (dragDepthRef.current === 0) {
-        setDropActive(false);
-      }
-    };
-
-    const onDrop = (event: globalThis.DragEvent) => {
-      dragDepthRef.current = 0;
-      setDropActive(false);
-      if (!canSend) return;
-      const files = extractFilesFromDataTransfer(event.dataTransfer);
-      if (files.length === 0) return;
-      event.preventDefault();
-      void handleFiles(files);
-    };
-
-    footer.addEventListener("dragenter", onDragEnter);
-    footer.addEventListener("dragover", onDragOver);
-    footer.addEventListener("dragleave", onDragLeave);
-    footer.addEventListener("drop", onDrop);
-    return () => {
-      footer.removeEventListener("dragenter", onDragEnter);
-      footer.removeEventListener("dragover", onDragOver);
-      footer.removeEventListener("dragleave", onDragLeave);
-      footer.removeEventListener("drop", onDrop);
-    };
-  }, [canSend, handleFiles]);
 
   const cancelLongPress = useCallback(() => {
     if (longPressTimerRef.current !== null) {
@@ -645,7 +591,6 @@ export function Composer({
     <footer
       ref={footerRef}
       data-region="composer"
-      data-drop-active={dropActive ? "true" : undefined}
       {...composerSwipe}
       className="composer-footer relative shrink-0 bg-[var(--surface-canvas)]"
     >
@@ -759,9 +704,7 @@ export function Composer({
         <div
           data-testid="composer-card"
           data-expanded={expanded ? "true" : "false"}
-          className={`state-transition rounded-[1.625rem] border border-[var(--border-strong)] bg-[var(--surface-composer)] px-2 py-1.5 [box-shadow:var(--shadow-composer)] focus-within:border-[var(--border-composer-focus)] ${
-            dropActive ? "ring-2 ring-[var(--accent)]" : ""
-          }`}
+          className="state-transition rounded-[1.625rem] border border-[var(--border-strong)] bg-[var(--surface-composer)] px-2 py-1.5 [box-shadow:var(--shadow-composer)] focus-within:border-[var(--border-composer-focus)]"
         >
           <div className="px-1 empty:hidden">
             <AttachmentChips attachments={attachments} onRemove={handleRemoveAttachment} />

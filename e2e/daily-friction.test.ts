@@ -1,0 +1,269 @@
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import type { Browser } from "playwright";
+import { launchE2EBrowser, withScenario } from "./helpers";
+
+let browser: Browser;
+
+beforeAll(async () => {
+  browser = await launchE2EBrowser();
+});
+
+afterAll(async () => {
+  await browser?.close();
+});
+
+describe("E2E: failed-send recovery, DraftCard persistence, and desktop attention badges", () => {
+  test("failed optimistic messages support Edit in composer, Retry (same idempotency_key), and Dismiss", async () => {
+    await withScenario(
+      browser,
+      {
+        serverOptions: { stepDelayMs: 5 },
+        viewport: { width: 1024, height: 700 },
+      },
+      async ({ page }) => {
+        const composerInput = page.locator("#composer-input");
+        const sendButton = page.locator('[data-testid="composer-action-button"]');
+        const fileInput = page.locator('[data-testid="attachment-file-input"]');
+
+        let rejectNextSend = true;
+        const capturedKeys: string[] = [];
+        await page.route("**/usp/v1/sessions/*/messages", async (route) => {
+          const body = route.request().postDataJSON() as { idempotency_key: string };
+          capturedKeys.push(body.idempotency_key);
+          if (rejectNextSend) {
+            await route.fulfill({
+              status: 400,
+              contentType: "application/problem+json",
+              body: JSON.stringify({
+                type: "https://unharness.dev/problems/bad_request",
+                title: "Bad Request",
+                status: 400,
+                code: "bad_request",
+                detail: "Validation failed",
+              }),
+            });
+            return;
+          }
+          await route.continue();
+        });
+
+        // 1. Send message + attachment -> fails -> Edit in composer restores both text and attachment
+        await fileInput.setInputFiles({
+          name: "draft-notes.txt",
+          mimeType: "text/plain",
+          buffer: Buffer.from("note contents"),
+        });
+        await composerInput.fill("Recover this send");
+        await sendButton.click();
+
+        const failedBubble = page.locator('[data-optimistic-status="failed"]');
+        await failedBubble.waitFor({ state: "visible", timeout: 10000 });
+        await failedBubble
+          .locator('[data-testid="optimistic-retry"]')
+          .waitFor({ state: "visible" });
+        await failedBubble.locator('[data-testid="optimistic-edit"]').waitFor({ state: "visible" });
+        await failedBubble
+          .locator('[data-testid="optimistic-dismiss"]')
+          .waitFor({ state: "visible" });
+
+        await failedBubble.locator('[data-testid="optimistic-edit"]').click();
+        await failedBubble.waitFor({ state: "detached", timeout: 10000 });
+        expect(await composerInput.inputValue()).toBe("Recover this send");
+        expect(await page.locator('[data-testid="attachment-chip"]').count()).toBe(1);
+        expect(
+          await page
+            .locator('[data-testid="attachment-chip"]')
+            .first()
+            .getAttribute("data-attachment-name"),
+        ).toBe("draft-notes.txt");
+
+        // 2. Re-send -> fails -> Retry reuses the exact same idempotency_key and delivers cleanly
+        capturedKeys.length = 0;
+        await sendButton.click();
+        await failedBubble.waitFor({ state: "visible", timeout: 10000 });
+        expect(capturedKeys).toHaveLength(1);
+        const failedKey = capturedKeys[0];
+
+        rejectNextSend = false;
+        await failedBubble.locator('[data-testid="optimistic-retry"]').click();
+        await page.waitForFunction(
+          () =>
+            document.querySelectorAll('[data-optimistic="true"]').length === 0 &&
+            document.body.textContent?.includes("Received 1 attachment(s)"),
+          { timeout: 15000 },
+        );
+        expect(capturedKeys).toHaveLength(2);
+        expect(capturedKeys[1]).toBe(failedKey);
+
+        // 3. Another failed send can be dismissed cleanly
+        rejectNextSend = true;
+        await composerInput.fill("Dismiss me");
+        await sendButton.click();
+        await failedBubble.waitFor({ state: "visible", timeout: 10000 });
+        await failedBubble.locator('[data-testid="optimistic-dismiss"]').click();
+        await failedBubble.waitFor({ state: "detached", timeout: 10000 });
+
+        await page.unroute("**/usp/v1/sessions/*/messages");
+      },
+    );
+  }, 45000);
+
+  test("DraftCard persists inline edits in IndexedDB across reloads, resets to original, and pre-fills composer on Ask agent to revise", async () => {
+    await withScenario(
+      browser,
+      {
+        scenario: "proactive-briefing",
+        viewport: { width: 1024, height: 800 },
+      },
+      async ({ page }) => {
+        const draftCard = page.locator('[data-draft-card="art_pb_draft_01"]');
+        await draftCard.waitFor({ state: "visible", timeout: 15000 });
+
+        const originalBody = (
+          await draftCard.locator('[data-draft-body="art_pb_draft_01"]').textContent()
+        )?.trim();
+        expect(originalBody).toBeTruthy();
+
+        // Edit inline
+        await draftCard.locator('[data-draft-edit="art_pb_draft_01"]').click();
+        const editor = draftCard.locator('[data-draft-editor="art_pb_draft_01"]');
+        await editor.waitFor({ state: "visible" });
+        await editor.fill("Edited draft persisted across reload");
+        await draftCard.locator('[data-draft-edit="art_pb_draft_01"]').click();
+
+        await draftCard
+          .locator('[data-draft-reset="art_pb_draft_01"]')
+          .waitFor({ state: "visible" });
+        expect(
+          await draftCard.locator('[data-draft-body="art_pb_draft_01"]').textContent(),
+        ).toContain("Edited draft persisted across reload");
+
+        // Reload page -> edited text persists from IndexedDB
+        await page.reload({ waitUntil: "domcontentloaded" });
+        await draftCard.waitFor({ state: "visible", timeout: 15000 });
+        await page.waitForFunction(
+          () =>
+            document
+              .querySelector('[data-draft-body="art_pb_draft_01"]')
+              ?.textContent?.includes("Edited draft persisted across reload") === true,
+          { timeout: 10000 },
+        );
+        await draftCard
+          .locator('[data-draft-reset="art_pb_draft_01"]')
+          .waitFor({ state: "visible" });
+
+        // Reset to original restores original text and removes Reset control
+        await draftCard.locator('[data-draft-reset="art_pb_draft_01"]').click();
+        await draftCard.locator('[data-draft-reset="art_pb_draft_01"]').waitFor({
+          state: "detached",
+          timeout: 10000,
+        });
+        expect(
+          (await draftCard.locator('[data-draft-body="art_pb_draft_01"]').textContent())?.trim(),
+        ).toBe(originalBody);
+
+        // Ask agent to revise pre-fills and focuses the composer referencing the draft
+        await draftCard.locator('[data-draft-revise="art_pb_draft_01"]').click();
+        const composerValue = await page.locator("#composer-input").inputValue();
+        expect(composerValue).toContain("Revise the");
+        expect(composerValue).toContain("Pat");
+        const isComposerFocused = await page.evaluate(
+          () => document.activeElement?.id === "composer-input",
+        );
+        expect(isComposerFocused).toBe(true);
+      },
+    );
+  }, 45000);
+
+  test("desktop background tab updates document.title and favicon for Needs You / unread counts and clears automatically once seen", async () => {
+    await withScenario(
+      browser,
+      {
+        viewport: { width: 1024, height: 700 },
+        async beforeNavigate(_server, page) {
+          await page.addInitScript(() => {
+            let simulatedState: DocumentVisibilityState = "visible";
+            Object.defineProperty(document, "visibilityState", {
+              configurable: true,
+              get: () => simulatedState,
+            });
+            Object.defineProperty(document, "hidden", {
+              configurable: true,
+              get: () => simulatedState === "hidden",
+            });
+            (
+              window as unknown as { __setVisibility: (next: DocumentVisibilityState) => void }
+            ).__setVisibility = (next: DocumentVisibilityState) => {
+              simulatedState = next;
+              document.dispatchEvent(new Event("visibilitychange"));
+            };
+          });
+        },
+      },
+      async ({ page, server }) => {
+        expect(await page.title()).toBe("Unharness");
+
+        // Hide the desktop tab
+        await page.evaluate(() => {
+          (
+            window as unknown as { __setVisibility: (next: DocumentVisibilityState) => void }
+          ).__setVisibility("hidden");
+        });
+
+        // Push an unread assistant message and a pending approval (Needs You) while hidden
+        const main = server.hub.getSession("main");
+        if (!main) throw new Error("main session missing");
+        main.appendDurable("message.created", {
+          message_id: "msg_bg_unread",
+          role: "assistant",
+          origin: "proactive",
+          parts: [{ type: "text", text: "Background briefing arrived." }],
+        });
+        await server.simulator.requestApproval({
+          approval_id: "apr_bg_attention",
+          session_id: "main",
+          title: "Send email to Alex",
+          tool_name: "mail_send",
+          args: { to: "alex@example.test", subject: "Status" },
+          risk: "normal",
+          expires_at: new Date(Date.now() + 300_000).toISOString(),
+          options: [
+            { id: "allow_once", label: "Allow once", kind: "allow_once" },
+            { id: "reject_once", label: "Deny", kind: "reject_once" },
+          ],
+        });
+
+        await page.waitForFunction(
+          () => {
+            const link = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
+            return (
+              document.title.includes("1 Needs You") &&
+              Boolean(link?.href.startsWith("blob:")) &&
+              link?.dataset.attentionState === "needs_you"
+            );
+          },
+          { timeout: 10000 },
+        );
+
+        // Return to the tab -> title and favicon clear automatically once seen
+        await page.evaluate(() => {
+          (
+            window as unknown as { __setVisibility: (next: DocumentVisibilityState) => void }
+          ).__setVisibility("visible");
+        });
+
+        await page.waitForFunction(
+          () => {
+            const link = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
+            return (
+              document.title === "Unharness" &&
+              Boolean(link?.getAttribute("href")?.endsWith("/icons/icon.svg")) &&
+              link?.dataset.attentionState === undefined
+            );
+          },
+          { timeout: 10000 },
+        );
+      },
+    );
+  }, 45000);
+});

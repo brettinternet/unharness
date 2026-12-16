@@ -4,11 +4,13 @@ import {
   buildSmsHref,
   copyTextToClipboard,
   decodeArtifactText,
+  deleteDraftEdit,
   fetchArtifactBody,
   formatByteSize,
   getCachedArtifact,
   getDraftEdit,
   isInlinePreviewComplete,
+  loadDraftEdit,
   setDraftEdit,
 } from "../lib/artifacts";
 import type { ArtifactRef } from "../lib/timeline";
@@ -17,18 +19,34 @@ export interface DraftCardProps {
   backendId: string;
   origin: string;
   artifact: ArtifactRef;
+  onRevise?: (artifact: ArtifactRef) => void;
 }
 
-export const DraftCard = memo(function DraftCard({ backendId, origin, artifact }: DraftCardProps) {
+export const DraftCard = memo(function DraftCard({
+  backendId,
+  origin,
+  artifact,
+  onRevise,
+}: DraftCardProps) {
   const initialEdit = getDraftEdit(backendId, artifact.artifactId);
   const initialCached = getCachedArtifact(backendId, artifact.artifactId);
   const inlineComplete = isInlinePreviewComplete(artifact);
+  const initialOriginal = initialCached
+    ? decodeArtifactText(initialCached.bytes)
+    : inlineComplete
+      ? (artifact.inlinePreview ?? "")
+      : null;
 
+  const [originalText, setOriginalText] = useState<string | null>(initialOriginal);
   const [text, setText] = useState<string>(() => {
     if (initialEdit !== undefined) return initialEdit;
-    if (initialCached) return decodeArtifactText(initialCached.bytes);
+    if (initialOriginal !== null) return initialOriginal;
     return artifact.inlinePreview ?? "";
   });
+  const [hasEdits, setHasEdits] = useState<boolean>(
+    () =>
+      initialEdit !== undefined && (initialOriginal === null || initialEdit !== initialOriginal),
+  );
   const [fullLoaded, setFullLoaded] = useState<boolean>(
     () => initialEdit !== undefined || initialCached !== undefined || inlineComplete,
   );
@@ -40,6 +58,21 @@ export const DraftCard = memo(function DraftCard({ backendId, origin, artifact }
 
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const userTouchedRef = useRef(false);
+
+  useEffect(() => {
+    if (initialEdit !== undefined) return;
+    let cancelled = false;
+    void loadDraftEdit(backendId, artifact.artifactId).then((persisted) => {
+      if (cancelled || userTouchedRef.current || persisted === undefined) return;
+      setText(persisted);
+      setFullLoaded(true);
+      setHasEdits(originalText === null || persisted !== originalText);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [artifact.artifactId, backendId, initialEdit, originalText]);
 
   useEffect(() => {
     return () => {
@@ -64,6 +97,7 @@ export const DraftCard = memo(function DraftCard({ backendId, origin, artifact }
     try {
       const result = await fetchArtifactBody(origin, backendId, artifact.artifactId);
       const decoded = decodeArtifactText(result.entry.bytes);
+      setOriginalText(decoded);
       setText(decoded);
       setFullLoaded(true);
       return decoded;
@@ -78,12 +112,45 @@ export const DraftCard = memo(function DraftCard({ backendId, origin, artifact }
 
   const handleTextChange = useCallback(
     (nextValue: string) => {
+      userTouchedRef.current = true;
       setText(nextValue);
       setFullLoaded(true);
-      setDraftEdit(backendId, artifact.artifactId, nextValue);
+      if (originalText !== null && nextValue === originalText) {
+        deleteDraftEdit(backendId, artifact.artifactId);
+        setHasEdits(false);
+      } else {
+        setDraftEdit(backendId, artifact.artifactId, nextValue);
+        setHasEdits(true);
+      }
     },
-    [artifact.artifactId, backendId],
+    [artifact.artifactId, backendId, originalText],
   );
+
+  const handleReset = useCallback(async () => {
+    userTouchedRef.current = true;
+    deleteDraftEdit(backendId, artifact.artifactId);
+    if (originalText !== null) {
+      setText(originalText);
+      setFullLoaded(true);
+      setHasEdits(false);
+      return;
+    }
+    setLoading(true);
+    setLoadError(null);
+    try {
+      const result = await fetchArtifactBody(origin, backendId, artifact.artifactId);
+      const decoded = decodeArtifactText(result.entry.bytes);
+      setOriginalText(decoded);
+      setText(decoded);
+      setFullLoaded(true);
+      setHasEdits(false);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Failed to load original draft";
+      setLoadError(message);
+    } finally {
+      setLoading(false);
+    }
+  }, [artifact.artifactId, backendId, origin, originalText]);
 
   const handleToggleEdit = useCallback(async () => {
     if (!editing && !fullLoaded) {
@@ -263,6 +330,31 @@ export const DraftCard = memo(function DraftCard({ backendId, origin, artifact }
         >
           {editing ? "Done" : "Edit"}
         </button>
+
+        {hasEdits ? (
+          <button
+            type="button"
+            disabled={loading}
+            data-draft-reset={artifact.artifactId}
+            aria-label="Reset to original"
+            onClick={() => void handleReset()}
+            className="touch-target state-transition inline-flex items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-transparent px-3.5 text-sm font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)] disabled:opacity-50"
+          >
+            Reset
+          </button>
+        ) : null}
+
+        {onRevise ? (
+          <button
+            type="button"
+            disabled={loading}
+            data-draft-revise={artifact.artifactId}
+            onClick={() => onRevise(artifact)}
+            className="touch-target state-transition inline-flex items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-transparent px-3.5 text-sm font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)] disabled:opacity-50"
+          >
+            Ask agent to revise
+          </button>
+        ) : null}
       </div>
     </section>
   );

@@ -224,6 +224,7 @@ export function sendOrQueueMessage(params: SendMessageParams): {
     sessionId: params.sessionId,
     text: params.text,
     attachmentNames,
+    attachments,
     mode: record.mode,
     replyTo: params.replyTo,
     optionId: params.optionId,
@@ -244,6 +245,92 @@ export function sendOrQueueMessage(params: SendMessageParams): {
   })();
 
   return { idempotencyKey, promise };
+}
+
+export interface RetryOptimisticMessageParams extends OutboxDeliveryOptions {
+  backendId: string;
+  origin: string;
+  sessionId: string;
+  idempotencyKey: string;
+}
+
+/**
+ * Retry a failed optimistic message, reusing its exact `idempotency_key` and payload
+ * (including attachments, mode, and question reply metadata).
+ */
+export async function retryFailedOptimisticMessage(
+  params: RetryOptimisticMessageParams,
+): Promise<void> {
+  const store = useAppStore.getState();
+  const thread = store.backends[params.backendId]?.threads[params.sessionId];
+  const item = thread?.optimisticMessages.find(
+    (m) => m.idempotencyKey === params.idempotencyKey && m.status === "failed",
+  );
+  if (!item) return;
+
+  const isOffline = typeof navigator !== "undefined" && navigator.onLine === false;
+  const record: PersistedOutboxRecord = {
+    backendId: params.backendId,
+    sessionId: params.sessionId,
+    idempotencyKey: item.idempotencyKey,
+    text: item.text,
+    attachments: item.attachments && item.attachments.length > 0 ? item.attachments : undefined,
+    mode: item.replyTo !== undefined ? undefined : item.mode,
+    replyTo: item.replyTo,
+    optionId: item.optionId,
+    createdAt: item.createdAt,
+    clientContext: item.clientContext,
+  };
+
+  inMemoryOutbox.set(outboxRecordKey(params.backendId, item.idempotencyKey), record);
+  store.updateOptimisticMessage(params.backendId, params.sessionId, item.idempotencyKey, {
+    status: isOffline ? "waiting" : "sending",
+    error: undefined,
+  });
+
+  await savePersistedOutboxItem(record);
+  if (isOffline) {
+    return;
+  }
+  await deliverOutboxRecord(record, params.origin, {
+    fetchFn: params.fetchFn,
+    onUnauthorized: params.onUnauthorized,
+  });
+}
+
+/**
+ * Remove a failed optimistic message from the thread and restore its text and attachments
+ * into the session composer without discarding any text already being typed.
+ */
+export function editFailedOptimisticMessage(
+  backendId: string,
+  sessionId: string,
+  idempotencyKey: string,
+): boolean {
+  const store = useAppStore.getState();
+  const thread = store.backends[backendId]?.threads[sessionId];
+  const item = thread?.optimisticMessages.find((m) => m.idempotencyKey === idempotencyKey);
+  if (!item) return false;
+
+  inMemoryOutbox.delete(outboxRecordKey(backendId, idempotencyKey));
+  void deletePersistedOutboxItem(backendId, idempotencyKey);
+  store.removeOptimisticMessage(backendId, sessionId, idempotencyKey);
+
+  const latest = useAppStore.getState();
+  if (item.text.length > 0) {
+    const currentDraft = latest.backends[backendId]?.composerDrafts[sessionId] ?? "";
+    const nextDraft = currentDraft.trim().length > 0 ? `${currentDraft}\n${item.text}` : item.text;
+    latest.setComposerDraft(backendId, sessionId, nextDraft);
+    void savePersistedDraft(backendId, sessionId, nextDraft);
+  }
+  if (item.attachments && item.attachments.length > 0) {
+    latest.addComposerAttachments(
+      backendId,
+      sessionId,
+      restoreComposerAttachments(item.attachments),
+    );
+  }
+  return true;
 }
 
 /**

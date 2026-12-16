@@ -2,6 +2,12 @@ import type { QuestionRequest } from "@unharness/protocol";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { focusNeedsYouDock } from "../lib/a11y";
 import { fetchSessionHistory } from "../lib/api";
+import {
+  extractFilesFromDataTransfer,
+  hasFilesInDataTransfer,
+  processAttachmentFiles,
+} from "../lib/attachments";
+import { DesktopAttentionBadgeManager, isDesktopViewport } from "../lib/attention";
 import { clearClearedThroughSeq, getClearedThroughSeq, setClearedThroughSeq } from "../lib/clear";
 import { createSwipeHandlers } from "../lib/gestures";
 import { searchTimelineRows, stepSearchIndex, type ThreadSearchMatch } from "../lib/search";
@@ -85,6 +91,13 @@ export function Shell({
     () => new Set(),
   );
   const [jumpToLatest, setJumpToLatest] = useState<(() => void) | null>(null);
+  const [dropActive, setDropActive] = useState(false);
+  const dragDepthRef = useRef(0);
+  const [documentHidden, setDocumentHidden] = useState<boolean>(
+    () => typeof document !== "undefined" && document.visibilityState === "hidden",
+  );
+  const [desktopViewport, setDesktopViewport] = useState<boolean>(() => isDesktopViewport());
+  const attentionManagerRef = useRef<DesktopAttentionBadgeManager | null>(null);
   const handleJumpToLatestChange = useCallback((jump: (() => void) | null) => {
     setJumpToLatest(() => jump);
   }, []);
@@ -197,6 +210,138 @@ export function Shell({
   const isRunActive = hasActiveRuns || activeSession?.status === "working";
   const canSend = backend.scopes.includes("send");
   const canApprove = backend.scopes.includes("approve") && backend.capabilities.approvals !== false;
+
+  const totalNeedsYouCount =
+    Object.keys(backend.pendingApprovals).length + Object.keys(backend.openQuestions).length;
+  const totalUnreadCount = useMemo(
+    () => Object.values(backend.sessions).reduce((sum, s) => sum + Math.max(0, s.unread_count), 0),
+    [backend.sessions],
+  );
+
+  // Track document visibility and desktop viewport for background tab attention badges.
+  useEffect(() => {
+    const syncVisibility = () => {
+      setDocumentHidden(document.visibilityState === "hidden");
+    };
+    const syncViewport = () => {
+      setDesktopViewport(isDesktopViewport());
+    };
+    syncVisibility();
+    syncViewport();
+    document.addEventListener("visibilitychange", syncVisibility);
+    window.addEventListener("resize", syncViewport);
+    return () => {
+      document.removeEventListener("visibilitychange", syncVisibility);
+      window.removeEventListener("resize", syncViewport);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!attentionManagerRef.current) {
+      attentionManagerRef.current = new DesktopAttentionBadgeManager();
+    }
+    attentionManagerRef.current.update({
+      needsYou: totalNeedsYouCount,
+      unread: totalUnreadCount,
+      hidden: documentHidden,
+      desktop: desktopViewport,
+    });
+  }, [desktopViewport, documentHidden, totalNeedsYouCount, totalUnreadCount]);
+
+  useEffect(
+    () => () => {
+      attentionManagerRef.current?.reset();
+      attentionManagerRef.current = null;
+    },
+    [],
+  );
+
+  const handleAttachDroppedFiles = useCallback(
+    async (files: File[]) => {
+      if (!canSend || files.length === 0) return;
+      const store = useAppStore.getState();
+      const result = await processAttachmentFiles(files, backend.maxAttachmentBytes);
+      if (result.accepted.length > 0) {
+        store.addComposerAttachments(backend.backendId, sessionId, result.accepted);
+      }
+      if (result.rejected.length > 0) {
+        store.setComposerError(
+          backend.backendId,
+          sessionId,
+          result.rejected.map((r) => r.reason).join("; "),
+        );
+      } else if (result.accepted.length > 0) {
+        store.setComposerError(backend.backendId, sessionId, null);
+      }
+    },
+    [backend.backendId, backend.maxAttachmentBytes, canSend, sessionId],
+  );
+
+  // Full-window file drag-and-drop attaches files to the active session composer.
+  useEffect(() => {
+    if (!canSend || settingsOpen) {
+      dragDepthRef.current = 0;
+      setDropActive(false);
+      return;
+    }
+
+    const onDragEnter = (event: DragEvent) => {
+      if (!hasFilesInDataTransfer(event.dataTransfer)) return;
+      event.preventDefault();
+      dragDepthRef.current += 1;
+      setDropActive(true);
+    };
+
+    const onDragOver = (event: DragEvent) => {
+      if (!hasFilesInDataTransfer(event.dataTransfer)) return;
+      event.preventDefault();
+      if (event.dataTransfer) {
+        event.dataTransfer.dropEffect = "copy";
+      }
+    };
+
+    const onDragLeave = (event: DragEvent) => {
+      if (event.relatedTarget === null) {
+        dragDepthRef.current = 0;
+        setDropActive(false);
+        return;
+      }
+      if (!hasFilesInDataTransfer(event.dataTransfer)) return;
+      dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+      if (dragDepthRef.current === 0) {
+        setDropActive(false);
+      }
+    };
+
+    const onDrop = (event: DragEvent) => {
+      dragDepthRef.current = 0;
+      setDropActive(false);
+      const files = extractFilesFromDataTransfer(event.dataTransfer);
+      if (files.length === 0) return;
+      event.preventDefault();
+      void handleAttachDroppedFiles(files);
+    };
+
+    const resetDrop = () => {
+      dragDepthRef.current = 0;
+      setDropActive(false);
+    };
+
+    window.addEventListener("dragenter", onDragEnter);
+    window.addEventListener("dragover", onDragOver);
+    window.addEventListener("dragleave", onDragLeave);
+    window.addEventListener("drop", onDrop);
+    window.addEventListener("dragend", resetDrop);
+    window.addEventListener("blur", resetDrop);
+    return () => {
+      window.removeEventListener("dragenter", onDragEnter);
+      window.removeEventListener("dragover", onDragOver);
+      window.removeEventListener("dragleave", onDragLeave);
+      window.removeEventListener("drop", onDrop);
+      window.removeEventListener("dragend", resetDrop);
+      window.removeEventListener("blur", resetDrop);
+    };
+  }, [canSend, handleAttachDroppedFiles, settingsOpen]);
 
   const settledResult = useMemo(
     () => buildSettledTimeline(activeThread?.events ?? [], activeThread?.messageStatuses),
@@ -574,7 +719,11 @@ export function Shell({
   }, [backend.backendId, sessionId]);
 
   return (
-    <div className="app-shell flex overflow-hidden bg-[var(--surface-canvas)] text-[var(--text-primary)]">
+    <div
+      data-region="app-shell"
+      data-drop-active={dropActive ? "true" : undefined}
+      className="app-shell relative flex overflow-hidden bg-[var(--surface-canvas)] text-[var(--text-primary)]"
+    >
       {/* biome-ignore lint/a11y/useValidAnchor: in-page skip link moves focus to #composer-input without mutating URL hash */}
       <a
         href="#composer-input"
@@ -800,6 +949,20 @@ export function Shell({
           onSelect={handleSelectSession}
           onClose={() => setPaletteOpen(false)}
         />
+      ) : null}
+
+      {dropActive ? (
+        <div
+          data-testid="shell-drop-overlay"
+          aria-hidden="true"
+          className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-[var(--surface-canvas)]/80 p-4 backdrop-blur-[2px]"
+        >
+          <div className="flex h-full w-full items-center justify-center rounded-2xl border-2 border-dashed border-[var(--accent)] bg-[var(--accent-subtle)]/40">
+            <span className="rounded-xl bg-[var(--surface-canvas)] px-4 py-2 text-sm font-semibold text-[var(--text-primary)] shadow-sm">
+              Drop files to attach
+            </span>
+          </div>
+        </div>
       ) : null}
     </div>
   );

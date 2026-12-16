@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useRef } from "react";
 import { InsecureTransportScreen, PairingScreen } from "./components/PairingScreen";
 import { Shell } from "./components/Shell";
 import { fetchHomeInfo, pairHomeBackend, UspApiError, unpairHomeBackend } from "./lib/api";
+import { hydrateDraftEdits } from "./lib/artifacts";
 import { flushOutboxForBackend } from "./lib/outbox";
 import {
   checkHomeOriginTransport,
@@ -173,6 +174,7 @@ export function App() {
     void (async () => {
       const snapshot = await consumeColdStartSnapshot(window.location.origin);
       if (!cancelled && snapshot) {
+        hydrateDraftEdits(snapshot.backend.backendId, snapshot.draftEdits);
         useAppStore.getState().hydrateBackend(snapshot.backend, snapshot.drafts, {
           cache: snapshot.cache,
           threads: snapshot.activeThread ? [snapshot.activeThread] : [],

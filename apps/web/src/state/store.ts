@@ -254,6 +254,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
               sessionId: item.sessionId,
               text: item.text,
               attachmentNames: item.attachments?.map((a) => a.name),
+              attachments: item.attachments,
               mode: item.mode,
               replyTo: item.replyTo,
               optionId: item.optionId,

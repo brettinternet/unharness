@@ -1,6 +1,7 @@
 import {
   type ActiveRun,
   type ApprovalRequest,
+  type Attachment,
   type BusyMode,
   type ClientContext,
   type DurableEventEnvelope,
@@ -33,6 +34,7 @@ export interface OptimisticMessage {
   sessionId: string;
   text: string;
   attachmentNames?: string[];
+  attachments?: Attachment[];
   mode?: BusyMode;
   replyTo?: string;
   optionId?: string;
