@@ -64,6 +64,35 @@
   --diff-remove-bg: rgba(244, 63, 94, 0.12);
   --diff-remove-text: #be123c;
 
+  /* Code syntax highlighting (light) */
+  --syntax-keyword: #7c3aed;
+  --syntax-string: #047857;
+  --syntax-number: #b45309;
+  --syntax-comment: #6b7280;
+  --syntax-property: #0369a1;
+  --syntax-function: #2563eb;
+  --syntax-type: #0f766e;
+  --syntax-operator: #4a5160;
+  --syntax-punctuation: #6b7280;
+  --syntax-tag: #be123c;
+
+  /* Markdown callouts (light) */
+  --callout-note-bg: rgba(37, 99, 235, 0.07);
+  --callout-note-border: #2563eb;
+  --callout-note-title: #1d4ed8;
+  --callout-tip-bg: rgba(4, 120, 87, 0.07);
+  --callout-tip-border: #059669;
+  --callout-tip-title: #047857;
+  --callout-warning-bg: rgba(180, 83, 9, 0.08);
+  --callout-warning-border: #d97706;
+  --callout-warning-title: #b45309;
+  --callout-important-bg: rgba(124, 58, 237, 0.07);
+  --callout-important-border: #7c3aed;
+  --callout-important-title: #6d28d9;
+  --callout-caution-bg: rgba(190, 18, 60, 0.07);
+  --callout-caution-border: #e11d48;
+  --callout-caution-title: #be123c;
+
   /* Layout & touch targets */
   --touch-target-min: 2.75rem;
   --column-max-width: 46rem;
@@ -108,6 +137,33 @@
     --diff-remove-bg: rgba(244, 63, 94, 0.16);
     --diff-remove-text: #fda4af;
 
+    --syntax-keyword: #c4b5fd;
+    --syntax-string: #6ee7b7;
+    --syntax-number: #fcd34d;
+    --syntax-comment: #848d9f;
+    --syntax-property: #7dd3fc;
+    --syntax-function: #93c5fd;
+    --syntax-type: #5eead4;
+    --syntax-operator: #b0b7c6;
+    --syntax-punctuation: #9ca3af;
+    --syntax-tag: #fda4af;
+
+    --callout-note-bg: rgba(59, 130, 246, 0.12);
+    --callout-note-border: #3b82f6;
+    --callout-note-title: #93c5fd;
+    --callout-tip-bg: rgba(16, 185, 129, 0.12);
+    --callout-tip-border: #10b981;
+    --callout-tip-title: #6ee7b7;
+    --callout-warning-bg: rgba(245, 158, 11, 0.13);
+    --callout-warning-border: #f59e0b;
+    --callout-warning-title: #fcd34d;
+    --callout-important-bg: rgba(167, 139, 250, 0.12);
+    --callout-important-border: #a78bfa;
+    --callout-important-title: #c4b5fd;
+    --callout-caution-bg: rgba(244, 63, 94, 0.12);
+    --callout-caution-border: #f43f5e;
+    --callout-caution-title: #fda4af;
+
     --action-primary-bg: #f3f5f8;
     --action-primary-fg: #0e1015;
     --shadow-composer: 0 1px 3px rgba(0, 0, 0, 0.45), 0 6px 20px rgba(0, 0, 0, 0.42);
@@ -151,6 +207,33 @@
   --diff-add-text: #6ee7b7;
   --diff-remove-bg: rgba(244, 63, 94, 0.16);
   --diff-remove-text: #fda4af;
+
+  --syntax-keyword: #c4b5fd;
+  --syntax-string: #6ee7b7;
+  --syntax-number: #fcd34d;
+  --syntax-comment: #848d9f;
+  --syntax-property: #7dd3fc;
+  --syntax-function: #93c5fd;
+  --syntax-type: #5eead4;
+  --syntax-operator: #b0b7c6;
+  --syntax-punctuation: #9ca3af;
+  --syntax-tag: #fda4af;
+
+  --callout-note-bg: rgba(59, 130, 246, 0.12);
+  --callout-note-border: #3b82f6;
+  --callout-note-title: #93c5fd;
+  --callout-tip-bg: rgba(16, 185, 129, 0.12);
+  --callout-tip-border: #10b981;
+  --callout-tip-title: #6ee7b7;
+  --callout-warning-bg: rgba(245, 158, 11, 0.13);
+  --callout-warning-border: #f59e0b;
+  --callout-warning-title: #fcd34d;
+  --callout-important-bg: rgba(167, 139, 250, 0.12);
+  --callout-important-border: #a78bfa;
+  --callout-important-title: #c4b5fd;
+  --callout-caution-bg: rgba(244, 63, 94, 0.12);
+  --callout-caution-border: #f43f5e;
+  --callout-caution-title: #fda4af;
 
   --action-primary-bg: #f3f5f8;
   --action-primary-fg: #0e1015;

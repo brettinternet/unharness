@@ -58,8 +58,14 @@ Mobile                               Desktop (>1 session + artifact open)
 ## 3. Thread
 
 - **Prose first:** Assistant responses take visual priority and run full-width without a bubble,
-  with quiet copy/timestamp actions underneath and a language + copy header bar on fenced code
-  blocks. User messages are compact, right-aligned bubbles.
+  with quiet copy/timestamp actions underneath. Markdown supports nested ordered/unordered lists,
+  GFM task lists (`- [ ]` / `- [x]`), GitHub-style callouts (`> [!NOTE]`, `> [!TIP]`,
+  `> [!WARNING]`), and column-aligned tables with Copy CSV/TSV actions and a horizontal-scroll
+  affordance on narrow screens, while strictly enforcing zero raw HTML and zero remote requests.
+  Fenced code blocks (and `json` artifacts) syntax-highlight via a lazy-loaded chunk using
+  light/dark CSS tokens, with a language + word-wrap + copy header bar and automatic collapse
+  (with an explicit expand control) on snippets longer than 40 lines so long outputs do not bury
+  mobile threads. User messages are compact, right-aligned bubbles.
 - **One activity line per stretch of work:** Consecutive thinking, tool calls, and subagent steps
   collapse into a single quiet line that names what it touched and how long it took
   (`Calendar, Mail · 42s · 6 steps`). Expanding it lists the steps; each step expands to its detail.

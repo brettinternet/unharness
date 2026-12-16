@@ -8,6 +8,7 @@ import {
 } from "../lib/artifacts";
 import type { ArtifactRef } from "../lib/timeline";
 import { ArtifactChip } from "./ArtifactChip";
+import { HighlightedCode } from "./HighlightedCode";
 import { ExpandIcon } from "./Icons";
 import { MarkdownContent } from "./MarkdownContent";
 
@@ -189,7 +190,7 @@ function InlineTextBody({ artifact, preview }: { artifact: ArtifactRef; preview:
     case "json":
       return (
         <pre className="p-3 font-mono text-xs leading-[1.55] text-[var(--text-primary)]">
-          <code>{formatJsonArtifact(preview).formatted}</code>
+          <HighlightedCode code={formatJsonArtifact(preview).formatted} lang="json" />
         </pre>
       );
     default:

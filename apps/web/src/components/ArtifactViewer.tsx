@@ -13,6 +13,7 @@ import {
 import { createSwipeHandlers } from "../lib/gestures";
 import type { ArtifactRef } from "../lib/timeline";
 import { DraftCard } from "./DraftCard";
+import { HighlightedCode } from "./HighlightedCode";
 import { CloseIcon, CompressIcon, DownloadIcon, ExpandIcon } from "./Icons";
 import { MarkdownContent } from "./MarkdownContent";
 
@@ -171,9 +172,9 @@ export const ArtifactBodyContent = memo(function ArtifactBodyContent({
       return (
         <pre
           data-artifact-json="true"
-          className="overflow-x-auto rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-3 font-mono text-xs leading-[1.55] text-[var(--text-primary)]"
+          className="overflow-x-auto rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-code)] p-3 font-mono text-xs leading-[1.55] text-[var(--text-primary)]"
         >
-          <code>{formatted}</code>
+          <HighlightedCode code={formatted} lang="json" />
         </pre>
       );
     }
