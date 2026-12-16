@@ -24,13 +24,29 @@ export type InlineNode =
   | { type: "link"; href: string; host: string; children: InlineNode[] }
   | { type: "inert_image"; alt: string; href: string | null; host: string | null };
 
+export type CalloutKind = "note" | "tip" | "warning" | "important" | "caution";
+
+export type TableAlignment = "left" | "center" | "right" | null;
+
+export interface MarkdownListItem {
+  inlines: InlineNode[];
+  checked?: boolean;
+  children: MarkdownBlock[];
+}
+
 export type MarkdownBlock =
   | { type: "heading"; level: 1 | 2 | 3 | 4 | 5 | 6; inlines: InlineNode[] }
   | { type: "code"; lang: string; code: string }
   | { type: "blockquote"; blocks: MarkdownBlock[] }
-  | { type: "list"; ordered: boolean; start: number; items: InlineNode[][] }
+  | { type: "callout"; kind: CalloutKind; blocks: MarkdownBlock[] }
+  | { type: "list"; ordered: boolean; start: number; items: MarkdownListItem[] }
   | { type: "hr" }
-  | { type: "table"; headers: InlineNode[][]; rows: InlineNode[][][] }
+  | {
+      type: "table";
+      alignments: TableAlignment[];
+      headers: InlineNode[][];
+      rows: InlineNode[][][];
+    }
   | { type: "paragraph"; inlines: InlineNode[] };
 
 const ALLOWED_PROTOCOLS = new Set(["http:", "https:", "mailto:"]);
@@ -209,7 +225,192 @@ function isTableSeparator(line: string): boolean {
   const trimmed = line.trim();
   if (!trimmed.includes("|") && !trimmed.includes("-")) return false;
   const cells = splitTableRow(trimmed);
-  return cells.length > 0 && cells.every((c) => /^:?-{3,}:?$/.test(c));
+  return cells.length > 0 && cells.every((c) => /^:?-{1,}:?$/.test(c));
+}
+
+function parseTableAlignment(cell: string): TableAlignment {
+  const left = cell.startsWith(":");
+  const right = cell.endsWith(":");
+  if (left && right) return "center";
+  if (right) return "right";
+  if (left) return "left";
+  return null;
+}
+
+interface ParsedListMarker {
+  indent: number;
+  ordered: boolean;
+  start: number;
+  content: string;
+}
+
+function countIndent(prefix: string): number {
+  let width = 0;
+  for (const ch of prefix) {
+    width += ch === "\t" ? 2 : 1;
+  }
+  return width;
+}
+
+function parseListMarker(line: string): ParsedListMarker | null {
+  const ul = /^([ \t]*)[-*+]\s+(.*)$/.exec(line);
+  if (ul?.[1] !== undefined && ul[2] !== undefined) {
+    return {
+      indent: countIndent(ul[1]),
+      ordered: false,
+      start: 1,
+      content: ul[2],
+    };
+  }
+  const ol = /^([ \t]*)(\d+)[.)]\s+(.*)$/.exec(line);
+  if (ol?.[1] !== undefined && ol[2] && ol[3] !== undefined) {
+    return {
+      indent: countIndent(ol[1]),
+      ordered: true,
+      start: Number.parseInt(ol[2], 10) || 1,
+      content: ol[3],
+    };
+  }
+  return null;
+}
+
+function parseTaskPrefix(text: string): { checked?: boolean; text: string } {
+  const match = /^\[([ xX])\](?:\s+(.*)|$)$/.exec(text);
+  if (!match?.[1]) {
+    return { text };
+  }
+  return {
+    checked: match[1].toLowerCase() === "x",
+    text: match[2] ?? "",
+  };
+}
+
+function parseListBlocks(lines: string[], depth = 0): MarkdownBlock[] {
+  const blocks: MarkdownBlock[] = [];
+  let i = 0;
+
+  while (i < lines.length) {
+    const firstMarker = parseListMarker(lines[i] ?? "");
+    if (!firstMarker) {
+      i += 1;
+      continue;
+    }
+
+    const baseIndent = firstMarker.indent;
+    const ordered = firstMarker.ordered;
+    const start = firstMarker.start;
+    const items: MarkdownListItem[] = [];
+
+    while (i < lines.length) {
+      const marker = parseListMarker(lines[i] ?? "");
+      if (!marker || marker.indent !== baseIndent || marker.ordered !== ordered) {
+        break;
+      }
+
+      const rawFirst = marker.content;
+      i += 1;
+
+      const childLines: string[] = [];
+      while (i < lines.length) {
+        const nextLine = lines[i] ?? "";
+        const nextMarker = parseListMarker(nextLine);
+        if (nextMarker) {
+          if (nextMarker.indent <= baseIndent) {
+            break;
+          }
+          childLines.push(nextLine);
+          i += 1;
+          continue;
+        }
+        if (countIndent(/^[ \t]*/.exec(nextLine)?.[0] ?? "") > baseIndent) {
+          childLines.push(nextLine);
+          i += 1;
+          continue;
+        }
+        break;
+      }
+
+      // Split leading non-list continuation lines from nested list lines.
+      const firstNestedIdx = childLines.findIndex((line) => parseListMarker(line) !== null);
+      const continuationLines =
+        firstNestedIdx === -1 ? childLines : childLines.slice(0, firstNestedIdx);
+      const nestedLines = firstNestedIdx === -1 ? [] : childLines.slice(firstNestedIdx);
+
+      const { checked, text: itemHead } = parseTaskPrefix(rawFirst);
+      const fullText =
+        continuationLines.length > 0
+          ? `${itemHead}\n${continuationLines.map((line) => line.trim()).join("\n")}`
+          : itemHead;
+
+      const children =
+        nestedLines.length > 0 && depth < 8 ? parseListBlocks(nestedLines, depth + 1) : [];
+
+      const item: MarkdownListItem = {
+        inlines: parseInlineMarkdown(fullText),
+        children,
+      };
+      if (checked !== undefined) {
+        item.checked = checked;
+      }
+      items.push(item);
+    }
+
+    if (items.length > 0) {
+      blocks.push({
+        type: "list",
+        ordered,
+        start,
+        items,
+      });
+    }
+  }
+
+  return blocks;
+}
+
+/** Extract plain text from parsed inline Markdown nodes. */
+export function extractPlainText(nodes: readonly InlineNode[]): string {
+  let out = "";
+  for (const node of nodes) {
+    switch (node.type) {
+      case "text":
+      case "code":
+        out += node.text;
+        break;
+      case "strong":
+      case "em":
+      case "del":
+      case "link":
+        out += extractPlainText(node.children);
+        break;
+      case "inert_image":
+        out += node.alt;
+        break;
+    }
+  }
+  return out;
+}
+
+/** Format a parsed Markdown table as CSV (RFC 4180) or TSV for clipboard copy. */
+export function formatTableAsDelimited(
+  headers: readonly InlineNode[][],
+  rows: readonly InlineNode[][][],
+  delimiter: "," | "\t",
+): string {
+  const escapeCell = (raw: string): string => {
+    if (delimiter === "\t") {
+      return raw.replace(/[\t\r\n]+/g, " ");
+    }
+    if (/[",\r\n]/.test(raw)) {
+      return `"${raw.replace(/"/g, '""')}"`;
+    }
+    return raw;
+  };
+
+  const allRows = [headers, ...rows];
+  return allRows
+    .map((row) => row.map((cell) => escapeCell(extractPlainText(cell))).join(delimiter))
+    .join("\n");
 }
 
 /** Parse one block string (produced by `splitMarkdownBlocks`) into a `MarkdownBlock`. */
@@ -250,70 +451,60 @@ export function parseMarkdownBlock(blockText: string): MarkdownBlock {
     };
   }
 
-  // 4. Blockquote
+  // 4. Blockquote & GitHub-style Callout (> [!NOTE], > [!TIP], > [!WARNING], etc.)
   if (lines.every((line) => /^ {0,3}>/.test(line))) {
-    const inner = lines.map((line) => line.replace(/^ {0,3}>\s?/, "")).join("\n");
-    const innerBlocks = splitMarkdownBlocks(inner).map(parseMarkdownBlock);
+    const innerLines = lines.map((line) => line.replace(/^ {0,3}> ?/, ""));
+    const calloutMatch = /^\[!(NOTE|TIP|WARNING|IMPORTANT|CAUTION)\]$/i.exec(
+      (innerLines[0] ?? "").trim(),
+    );
+    if (calloutMatch?.[1]) {
+      const kind = calloutMatch[1].toLowerCase() as CalloutKind;
+      const bodyBlocks = splitMarkdownBlocks(innerLines.slice(1).join("\n")).map(
+        parseMarkdownBlock,
+      );
+      return {
+        type: "callout",
+        kind,
+        blocks: bodyBlocks,
+      };
+    }
+    const innerBlocks = splitMarkdownBlocks(innerLines.join("\n")).map(parseMarkdownBlock);
     return {
       type: "blockquote",
       blocks: innerBlocks,
     };
   }
 
-  // 5. Unordered list
-  if (lines.every((line) => /^ {0,3}[-*+]\s+/.test(line) || /^ {2,}\S/.test(line))) {
-    const items: string[] = [];
-    for (const line of lines) {
-      const m = /^ {0,3}[-*+]\s+(.*)$/.exec(line);
-      if (m?.[1] !== undefined) {
-        items.push(m[1]);
-      } else if (items.length > 0) {
-        items[items.length - 1] += `\n${line.trim()}`;
+  // 5. Ordered, unordered, nested, and GFM task lists
+  const firstListMarker = parseListMarker(first);
+  if (
+    firstListMarker &&
+    firstListMarker.indent <= 3 &&
+    lines.every((line) => {
+      const m = parseListMarker(line);
+      if (m) {
+        return m.indent > firstListMarker.indent || m.ordered === firstListMarker.ordered;
       }
-    }
-    if (items.length > 0) {
-      return {
-        type: "list",
-        ordered: false,
-        start: 1,
-        items: items.map((item) => parseInlineMarkdown(item)),
-      };
+      return countIndent(/^[ \t]*/.exec(line)?.[0] ?? "") > firstListMarker.indent;
+    })
+  ) {
+    const parsedLists = parseListBlocks(lines);
+    const firstList = parsedLists[0];
+    if (firstList) {
+      return firstList;
     }
   }
 
-  // 6. Ordered list
-  if (lines.every((line) => /^ {0,3}\d+[.)]\s+/.test(line) || /^ {2,}\S/.test(line))) {
-    const items: string[] = [];
-    let start = 1;
-    for (const line of lines) {
-      const m = /^ {0,3}(\d+)[.)]\s+(.*)$/.exec(line);
-      if (m?.[1] && m[2] !== undefined) {
-        if (items.length === 0) {
-          start = Number.parseInt(m[1], 10) || 1;
-        }
-        items.push(m[2]);
-      } else if (items.length > 0) {
-        items[items.length - 1] += `\n${line.trim()}`;
-      }
-    }
-    if (items.length > 0) {
-      return {
-        type: "list",
-        ordered: true,
-        start,
-        items: items.map((item) => parseInlineMarkdown(item)),
-      };
-    }
-  }
-
-  // 7. Pipe table
+  // 6. Pipe table with column alignment
   if (lines.length >= 2 && first.includes("|") && isTableSeparator(lines[1] ?? "")) {
+    const alignments = splitTableRow(lines[1] ?? "").map(parseTableAlignment);
     const headers = splitTableRow(first).map((cell) => parseInlineMarkdown(cell));
     const rows = lines
       .slice(2)
       .map((rowLine) => splitTableRow(rowLine).map((cell) => parseInlineMarkdown(cell)));
     return {
       type: "table",
+      alignments,
       headers,
       rows,
     };

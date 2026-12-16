@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { validateStrictCsp } from "../src/lib/csp";
 
@@ -118,5 +118,24 @@ console.log(
 if (totalGzipBytes >= MAX_INITIAL_JS_GZIP_BYTES) {
   fail(
     `Initial gzipped JS bundle ${(totalGzipBytes / 1024).toFixed(2)} KB exceeds 150 KB budget (${MAX_INITIAL_JS_GZIP_BYTES} B)`,
+  );
+}
+
+// 4. Verify syntax highlighter is emitted as a lazy-loaded async chunk (not in initial JS).
+const assetsDir = resolve(distDir, "assets");
+const assetFiles = existsSync(assetsDir) ? readdirSync(assetsDir) : [];
+const highlightChunks = assetFiles.filter((file) => /^highlight-[A-Za-z0-9_-]+\.js$/.test(file));
+if (highlightChunks.length === 0) {
+  fail("Missing lazy-loaded syntax highlighter chunk (dist/assets/highlight-*.js)");
+}
+for (const chunk of highlightChunks) {
+  const chunkUrl = `/assets/${chunk}`;
+  if (jsAssetPaths.has(chunkUrl)) {
+    fail(`Syntax highlighter chunk ${chunkUrl} must be lazy-loaded, not in initial JS`);
+  }
+  const chunkRaw = readFileSync(resolve(assetsDir, chunk));
+  const chunkGzip = Bun.gzipSync(chunkRaw, { level: 9 });
+  console.log(
+    `Lazy highlight chunk: ${chunkUrl}: ${(chunkRaw.byteLength / 1024).toFixed(2)} KB raw / ${(chunkGzip.byteLength / 1024).toFixed(2)} KB gzip`,
   );
 }

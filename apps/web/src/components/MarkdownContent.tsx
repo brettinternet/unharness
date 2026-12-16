@@ -1,60 +1,281 @@
-import { Fragment, memo, type ReactNode, useMemo } from "react";
 import {
+  Fragment,
+  memo,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import {
+  type CalloutKind,
+  extractPlainText,
+  formatTableAsDelimited,
   type InlineNode,
   type MarkdownBlock,
   parseMarkdownBlock,
   splitMarkdownBlocks,
+  type TableAlignment,
 } from "../lib/markdown";
 import { useCopyFeedback } from "../lib/useCopyFeedback";
-import { CheckIcon, CopyIcon } from "./Icons";
+import { HighlightedCode } from "./HighlightedCode";
+import { CheckIcon, ChevronDownIcon, ChevronUpIcon, CopyIcon } from "./Icons";
+
+const CODE_COLLAPSE_THRESHOLD = 40;
+const CODE_COLLAPSE_PREVIEW_LINES = 20;
 
 function CodeBlock({ lang, code }: { lang: string; code: string }) {
   const { copied, copy } = useCopyFeedback(code);
+  const [wrapped, setWrapped] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+
+  const lines = useMemo(() => code.split("\n"), [code]);
+  const lineCount = lines.length;
+  const isTall = lineCount > CODE_COLLAPSE_THRESHOLD;
+  const isCollapsed = isTall && !expanded;
+  const displayCode = useMemo(
+    () => (isCollapsed ? lines.slice(0, CODE_COLLAPSE_PREVIEW_LINES).join("\n") : code),
+    [code, isCollapsed, lines],
+  );
+
   return (
     <div
       data-code-lang={lang || undefined}
       className="my-2 overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-code)]"
     >
-      <div className="flex items-center justify-between bg-[var(--surface-code-header)] py-1 pr-1.5 pl-3 text-xs text-[var(--text-muted)]">
-        <span className="font-mono">{lang || "code"}</span>
+      <div className="flex items-center justify-between gap-2 bg-[var(--surface-code-header)] py-1 pr-1.5 pl-3 text-xs text-[var(--text-muted)]">
+        <span className="truncate font-mono">{lang || "code"}</span>
+        <div className="flex shrink-0 items-center gap-1">
+          <button
+            type="button"
+            data-testid="wrap-code-button"
+            aria-pressed={wrapped}
+            aria-label={wrapped ? "Disable word wrap" : "Enable word wrap"}
+            onClick={() => setWrapped((prev) => !prev)}
+            className={`state-transition rounded-lg px-2 py-1 hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)] ${
+              wrapped ? "bg-[var(--surface-subtle)] text-[var(--text-primary)]" : ""
+            }`}
+          >
+            Wrap
+          </button>
+          <button
+            type="button"
+            data-testid="copy-code-button"
+            aria-label="Copy code"
+            onClick={copy}
+            className="state-transition flex items-center gap-1 rounded-lg px-2 py-1 hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
+          >
+            {copied ? <CheckIcon size={14} /> : <CopyIcon size={14} />}
+            {copied ? "Copied" : "Copy"}
+          </button>
+        </div>
+      </div>
+      <div className="relative">
+        <pre
+          data-code-wrapped={wrapped ? "true" : "false"}
+          data-code-collapsed={isCollapsed ? "true" : "false"}
+          className={`p-3 text-sm leading-[1.5] text-[var(--text-primary)] ${
+            wrapped ? "whitespace-pre-wrap break-words" : "overflow-x-auto"
+          }`}
+        >
+          <HighlightedCode code={displayCode} lang={lang} />
+        </pre>
+        {isCollapsed ? (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 bottom-0 h-10 bg-gradient-to-t from-[var(--surface-code)] to-transparent"
+          />
+        ) : null}
+      </div>
+      {isTall ? (
         <button
           type="button"
-          data-testid="copy-code-button"
-          aria-label="Copy code"
-          onClick={copy}
-          className="state-transition flex items-center gap-1 rounded-lg px-2 py-1 hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
+          data-testid="expand-code-button"
+          aria-expanded={expanded}
+          onClick={() => setExpanded((prev) => !prev)}
+          className="state-transition flex w-full items-center justify-center gap-1 border-t border-[var(--border-subtle)] bg-[var(--surface-code-header)] py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
         >
-          {copied ? <CheckIcon size={14} /> : <CopyIcon size={14} />}
-          {copied ? "Copied" : "Copy"}
+          {expanded ? (
+            <>
+              <ChevronUpIcon size={14} />
+              Collapse
+            </>
+          ) : (
+            <>
+              <ChevronDownIcon size={14} />
+              Show all {lineCount} lines
+            </>
+          )}
         </button>
-      </div>
-      <pre className="overflow-x-auto p-3 text-sm leading-[1.5] text-[var(--text-primary)]">
-        <code>{code}</code>
-      </pre>
+      ) : null}
     </div>
   );
 }
 
-function extractPlainText(nodes: readonly InlineNode[]): string {
-  let out = "";
-  for (const node of nodes) {
-    switch (node.type) {
-      case "text":
-      case "code":
-        out += node.text;
-        break;
-      case "strong":
-      case "em":
-      case "del":
-      case "link":
-        out += extractPlainText(node.children);
-        break;
-      case "inert_image":
-        out += node.alt;
-        break;
-    }
+const CALLOUT_LABELS: Record<CalloutKind, string> = {
+  note: "Note",
+  tip: "Tip",
+  warning: "Warning",
+  important: "Important",
+  caution: "Caution",
+};
+
+const CALLOUT_STYLES: Record<CalloutKind, { container: string; title: string }> = {
+  note: {
+    container:
+      "border-[var(--callout-note-border)] bg-[var(--callout-note-bg)] text-[var(--text-primary)]",
+    title: "text-[var(--callout-note-title)]",
+  },
+  tip: {
+    container:
+      "border-[var(--callout-tip-border)] bg-[var(--callout-tip-bg)] text-[var(--text-primary)]",
+    title: "text-[var(--callout-tip-title)]",
+  },
+  warning: {
+    container:
+      "border-[var(--callout-warning-border)] bg-[var(--callout-warning-bg)] text-[var(--text-primary)]",
+    title: "text-[var(--callout-warning-title)]",
+  },
+  important: {
+    container:
+      "border-[var(--callout-important-border)] bg-[var(--callout-important-bg)] text-[var(--text-primary)]",
+    title: "text-[var(--callout-important-title)]",
+  },
+  caution: {
+    container:
+      "border-[var(--callout-caution-border)] bg-[var(--callout-caution-bg)] text-[var(--text-primary)]",
+    title: "text-[var(--callout-caution-title)]",
+  },
+};
+
+function alignmentClass(align: TableAlignment | undefined): string {
+  switch (align) {
+    case "center":
+      return "text-center";
+    case "right":
+      return "text-right";
+    default:
+      return "text-left";
   }
-  return out;
+}
+
+function TableBlock({
+  alignments,
+  headers,
+  rows,
+  keyPrefix,
+}: {
+  alignments: TableAlignment[];
+  headers: InlineNode[][];
+  rows: InlineNode[][][];
+  keyPrefix: string;
+}) {
+  const csvText = useMemo(() => formatTableAsDelimited(headers, rows, ","), [headers, rows]);
+  const tsvText = useMemo(() => formatTableAsDelimited(headers, rows, "\t"), [headers, rows]);
+  const { copied: copiedCsv, copy: copyCsv } = useCopyFeedback(csvText);
+  const { copied: copiedTsv, copy: copyTsv } = useCopyFeedback(tsvText);
+
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const [canScrollRight, setCanScrollRight] = useState(false);
+
+  const updateScrollCue = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    setCanScrollRight(el.scrollWidth - el.clientWidth - el.scrollLeft > 1);
+  }, []);
+
+  useEffect(() => {
+    updateScrollCue();
+    const el = scrollRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(updateScrollCue);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [updateScrollCue]);
+
+  return (
+    <div className="my-2 overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-canvas)]">
+      <div className="flex items-center justify-end gap-1 border-b border-[var(--border-subtle)] bg-[var(--surface-code-header)] px-1.5 py-1 text-xs text-[var(--text-muted)]">
+        <button
+          type="button"
+          data-testid="copy-table-csv"
+          aria-label="Copy table as CSV"
+          onClick={copyCsv}
+          className="state-transition flex items-center gap-1 rounded-lg px-2 py-1 hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
+        >
+          {copiedCsv ? <CheckIcon size={14} /> : <CopyIcon size={14} />}
+          {copiedCsv ? "Copied" : "CSV"}
+        </button>
+        <button
+          type="button"
+          data-testid="copy-table-tsv"
+          aria-label="Copy table as TSV"
+          onClick={copyTsv}
+          className="state-transition flex items-center gap-1 rounded-lg px-2 py-1 hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
+        >
+          {copiedTsv ? <CheckIcon size={14} /> : <CopyIcon size={14} />}
+          {copiedTsv ? "Copied" : "TSV"}
+        </button>
+      </div>
+      <div className="relative">
+        <div
+          ref={scrollRef}
+          onScroll={updateScrollCue}
+          data-table-scroll="true"
+          data-scroll-overflow={canScrollRight ? "right" : "none"}
+          className="overflow-x-auto overscroll-x-contain"
+        >
+          <table className="w-full border-collapse text-sm">
+            <thead>
+              <tr className="border-b border-[var(--border-strong)]">
+                {headers.map((header, idx) => {
+                  const align = alignments[idx] ?? null;
+                  return (
+                    <th
+                      key={`${keyPrefix}-th-${idx}`}
+                      data-align={align ?? undefined}
+                      className={`whitespace-nowrap px-2.5 py-1.5 font-semibold text-[var(--text-primary)] ${alignmentClass(align)}`}
+                    >
+                      {renderInlineNodes(header, `${keyPrefix}-th-${idx}`)}
+                    </th>
+                  );
+                })}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((row, rowIdx) => (
+                <tr
+                  key={`${keyPrefix}-tr-${rowIdx}`}
+                  className="border-b border-[var(--border-subtle)] last:border-b-0"
+                >
+                  {row.map((cell, cellIdx) => {
+                    const align = alignments[cellIdx] ?? null;
+                    return (
+                      <td
+                        key={`${keyPrefix}-td-${rowIdx}-${cellIdx}`}
+                        data-align={align ?? undefined}
+                        className={`px-2.5 py-1.5 text-[var(--text-primary)] ${alignmentClass(align)}`}
+                      >
+                        {renderInlineNodes(cell, `${keyPrefix}-td-${rowIdx}-${cellIdx}`)}
+                      </td>
+                    );
+                  })}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        {canScrollRight ? (
+          <div
+            aria-hidden="true"
+            data-testid="table-scroll-fade"
+            className="pointer-events-none absolute inset-y-0 right-0 w-8 bg-gradient-to-l from-[var(--surface-canvas)] to-transparent"
+          />
+        ) : null}
+      </div>
+    </div>
+  );
 }
 
 function renderInlineNodes(
@@ -142,7 +363,7 @@ function renderInlineNodes(
   });
 }
 
-function renderBlock(block: MarkdownBlock, keyPrefix: string) {
+function renderBlock(block: MarkdownBlock, keyPrefix: string, nested = false): ReactNode {
   switch (block.type) {
     case "heading": {
       const content = renderInlineNodes(block.inlines, keyPrefix);
@@ -185,67 +406,105 @@ function renderBlock(block: MarkdownBlock, keyPrefix: string) {
           ))}
         </blockquote>
       );
-    case "list":
+    case "callout": {
+      const style = CALLOUT_STYLES[block.kind];
+      return (
+        <aside
+          data-callout={block.kind}
+          role="note"
+          className={`my-2 rounded-r-xl border-l-[3px] px-3.5 py-2.5 ${style.container}`}
+        >
+          <div className={`mb-1 text-xs font-semibold uppercase tracking-wide ${style.title}`}>
+            {CALLOUT_LABELS[block.kind]}
+          </div>
+          {block.blocks.map((inner, idx) => (
+            <Fragment key={`${keyPrefix}-co-${idx}`}>
+              {renderBlock(inner, `${keyPrefix}-co-${idx}`)}
+            </Fragment>
+          ))}
+        </aside>
+      );
+    }
+    case "list": {
+      const listSpacing = nested ? "mt-1 mb-0" : "my-2";
+      const renderItems = () =>
+        block.items.map((item, idx) => {
+          const itemKey = `${keyPrefix}-li-${idx}`;
+          if (item.checked !== undefined) {
+            return (
+              <li
+                key={itemKey}
+                data-task-item={item.checked ? "checked" : "unchecked"}
+                className="-ml-5 list-none break-words"
+              >
+                <div className="flex items-start gap-2">
+                  <input
+                    type="checkbox"
+                    checked={item.checked}
+                    disabled
+                    readOnly
+                    aria-label={item.checked ? "Completed task" : "Incomplete task"}
+                    className="mt-1 h-4 w-4 shrink-0 rounded border-[var(--border-strong)] accent-[var(--accent)]"
+                  />
+                  <span
+                    className={item.checked ? "text-[var(--text-muted)] line-through" : undefined}
+                  >
+                    {renderInlineNodes(item.inlines, itemKey)}
+                  </span>
+                </div>
+                {item.children.length > 0 ? (
+                  <div className="pl-5">
+                    {item.children.map((child, childIdx) => (
+                      <Fragment key={`${itemKey}-c-${childIdx}`}>
+                        {renderBlock(child, `${itemKey}-c-${childIdx}`, true)}
+                      </Fragment>
+                    ))}
+                  </div>
+                ) : null}
+              </li>
+            );
+          }
+
+          return (
+            <li key={itemKey} className="break-words">
+              {renderInlineNodes(item.inlines, itemKey)}
+              {item.children.map((child, childIdx) => (
+                <Fragment key={`${itemKey}-c-${childIdx}`}>
+                  {renderBlock(child, `${itemKey}-c-${childIdx}`, true)}
+                </Fragment>
+              ))}
+            </li>
+          );
+        });
+
       if (block.ordered) {
         return (
           <ol
             start={block.start}
-            className="my-2 list-decimal space-y-1 pl-5 text-base leading-[var(--leading-prose)]"
+            className={`${listSpacing} list-decimal space-y-1 pl-5 text-base leading-[var(--leading-prose)]`}
           >
-            {block.items.map((item, idx) => (
-              <li key={`${keyPrefix}-li-${idx}`} className="break-words">
-                {renderInlineNodes(item, `${keyPrefix}-li-${idx}`)}
-              </li>
-            ))}
+            {renderItems()}
           </ol>
         );
       }
       return (
-        <ul className="my-2 list-disc space-y-1 pl-5 text-base leading-[var(--leading-prose)]">
-          {block.items.map((item, idx) => (
-            <li key={`${keyPrefix}-li-${idx}`} className="break-words">
-              {renderInlineNodes(item, `${keyPrefix}-li-${idx}`)}
-            </li>
-          ))}
+        <ul
+          className={`${listSpacing} list-disc space-y-1 pl-5 text-base leading-[var(--leading-prose)]`}
+        >
+          {renderItems()}
         </ul>
       );
+    }
     case "hr":
       return <hr className="my-3 border-0 border-t border-[var(--border-subtle)]" />;
     case "table":
       return (
-        <div className="my-2 overflow-x-auto rounded-xl border border-[var(--border-subtle)]">
-          <table className="w-full border-collapse text-left text-sm">
-            <thead>
-              <tr className="border-b border-[var(--border-strong)]">
-                {block.headers.map((header, idx) => (
-                  <th
-                    key={`${keyPrefix}-th-${idx}`}
-                    className="px-2 py-1.5 font-semibold text-[var(--text-primary)]"
-                  >
-                    {renderInlineNodes(header, `${keyPrefix}-th-${idx}`)}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {block.rows.map((row, rowIdx) => (
-                <tr
-                  key={`${keyPrefix}-tr-${rowIdx}`}
-                  className="border-b border-[var(--border-subtle)]"
-                >
-                  {row.map((cell, cellIdx) => (
-                    <td
-                      key={`${keyPrefix}-td-${rowIdx}-${cellIdx}`}
-                      className="px-2 py-1.5 text-[var(--text-primary)]"
-                    >
-                      {renderInlineNodes(cell, `${keyPrefix}-td-${rowIdx}-${cellIdx}`)}
-                    </td>
-                  ))}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <TableBlock
+          alignments={block.alignments}
+          headers={block.headers}
+          rows={block.rows}
+          keyPrefix={keyPrefix}
+        />
       );
     case "paragraph":
       return (

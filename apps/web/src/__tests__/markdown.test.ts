@@ -2,7 +2,9 @@ import { describe, expect, test } from "bun:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MarkdownContent } from "../components/MarkdownContent";
+import { highlightCode } from "../lib/highlight";
 import {
+  formatTableAsDelimited,
   parseInlineMarkdown,
   parseMarkdownBlock,
   sanitizeLinkUrl,
@@ -14,14 +16,185 @@ function renderMd(markdown: string): string {
   return renderToStaticMarkup(createElement(MarkdownContent, { text: markdown }));
 }
 
-describe("Markdown code block copy bar", () => {
-  test("renders language label and copy button with escaped code", () => {
+describe("Markdown code block controls", () => {
+  test("renders language label, word-wrap toggle, and copy button with escaped code", () => {
     const html = renderMd('```ts\nconst a = "<script>";\n```');
     expect(html).toContain('data-testid="copy-code-button"');
     expect(html).toContain('aria-label="Copy code"');
+    expect(html).toContain('data-testid="wrap-code-button"');
+    expect(html).toContain('aria-pressed="false"');
+    expect(html).toContain('data-code-wrapped="false"');
+    expect(html).toContain('data-code-collapsed="false"');
+    expect(html).not.toContain('data-testid="expand-code-button"');
     expect(html).toContain("ts</span>");
     expect(html).toContain("&lt;script&gt;");
     expect(html).not.toMatch(/<script\b/i);
+  });
+
+  test("collapses tall snippets (>40 lines) with an explicit expand control and leaves 40-line snippets expanded", () => {
+    const fortyLines = Array.from({ length: 40 }, (_, i) => `const line${i + 1} = ${i + 1};`).join(
+      "\n",
+    );
+    const html40 = renderMd(`\`\`\`ts\n${fortyLines}\n\`\`\``);
+    expect(html40).toContain('data-code-collapsed="false"');
+    expect(html40).not.toContain('data-testid="expand-code-button"');
+
+    const fortyFiveLines = Array.from(
+      { length: 45 },
+      (_, i) => `const line${i + 1} = ${i + 1};`,
+    ).join("\n");
+    const html45 = renderMd(`\`\`\`ts\n${fortyFiveLines}\n\`\`\``);
+    expect(html45).toContain('data-code-collapsed="true"');
+    expect(html45).toContain('data-testid="expand-code-button"');
+    expect(html45).toContain('aria-expanded="false"');
+    expect(html45).toContain("Show all 45 lines");
+    expect(html45).toContain("const line20 = 20;");
+    expect(html45).not.toContain("const line45 = 45;");
+  });
+});
+
+describe("Lazy syntax highlighter tokenizer", () => {
+  test("tokenizes JSON properties, strings, numbers, and keywords losslessly", () => {
+    const sample = '{\n  "name": "unharness",\n  "count": 42,\n  "ok": true,\n  "extra": null\n}';
+    const tokens = highlightCode(sample, "json");
+    expect(tokens.map((t) => t.text).join("")).toBe(sample);
+    expect(tokens.some((t) => t.kind === "property" && t.text === '"name"')).toBe(true);
+    expect(tokens.some((t) => t.kind === "string" && t.text === '"unharness"')).toBe(true);
+    expect(tokens.some((t) => t.kind === "number" && t.text === "42")).toBe(true);
+    expect(tokens.some((t) => t.kind === "keyword" && t.text === "true")).toBe(true);
+    expect(tokens.some((t) => t.kind === "keyword" && t.text === "null")).toBe(true);
+  });
+
+  test("preserves exact source text across supported and unknown languages including HTML literals", () => {
+    const samples: Array<[string, string]> = [
+      ["ts", 'const fn = (x: number) => {\n  // comment\n  return "<script>" + x;\n};'],
+      ["python", '@decorator\ndef greet(name):\n    # hello\n    return f"hi {name}"'],
+      ["bash", 'export TOKEN="abc"\necho "$TOKEN" # comment'],
+      ["sql", "SELECT id, name FROM users WHERE active = TRUE; -- filter"],
+      ["yaml", 'host: "example.test"\nport: 443\nenabled: true'],
+      ["html", '<div class="a"><script>alert(1)</script></div>'],
+      ["diff", "@@ -1,2 +1,2 @@\n-old\n+new"],
+      ["unknownlang", "plain text 123"],
+    ];
+
+    for (const [lang, code] of samples) {
+      const tokens = highlightCode(code, lang);
+      expect(tokens.map((t) => t.text).join("")).toBe(code);
+    }
+  });
+});
+
+describe("Markdown lists, task lists, callouts, and tables", () => {
+  test("parses and renders nested ordered and unordered lists", () => {
+    const md = [
+      "- Parent A",
+      "  1. Ordered child 1",
+      "  2. Ordered child 2",
+      "     - Deep bullet",
+      "- Parent B",
+    ].join("\n");
+
+    const block = parseMarkdownBlock(md);
+    expect(block.type).toBe("list");
+    if (block.type === "list") {
+      expect(block.ordered).toBe(false);
+      expect(block.items).toHaveLength(2);
+      const firstChild = block.items[0]?.children[0];
+      expect(firstChild?.type).toBe("list");
+      if (firstChild?.type === "list") {
+        expect(firstChild.ordered).toBe(true);
+        expect(firstChild.items).toHaveLength(2);
+        const deepChild = firstChild.items[1]?.children[0];
+        expect(deepChild?.type).toBe("list");
+      }
+    }
+
+    const html = renderMd(md);
+    expect(html).toContain("<ul");
+    expect(html).toContain("<ol");
+    expect(html).toContain("Ordered child 1");
+    expect(html).toContain("Deep bullet");
+  });
+
+  test("parses and renders GFM task lists and enforces HTML/image sanitization inside items", () => {
+    const md = [
+      "- [ ] Open task <script>alert(1)</script>",
+      "- [x] Done task ![exfil](https://evil.example/p.png)",
+      "  - [X] Nested completed subtask",
+    ].join("\n");
+
+    const html = renderMd(md);
+    expect(html).toContain('data-task-item="unchecked"');
+    expect(html).toContain('data-task-item="checked"');
+    expect(html).toContain('type="checkbox"');
+    expect(html).toContain("disabled");
+    expect(html).toContain("Open task");
+    expect(html).toContain("Done task");
+    expect(html).toContain("Nested completed subtask");
+    expect(html).not.toMatch(/<script\b/i);
+    expect(html).not.toMatch(/<img\b/i);
+    expect(html).toContain('data-inert-image="true"');
+  });
+
+  test("parses and renders GitHub-style callouts (NOTE, WARNING, TIP) while preserving plain blockquotes", () => {
+    const noteHtml = renderMd("> [!NOTE]\n> Helpful context with **bold**.");
+    expect(noteHtml).toContain('data-callout="note"');
+    expect(noteHtml).toContain("Note");
+    expect(noteHtml).toContain('<strong class="font-semibold">bold</strong>');
+
+    const warnHtml = renderMd("> [!WARNING]\n> Careful <script>alert(1)</script>");
+    expect(warnHtml).toContain('data-callout="warning"');
+    expect(warnHtml).toContain("Warning");
+    expect(warnHtml).not.toMatch(/<script\b/i);
+
+    const tipHtml = renderMd("> [!tip]\n> Try ![img](https://attacker.example/t.gif)");
+    expect(tipHtml).toContain('data-callout="tip"');
+    expect(tipHtml).toContain("Tip");
+    expect(tipHtml).not.toMatch(/<img\b/i);
+    expect(tipHtml).toContain('data-inert-image="true"');
+
+    const plainBlock = parseMarkdownBlock("> Just a regular quote");
+    expect(plainBlock.type).toBe("blockquote");
+  });
+
+  test("parses table column alignment, renders CSV/TSV copy actions and scroll wrapper, and formats CSV/TSV safely", () => {
+    const md = [
+      "| Name | Role | Score | Notes |",
+      "| :--- | :---: | ---: | --- |",
+      '| Alice | Admin | 98 | "quoted", value |',
+      "| Bob | User | 75 | <script>x</script>![px](https://evil.example/a) |",
+    ].join("\n");
+
+    const block = parseMarkdownBlock(md);
+    expect(block.type).toBe("table");
+    if (block.type === "table") {
+      expect(block.alignments).toEqual(["left", "center", "right", null]);
+      const csv = formatTableAsDelimited(block.headers, block.rows, ",");
+      expect(csv).toBe(
+        ["Name,Role,Score,Notes", 'Alice,Admin,98,"""quoted"", value"', "Bob,User,75,px"].join(
+          "\n",
+        ),
+      );
+      const tsv = formatTableAsDelimited(block.headers, block.rows, "\t");
+      expect(tsv).toBe(
+        ["Name\tRole\tScore\tNotes", 'Alice\tAdmin\t98\t"quoted", value', "Bob\tUser\t75\tpx"].join(
+          "\n",
+        ),
+      );
+    }
+
+    const html = renderMd(md);
+    expect(html).toContain('data-testid="copy-table-csv"');
+    expect(html).toContain('data-testid="copy-table-tsv"');
+    expect(html).toContain('data-table-scroll="true"');
+    expect(html).toContain('data-align="left"');
+    expect(html).toContain('data-align="center"');
+    expect(html).toContain('data-align="right"');
+    expect(html).toContain("text-center");
+    expect(html).toContain("text-right");
+    expect(html).not.toMatch(/<script\b/i);
+    expect(html).not.toMatch(/<img\b/i);
+    expect(html).toContain('data-inert-image="true"');
   });
 });
 
