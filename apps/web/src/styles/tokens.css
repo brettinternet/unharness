@@ -348,3 +348,20 @@
   background-color: var(--accent-subtle);
   box-shadow: 0 0 0 2px var(--accent);
 }
+
+.mermaid-offscreen {
+  position: fixed;
+  left: -99999px;
+  top: -99999px;
+  width: 1024px;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.math-block math {
+  font-size: 1.05em;
+}
+
+.math-inline math {
+  font-size: 1em;
+}

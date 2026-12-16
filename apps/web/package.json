@@ -16,8 +16,10 @@
   "dependencies": {
     "@base-ui/react": "^1.9.0",
     "@unharness/protocol": "workspace:*",
+    "mermaid": "^12.4.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
+    "temml": "^0.14.1",
     "zustand": "^5.1.0"
   },
   "devDependencies": {

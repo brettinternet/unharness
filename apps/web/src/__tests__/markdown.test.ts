@@ -11,6 +11,8 @@ import {
   splitMarkdownBlocks,
   stripRawHtml,
 } from "../lib/markdown";
+import { type MathMlNode, renderLatexToMathTree } from "../lib/math";
+import { sanitizeMermaidSvg } from "../lib/mermaid";
 
 function renderMd(markdown: string): string {
   return renderToStaticMarkup(createElement(MarkdownContent, { text: markdown }));
@@ -333,5 +335,144 @@ describe("Markdown XSS and exfiltration defenses", () => {
       "text",
       "code",
     ]);
+  });
+});
+
+describe("LaTeX MathML parsing and safe AST generation", () => {
+  function collectTagsAndAttrs(node: MathMlNode): { tags: string[]; attrs: string[] } {
+    if (node.kind === "text") return { tags: [], attrs: [] };
+    const tags = [node.tag];
+    const attrs = Object.keys(node.attrs);
+    for (const child of node.children) {
+      const sub = collectTagsAndAttrs(child);
+      tags.push(...sub.tags);
+      attrs.push(...sub.attrs);
+    }
+    return { tags, attrs };
+  }
+
+  test("parses inline ($...$) and block ($$...$$) LaTeX while ignoring currency and code", () => {
+    const inlines = parseInlineMarkdown("Energy $E = mc^2$ and $a < b$ costs $5 and $10 (US$20).");
+    const mathNodes = inlines.filter((n) => n.type === "math");
+    expect(mathNodes).toEqual([
+      { type: "math", tex: "E = mc^2", display: false },
+      { type: "math", tex: "a < b", display: false },
+    ]);
+
+    // Currency ranges, escaped dollars, and code spans must NOT trigger math.
+    expect(
+      parseInlineMarkdown("Range $5-$10, escaped \\$x\\$, and code `$y = 2$`").some(
+        (n) => n.type === "math",
+      ),
+    ).toBe(false);
+
+    // Block math (`$$...$$`) multi-line and single-line.
+    const doc = [
+      "Intro",
+      "",
+      "$$",
+      "\\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}",
+      "$$",
+      "",
+      "$$\\sum_{i=1}^n i$$",
+      "",
+      "```tex",
+      "$$not_math$$",
+      "```",
+    ].join("\n");
+    const blocks = splitMarkdownBlocks(doc).map(parseMarkdownBlock);
+    expect(blocks[1]).toEqual({
+      type: "math",
+      tex: "\\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}",
+    });
+    expect(blocks[2]).toEqual({
+      type: "math",
+      tex: "\\sum_{i=1}^n i",
+    });
+    expect(blocks[3]).toEqual({
+      type: "code",
+      lang: "tex",
+      code: "$$not_math$$",
+    });
+  });
+
+  test("generates allowlisted MathML AST with zero raw HTML, zero inline styles, and graceful syntax fallback", () => {
+    const inlineTree = renderLatexToMathTree("E = mc^2", false);
+    expect(inlineTree).not.toBeNull();
+    if (inlineTree && inlineTree.kind === "element") {
+      expect(inlineTree.tag).toBe("math");
+      expect(inlineTree.attrs.display).toBeUndefined();
+      const { tags, attrs } = collectTagsAndAttrs(inlineTree);
+      expect(tags).toContain("msup");
+      expect(attrs).not.toContain("style");
+      expect(attrs).not.toContain("href");
+      expect(attrs).not.toContain("class");
+    }
+
+    const blockTree = renderLatexToMathTree("\\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}", true);
+    expect(blockTree).not.toBeNull();
+    if (blockTree && blockTree.kind === "element") {
+      expect(blockTree.tag).toBe("math");
+      expect(blockTree.attrs.display).toBe("block");
+      const { tags, attrs } = collectTagsAndAttrs(blockTree);
+      expect(tags).toContain("mfrac");
+      expect(tags).toContain("msqrt");
+      expect(attrs).not.toContain("style");
+    }
+
+    // Untrusted commands (`\href`, `\htmlClass`) must be rejected by `trust: false`.
+    expect(renderLatexToMathTree("\\href{javascript:alert(1)}{click}", false)).toBeNull();
+    expect(renderLatexToMathTree("\\htmlClass{evil}{x}", false)).toBeNull();
+
+    // Invalid LaTeX returns null so UI falls back gracefully to source text.
+    expect(renderLatexToMathTree("\\frac{1}{", false)).toBeNull();
+
+    // HTML-like input inside math never emits `<script>` or raw HTML.
+    const htmlInMath = renderMd("$<script>alert(1)</script>$");
+    expect(htmlInMath).not.toMatch(/<script\b/i);
+  });
+});
+
+describe("Mermaid diagram parsing and SVG sanitization", () => {
+  test("parses closed and streaming mermaid fences without emitting inline <svg>", () => {
+    const closed = parseMarkdownBlock("```mermaid\ngraph TD\n  A --> B\n```");
+    expect(closed).toEqual({
+      type: "mermaid",
+      code: "graph TD\n  A --> B",
+      closed: true,
+    });
+
+    const streaming = parseMarkdownBlock("```mermaid\ngraph TD\n  A -->");
+    expect(streaming).toEqual({
+      type: "mermaid",
+      code: "graph TD\n  A -->",
+      closed: false,
+    });
+
+    const html = renderMd("```mermaid\ngraph TD\n  A --> B\n```");
+    expect(html).toContain('data-mermaid-block="true"');
+    expect(html).not.toMatch(/<svg[^>]*data-mermaid/i);
+  });
+
+  test("sanitizes rendered Mermaid SVG by stripping scripts, foreignObject, event handlers, and external/javascript hrefs", () => {
+    const dirty = [
+      '<svg width="100" height="100" onload="alert(1)">',
+      "<script>window.__xss=1</script>",
+      '<foreignObject width="50" height="50"><div>injected</div></foreignObject>',
+      '<a href="javascript:alert(1)" xlink:href="https://evil.example/leak">',
+      '<rect onclick="alert(1)" width="10" height="10" />',
+      "</a>",
+      "</svg>",
+    ].join("");
+
+    const clean = sanitizeMermaidSvg(dirty);
+    expect(clean).toContain('xmlns="http://www.w3.org/2000/svg"');
+    expect(clean).not.toMatch(/<script\b/i);
+    expect(clean).not.toMatch(/<foreignObject\b/i);
+    expect(clean).not.toMatch(/\bonload=/i);
+    expect(clean).not.toMatch(/\bonclick=/i);
+    expect(clean).not.toMatch(/javascript:/i);
+    expect(clean).not.toContain("evil.example");
+    expect(clean).toContain("<rect");
   });
 });

@@ -65,7 +65,12 @@ Mobile                               Desktop (>1 session + artifact open)
   Fenced code blocks (and `json` artifacts) syntax-highlight via a lazy-loaded chunk using
   light/dark CSS tokens, with a language + word-wrap + copy header bar and automatic collapse
   (with an explicit expand control) on snippets longer than 40 lines so long outputs do not bury
-  mobile threads. User messages are compact, right-aligned bubbles.
+  mobile threads. Inline (`$...$`) and block (`$$...$$`) LaTeX math renders via a lazy-loaded
+  native MathML generator (zero bundled or remote font files, zero raw HTML) only when math
+  delimiters appear, falling back to source text on syntax error. Fenced `mermaid` blocks
+  lazy-load Mermaid offscreen, convert the sanitized SVG to a Blob URL, and display strictly
+  through `<img src="blob:...">` (never inline `<svg>`) with tap-to-lightbox zoom and download,
+  and graceful source fallback on syntax error. User messages are compact, right-aligned bubbles.
 - **One activity line per stretch of work:** Consecutive thinking, tool calls, and subagent steps
   collapse into a single quiet line that names what it touched and how long it took
   (`Calendar, Mail · 42s · 6 steps`). Expanding it lists the steps; each step expands to its detail.

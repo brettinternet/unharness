@@ -121,21 +121,48 @@ if (totalGzipBytes >= MAX_INITIAL_JS_GZIP_BYTES) {
   );
 }
 
-// 4. Verify syntax highlighter is emitted as a lazy-loaded async chunk (not in initial JS).
+// 4. Verify syntax highlighter, MathML, and Mermaid are emitted as lazy-loaded async chunks (not in initial JS).
 const assetsDir = resolve(distDir, "assets");
 const assetFiles = existsSync(assetsDir) ? readdirSync(assetsDir) : [];
-const highlightChunks = assetFiles.filter((file) => /^highlight-[A-Za-z0-9_-]+\.js$/.test(file));
-if (highlightChunks.length === 0) {
-  fail("Missing lazy-loaded syntax highlighter chunk (dist/assets/highlight-*.js)");
-}
-for (const chunk of highlightChunks) {
-  const chunkUrl = `/assets/${chunk}`;
-  if (jsAssetPaths.has(chunkUrl)) {
-    fail(`Syntax highlighter chunk ${chunkUrl} must be lazy-loaded, not in initial JS`);
+
+const requiredLazyChunks: Array<{ label: string; pattern: RegExp; glob: string }> = [
+  {
+    label: "syntax highlighter",
+    pattern: /^highlight-[A-Za-z0-9_-]+\.js$/,
+    glob: "dist/assets/highlight-*.js",
+  },
+  {
+    label: "MathML renderer",
+    pattern: /^math-[A-Za-z0-9_-]+\.js$/,
+    glob: "dist/assets/math-*.js",
+  },
+  {
+    label: "Mermaid renderer",
+    pattern: /^mermaid-[A-Za-z0-9_-]+\.js$/,
+    glob: "dist/assets/mermaid-*.js",
+  },
+];
+
+for (const { label, pattern, glob } of requiredLazyChunks) {
+  const chunks = assetFiles.filter((file) => pattern.test(file));
+  if (chunks.length === 0) {
+    fail(`Missing lazy-loaded ${label} chunk (${glob})`);
   }
-  const chunkRaw = readFileSync(resolve(assetsDir, chunk));
-  const chunkGzip = Bun.gzipSync(chunkRaw, { level: 9 });
-  console.log(
-    `Lazy highlight chunk: ${chunkUrl}: ${(chunkRaw.byteLength / 1024).toFixed(2)} KB raw / ${(chunkGzip.byteLength / 1024).toFixed(2)} KB gzip`,
-  );
+  for (const chunk of chunks) {
+    const chunkUrl = `/assets/${chunk}`;
+    if (jsAssetPaths.has(chunkUrl)) {
+      fail(`${label} chunk ${chunkUrl} must be lazy-loaded, not in initial JS`);
+    }
+    const chunkRaw = readFileSync(resolve(assetsDir, chunk));
+    const chunkGzip = Bun.gzipSync(chunkRaw, { level: 9 });
+    console.log(
+      `Lazy ${label} chunk: ${chunkUrl}: ${(chunkRaw.byteLength / 1024).toFixed(2)} KB raw / ${(chunkGzip.byteLength / 1024).toFixed(2)} KB gzip`,
+    );
+  }
+}
+
+// 5. Verify zero bundled font files exist in dist/assets (native MathML + system fonts only).
+const fontFiles = assetFiles.filter((file) => /\.(?:woff2?|ttf|otf|eot)$/i.test(file));
+if (fontFiles.length > 0) {
+  fail(`Bundled font assets are forbidden (found: ${fontFiles.join(", ")})`);
 }

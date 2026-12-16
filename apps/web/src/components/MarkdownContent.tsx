@@ -21,6 +21,8 @@ import {
 import { useCopyFeedback } from "../lib/useCopyFeedback";
 import { HighlightedCode } from "./HighlightedCode";
 import { CheckIcon, ChevronDownIcon, ChevronUpIcon, CopyIcon } from "./Icons";
+import { MathContent } from "./MathContent";
+import { MermaidBlock } from "./MermaidBlock";
 
 const CODE_COLLAPSE_THRESHOLD = 40;
 const CODE_COLLAPSE_PREVIEW_LINES = 20;
@@ -297,6 +299,8 @@ function renderInlineNodes(
             {node.text}
           </code>
         );
+      case "math":
+        return <MathContent key={key} tex={node.tex} displayMode={node.display} />;
       case "strong":
         return (
           <strong key={key} className="font-semibold">
@@ -396,6 +400,10 @@ function renderBlock(block: MarkdownBlock, keyPrefix: string, nested = false): R
     }
     case "code":
       return <CodeBlock lang={block.lang} code={block.code} />;
+    case "mermaid":
+      return <MermaidBlock code={block.code} closed={block.closed} />;
+    case "math":
+      return <MathContent tex={block.tex} displayMode />;
     case "blockquote":
       return (
         <blockquote className="my-2 border-l-[3px] border-[var(--border-strong)] pl-3.5 text-[var(--text-secondary)]">

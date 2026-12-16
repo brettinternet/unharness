@@ -18,6 +18,7 @@ export interface SafeUrl {
 export type InlineNode =
   | { type: "text"; text: string }
   | { type: "code"; text: string }
+  | { type: "math"; tex: string; display: boolean }
   | { type: "strong"; children: InlineNode[] }
   | { type: "em"; children: InlineNode[] }
   | { type: "del"; children: InlineNode[] }
@@ -37,6 +38,8 @@ export interface MarkdownListItem {
 export type MarkdownBlock =
   | { type: "heading"; level: 1 | 2 | 3 | 4 | 5 | 6; inlines: InlineNode[] }
   | { type: "code"; lang: string; code: string }
+  | { type: "mermaid"; code: string; closed: boolean }
+  | { type: "math"; tex: string }
   | { type: "blockquote"; blocks: MarkdownBlock[] }
   | { type: "callout"; kind: CalloutKind; blocks: MarkdownBlock[] }
   | { type: "list"; ordered: boolean; start: number; items: MarkdownListItem[] }
@@ -166,6 +169,7 @@ export function splitMarkdownBlocks(markdown: string): string[] {
   let current: string[] = [];
   let fenceChar: "`" | "~" | null = null;
   let fenceLen = 0;
+  let inMathBlock = false;
 
   const flush = () => {
     if (current.length === 0) return;
@@ -188,11 +192,34 @@ export function splitMarkdownBlocks(markdown: string): string[] {
       continue;
     }
 
+    if (inMathBlock) {
+      current.push(line);
+      if (/\$\$\s*$/.test(line)) {
+        inMathBlock = false;
+        flush();
+      }
+      continue;
+    }
+
     const openFence = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
     if (openFence?.[1]) {
       flush();
       fenceChar = openFence[1][0] as "`" | "~";
       fenceLen = openFence[1].length;
+      current.push(line);
+      continue;
+    }
+
+    const singleLineMath = /^ {0,3}\$\$(.+)\$\$\s*$/.exec(line);
+    if (singleLineMath?.[1] && singleLineMath[1].trim().length > 0) {
+      flush();
+      blocks.push(line.trim());
+      continue;
+    }
+
+    if (/^ {0,3}\$\$/.test(line)) {
+      flush();
+      inMathBlock = true;
       current.push(line);
       continue;
     }
@@ -377,6 +404,9 @@ export function extractPlainText(nodes: readonly InlineNode[]): string {
       case "code":
         out += node.text;
         break;
+      case "math":
+        out += node.tex;
+        break;
       case "strong":
       case "em":
       case "del":
@@ -428,10 +458,26 @@ export function parseMarkdownBlock(blockText: string): MarkdownBlock {
     const hasClosingFence =
       lines.length > 1 && new RegExp(`^ {0,3}${markerChar}{${markerLen},}\\s*$`).test(lastLine);
     const codeLines = hasClosingFence ? lines.slice(1, -1) : lines.slice(1);
+    if (lang.toLowerCase() === "mermaid") {
+      return {
+        type: "mermaid",
+        code: codeLines.join("\n"),
+        closed: hasClosingFence,
+      };
+    }
     return {
       type: "code",
       lang,
       code: codeLines.join("\n"),
+    };
+  }
+
+  // 1b. Block LaTeX math (`$$...$$`)
+  const mathBlockMatch = /^ {0,3}\$\$([\s\S]+?)\$\$\s*$/.exec(blockText);
+  if (mathBlockMatch?.[1] && mathBlockMatch[1].trim().length > 0) {
+    return {
+      type: "math",
+      tex: mathBlockMatch[1].trim(),
     };
   }
 
@@ -560,11 +606,115 @@ export function parseInlineMarkdown(rawText: string, depth = 0): InlineNode[] {
   const nodes: InlineNode[] = [];
   let cursor = 0;
 
-  const pushPlainSegment = (segment: string) => {
+  const pushNonMathSegment = (segment: string) => {
     if (segment.length === 0) return;
     const cleaned = stripRawHtml(segment);
     if (cleaned.length === 0) return;
     nodes.push(...parseInlineNoCode(cleaned, depth));
+  };
+
+  // Preserve inline math (`$...$` and `$$...$$`) verbatim before stripping raw HTML from
+  // surrounding text so comparisons like `$a < b$` stay intact while math renders via safe MathML.
+  const pushPlainSegment = (segment: string) => {
+    if (segment.length === 0) return;
+    if (!segment.includes("$")) {
+      pushNonMathSegment(segment);
+      return;
+    }
+
+    let plainStart = 0;
+    let i = 0;
+
+    while (i < segment.length) {
+      if (segment[i] === "\\" && segment[i + 1] === "$") {
+        i += 2;
+        continue;
+      }
+
+      if (segment[i] !== "$") {
+        i += 1;
+        continue;
+      }
+
+      // Inline display math: `$$...$$`
+      if (segment[i + 1] === "$") {
+        let j = i + 2;
+        let closeIdx = -1;
+        while (j < segment.length - 1) {
+          if (segment[j] === "\\" && j + 1 < segment.length) {
+            j += 2;
+            continue;
+          }
+          if (segment[j] === "$" && segment[j + 1] === "$") {
+            closeIdx = j;
+            break;
+          }
+          j += 1;
+        }
+        if (closeIdx > i + 2) {
+          const tex = segment.slice(i + 2, closeIdx).trim();
+          if (tex.length > 0) {
+            if (i > plainStart) {
+              pushNonMathSegment(segment.slice(plainStart, i));
+            }
+            nodes.push({ type: "math", tex, display: true });
+            i = closeIdx + 2;
+            plainStart = i;
+            continue;
+          }
+        }
+        i += 2;
+        continue;
+      }
+
+      // Inline math: `$...$` (Pandoc/GitHub currency-safe rules)
+      const prevChar = i > 0 ? (segment[i - 1] ?? "") : "";
+      const nextChar = segment[i + 1] ?? "";
+      if (/[a-zA-Z0-9]/.test(prevChar) || nextChar.length === 0 || /\s/.test(nextChar)) {
+        i += 1;
+        continue;
+      }
+
+      let j = i + 1;
+      let matchedClose = -1;
+      while (j < segment.length) {
+        if (segment[j] === "\\" && j + 1 < segment.length) {
+          j += 2;
+          continue;
+        }
+        if (segment[j] === "$") {
+          const beforeClose = segment[j - 1] ?? "";
+          const afterClose = segment[j + 1] ?? "";
+          if (
+            j > i + 1 &&
+            !/\s/.test(beforeClose) &&
+            !/[0-9]/.test(afterClose) &&
+            afterClose !== "$"
+          ) {
+            matchedClose = j;
+          }
+          break;
+        }
+        j += 1;
+      }
+
+      if (matchedClose !== -1) {
+        const tex = segment.slice(i + 1, matchedClose);
+        if (i > plainStart) {
+          pushNonMathSegment(segment.slice(plainStart, i));
+        }
+        nodes.push({ type: "math", tex, display: false });
+        i = matchedClose + 1;
+        plainStart = i;
+        continue;
+      }
+
+      i += 1;
+    }
+
+    if (plainStart < segment.length) {
+      pushNonMathSegment(segment.slice(plainStart));
+    }
   };
 
   while (cursor < rawText.length) {
@@ -626,7 +776,7 @@ function parseInlineNoCode(text: string, depth: number): InlineNode[] {
     const ch = text[i];
 
     // Backslash escape for punctuation
-    if (ch === "\\" && i + 1 < text.length && /[\\`*_{}[\]()#+\-.!~<>]/.test(text[i + 1] ?? "")) {
+    if (ch === "\\" && i + 1 < text.length && /[\\`*_{}[\]()#+\-.!~<>$]/.test(text[i + 1] ?? "")) {
       textBuf += text[i + 1];
       i += 2;
       continue;
