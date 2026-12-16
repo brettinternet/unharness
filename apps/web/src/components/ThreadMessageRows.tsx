@@ -244,6 +244,13 @@ function MessageFeedbackNote({
         className="min-w-0 flex-1 rounded-lg border border-[var(--border-subtle)] bg-transparent px-2 py-1 text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
       />
       <button
+        type="submit"
+        data-testid="feedback-note-save"
+        className="state-transition rounded-lg px-1.5 py-1 text-[var(--text-primary)] hover:bg-[var(--surface-subtle)]"
+      >
+        Save
+      </button>
+      <button
         type="button"
         data-testid="feedback-note-cancel"
         onClick={onClose}
@@ -354,7 +361,7 @@ function MessageActions({
               title="Good message"
               aria-pressed={rating === "up"}
               onClick={() => handleRate("up")}
-              className={`${btnCls} ${rating === "up" ? activeCls : ""}`}
+              className={`${btnCls} ${hasText ? "" : "-ml-2.5"} ${rating === "up" ? activeCls : ""}`}
             >
               <ThumbsUpIcon size={14} />
             </button>
@@ -380,7 +387,7 @@ function MessageActions({
             onRemove={onRemove}
             deleting={deleting}
             copied={copiedMarkdown}
-            triggerClassName={`touch-target rounded-xl ${hasText ? "" : "-ml-2.5"}`}
+            triggerClassName={`touch-target rounded-xl ${hasText || onFeedback ? "" : "-ml-2.5"}`}
           />
         ) : null}
         {time ? (
