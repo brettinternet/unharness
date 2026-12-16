@@ -83,7 +83,13 @@ Mobile                               Desktop (>1 session + artifact open)
   with a lean action row underneath: quiet clean-copy (plain + rich text), quote-reply, an anchored
   `⋯` overflow menu (`Copy as Markdown`, native `Share` when supported, and destructive-tinted
   `Remove from thread` when the backend advertises `delete_message`), and timestamp (artifact-only
-  assistant messages omit Copy/Quote and still expose `⋯` and timestamp). Selecting assistant prose
+  assistant messages omit Copy/Quote and still expose `⋯` and timestamp). When the backend advertises
+  `message_feedback` (and the credential holds `read` + `send`), settled `proactive` and `schedule`
+  assistant messages, including artifact-only cards, also show quiet thumbs-up / thumbs-down buttons
+  (`aria-pressed` for the active rating; tapping the active one clears it). Thumbs-down submits in
+  one tap and opens a compact inline note field (`Enter` saves, `Esc` or Cancel dismisses without
+  clearing the rating); a saved note shows quietly beneath the row with an `Edit` affordance. User
+  bubbles, system rows, live drafts, and replies to the user never show feedback controls. Selecting assistant prose
   also surfaces a quiet Quote pill that inserts a Markdown blockquote into the composer and focuses
   it for fast follow-up steering. Markdown supports nested ordered/unordered lists, GFM task lists
   (`- [ ]` / `- [x]`), GitHub-style callouts (`> [!NOTE]`, `> [!TIP]`, `> [!WARNING]`), and

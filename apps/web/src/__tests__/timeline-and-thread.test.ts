@@ -1534,3 +1534,82 @@ describe("activity outcome chips and thinking visibility", () => {
     expect(html).toContain('data-thinking-visibility-option="open"');
   });
 });
+
+describe("message feedback (UNH-71)", () => {
+  const created = (
+    seq: number,
+    message_id: string,
+    role: "user" | "assistant" | "system",
+    origin: "user" | "schedule" | "proactive",
+    parts: unknown[],
+  ): DurableEventEnvelope =>
+    ({
+      event: "message.created",
+      data: { seq, ts: "2026-12-16T10:00:00.000Z", message_id, role, origin, parts },
+    }) as DurableEventEnvelope;
+  const feedback = (
+    seq: number,
+    message_id: string,
+    rating: "up" | "down" | null,
+    note?: string,
+  ): DurableEventEnvelope =>
+    ({
+      event: "message.feedback",
+      data: { seq, ts: "2026-12-16T10:01:00.000Z", message_id, rating, ...(note ? { note } : {}) },
+    }) as DurableEventEnvelope;
+
+  test("reduces durable message.feedback onto the message row and clears it on null", () => {
+    const base = [created(1, "msg_a", "assistant", "proactive", [{ type: "text", text: "Hi" }])];
+    const rowFor = (events: DurableEventEnvelope[]) =>
+      buildSettledTimeline(events).rows.find((r) => r.kind === "message");
+
+    const rated = rowFor([
+      ...base,
+      feedback(2, "msg_a", "up"),
+      feedback(3, "msg_a", "down", "meh"),
+    ]);
+    expect(rated?.kind === "message" && rated.feedback).toMatchObject({
+      rating: "down",
+      note: "meh",
+    });
+
+    const cleared = rowFor([
+      ...base,
+      feedback(2, "msg_a", "down", "meh"),
+      feedback(3, "msg_a", null),
+    ]);
+    expect(cleared?.kind === "message" && cleared.feedback).toBeUndefined();
+  });
+
+  test("renders thumbs only on settled proactive/scheduled assistant rows (including artifact-only) when enabled", () => {
+    const events = [
+      created(1, "msg_text", "assistant", "proactive", [{ type: "text", text: "Briefing" }]),
+      created(2, "msg_card", "assistant", "schedule", [{ type: "artifact", artifact_id: "art_x" }]),
+      created(3, "msg_reply", "assistant", "user", [{ type: "text", text: "Reply" }]),
+      created(4, "msg_user", "user", "user", [{ type: "text", text: "Prompt" }]),
+      feedback(5, "msg_text", "down", "noisy"),
+    ];
+    const render = (withHandler: boolean) =>
+      renderToStaticMarkup(
+        createElement(ThreadView, {
+          backendId: "test",
+          origin: "http://127.0.0.1:4174",
+          sessionId: "main",
+          session: undefined,
+          thread: { ...createEmptyThreadState("main"), events },
+          settledResult: buildSettledTimeline(events),
+          canSend: true,
+          scrollContainerRef: { current: null },
+          onFeedbackMessage: withHandler ? () => {} : undefined,
+        }),
+      );
+
+    const html = render(true);
+    expect(html.match(/data-testid="feedback-up-button"/g)?.length).toBe(2);
+    expect(html).toContain('aria-pressed="true"');
+    expect(html).toContain('data-testid="feedback-note"');
+    expect(html).toContain("noisy");
+
+    expect(render(false)).not.toContain("feedback-up-button");
+  });
+});

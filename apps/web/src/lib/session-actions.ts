@@ -1,6 +1,9 @@
 import {
   type HistoryResponse,
   HistoryResponseSchema,
+  type MessageFeedbackRequest,
+  type MessageFeedbackResponse,
+  MessageFeedbackResponseSchema,
   type StopRequest,
   type StopResponse,
   StopResponseSchema,
@@ -73,6 +76,41 @@ export async function deleteSessionMessage(
       problem,
     );
   }
+}
+
+export async function setMessageFeedback(
+  origin: string,
+  sessionId: string,
+  messageId: string,
+  request: MessageFeedbackRequest,
+  fetchFn: FetchLike = fetch,
+): Promise<MessageFeedbackResponse> {
+  const url = buildHomeEndpoint(
+    origin,
+    `/sessions/${encodeURIComponent(sessionId)}/messages/${encodeURIComponent(messageId)}/feedback`,
+  );
+  const response = await fetchFn(url, {
+    method: "PUT",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    body: JSON.stringify(request),
+  });
+
+  if (!response.ok) {
+    const problem = await readProblem(response);
+    throw new UspApiError(
+      response.status,
+      problem?.code ?? "message_feedback_failed",
+      problem?.detail ?? problem?.title ?? `Message feedback failed (HTTP ${response.status})`,
+      problem,
+    );
+  }
+
+  const parsed = MessageFeedbackResponseSchema.safeParse(await response.json());
+  if (!parsed.success) {
+    throw new UspApiError(502, "invalid_response", "Invalid feedback payload from backend");
+  }
+  return parsed.data;
 }
 
 export async function stopSessionWork(

@@ -31,6 +31,7 @@ export const CapabilitiesSchema = z.looseObject({
   artifacts: z.optional(z.boolean()),
   voice_stt: z.optional(z.boolean()),
   delete_message: z.optional(z.boolean()),
+  message_feedback: z.optional(z.boolean()),
   push: z.optional(z.union([z.literal(false), PushCapabilitySchema])),
 });
 export type Capabilities = z.infer<typeof CapabilitiesSchema>;

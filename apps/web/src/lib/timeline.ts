@@ -77,6 +77,7 @@ export interface MessageRow {
   text: string;
   artifactRefs: ArtifactRef[];
   live?: boolean;
+  feedback?: { rating: "up" | "down"; note?: string; updatedAt?: string };
 }
 
 export interface MarkerRow {
@@ -660,6 +661,27 @@ export function buildSettledTimeline(
       }
 
       case "message.deleted": {
+        extendLastRowSeq(env.data.seq);
+        break;
+      }
+
+      case "message.feedback": {
+        const existingIdx = messageRowIndexById.get(env.data.message_id);
+        const prev = existingIdx === undefined ? undefined : rows[existingIdx];
+        if (existingIdx !== undefined && prev?.kind === "message") {
+          const { feedback: _previous, ...rest } = prev;
+          rows[existingIdx] =
+            env.data.rating === null
+              ? rest
+              : {
+                  ...rest,
+                  feedback: {
+                    rating: env.data.rating,
+                    ...(env.data.note ? { note: env.data.note } : {}),
+                    updatedAt: env.data.ts,
+                  },
+                };
+        }
         extendLastRowSeq(env.data.seq);
         break;
       }

@@ -1,4 +1,9 @@
-import type { ApprovalRequest, QuestionRequest, SessionSummary } from "@unharness/protocol";
+import type {
+  ApprovalRequest,
+  MessageFeedbackRequest,
+  QuestionRequest,
+  SessionSummary,
+} from "@unharness/protocol";
 import {
   Fragment,
   lazy,
@@ -87,6 +92,7 @@ export interface ThreadViewProps {
   onOpenArtifact?: OpenArtifactFn;
   onQuote?: (text: string) => void;
   onDeleteMessage?: (messageId: string) => Promise<void> | void;
+  onFeedbackMessage?: (messageId: string, body: MessageFeedbackRequest) => Promise<void> | void;
   onBindQuestionToComposer?: (question: QuestionRequest) => void;
   /** Reports the jump-to-latest action while it applies, null otherwise (Shell renders the floating button). */
   onJumpToLatestChange?: (jump: (() => void) | null) => void;
@@ -111,6 +117,7 @@ const SettledRowList = memo(function SettledRowList({
   cardActions,
   onQuote,
   onDeleteMessage,
+  onFeedbackMessage,
   onBindQuestionToComposer,
   onUnauthorized,
 }: {
@@ -131,6 +138,7 @@ const SettledRowList = memo(function SettledRowList({
   cardActions?: CardActionHandlers;
   onQuote?: (text: string) => void;
   onDeleteMessage?: (messageId: string) => Promise<void> | void;
+  onFeedbackMessage?: (messageId: string, body: MessageFeedbackRequest) => Promise<void> | void;
   onBindQuestionToComposer?: (question: QuestionRequest) => void;
   onUnauthorized?: () => void;
 }) {
@@ -276,6 +284,7 @@ const SettledRowList = memo(function SettledRowList({
                 cardActions={cardActions}
                 onQuote={onQuote}
                 onDeleteMessage={onDeleteMessage}
+                onFeedbackMessage={onFeedbackMessage}
               />
             )}
           </Fragment>
@@ -306,6 +315,7 @@ export const ThreadView = memo(function ThreadView({
   onOpenArtifact,
   onQuote,
   onDeleteMessage,
+  onFeedbackMessage,
   onBindQuestionToComposer,
   onJumpToLatestChange,
   onUnauthorized,
@@ -646,6 +656,7 @@ export const ThreadView = memo(function ThreadView({
         cardActions={cardActions}
         onQuote={onQuote}
         onDeleteMessage={onDeleteMessage}
+        onFeedbackMessage={onFeedbackMessage}
         onBindQuestionToComposer={onBindQuestionToComposer}
         onUnauthorized={onUnauthorized}
       />

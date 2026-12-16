@@ -11,6 +11,7 @@ import {
 } from "./common";
 import {
   MessageDispositionSchema,
+  MessageFeedbackRatingSchema,
   MessageOriginSchema,
   MessagePartSchema,
   MessageQueueStatusSchema,
@@ -32,7 +33,7 @@ const durableFields = {
 };
 
 // ---------------------------------------------------------------------------
-// Durable session events (15)
+// Durable session events (16)
 // ---------------------------------------------------------------------------
 
 export const MessageCreatedEventSchema = z.looseObject({
@@ -61,6 +62,15 @@ export const MessageDeletedEventSchema = z.looseObject({
   message_id: NonEmptyStringSchema,
 });
 export type MessageDeletedEvent = z.infer<typeof MessageDeletedEventSchema>;
+
+export const MessageFeedbackEventSchema = z.looseObject({
+  ...durableFields,
+  message_id: NonEmptyStringSchema,
+  rating: z.nullable(MessageFeedbackRatingSchema),
+  note: z.optional(z.string()),
+  updated_by: z.optional(NonEmptyStringSchema),
+});
+export type MessageFeedbackEvent = z.infer<typeof MessageFeedbackEventSchema>;
 
 export const RunTriggerSchema = z.enum(["user", "schedule", "event"]);
 export type RunTrigger = z.infer<typeof RunTriggerSchema>;
@@ -195,6 +205,7 @@ export const DURABLE_EVENT_SCHEMAS = {
   "message.created": MessageCreatedEventSchema,
   "message.updated": MessageUpdatedEventSchema,
   "message.deleted": MessageDeletedEventSchema,
+  "message.feedback": MessageFeedbackEventSchema,
   "run.started": RunStartedEventSchema,
   "tool.started": ToolStartedEventSchema,
   "tool.completed": ToolCompletedEventSchema,
@@ -219,6 +230,7 @@ export const KnownDurableEventEnvelopeSchema = z.discriminatedUnion("event", [
   z.looseObject({ event: z.literal("message.created"), data: MessageCreatedEventSchema }),
   z.looseObject({ event: z.literal("message.updated"), data: MessageUpdatedEventSchema }),
   z.looseObject({ event: z.literal("message.deleted"), data: MessageDeletedEventSchema }),
+  z.looseObject({ event: z.literal("message.feedback"), data: MessageFeedbackEventSchema }),
   z.looseObject({ event: z.literal("run.started"), data: RunStartedEventSchema }),
   z.looseObject({ event: z.literal("tool.started"), data: ToolStartedEventSchema }),
   z.looseObject({ event: z.literal("tool.completed"), data: ToolCompletedEventSchema }),

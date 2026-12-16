@@ -62,27 +62,28 @@ Design lineage:
 
 ## 2. Endpoint Surface
 
-| Method & Path                               | Required         | Purpose                                                          |
-| ------------------------------------------- | ---------------- | ---------------------------------------------------------------- |
-| `GET /info`                                 | Yes              | Backend identity, protocol version (`usp/1`), capabilities       |
-| `POST /pair`                                | Yes              | Exchange a one-time pairing code for a device credential         |
-| `DELETE /devices/current`                   | Yes              | Revoke the calling device's credential                           |
-| `GET /sessions`                             | Yes              | Session index with attention and unread counts                   |
-| `GET /attention`                            | Yes              | All pending approvals and open questions (one-shot fetch)        |
-| `GET /events`                               | Yes              | Backend stream: session summaries + attention events             |
-| `GET /sessions/:id/events`                  | Yes              | Session stream: resumable replay + live events                   |
-| `GET /sessions/:id/history`                 | Yes              | Page older durable events (`before_seq`, `limit`)                |
-| `POST /sessions/:id/messages`               | Yes              | Send; steer or queue while a run is active; answer a question    |
-| `DELETE /sessions/:id/messages/:message_id` | `delete_message` | Permanently remove a settled message from the session timeline   |
-| `POST /sessions/:id/read`                   | Yes              | Advance the read cursor (syncs badges, acknowledges escalations) |
-| `POST /sessions`                            | `create_session` | Create a session                                                 |
-| `POST /sessions/:id/stop`                   | `stop`           | Stop the active run, a subagent or tool, or a queued message     |
-| `POST /approvals/resolve`                   | `approvals`      | Resolve one or more approvals with echoed `action_hash`          |
-| `GET /artifacts/:id`                        | `artifacts`      | Fetch a full artifact body (ETag, size bounds)                   |
-| `POST /transcribe`                          | `voice_stt`      | Upload recorded audio, receive a transcript                      |
-| `POST /push/subscriptions`                  | `push`           | Register a Web Push subscription for this device                 |
-| `DELETE /push/subscriptions/:id`            | `push`           | Unregister a push subscription                                   |
-| `POST /presence`                            | Optional         | Report ephemeral device focus/visibility for push suppression    |
+| Method & Path                                     | Required           | Purpose                                                                |
+| ------------------------------------------------- | ------------------ | ---------------------------------------------------------------------- |
+| `GET /info`                                       | Yes                | Backend identity, protocol version (`usp/1`), capabilities             |
+| `POST /pair`                                      | Yes                | Exchange a one-time pairing code for a device credential               |
+| `DELETE /devices/current`                         | Yes                | Revoke the calling device's credential                                 |
+| `GET /sessions`                                   | Yes                | Session index with attention and unread counts                         |
+| `GET /attention`                                  | Yes                | All pending approvals and open questions (one-shot fetch)              |
+| `GET /events`                                     | Yes                | Backend stream: session summaries + attention events                   |
+| `GET /sessions/:id/events`                        | Yes                | Session stream: resumable replay + live events                         |
+| `GET /sessions/:id/history`                       | Yes                | Page older durable events (`before_seq`, `limit`)                      |
+| `POST /sessions/:id/messages`                     | Yes                | Send; steer or queue while a run is active; answer a question          |
+| `DELETE /sessions/:id/messages/:message_id`       | `delete_message`   | Permanently remove a settled message from the session timeline         |
+| `PUT /sessions/:id/messages/:message_id/feedback` | `message_feedback` | Rate (or clear the rating of) a proactive assistant message with +1/-1 |
+| `POST /sessions/:id/read`                         | Yes                | Advance the read cursor (syncs badges, acknowledges escalations)       |
+| `POST /sessions`                                  | `create_session`   | Create a session                                                       |
+| `POST /sessions/:id/stop`                         | `stop`             | Stop the active run, a subagent or tool, or a queued message           |
+| `POST /approvals/resolve`                         | `approvals`        | Resolve one or more approvals with echoed `action_hash`                |
+| `GET /artifacts/:id`                              | `artifacts`        | Fetch a full artifact body (ETag, size bounds)                         |
+| `POST /transcribe`                                | `voice_stt`        | Upload recorded audio, receive a transcript                            |
+| `POST /push/subscriptions`                        | `push`             | Register a Web Push subscription for this device                       |
+| `DELETE /push/subscriptions/:id`                  | `push`             | Unregister a push subscription                                         |
+| `POST /presence`                                  | Optional           | Report ephemeral device focus/visibility for push suppression          |
 
 ### Capability Negotiation (`GET /info`)
 
@@ -111,6 +112,7 @@ Backends declare what they support; the client hides controls for anything absen
         "artifacts": true,
         "voice_stt": true,
         "delete_message": true,
+        "message_feedback": true,
         "push": { "vapid_public_key": "BExamplePublicKey...", "sealed_previews": true }
     }
 }
@@ -253,6 +255,7 @@ Durable events (persisted in the session log; all carry `seq`, `ts`, and SSE `id
 | -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `message.created`    | `message_id`, `role` (`user\|assistant\|system`), `origin` (`user\|schedule\|proactive`), `channel?`, `idempotency_key?`, `disposition?` (`started\|steered\|queued\|handled`), `reply_to?`, `option_id?`, `parts[]` |
 | `message.updated`    | `message_id`, `status` (`started\|canceled`)                                                                                                                                                                         |
+| `message.feedback`   | `message_id`, `rating` (`up\|down\|null`), `note?`, `updated_by?`                                                                                                                                                    |
 | `message.deleted`    | `message_id`                                                                                                                                                                                                         |
 | `run.started`        | `run_id`, `trigger` (`user\|schedule\|event`), `model?`                                                                                                                                                              |
 | `tool.started`       | `tool_call_id`, `name`, `label`, `args_preview`, `run_id?`, `approval_id?`, `subagent_id?`                                                                                                                           |
@@ -349,6 +352,25 @@ queued messages and handled slash commands) from the session timeline across all
   tombstones and strictly monotonic `seq` numbers.
 - Removes the message from the UI timeline without rewriting immutable backend transcripts or LLM
   memory unless a backend explicitly supports it.
+
+### `PUT /sessions/:id/messages/:message_id/feedback`
+
+`{"rating": "up" | "down" | null, "note": "..."}`. Records the user's +1/-1 on an assistant message
+(clients offer it only on `origin: "proactive" | "schedule"` messages) and replaces any previous
+rating. `rating: null` clears it. Responds `200` with
+`{"message_id": "...", "rating": "up" | "down" | null, "note?": "...", "updated_at": "..."}`.
+
+- Capability-gated by `message_feedback` in `GET /info` (`501 capability_unsupported` otherwise);
+  requires an authenticated credential holding both `read` and `send` scopes.
+- `note` is optional, trimmed, at most 500 characters, and omitted when empty or when
+  `rating` is `null`. Malformed payloads return `400 invalid_request`.
+- Returns `404 not_found` for unknown sessions, unknown messages, or deleted messages, and
+  `409 invalid_request` when the target is not an assistant message.
+- Appends a durable `message.feedback` event
+  (`{"message_id": "...", "rating": ..., "note?": "...", "updated_by?": "<device_id>"}`) so ratings
+  sync live across devices and replay in `session.snapshot`, history, and SSE resume. The latest
+  event per `message_id` wins. Backends omit `message.feedback` events for deleted messages.
+- Feedback is a signal for the backend and agent to consume; USP does not prescribe how it is used.
 
 ### `POST /sessions/:id/stop`
 

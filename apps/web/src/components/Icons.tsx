@@ -187,3 +187,15 @@ export const TrashIcon = (p: IconProps) => (
     <path d="M6.5 7l.8 11.5a2 2 0 0 0 2 1.85h5.4a2 2 0 0 0 2-1.85L17.5 7" />
   </Svg>
 );
+export const ThumbsUpIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M7 10v11" />
+    <path d="M15 5.9 14 10h5.8a2 2 0 0 1 1.9 2.6l-2.3 8a2 2 0 0 1-1.9 1.4H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.8a2 2 0 0 0 1.8-1.1L12 2.5a3.1 3.1 0 0 1 3 3.4Z" />
+  </Svg>
+);
+export const ThumbsDownIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M17 14V3" />
+    <path d="M9 18.1 10 14H4.2a2 2 0 0 1-1.9-2.6l2.3-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.8a2 2 0 0 0-1.8 1.1L12 21.5a3.1 3.1 0 0 1-3-3.4Z" />
+  </Svg>
+);

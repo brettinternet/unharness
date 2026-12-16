@@ -1,3 +1,4 @@
+import type { MessageFeedbackRequest } from "@unharness/protocol";
 import {
   lazy,
   memo,
@@ -16,7 +17,14 @@ import {
 import type { ArtifactRef, MessageRow } from "../lib/timeline";
 import { useCopyFeedback } from "../lib/useCopyFeedback";
 import type { CardActionHandlers } from "./CardArtifactView";
-import { CheckIcon, CopyIcon, MoreHorizontalIcon, QuoteIcon } from "./Icons";
+import {
+  CheckIcon,
+  CopyIcon,
+  MoreHorizontalIcon,
+  QuoteIcon,
+  ThumbsDownIcon,
+  ThumbsUpIcon,
+} from "./Icons";
 import { InlineArtifactPreview, type OpenArtifactFn } from "./InlineArtifactPreview";
 import { MarkdownContent } from "./MarkdownContent";
 
@@ -196,19 +204,78 @@ function MessageOverflowTrigger({
   );
 }
 
+type FeedbackChange = (body: MessageFeedbackRequest) => Promise<void> | void;
+
+function MessageFeedbackNote({
+  initial,
+  onSubmit,
+  onClose,
+}: {
+  initial: string;
+  onSubmit: (note: string) => void;
+  onClose: () => void;
+}) {
+  const [value, setValue] = useState(initial);
+  return (
+    <form
+      data-testid="feedback-note-form"
+      className="flex items-center gap-2 text-xs"
+      onSubmit={(event) => {
+        event.preventDefault();
+        onSubmit(value.trim());
+      }}
+    >
+      <input
+        // biome-ignore lint/a11y/noAutofocus: the note field opens on explicit user action
+        autoFocus
+        data-testid="feedback-note-input"
+        aria-label="Feedback note"
+        placeholder="What went wrong?"
+        maxLength={500}
+        value={value}
+        onChange={(event) => setValue(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === "Escape") {
+            event.preventDefault();
+            event.stopPropagation();
+            onClose();
+          }
+        }}
+        className="min-w-0 flex-1 rounded-lg border border-[var(--border-subtle)] bg-transparent px-2 py-1 text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
+      />
+      <button
+        type="button"
+        data-testid="feedback-note-cancel"
+        onClick={onClose}
+        className="state-transition rounded-lg px-1.5 py-1 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+      >
+        Cancel
+      </button>
+    </form>
+  );
+}
+
 function MessageActions({
   text,
   timestamp,
   onQuote,
   onRemove,
   deleting = false,
+  feedback,
+  onFeedback,
 }: {
   text: string;
   timestamp?: string;
   onQuote?: () => void;
   onRemove?: () => void;
   deleting?: boolean;
+  /** Current rating; only meaningful when `onFeedback` is provided. */
+  feedback?: MessageRow["feedback"];
+  onFeedback?: FeedbackChange;
 }) {
+  const [editingNote, setEditingNote] = useState(false);
+  const rating = feedback?.rating;
+  const savedNote = feedback?.note;
   const { copied: copiedMarkdown, copy: copyMarkdown } = useCopyFeedback(text);
   const [copiedClean, setCopiedClean] = useState(false);
   const cleanTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -231,59 +298,127 @@ function MessageActions({
   const btnCls =
     "touch-target state-transition flex items-center justify-center rounded-xl hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]";
 
-  if (!hasText && !hasOverflow && !time) {
+  if (!hasText && !hasOverflow && !time && !onFeedback) {
     return null;
   }
 
+  const activeCls = "bg-[var(--surface-subtle)] text-[var(--text-primary)]";
+  const handleRate = (next: "up" | "down") => {
+    if (!onFeedback) return;
+    if (rating === next) {
+      setEditingNote(false);
+      void onFeedback({ rating: null });
+      return;
+    }
+    void onFeedback({ rating: next });
+    setEditingNote(next === "down");
+  };
+
   return (
-    <div
-      data-testid="message-actions"
-      className="flex items-center gap-0.5 text-xs text-[var(--text-muted)]"
-    >
-      {hasText ? (
-        <button
-          type="button"
-          data-testid="copy-message-button"
-          aria-label="Copy message"
-          title="Copy text"
-          onClick={handleCopyClean}
-          className={`${btnCls} -ml-2.5`}
-        >
-          {copiedClean ? <CheckIcon size={14} /> : <CopyIcon size={14} />}
-        </button>
-      ) : null}
-      {hasText && onQuote ? (
-        <button
-          type="button"
-          data-testid="quote-message-button"
-          aria-label="Quote message"
-          title="Quote in reply"
-          onMouseDown={(event) => event.preventDefault()}
-          onClick={onQuote}
-          className={btnCls}
-        >
-          <QuoteIcon size={14} />
-        </button>
-      ) : null}
-      {hasOverflow ? (
-        <MessageOverflowTrigger
-          mode="assistant"
-          align="start"
-          text={text}
-          onCopyMarkdown={copyMarkdown}
-          onRemove={onRemove}
-          deleting={deleting}
-          copied={copiedMarkdown}
-          triggerClassName={`touch-target rounded-xl ${hasText ? "" : "-ml-2.5"}`}
+    <>
+      <div
+        data-testid="message-actions"
+        className="flex items-center gap-0.5 text-xs text-[var(--text-muted)]"
+      >
+        {hasText ? (
+          <button
+            type="button"
+            data-testid="copy-message-button"
+            aria-label="Copy message"
+            title="Copy text"
+            onClick={handleCopyClean}
+            className={`${btnCls} -ml-2.5`}
+          >
+            {copiedClean ? <CheckIcon size={14} /> : <CopyIcon size={14} />}
+          </button>
+        ) : null}
+        {hasText && onQuote ? (
+          <button
+            type="button"
+            data-testid="quote-message-button"
+            aria-label="Quote message"
+            title="Quote in reply"
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={onQuote}
+            className={btnCls}
+          >
+            <QuoteIcon size={14} />
+          </button>
+        ) : null}
+        {onFeedback ? (
+          <>
+            <button
+              type="button"
+              data-testid="feedback-up-button"
+              aria-label="Good message"
+              title="Good message"
+              aria-pressed={rating === "up"}
+              onClick={() => handleRate("up")}
+              className={`${btnCls} ${rating === "up" ? activeCls : ""}`}
+            >
+              <ThumbsUpIcon size={14} />
+            </button>
+            <button
+              type="button"
+              data-testid="feedback-down-button"
+              aria-label="Bad message"
+              title="Bad message"
+              aria-pressed={rating === "down"}
+              onClick={() => handleRate("down")}
+              className={`${btnCls} ${rating === "down" ? activeCls : ""}`}
+            >
+              <ThumbsDownIcon size={14} />
+            </button>
+          </>
+        ) : null}
+        {hasOverflow ? (
+          <MessageOverflowTrigger
+            mode="assistant"
+            align="start"
+            text={text}
+            onCopyMarkdown={copyMarkdown}
+            onRemove={onRemove}
+            deleting={deleting}
+            copied={copiedMarkdown}
+            triggerClassName={`touch-target rounded-xl ${hasText ? "" : "-ml-2.5"}`}
+          />
+        ) : null}
+        {time ? (
+          <time dateTime={timestamp} title={fullTime ?? undefined} className="ml-1">
+            <span aria-hidden={fullTime ? "true" : undefined}>{time}</span>
+            {fullTime ? <span className="sr-only">{fullTime}</span> : null}
+          </time>
+        ) : null}
+      </div>
+      {onFeedback && rating === "down" && editingNote ? (
+        <MessageFeedbackNote
+          initial={savedNote ?? ""}
+          onClose={() => setEditingNote(false)}
+          onSubmit={(note) => {
+            setEditingNote(false);
+            if (note.length > 0 || savedNote !== undefined) {
+              void onFeedback(note.length > 0 ? { rating: "down", note } : { rating: "down" });
+            }
+          }}
         />
       ) : null}
-      {time ? (
-        <time dateTime={timestamp} title={fullTime ?? undefined} className="ml-1">
-          <span aria-hidden={fullTime ? "true" : undefined}>{time}</span>
-          {fullTime ? <span className="sr-only">{fullTime}</span> : null}
-        </time>
+      {onFeedback && rating === "down" && !editingNote && savedNote ? (
+        <p
+          data-testid="feedback-note"
+          className="flex items-center gap-2 text-xs text-[var(--text-muted)]"
+        >
+          <span className="min-w-0 break-words">{savedNote}</span>
+          <button
+            type="button"
+            data-testid="feedback-note-edit"
+            onClick={() => setEditingNote(true)}
+            className="state-transition shrink-0 hover:text-[var(--text-primary)]"
+          >
+            Edit
+          </button>
+        </p>
       ) : null}
-    </div>
+    </>
   );
 }
 
@@ -504,6 +639,7 @@ export const MessageRowView = memo(function MessageRowView({
   cardActions,
   onQuote,
   onDeleteMessage,
+  onFeedbackMessage,
 }: {
   row: MessageRow;
   backendId: string;
@@ -515,6 +651,7 @@ export const MessageRowView = memo(function MessageRowView({
   cardActions?: CardActionHandlers;
   onQuote?: (text: string) => void;
   onDeleteMessage?: (messageId: string) => Promise<void> | void;
+  onFeedbackMessage?: (messageId: string, body: MessageFeedbackRequest) => Promise<void> | void;
 }) {
   const articleRef = useRef<HTMLElement | null>(null);
   const [deleting, setDeleting] = useState(false);
@@ -556,6 +693,10 @@ export const MessageRowView = memo(function MessageRowView({
     );
   }
 
+  const canRate =
+    onFeedbackMessage !== undefined &&
+    !row.live &&
+    (row.origin === "proactive" || row.origin === "schedule");
   const seqEnd = Number.isFinite(row.endSeq) ? row.endSeq : undefined;
   const searchMatchAttr = searchActive ? "active" : undefined;
   const searchHighlightAttr = searchHighlighted ? "true" : undefined;
@@ -623,6 +764,8 @@ export const MessageRowView = memo(function MessageRowView({
           onQuote={row.text.length > 0 ? handleQuoteMessage : undefined}
           onRemove={onDeleteMessage ? handleDelete : undefined}
           deleting={deleting}
+          feedback={canRate ? row.feedback : undefined}
+          onFeedback={canRate ? (body) => onFeedbackMessage?.(row.messageId, body) : undefined}
         />
       ) : null}
     </article>

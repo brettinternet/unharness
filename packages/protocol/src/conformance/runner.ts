@@ -10,6 +10,7 @@ import {
   runTransportCheck,
 } from "./checks/auth";
 import { runDeleteMessageCheck } from "./checks/delete-message";
+import { runMessageFeedbackCheck } from "./checks/message-feedback";
 import { runMessageChecks } from "./checks/messages";
 import { runPresenceCheck } from "./checks/presence";
 import { runStreamChecks } from "./checks/streams";
@@ -99,6 +100,7 @@ export async function runConformanceSuite(
     await runStreamChecks(ctx);
     await runMessageChecks(ctx);
     await runDeleteMessageCheck(ctx);
+    await runMessageFeedbackCheck(ctx);
     await runPresenceCheck(ctx);
     await runApprovalChecks(ctx);
   } finally {

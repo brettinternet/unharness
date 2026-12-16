@@ -16,7 +16,7 @@ import type {
   ThinkingDeltaEvent,
   ToolProgressEvent,
 } from "../schemas/events";
-import type { MessagePart } from "../schemas/messages";
+import type { MessagePart, MessageRole } from "../schemas/messages";
 import type { QuestionRequest } from "../schemas/questions";
 import type {
   AttentionResponse,
@@ -107,6 +107,7 @@ export class SessionEventLog {
 
   private readonly events: KnownDurableEventEnvelope[] = [];
   private readonly createdMessageIds = new Set<string>();
+  private readonly messageRoles = new Map<string, MessageRole>();
   private readonly deletedMessageIds = new Set<string>();
   private readonly queuedMessageIds = new Set<string>();
   private readonly activeRuns = new Map<string, ActiveRun>();
@@ -198,6 +199,10 @@ export class SessionEventLog {
     return this.createdMessageIds.has(messageId);
   }
 
+  getMessageRole(messageId: string): MessageRole | undefined {
+    return this.messageRoles.get(messageId);
+  }
+
   isMessageDeleted(messageId: string): boolean {
     return this.deletedMessageIds.has(messageId);
   }
@@ -207,7 +212,11 @@ export class SessionEventLog {
   }
 
   private isSupersededByDelete(envelope: KnownDurableEventEnvelope): boolean {
-    if (envelope.event === "message.created" || envelope.event === "message.updated") {
+    if (
+      envelope.event === "message.created" ||
+      envelope.event === "message.updated" ||
+      envelope.event === "message.feedback"
+    ) {
       return this.deletedMessageIds.has(envelope.data.message_id);
     }
     return false;
@@ -308,6 +317,7 @@ export class SessionEventLog {
       }
       case "message.created": {
         this.createdMessageIds.add(envelope.data.message_id);
+        this.messageRoles.set(envelope.data.message_id, envelope.data.role);
         this.messagePartials.delete(envelope.data.message_id);
         if (envelope.data.disposition === "queued") {
           this.queuedMessageIds.add(envelope.data.message_id);
@@ -490,6 +500,7 @@ export class SessionEventLog {
     this.readSeq = 0;
     this.events.length = 0;
     this.createdMessageIds.clear();
+    this.messageRoles.clear();
     this.deletedMessageIds.clear();
     this.queuedMessageIds.clear();
     this.activeRuns.clear();

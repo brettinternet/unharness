@@ -33,6 +33,8 @@ import {
 import {
   AttachmentSchema,
   ClientContextSchema,
+  MessageFeedbackRequestSchema,
+  MessageFeedbackResponseSchema,
   MessagePartSchema,
   SendMessageRequestSchema,
   SendMessageResponseSchema,
@@ -143,6 +145,8 @@ export function generateOpenApiDocument(): JsonObject {
     ClientContext: toComponentSchema(ClientContextSchema),
     SendMessageRequest: toComponentSchema(SendMessageRequestSchema),
     SendMessageResponse: toComponentSchema(SendMessageResponseSchema),
+    MessageFeedbackRequest: toComponentSchema(MessageFeedbackRequestSchema),
+    MessageFeedbackResponse: toComponentSchema(MessageFeedbackResponseSchema),
     StopRequest: toComponentSchema(StopRequestSchema),
     StopResponse: toComponentSchema(StopResponseSchema),
     ApprovalOption: toComponentSchema(ApprovalOptionSchema),
@@ -480,6 +484,37 @@ export function generateOpenApiDocument(): JsonObject {
             "404": problemErrorResponse("Session or message not found"),
             "409": problemErrorResponse("Queued message must be canceled before removal"),
             "501": problemErrorResponse("delete_message capability unsupported"),
+            ...defaultAuthErrors,
+          },
+        },
+      },
+      "/sessions/{id}/messages/{message_id}/feedback": {
+        put: {
+          operationId: "setMessageFeedback",
+          summary: "Rate (or clear the rating of) a settled assistant message",
+          parameters: [
+            sessionIdParam,
+            {
+              name: "message_id",
+              in: "path",
+              required: true,
+              description: "Opaque identifier of the assistant message being rated",
+              schema: { type: "string", minLength: 1 },
+            },
+          ],
+          requestBody: {
+            required: true,
+            content: jsonContent("MessageFeedbackRequest"),
+          },
+          responses: {
+            "200": {
+              description: "Feedback recorded",
+              content: jsonContent("MessageFeedbackResponse"),
+            },
+            "400": problemErrorResponse("Invalid feedback payload"),
+            "404": problemErrorResponse("Session or message not found, or message deleted"),
+            "409": problemErrorResponse("Target is not an assistant message"),
+            "501": problemErrorResponse("message_feedback capability unsupported"),
             ...defaultAuthErrors,
           },
         },

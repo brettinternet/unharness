@@ -6,6 +6,7 @@ import {
   type DurableEventType,
   HistoryQuerySchema,
   type InfoResponse,
+  MessageFeedbackRequestSchema,
   PairRequestSchema,
   type PairResponse,
   PushSubscriptionRequestSchema,
@@ -627,6 +628,7 @@ export async function startReferenceServer(
           artifacts: true,
           voice_stt: true,
           delete_message: true,
+          message_feedback: true,
           push:
             pushEnabled && vapidPublicKey !== null
               ? {
@@ -958,6 +960,53 @@ export async function startReferenceServer(
           session_id: record.session_id,
           expires_at: new Date(record.expires_at).toISOString(),
         },
+        200,
+      );
+    }
+
+    // PUT /usp/v1/sessions/:id/messages/:message_id/feedback (scopes: read + send)
+    const feedbackMatch = /^\/sessions\/([^/]+)\/messages\/([^/]+)\/feedback$/.exec(subPath);
+    if (method === "PUT" && feedbackMatch?.[1] !== undefined && feedbackMatch[2] !== undefined) {
+      const auth = await registry.authenticateRequest(request, {
+        requiredScopes: ["read", "send"],
+        allowedOrigins: getAllowedOrigins(),
+      });
+      if (!auth.ok) {
+        return auth.response();
+      }
+      const bodyResult = await readBoundedJsonBody(request, 4 * 1024);
+      if (!bodyResult.ok) {
+        return bodyResult.response;
+      }
+      const parsed = MessageFeedbackRequestSchema.safeParse(bodyResult.data);
+      if (!parsed.success) {
+        return problemResponse(400, "invalid_request", { detail: parsed.error.message });
+      }
+      const sessionId = decodeURIComponent(feedbackMatch[1]);
+      const messageId = decodeURIComponent(feedbackMatch[2]);
+      const session = hub.getSession(sessionId);
+      if (session === null) {
+        return problemResponse(404, "not_found", { detail: `Session "${sessionId}" not found` });
+      }
+      if (!session.hasMessage(messageId) || session.isMessageDeleted(messageId)) {
+        return problemResponse(404, "not_found", { detail: `Message "${messageId}" not found` });
+      }
+      if (session.getMessageRole(messageId) !== "assistant") {
+        return problemResponse(409, "invalid_request", {
+          title: "Not An Assistant Message",
+          detail: `Message "${messageId}" is not an assistant message`,
+        });
+      }
+      const { rating } = parsed.data;
+      const note = rating === null ? "" : (parsed.data.note?.trim() ?? "");
+      const result = simulator.appendDurable(session, "message.feedback", {
+        message_id: messageId,
+        rating,
+        ...(note ? { note } : {}),
+        updated_by: auth.device.device_id,
+      });
+      return jsonResponse(
+        { message_id: messageId, rating, ...(note ? { note } : {}), updated_at: result.data.ts },
         200,
       );
     }

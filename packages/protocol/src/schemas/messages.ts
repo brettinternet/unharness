@@ -1,5 +1,10 @@
 import * as z from "zod/mini";
-import { BusyModeSchema, IdempotencyKeySchema, NonEmptyStringSchema } from "./common";
+import {
+  BusyModeSchema,
+  IdempotencyKeySchema,
+  NonEmptyStringSchema,
+  TimestampSchema,
+} from "./common";
 
 export const TextPartSchema = z.looseObject({
   type: z.literal("text"),
@@ -103,3 +108,22 @@ export const StopResponseSchema = z.looseObject({
   target_id: z.optional(NonEmptyStringSchema),
 });
 export type StopResponse = z.infer<typeof StopResponseSchema>;
+
+export const MessageFeedbackRatingSchema = z.enum(["up", "down"]);
+export type MessageFeedbackRating = z.infer<typeof MessageFeedbackRatingSchema>;
+
+export const MESSAGE_FEEDBACK_NOTE_MAX_LENGTH = 500;
+
+export const MessageFeedbackRequestSchema = z.looseObject({
+  rating: z.nullable(MessageFeedbackRatingSchema),
+  note: z.optional(z.string().check(z.maxLength(MESSAGE_FEEDBACK_NOTE_MAX_LENGTH))),
+});
+export type MessageFeedbackRequest = z.infer<typeof MessageFeedbackRequestSchema>;
+
+export const MessageFeedbackResponseSchema = z.looseObject({
+  message_id: NonEmptyStringSchema,
+  rating: z.nullable(MessageFeedbackRatingSchema),
+  note: z.optional(z.string()),
+  updated_at: TimestampSchema,
+});
+export type MessageFeedbackResponse = z.infer<typeof MessageFeedbackResponseSchema>;

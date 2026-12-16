@@ -1290,4 +1290,164 @@ describe("DELETE /sessions/:id/messages/:message_id (UNH-55)", () => {
       ).toBe(false);
     }
   });
+
+  test("enforces message_feedback capability, read+send scopes, validation, assistant-only target, deleted 404, live sync, snapshot/history, and SQLite restart persistence", async () => {
+    const dbPath = makeTempDbPath("message-feedback.sqlite");
+    const handle = trackServer(
+      await startReferenceServer({ port: 0, dbPath, stepDelayMs: 5, webDistDir: false }),
+    );
+
+    const fullUser = await pairBearer(handle, "Phone", ["read", "send", "approve"]);
+    const secondDevice = await pairBearer(handle, "Laptop", ["read", "send"]);
+    const sendOnly = await pairBearer(handle, "Shortcut", ["send"]);
+    const readOnly = await pairBearer(handle, "Monitor", ["read"]);
+
+    const infoRes = await fetch(`${handle.url}${USP_BASE_PATH}/info`, {
+      headers: { Authorization: `Bearer ${fullUser.token}` },
+    });
+    expect(((await infoRes.json()) as InfoResponse).capabilities.message_feedback).toBe(true);
+
+    const session = handle.hub.getSession("main");
+    if (!session) throw new Error("Expected default main session");
+    handle.simulator.appendDurable(session, "message.created", {
+      message_id: "msg_fb_asst",
+      role: "assistant",
+      origin: "proactive",
+      parts: [{ type: "text", text: "Morning briefing" }],
+    });
+    handle.simulator.appendDurable(session, "message.created", {
+      message_id: "msg_fb_user",
+      role: "user",
+      origin: "user",
+      parts: [{ type: "text", text: "hello" }],
+    });
+    handle.simulator.appendDurable(session, "message.created", {
+      message_id: "msg_fb_sys",
+      role: "system",
+      origin: "user",
+      parts: [{ type: "text", text: "Status: idle" }],
+    });
+    handle.simulator.appendDurable(session, "message.created", {
+      message_id: "msg_fb_gone",
+      role: "assistant",
+      origin: "proactive",
+      parts: [{ type: "text", text: "removed" }],
+    });
+    handle.simulator.appendDurable(session, "message.deleted", { message_id: "msg_fb_gone" });
+    const baselineSeq = session.getLastSeq();
+    const epoch = session.getEpoch();
+
+    const put = (baseUrl: string, token: string | null, id: string, body: unknown, sid = "main") =>
+      fetch(`${baseUrl}${USP_BASE_PATH}/sessions/${sid}/messages/${id}/feedback`, {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+          ...(token === null ? {} : { Authorization: `Bearer ${token}` }),
+        },
+        body: typeof body === "string" ? body : JSON.stringify(body),
+      });
+    const putMain = (token: string | null, id: string, body: unknown, sid = "main") =>
+      put(handle.url, token, id, body, sid);
+
+    expect((await putMain(null, "msg_fb_asst", { rating: "up" })).status).toBe(401);
+    for (const token of [sendOnly.token, readOnly.token]) {
+      const res = await putMain(token, "msg_fb_asst", { rating: "up" });
+      expect(res.status).toBe(403);
+      expect(((await res.json()) as { code: string }).code).toBe("forbidden");
+    }
+    expect(session.getLastSeq()).toBe(baselineSeq);
+
+    // Validation, target and existence checks.
+    for (const bad of [{ rating: "sideways" }, {}, { rating: "up", note: "x".repeat(501) }, "{"]) {
+      const res = await putMain(fullUser.token, "msg_fb_asst", bad);
+      expect(res.status).toBe(400);
+      expect(((await res.json()) as { code: string }).code).toBe("invalid_request");
+    }
+    for (const id of ["msg_fb_user", "msg_fb_sys"]) {
+      const res = await putMain(fullUser.token, id, { rating: "up" });
+      expect(res.status).toBe(409);
+      expect(((await res.json()) as { code: string }).code).toBe("invalid_request");
+    }
+    for (const [id, sid] of [
+      ["msg_nonexistent", "main"],
+      ["msg_fb_gone", "main"],
+      ["msg_fb_asst", "missing"],
+    ] as const) {
+      const res = await putMain(fullUser.token, id, { rating: "up" }, sid);
+      expect(res.status).toBe(404);
+      expect(((await res.json()) as { code: string }).code).toBe("not_found");
+    }
+    expect(session.getLastSeq()).toBe(baselineSeq);
+
+    // Live sync across devices.
+    const streamB = collectSseUntil(
+      `${handle.url}${USP_BASE_PATH}/sessions/main/events`,
+      { Authorization: `Bearer ${secondDevice.token}`, "Last-Event-ID": `${epoch}:${baselineSeq}` },
+      (frames) => frames.filter((f) => f.event === "message.feedback").length >= 4,
+    );
+    await Bun.sleep(25);
+
+    const upRes = await putMain(fullUser.token, "msg_fb_asst", { rating: "up" });
+    expect(upRes.status).toBe(200);
+    const downRes = await putMain(fullUser.token, "msg_fb_asst", {
+      rating: "down",
+      note: "  too long  ",
+    });
+    expect(downRes.status).toBe(200);
+    const downBody = (await downRes.json()) as Record<string, unknown>;
+    expect(downBody).toMatchObject({ message_id: "msg_fb_asst", rating: "down", note: "too long" });
+    expect(typeof downBody.updated_at).toBe("string");
+    const clearRes = await putMain(fullUser.token, "msg_fb_asst", { rating: null, note: "stale" });
+    expect(clearRes.status).toBe(200);
+    expect(await clearRes.json()).not.toHaveProperty("note");
+    // Final state persisted across restart: down + note.
+    const finalRes = await putMain(fullUser.token, "msg_fb_asst", {
+      rating: "down",
+      note: "final",
+    });
+    expect(finalRes.status).toBe(200);
+
+    const framesB = (await streamB).filter((f) => f.event === "message.feedback");
+    expect(framesB.map((f) => JSON.parse(f.data))).toMatchObject([
+      { message_id: "msg_fb_asst", rating: "up" },
+      { rating: "down", note: "too long" },
+      { rating: null },
+      { rating: "down", note: "final" },
+    ]);
+    for (const f of framesB) expect(f.id).toBeDefined();
+    expect(JSON.parse(framesB[0]?.data ?? "{}").updated_by).toBeString();
+    expect(JSON.parse(framesB[2]?.data ?? "{}")).not.toHaveProperty("note");
+
+    // History includes feedback events (and never for deleted messages).
+    const historyRes = await fetch(
+      `${handle.url}${USP_BASE_PATH}/sessions/main/history?limit=100`,
+      { headers: { Authorization: `Bearer ${fullUser.token}` } },
+    );
+    const history = (await historyRes.json()) as HistoryResponse;
+    expect(history.events.filter((e) => e.event === "message.feedback")).toHaveLength(4);
+
+    // Restart: feedback persists and role tracking is rehydrated.
+    handle.stop();
+    const restarted = trackServer(
+      await startReferenceServer({ port: 0, dbPath, stepDelayMs: 5, webDistDir: false }),
+    );
+    const frames = await collectSseUntil(
+      `${restarted.url}${USP_BASE_PATH}/sessions/main/events`,
+      { Authorization: `Bearer ${fullUser.token}` },
+      (fs) => fs.some((f) => f.event === "replay.complete"),
+    );
+    const snap = JSON.parse(frames.find((f) => f.event === "session.snapshot")?.data ?? "{}") as {
+      events: Array<{ event: string; data: { message_id?: string; rating?: string | null } }>;
+    };
+    const persisted = snap.events.filter((e) => e.event === "message.feedback");
+    expect(persisted).toHaveLength(4);
+    expect(persisted[3]?.data).toMatchObject({ message_id: "msg_fb_asst", rating: "down" });
+
+    expect((await put(restarted.url, fullUser.token, "msg_fb_user", { rating: "up" })).status).toBe(
+      409,
+    );
+    expect((await put(restarted.url, fullUser.token, "msg_fb_asst", { rating: "up" })).status).toBe(
+      200,
+    );
+  });
 });

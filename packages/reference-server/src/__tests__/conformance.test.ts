@@ -66,8 +66,9 @@ describe("USP conformance suite against reference-server", () => {
       );
       expect(nonTlsSkipped).toEqual([]);
       expect(report.checks.find((c) => c.id === "messages.delete_message")?.status).toBe("pass");
+      expect(report.checks.find((c) => c.id === "messages.message_feedback")?.status).toBe("pass");
       expect(report.checks.find((c) => c.id === "presence.device_presence")?.status).toBe("pass");
-      expect(report.summary.passed).toBe(18);
+      expect(report.summary.passed).toBe(19);
     } finally {
       handle.stop();
     }
@@ -118,8 +119,9 @@ describe("USP conformance suite against reference-server", () => {
       expect(parsed.protocol).toBe("usp/1");
       expect(parsed.summary.failed).toBe(0);
       expect(parsed.checks.find((c) => c.id === "messages.delete_message")?.status).toBe("pass");
+      expect(parsed.checks.find((c) => c.id === "messages.message_feedback")?.status).toBe("pass");
       expect(parsed.checks.find((c) => c.id === "presence.device_presence")?.status).toBe("pass");
-      expect(parsed.summary.passed).toBe(18);
+      expect(parsed.summary.passed).toBe(19);
     } finally {
       handle.stop();
     }
@@ -159,6 +161,7 @@ describe("USP conformance suite against reference-server", () => {
         if (req.method === "GET" && url.pathname === "/usp/v1/info" && upstream.status === 200) {
           const info = (await upstream.json()) as { capabilities: Record<string, unknown> };
           info.capabilities.delete_message = false;
+          info.capabilities.message_feedback = false;
           return new Response(JSON.stringify(info), {
             status: 200,
             headers: { "Content-Type": "application/json" },
@@ -178,6 +181,7 @@ describe("USP conformance suite against reference-server", () => {
       expect(report.ok).toBe(true);
       expect(report.summary.failed).toBe(0);
       expect(report.checks.find((c) => c.id === "messages.delete_message")?.status).toBe("skip");
+      expect(report.checks.find((c) => c.id === "messages.message_feedback")?.status).toBe("skip");
       expect(report.checks.find((c) => c.id === "presence.device_presence")?.status).toBe("skip");
     } finally {
       proxy.stop(true);

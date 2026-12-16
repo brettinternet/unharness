@@ -1,4 +1,4 @@
-import type { QuestionRequest } from "@unharness/protocol";
+import type { MessageFeedbackRequest, QuestionRequest } from "@unharness/protocol";
 import {
   lazy,
   Suspense,
@@ -247,6 +247,7 @@ export function Shell({
   const canSend = backend.scopes.includes("send");
   const canApprove = backend.scopes.includes("approve") && backend.capabilities.approvals !== false;
   const canDeleteMessage = backend.capabilities.delete_message === true && canRead && canSend;
+  const canFeedbackMessage = backend.capabilities.message_feedback === true && canRead && canSend;
 
   const totalNeedsYouCount =
     Object.keys(backend.pendingApprovals).length + Object.keys(backend.openQuestions).length;
@@ -494,6 +495,25 @@ export function Shell({
     [backend.origin, noticeManager, onUnauthorized, sessionId],
   );
 
+  const handleFeedbackMessage = useCallback(
+    async (messageId: string, body: MessageFeedbackRequest) => {
+      try {
+        const { setMessageFeedback } = await import("../lib/session-actions");
+        await setMessageFeedback(backend.origin, sessionId, messageId, body);
+      } catch (err) {
+        if (err instanceof UspApiError && err.status === 401) {
+          onUnauthorized?.();
+          return;
+        }
+        noticeManager.push({
+          id: `feedback-error:${messageId}`,
+          message: err instanceof Error ? err.message : "Could not save feedback",
+        });
+      }
+    },
+    [backend.origin, noticeManager, onUnauthorized, sessionId],
+  );
+
   const settingsPresence = useAnimatedPresence(settingsOpen);
 
   const { handleReviseDraft: handleReviseDraftFromViewer, cardActions: viewerCardActions } =
@@ -643,6 +663,7 @@ export function Shell({
                 onOpenArtifact={artifacts.openArtifact}
                 onQuote={canSend ? handleQuoteText : undefined}
                 onDeleteMessage={canDeleteMessage ? handleDeleteMessage : undefined}
+                onFeedbackMessage={canFeedbackMessage ? handleFeedbackMessage : undefined}
                 onBindQuestionToComposer={handleBindQuestionToComposer}
                 onJumpToLatestChange={handleJumpToLatestChange}
                 onUnauthorized={onUnauthorized}
