@@ -43,15 +43,19 @@ Mobile                               Desktop (>1 session + artifact open)
   fills the screen above them. On desktop it is a centered reading column, with artifacts opening in
   a drawer beside it (or full-screen on expand).
 - **Minimal header & unified left navigation:** The top bar holds only the navigation toggle on the
-  left (with an unread/attention dot when collapsed), the active session title, and a quiet search
-  trigger on the right. On mobile the toggle opens a slide-over left drawer; on desktop it expands
-  the left sidebar (persisted locally across refreshes), and while the sidebar is open the desktop
-  collapse button sits inside the sidebar header beside the `Unharness` brand mark rather than
-  repeating in the main header. Sessions appear in the drawer/sidebar only when the backend lists
-  more than one, with `Cmd+K` for quick switching, pinned sessions first (client-local), then
-  recency, and a small inline dot for work in progress without reordering rows. Settings lives in
-  the drawer/sidebar footer and opens a dedicated grouped Settings view (Appearance, Notifications
-  with Encrypted previews, Connection, Shortcuts on desktop, and confirmed device unpairing).
+  left (with an unread/attention dot when collapsed), the active session title, and quiet search
+  and session artifact index triggers on the right (the artifact index button appears only when the
+  active session has artifacts or drafts). On mobile the toggle opens a slide-over left drawer; on
+  desktop it expands the left sidebar (persisted locally across refreshes), and while the sidebar is
+  open the desktop collapse button sits inside the sidebar header beside the `Unharness` brand mark
+  rather than repeating in the main header. Sessions appear in the drawer/sidebar only when the
+  backend lists more than one, with `Cmd+K` for quick switching, pinned sessions first
+  (client-local), then recency, and a small inline dot for work in progress without reordering rows.
+  A compact session artifact index (accessible from the header, drawer/sidebar, or `Cmd+K`) lists
+  every artifact and draft created in the active session so users can open or jump directly to any
+  item without scrolling through the full thread. Settings lives in the drawer/sidebar footer and
+  opens a dedicated grouped Settings view (Appearance, Notifications with Encrypted previews,
+  Connection, Shortcuts on desktop, and confirmed device unpairing).
 - **Empty and loading states carry no copy.** An empty thread is the composer. A cached thread
   renders at once and reconciles underneath; there are no skeletons or full-screen spinners.
 
@@ -96,10 +100,14 @@ briefing`) so unsolicited content is never mistaken for a reply. Messages that a
   visible why the assistant no longer has earlier turns in view.
 - **Inline media & safe previews:** `image` and `svg` artifacts lazy-load inline in the thread
   strictly through `<img src="blob:...">` (never inline `<svg>`) and open into a full-screen
-  lightbox on tap with zoom and download. Textual artifacts (`diff`, `markdown`, `json`, `text`)
-  with a bounded `inline_preview` render compact preview cards with Open and full-screen expand
-  controls; `html` artifacts never auto-render inline and remain tap-to-open chips into a scriptless
-  opaque-origin sandboxed iframe. Nothing ever auto-opens a drawer or modal on session reopen.
+  lightbox on tap with touch pinch-to-zoom, drag pan, download, and previous/next stepping across
+  multi-media messages. Textual artifacts (`diff`, `markdown`, `json`, `text`) with a bounded
+  `inline_preview` render compact preview cards with Open and full-screen expand controls; opening
+  in `ArtifactViewer` provides a collapsible JSON tree (with node counts, copy path/value, and raw
+  toggle), sortable CSV/TSV table rendering for `text/csv` and TSV artifacts, and unified diffs with
+  line numbers, intra-line word highlights, and multi-file jump navigation. `html` artifacts never
+  auto-render inline and remain tap-to-open chips into a scriptless opaque-origin sandboxed iframe.
+  Nothing ever auto-opens a drawer or modal on session reopen.
 - **Draft cards:** Outbound drafts (messages, emails, PR replies) render as cards with a hand-off
   first: the system share sheet, or a prefilled `mailto:` / `sms:` link when the draft names a
   channel. Copy, inline edit (persisted locally in IndexedDB across reloads with Reset to original),
@@ -231,11 +239,14 @@ ordinary state, not an error screen.
   `POST /transcribe` fails or returns empty speech, the recorded audio blob is retained locally in
   IndexedDB with one-tap Retry, transient local Play/Save fallback, and Discard, then discarded once
   transcribed or dismissed. Sent messages stay text-only in the timeline.
-- **Hardware buttons & PWA (Phase 1):** Installable Home Screen app. Browsers do not expose phone
-  volume buttons and hijacking Bluetooth play/pause via `mediaSession` breaks system Now Playing, so
-  the iOS share sheet and Action Button reach the assistant through Shortcuts over Tailscale HTTPS
-  with a `send`-scoped device token (including a **Record Audio → `POST /transcribe`** Action Button
-  variant for AirPods/Bluetooth long takes; see `docs/ios-shortcut.md`).
+- **Hardware buttons & PWA (Phase 1):** Installable Home Screen app. `manifest.webmanifest`
+  declares a `share_target` for Android and desktop PWAs so shared text, URLs, and files route
+  directly into the active session composer for review (never auto-sending). Browsers do not expose
+  phone volume buttons and hijacking Bluetooth play/pause via `mediaSession` breaks system Now
+  Playing, so the iOS share sheet and Action Button reach the assistant through Shortcuts over
+  Tailscale HTTPS with a `send`-scoped device token (including a **Record Audio →
+  `POST /transcribe`** Action Button variant for AirPods/Bluetooth long takes; see
+  `docs/ios-shortcut.md`).
 - **Native SwiftUI (Phase 2):** iOS Share Extension, Siri / App Intents, Lock Screen / Dynamic
   Island Live Activities, hardware post-quantum Face ID confirmation on high-risk approvals
   (iOS 26+ CryptoKit `SecureEnclave.MLDSA65`), on-device Speech dictation.

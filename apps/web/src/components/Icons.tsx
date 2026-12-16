@@ -166,3 +166,10 @@ export const MarkdownIcon = (p: IconProps) => (
     <path d="M15.5 9v6m0 0-2-2m2 2 2-2" />
   </Svg>
 );
+export const LayersIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M12 3L3 8l9 5 9-5-9-5z" />
+    <path d="M3 12.5l9 5 9-5" />
+    <path d="M3 17l9 5 9-5" />
+  </Svg>
+);

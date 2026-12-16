@@ -180,4 +180,293 @@ describe("E2E: inline rich artifact previews and full-screen viewer", () => {
       },
     );
   }, 45000);
+
+  test("supports JSON tree, sortable CSV table, multi-file word diff, lightbox gallery & pinch-pan, session artifact index, and Web Share Target", async () => {
+    await withScenario(
+      browser,
+      {
+        viewport: { width: 1024, height: 800 },
+        async beforeNavigate(server) {
+          const main = server.hub.getSession("main");
+          if (!main) throw new Error("main session missing");
+
+          const jsonArt = await server.simulator.createArtifact(main, {
+            artifact_id: "art_rich_json",
+            kind: "json",
+            title: "config.json",
+            mime_type: "application/json",
+            body: JSON.stringify({
+              service: "unharness",
+              nodes: [
+                { id: 1, name: "alpha" },
+                { id: 2, name: "beta" },
+              ],
+            }),
+            inline_preview: '{"service":"unharness"}',
+          });
+          const csvArt = await server.simulator.createArtifact(main, {
+            artifact_id: "art_rich_csv",
+            kind: "text",
+            title: "metrics.csv",
+            mime_type: "text/csv",
+            body: "Host,LatencyMs\nzeta,120\nalpha,18\nbeta,45\n",
+            inline_preview: "Host,LatencyMs\nzeta,120",
+          });
+          const diffArt = await server.simulator.createArtifact(main, {
+            artifact_id: "art_rich_diff",
+            kind: "diff",
+            title: "multi.diff",
+            mime_type: "text/x-diff",
+            body: [
+              "diff --git a/src/one.ts b/src/one.ts",
+              "--- a/src/one.ts",
+              "+++ b/src/one.ts",
+              "@@ -1,2 +1,2 @@",
+              "-const mode = 'old';",
+              "+const mode = 'new';",
+              " export { mode };",
+              "diff --git a/src/two.ts b/src/two.ts",
+              "--- a/src/two.ts",
+              "+++ b/src/two.ts",
+              "@@ -5,1 +5,2 @@",
+              " export const keep = 1;",
+              "+export const extra = 2;",
+            ].join("\n"),
+            inline_preview: "diff --git a/src/one.ts b/src/one.ts",
+          });
+          const img1 = await server.simulator.createArtifact(main, {
+            artifact_id: "art_gal_1",
+            kind: "image",
+            title: "first.png",
+            mime_type: "image/png",
+            body: PNG_1X1,
+          });
+          const img2 = await server.simulator.createArtifact(main, {
+            artifact_id: "art_gal_2",
+            kind: "svg",
+            title: "second.svg",
+            mime_type: "image/svg+xml",
+            body: '<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80"><rect width="80" height="80" fill="royalblue"/></svg>',
+          });
+          const draftArt = await server.simulator.createArtifact(main, {
+            artifact_id: "art_rich_draft",
+            kind: "draft",
+            title: "Status update",
+            mime_type: "text/plain",
+            body: "All systems green.",
+            inline_preview: "All systems green.",
+            draft: { channel: "email", to: "team@example.test", subject: "Status" },
+          });
+
+          main.appendDurable("message.created", {
+            message_id: "msg_rich_all",
+            role: "assistant",
+            origin: "user",
+            parts: [
+              { type: "text", text: "Rich artifacts ready." },
+              ...[jsonArt, csvArt, diffArt, img1, img2, draftArt].map((a) => ({
+                type: "artifact" as const,
+                artifact_id: a.artifact_id,
+              })),
+            ],
+          });
+        },
+      },
+      async ({ page, server }) => {
+        const msg = page.locator('[data-message-id="msg_rich_all"]');
+        await msg.waitFor({ state: "visible", timeout: 15000 });
+
+        // 1. Collapsible JSON tree with node counts and Raw toggle
+        await msg.locator('button[data-artifact-ref="art_rich_json"]').click();
+        const viewer = page.locator('[data-testid="artifact-viewer"]');
+        await viewer.waitFor({ state: "visible" });
+        await viewer.locator('[data-testid="json-tree"]').waitFor({ state: "visible" });
+        expect(await viewer.locator('[data-json-count="$"]').textContent()).toContain("2 keys");
+        await viewer.locator('[data-json-toggle="$"]').click();
+        expect(
+          await viewer.locator('[data-json-node="$"]').getAttribute("data-json-expanded"),
+        ).toBe("false");
+        await viewer.locator('[data-testid="json-mode-raw"]').click();
+        await viewer.locator('[data-testid="json-raw"]').waitFor({ state: "visible" });
+        await viewer.locator('[data-testid="artifact-viewer-close"]').click();
+        await viewer.waitFor({ state: "detached" });
+
+        // 2. Sortable CSV table for text/csv artifact
+        await msg.locator('button[data-artifact-ref="art_rich_csv"]').click();
+        await viewer.locator('[data-artifact-csv-table="true"]').waitFor({ state: "visible" });
+        await viewer.locator('[data-csv-sort-col="1"]').click();
+        const firstRowAsc = await viewer
+          .locator('[data-artifact-csv-table="true"] tbody tr')
+          .first()
+          .textContent();
+        expect(firstRowAsc).toContain("alpha");
+        await viewer.locator('[data-csv-sort-col="1"]').click();
+        const firstRowDesc = await viewer
+          .locator('[data-artifact-csv-table="true"] tbody tr')
+          .first()
+          .textContent();
+        expect(firstRowDesc).toContain("zeta");
+        await viewer.locator('[data-testid="artifact-viewer-close"]').click();
+        await viewer.waitFor({ state: "detached" });
+
+        // 3. Multi-file diff with line numbers, intra-line word highlights, and file jump nav
+        await msg.locator('button[data-artifact-ref="art_rich_diff"]').click();
+        await viewer.locator('[data-testid="diff-file-nav"]').waitFor({ state: "visible" });
+        expect(await viewer.locator("[data-diff-file-jump]").count()).toBe(2);
+        expect(await viewer.locator('[data-diff-old-line="1"]').count()).toBeGreaterThan(0);
+        expect(await viewer.locator('[data-diff-word-change="true"]').count()).toBeGreaterThan(0);
+        await viewer.locator('[data-diff-file-jump="1"]').click();
+        await viewer.locator('[data-testid="artifact-viewer-close"]').click();
+        await viewer.waitFor({ state: "detached" });
+
+        // 4. Multi-media lightbox prev/next stepping + touch pinch-to-zoom & drag pan
+        const firstImg = msg.locator('button[data-artifact-ref="art_gal_1"]');
+        await firstImg.waitFor({ state: "visible", timeout: 15000 });
+        await firstImg.click();
+        const lightbox = page.locator('[data-testid="artifact-lightbox"]');
+        await lightbox.waitFor({ state: "visible" });
+        expect(await lightbox.locator('[data-testid="lightbox-counter"]').textContent()).toBe(
+          "1 / 2",
+        );
+        await lightbox.locator('[data-testid="lightbox-next"]').click();
+        expect(await lightbox.locator('[data-testid="lightbox-counter"]').textContent()).toBe(
+          "2 / 2",
+        );
+        expect(await lightbox.getAttribute("data-artifact-viewer")).toBe("art_gal_2");
+        await page.keyboard.press("ArrowLeft");
+        expect(await lightbox.locator('[data-testid="lightbox-counter"]').textContent()).toBe(
+          "1 / 2",
+        );
+        const media = lightbox.locator('img[data-lightbox-media="img"]');
+        await media.waitFor({ state: "visible" });
+
+        // Simulate 2-finger touch pinch-to-zoom, wait for frame, then 1-finger drag pan.
+        await page.evaluate(() => {
+          const stage = document.querySelector('[data-testid="lightbox-stage"]');
+          if (!stage) throw new Error("lightbox-stage missing");
+          const mkTouch = (id: number, x: number, y: number) =>
+            new Touch({ identifier: id, target: stage, clientX: x, clientY: y });
+          const startTouches = [mkTouch(1, 460, 400), mkTouch(2, 560, 400)];
+          stage.dispatchEvent(
+            new TouchEvent("touchstart", {
+              bubbles: true,
+              cancelable: true,
+              touches: startTouches,
+              targetTouches: startTouches,
+              changedTouches: startTouches,
+            }),
+          );
+          const moveTouches = [mkTouch(1, 410, 400), mkTouch(2, 610, 400)];
+          stage.dispatchEvent(
+            new TouchEvent("touchmove", {
+              bubbles: true,
+              cancelable: true,
+              touches: moveTouches,
+              targetTouches: moveTouches,
+              changedTouches: moveTouches,
+            }),
+          );
+          stage.dispatchEvent(
+            new TouchEvent("touchend", {
+              bubbles: true,
+              cancelable: true,
+              touches: [],
+              targetTouches: [],
+              changedTouches: moveTouches,
+            }),
+          );
+        });
+
+        await page.waitForFunction(
+          () =>
+            document
+              .querySelector('img[data-lightbox-media="img"]')
+              ?.getAttribute("data-zoomed") === "true",
+          { timeout: 3000 },
+        );
+
+        await page.evaluate(() => {
+          const stage = document.querySelector('[data-testid="lightbox-stage"]');
+          if (!stage) throw new Error("lightbox-stage missing");
+          const mkTouch = (id: number, x: number, y: number) =>
+            new Touch({ identifier: id, target: stage, clientX: x, clientY: y });
+          const panStart = [mkTouch(3, 500, 400)];
+          stage.dispatchEvent(
+            new TouchEvent("touchstart", {
+              bubbles: true,
+              cancelable: true,
+              touches: panStart,
+              targetTouches: panStart,
+              changedTouches: panStart,
+            }),
+          );
+          const panMove = [mkTouch(3, 540, 430)];
+          stage.dispatchEvent(
+            new TouchEvent("touchmove", {
+              bubbles: true,
+              cancelable: true,
+              touches: panMove,
+              targetTouches: panMove,
+              changedTouches: panMove,
+            }),
+          );
+          stage.dispatchEvent(
+            new TouchEvent("touchend", {
+              bubbles: true,
+              cancelable: true,
+              touches: [],
+              targetTouches: [],
+              changedTouches: panMove,
+            }),
+          );
+        });
+
+        expect(await media.getAttribute("data-zoomed")).toBe("true");
+        expect(Number(await media.getAttribute("data-zoom-scale"))).toBeGreaterThan(1.5);
+        expect(Math.abs(Number(await media.getAttribute("data-pan-x")))).toBeGreaterThan(10);
+        await page.keyboard.press("Escape");
+        await lightbox.waitFor({ state: "detached" });
+
+        // 5. Compact session artifact index: open from header, filter, jump to row, and open draft
+        const indexBtn = page.locator('[data-testid="artifact-index-button"]');
+        await indexBtn.click();
+        const indexSheet = page.locator('[data-testid="artifact-index"]');
+        await indexSheet.waitFor({ state: "visible" });
+        expect(await indexSheet.locator('[data-testid="artifact-index-row"]').count()).toBe(6);
+        await indexSheet.locator('[data-testid="artifact-index-filter"]').fill("Status");
+        expect(await indexSheet.locator('[data-testid="artifact-index-row"]').count()).toBe(1);
+        await indexSheet.locator('[data-testid="artifact-index-open"]').click();
+        await indexSheet.waitFor({ state: "detached" });
+        await viewer.waitFor({ state: "visible" });
+        expect(await viewer.getAttribute("data-artifact-viewer")).toBe("art_rich_draft");
+        await viewer.locator('[data-testid="artifact-viewer-close"]').click();
+        await viewer.waitFor({ state: "detached" });
+
+        // 6. Web Share Target manifest declaration + composer routing
+        const manifest = await page.evaluate(async () => {
+          const res = await fetch("/manifest.webmanifest");
+          return res.json();
+        });
+        expect(manifest.share_target?.action).toBe("/share-target");
+        expect(manifest.share_target?.method).toBe("POST");
+
+        await page.goto(
+          `${server.url}/share-target?title=Shared+Doc&text=Check+this&url=https%3A%2F%2Fexample.test%2Fdoc`,
+          { waitUntil: "domcontentloaded" },
+        );
+        const composer = page.locator("#composer-input");
+        await composer.waitFor({ state: "visible", timeout: 15000 });
+        await page.waitForFunction(
+          () =>
+            (
+              document.getElementById("composer-input") as HTMLTextAreaElement | null
+            )?.value.includes("https://example.test/doc") ?? false,
+        );
+        expect(await composer.inputValue()).toBe(
+          "Shared Doc\nCheck this\nhttps://example.test/doc",
+        );
+        expect(new URL(page.url()).pathname).toBe("/");
+      },
+    );
+  }, 45000);
 });

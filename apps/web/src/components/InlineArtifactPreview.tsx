@@ -12,7 +12,10 @@ import { HighlightedCode } from "./HighlightedCode";
 import { ExpandIcon } from "./Icons";
 import { MarkdownContent } from "./MarkdownContent";
 
-export type OpenArtifactFn = (artifact: ArtifactRef, options?: { fullscreen?: boolean }) => void;
+export type OpenArtifactFn = (
+  artifact: ArtifactRef,
+  options?: { fullscreen?: boolean; gallery?: readonly ArtifactRef[] },
+) => void;
 
 export interface InlineArtifactPreviewProps {
   backendId: string;

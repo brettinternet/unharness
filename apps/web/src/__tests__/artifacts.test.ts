@@ -2,9 +2,22 @@ import { afterEach, describe, expect, test } from "bun:test";
 import type { DurableEventEnvelope } from "@unharness/protocol";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { ArtifactBodyContent } from "../components/ArtifactViewer";
+import { ArtifactBodyContent, DiffView, JsonArtifactView } from "../components/ArtifactViewer";
 import { DraftCard } from "../components/DraftCard";
 import { InlineArtifactPreview } from "../components/InlineArtifactPreview";
+import { buildSessionArtifactIndex, filterSessionArtifacts } from "../lib/artifact-index";
+import {
+  clampLightboxPan,
+  computePinchTransform,
+  countJsonNodes,
+  detectDelimitedFormat,
+  formatJsonPath,
+  parseDelimitedText,
+  parseEnhancedDiff,
+  parseJsonForTree,
+  serializeJsonNodeValue,
+  sortTableRows,
+} from "../lib/artifact-viewers";
 import {
   buildDraftRevisePrompt,
   buildMailtoHref,
@@ -399,5 +412,232 @@ describe("InlineArtifactPreview safety", () => {
     const html = render({ ...base, kind: "diff" });
     expect(html).toContain('data-artifact-ref="art_x"');
     expect(html).not.toContain("data-inline-artifact-preview");
+  });
+});
+
+describe("ArtifactViewer rich renderers (JSON tree, CSV/TSV table, enhanced diff, lightbox math)", () => {
+  test("JSON tree helpers compute paths, counts, values, and render collapsible tree with copy controls", () => {
+    expect(formatJsonPath([])).toBe("$");
+    expect(formatJsonPath(["users", 0, "first-name"])).toBe('$.users[0]["first-name"]');
+    expect(serializeJsonNodeValue("hello")).toBe("hello");
+    expect(serializeJsonNodeValue({ a: 1 })).toBe('{\n  "a": 1\n}');
+
+    const parsed = parseJsonForTree('{"users":[{"name":"Ada"},{"name":"Grace"}],"active":true}');
+    expect(parsed.ok).toBe(true);
+    if (parsed.ok) {
+      expect(countJsonNodes(parsed.value)).toEqual({ direct: 2, total: 7 });
+    }
+
+    const markup = renderToStaticMarkup(
+      createElement(JsonArtifactView, {
+        text: '{"users":[{"name":"Ada"}],"count":1}',
+      }),
+    );
+    expect(markup).toContain('data-testid="json-mode-tree"');
+    expect(markup).toContain('data-testid="json-mode-raw"');
+    expect(markup).toContain('data-json-count="$"');
+    expect(markup).toContain("2 keys");
+    expect(markup).toContain('data-json-copy-path="$.users"');
+    expect(markup).toContain('data-json-copy-value="$.users"');
+  });
+
+  test("CSV/TSV parser handles RFC 4180 quotes, sorts numerically, and ArtifactBodyContent renders text/csv as a table", () => {
+    expect(detectDelimitedFormat("text/csv; charset=utf-8", "report.txt")).toBe("csv");
+    expect(detectDelimitedFormat("text/tab-separated-values", "data")).toBe("tsv");
+    expect(detectDelimitedFormat("text/plain", "metrics.csv")).toBe("csv");
+    expect(detectDelimitedFormat("text/plain", "notes.txt")).toBeNull();
+
+    const csv =
+      'Name,Score,Notes\r\n"Ada, L.",100,"Line 1\nLine ""2"""\r\nGrace,25,Fast\r\nBob,9,\r\n';
+    const parsed = parseDelimitedText(csv, "csv");
+    expect(parsed.headers).toEqual(["Name", "Score", "Notes"]);
+    expect(parsed.rows).toEqual([
+      ["Ada, L.", "100", 'Line 1\nLine "2"'],
+      ["Grace", "25", "Fast"],
+      ["Bob", "9", ""],
+    ]);
+
+    const asc = sortTableRows(parsed.rows, 1, "asc");
+    expect(asc.map((r) => r[0])).toEqual(["Bob", "Grace", "Ada, L."]);
+    const desc = sortTableRows(parsed.rows, 1, "desc");
+    expect(desc.map((r) => r[0])).toEqual(["Ada, L.", "Grace", "Bob"]);
+
+    const tsv = parseDelimitedText("ColA\tColB\n1\talpha\n2\tbeta", "tsv");
+    expect(tsv.headers).toEqual(["ColA", "ColB"]);
+    expect(tsv.rows).toEqual([
+      ["1", "alpha"],
+      ["2", "beta"],
+    ]);
+
+    const csvArtifact: ArtifactRef = {
+      artifactId: "art_csv",
+      title: "scores.csv",
+      kind: "text",
+      mimeType: "text/csv",
+      byteSize: csv.length,
+    };
+    const markup = renderToStaticMarkup(
+      createElement(ArtifactBodyContent, {
+        backendId: "b1",
+        origin: "http://127.0.0.1:4174",
+        artifact: csvArtifact,
+        bytes: new TextEncoder().encode(csv),
+        mimeType: "text/csv",
+        blobUrl: null,
+      }),
+    );
+    expect(markup).toContain('data-artifact-csv-table="true"');
+    expect(markup).toContain('data-csv-sort-col="1"');
+    expect(markup).toContain("Ada, L.");
+  });
+
+  test("enhanced diff parser tracks line numbers, intra-line word highlights, and multi-file navigation", () => {
+    const multiFileDiff = [
+      "diff --git a/src/a.ts b/src/a.ts",
+      "--- a/src/a.ts",
+      "+++ b/src/a.ts",
+      "@@ -10,3 +10,3 @@",
+      " const x = 1;",
+      "-const label = 'oldValue';",
+      "+const label = 'newValue';",
+      " export { x, label };",
+      "diff --git a/src/b.ts b/src/b.ts",
+      "--- a/src/b.ts",
+      "+++ b/src/b.ts",
+      "@@ -1,2 +1,3 @@",
+      " export const ok = true;",
+      "+export const added = 2;",
+    ].join("\n");
+
+    const parsed = parseEnhancedDiff(multiFileDiff);
+    expect(parsed.files).toHaveLength(2);
+    expect(parsed.files[0]).toMatchObject({ path: "src/a.ts", additions: 1, deletions: 1 });
+    expect(parsed.files[1]).toMatchObject({ path: "src/b.ts", additions: 1, deletions: 0 });
+
+    const removed = parsed.lines.find((l) => l.kind === "remove");
+    const added = parsed.lines.find((l) => l.kind === "add");
+    expect(removed?.oldLine).toBe(11);
+    expect(removed?.newLine).toBeNull();
+    expect(added?.oldLine).toBeNull();
+    expect(added?.newLine).toBe(11);
+    expect(removed?.segments?.some((s) => s.changed && s.text.includes("oldValue"))).toBe(true);
+    expect(added?.segments?.some((s) => s.changed && s.text.includes("newValue"))).toBe(true);
+
+    const markup = renderToStaticMarkup(createElement(DiffView, { text: multiFileDiff }));
+    expect(markup).toContain('data-testid="diff-file-nav"');
+    expect(markup).toContain('data-diff-file-jump="0"');
+    expect(markup).toContain('data-diff-file-jump="1"');
+    expect(markup).toContain('data-diff-old-line="11"');
+    expect(markup).toContain('data-diff-new-line="11"');
+    expect(markup).toContain('data-diff-word-change="true"');
+  });
+
+  test("lightbox pinch-zoom and pan math clamps scale and offsets cleanly", () => {
+    const zoomed = computePinchTransform({
+      initialTransform: { scale: 1, tx: 0, ty: 0 },
+      initialPoints: [
+        { x: 150, y: 200 },
+        { x: 250, y: 200 },
+      ],
+      currentPoints: [
+        { x: 100, y: 200 },
+        { x: 300, y: 200 },
+      ],
+      stageCenter: { x: 200, y: 200 },
+      stageWidth: 400,
+      stageHeight: 400,
+    });
+    expect(zoomed.scale).toBeCloseTo(2, 3);
+    expect(zoomed.tx).toBeCloseTo(0, 3);
+    expect(zoomed.ty).toBeCloseTo(0, 3);
+
+    // Extreme pinch clamps to MAX_LIGHTBOX_SCALE (4)
+    const overZoomed = computePinchTransform({
+      initialTransform: { scale: 2, tx: 0, ty: 0 },
+      initialPoints: [
+        { x: 190, y: 200 },
+        { x: 210, y: 200 },
+      ],
+      currentPoints: [
+        { x: 0, y: 200 },
+        { x: 400, y: 200 },
+      ],
+      stageCenter: { x: 200, y: 200 },
+      stageWidth: 400,
+      stageHeight: 400,
+    });
+    expect(overZoomed.scale).toBe(4);
+
+    // Pan clamping bounds offsets to stage bounds and resets to (0, 0) at scale 1
+    expect(clampLightboxPan(999, -999, 2, 400, 300)).toEqual({ tx: 200, ty: -150 });
+    expect(clampLightboxPan(50, 50, 1, 400, 300)).toEqual({ tx: 0, ty: 0 });
+  });
+
+  test("buildSessionArtifactIndex indexes artifacts and drafts newest-first with row keys and filters", () => {
+    const events: DurableEventEnvelope[] = [
+      {
+        event: "artifact.created",
+        data: {
+          seq: 1,
+          ts: "2026-12-16T01:00:00.000Z",
+          artifact_id: "art_diff",
+          kind: "diff",
+          title: "fix.diff",
+          mime_type: "text/x-diff",
+          byte_size: 120,
+        },
+      },
+      {
+        event: "message.created",
+        data: {
+          seq: 2,
+          ts: "2026-12-16T01:00:01.000Z",
+          message_id: "m1",
+          role: "assistant",
+          origin: "user",
+          parts: [
+            { type: "text", text: "Patch ready" },
+            { type: "artifact", artifact_id: "art_diff" },
+          ],
+        },
+      },
+      {
+        event: "artifact.created",
+        data: {
+          seq: 3,
+          ts: "2026-12-16T01:01:00.000Z",
+          artifact_id: "art_draft",
+          kind: "draft",
+          title: "Reply to Alex",
+          mime_type: "text/plain",
+          byte_size: 40,
+          draft: { channel: "email", to: "alex@example.com" },
+        },
+      },
+      {
+        event: "message.created",
+        data: {
+          seq: 4,
+          ts: "2026-12-16T01:01:01.000Z",
+          message_id: "m2",
+          role: "assistant",
+          origin: "user",
+          parts: [{ type: "artifact", artifact_id: "art_draft" }],
+        },
+      },
+    ];
+
+    const timeline = buildSettledTimeline(events);
+    const index = buildSessionArtifactIndex(timeline.rows, timeline.artifacts);
+    expect(index.map((e) => e.artifact.artifactId)).toEqual(["art_draft", "art_diff"]);
+    expect(index[0]?.rowKey).toBe("msg:m2:4");
+    expect(index[1]?.rowKey).toBe("msg:m1:2");
+
+    expect(filterSessionArtifacts(index, "alex").map((e) => e.artifact.artifactId)).toEqual([
+      "art_draft",
+    ]);
+    expect(filterSessionArtifacts(index, "diff").map((e) => e.artifact.artifactId)).toEqual([
+      "art_diff",
+    ]);
   });
 });

@@ -14,6 +14,7 @@ import { create } from "zustand";
 import { clearDraftEdits, purgeArtifactCache } from "../lib/artifacts";
 import { type ComposerAttachment, revokeAttachmentPreviews } from "../lib/attachments";
 import type { OpenTarget } from "../lib/push";
+import type { ShareTargetPayload } from "../lib/share-target";
 import type {
   PersistedBackendCacheRecord,
   PersistedBackendRecord,
@@ -97,6 +98,8 @@ export interface AppStoreState {
   liveAnnouncement: string;
   /** Target from `#open=<session_id>/<target_id>` or SW `notificationclick` postMessage. */
   pendingOpenTarget: OpenTarget | null;
+  /** Payload from PWA Web Share Target (`POST /share-target` or `GET /share-target?...`). */
+  pendingSharePayload: ShareTargetPayload | null;
 
   setPhase: (phase: BootstrapPhase) => void;
   setTransportError: (message: string | null) => void;
@@ -153,6 +156,7 @@ export interface AppStoreState {
   setUnpairBusy: (busy: boolean) => void;
   setUnpairError: (message: string | null) => void;
   setPendingOpenTarget: (target: OpenTarget | null) => void;
+  setPendingSharePayload: (payload: ShareTargetPayload | null) => void;
   announce: (message: string) => void;
   purgeBackend: (backendId: string) => void;
   resetAll: () => void;
@@ -173,6 +177,7 @@ const INITIAL_STATE = {
   unpairError: null as string | null,
   liveAnnouncement: "",
   pendingOpenTarget: null as OpenTarget | null,
+  pendingSharePayload: null as ShareTargetPayload | null,
 };
 
 export function fromPersistedThreadRecord(record: PersistedThreadRecord): ThreadState {
@@ -730,6 +735,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   setUnpairBusy: (unpairBusy) => set({ unpairBusy }),
   setUnpairError: (unpairError) => set({ unpairError }),
   setPendingOpenTarget: (pendingOpenTarget) => set({ pendingOpenTarget }),
+  setPendingSharePayload: (pendingSharePayload) => set({ pendingSharePayload }),
   announce: (liveAnnouncement) => set({ liveAnnouncement }),
 
   purgeBackend: (backendId) => {
