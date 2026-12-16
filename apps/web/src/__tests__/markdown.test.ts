@@ -560,6 +560,13 @@ describe("Inline emphasis with code spans, nested asterisks, and <details> discl
       '<strong class="font-semibold"><em>Title</em> (2026):</strong> note',
     );
     expect(leadingItalic).not.toContain("*");
+
+    const underscoreWithSnakeCase = renderMd("_Delivered directly (provider_error_code)._");
+    expect(underscoreWithSnakeCase).toContain("<em>Delivered directly (provider_error_code).</em>");
+
+    const snakeCasePlain = renderMd("keep foo_bar_baz untouched");
+    expect(snakeCasePlain).toContain("foo_bar_baz");
+    expect(snakeCasePlain).not.toContain("<em>");
   });
 
   test("parses <details><summary> into safe collapsible disclosure blocks and strips injected HTML", () => {

@@ -1105,19 +1105,28 @@ function parseInlineNoCode(text: string, depth: number): InlineNode[] {
         !/\s/.test(nextChar) &&
         (ch === "*" || !/[a-zA-Z0-9]/.test(prevChar ?? ""));
       if (canOpen) {
-        const closeIdx = text.indexOf(ch, i + 1);
-        if (
-          closeIdx !== -1 &&
-          closeIdx > i + 1 &&
-          !/\s/.test(text[closeIdx - 1] ?? "") &&
-          (ch === "*" || !/[a-zA-Z0-9]/.test(text[closeIdx + 1] ?? ""))
-        ) {
+        let searchFrom = i + 1;
+        let matchedClose = -1;
+        while (searchFrom < text.length) {
+          const closeIdx = text.indexOf(ch, searchFrom);
+          if (closeIdx === -1) break;
+          if (
+            closeIdx > i + 1 &&
+            !/\s/.test(text[closeIdx - 1] ?? "") &&
+            (ch === "*" || !/[a-zA-Z0-9]/.test(text[closeIdx + 1] ?? ""))
+          ) {
+            matchedClose = closeIdx;
+            break;
+          }
+          searchFrom = closeIdx + 1;
+        }
+        if (matchedClose !== -1) {
           flushText();
           nodes.push({
             type: "em",
-            children: parseInlineNoCode(text.slice(i + 1, closeIdx), depth + 1),
+            children: parseInlineNoCode(text.slice(i + 1, matchedClose), depth + 1),
           });
-          i = closeIdx + 1;
+          i = matchedClose + 1;
           continue;
         }
       }
