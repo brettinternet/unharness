@@ -122,6 +122,7 @@ export function Shell({
     () => new Set(),
   );
   const [jumpToLatest, setJumpToLatest] = useState<(() => void) | null>(null);
+  const [sendScrollSeq, setSendScrollSeq] = useState(0);
   const [dropActive, setDropActive] = useState(false);
   const dragDepthRef = useRef(0);
   const [documentHidden, setDocumentHidden] = useState<boolean>(
@@ -131,6 +132,9 @@ export function Shell({
   const attentionManagerRef = useRef<DesktopAttentionBadgeManager | null>(null);
   const handleJumpToLatestChange = useCallback((jump: (() => void) | null) => {
     setJumpToLatest(() => jump);
+  }, []);
+  const handleMessageSent = useCallback(() => {
+    setSendScrollSeq((seq) => seq + 1);
   }, []);
   const scrollContainerRef = useRef<HTMLElement | null>(null);
   const liveAnnouncement = useAppStore((state) => state.liveAnnouncement);
@@ -1334,6 +1338,7 @@ export function Shell({
                 replyTargetQuestionId={replyTarget?.question_id ?? null}
                 clearedThroughSeq={clearedThroughSeq}
                 scrollContainerRef={scrollContainerRef}
+                scrollToBottomSeq={sendScrollSeq}
                 onRevealCleared={handleRevealCleared}
                 onOpenArtifact={handleOpenArtifact}
                 onQuote={canSend ? handleQuoteText : undefined}
@@ -1399,6 +1404,7 @@ export function Shell({
           onFocus={handleComposerFocus}
           onClearScreen={handleClearScreen}
           onDismissReplyTarget={handleDismissReplyTarget}
+          onMessageSent={handleMessageSent}
           onReplySent={handleReplySent}
           onUnauthorized={onUnauthorized}
         />

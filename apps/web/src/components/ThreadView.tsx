@@ -102,6 +102,8 @@ export interface ThreadViewProps {
   replyTargetQuestionId?: string | null;
   clearedThroughSeq?: number;
   scrollContainerRef: RefObject<HTMLElement | null>;
+  /** Monotonically incremented whenever the user sends a message to this session; forces pin-to-bottom. */
+  scrollToBottomSeq?: number;
   onRevealCleared?: () => void;
   onOpenArtifact?: OpenArtifactFn;
   onQuote?: (text: string) => void;
@@ -876,6 +878,7 @@ export const ThreadView = memo(function ThreadView({
   replyTargetQuestionId = null,
   clearedThroughSeq = 0,
   scrollContainerRef,
+  scrollToBottomSeq = 0,
   onRevealCleared,
   onOpenArtifact,
   onQuote,
@@ -904,6 +907,8 @@ export const ThreadView = memo(function ThreadView({
   const programmaticTargetScrollTopRef = useRef<number | null>(null);
   const lastScrollTopRef = useRef(0);
   const lastClientHeightRef = useRef(0);
+  const containerResizeRafRef = useRef<number | null>(null);
+  const lastScrollToBottomSeqRef = useRef(scrollToBottomSeq);
   const anchorRef = useRef<ScrollAnchor | null>(null);
   const skipAnchorRestoreOnceRef = useRef(false);
   const historyLoadingRef = useRef(false);
@@ -971,6 +976,10 @@ export const ThreadView = memo(function ThreadView({
     landedSessionKeyRef.current = null;
     pendingUnreadScrollRef.current = false;
     pinnedToBottomRef.current = true;
+    if (containerResizeRafRef.current !== null) {
+      cancelAnimationFrame(containerResizeRafRef.current);
+      containerResizeRafRef.current = null;
+    }
     anchorRef.current = null;
     historyLoadingRef.current = false;
     lastSentReadSeqRef.current = session?.read_seq ?? 0;
@@ -1252,6 +1261,13 @@ export const ThreadView = memo(function ThreadView({
     }, READ_CURSOR_DEBOUNCE_MS);
   }, [evaluateReadCursor]);
 
+  const pinContainerToBottom = useCallback((container: HTMLElement) => {
+    container.scrollTop = container.scrollHeight;
+    programmaticTargetScrollTopRef.current = container.scrollTop;
+    lastScrollTopRef.current = container.scrollTop;
+    lastClientHeightRef.current = container.clientHeight;
+  }, []);
+
   useEffect(() => {
     return () => {
       if (readTimerRef.current !== null) {
@@ -1261,6 +1277,10 @@ export const ThreadView = memo(function ThreadView({
       if (highlightTimerRef.current !== null) {
         clearTimeout(highlightTimerRef.current);
         highlightTimerRef.current = null;
+      }
+      if (containerResizeRafRef.current !== null) {
+        cancelAnimationFrame(containerResizeRafRef.current);
+        containerResizeRafRef.current = null;
       }
     };
   }, []);
@@ -1389,13 +1409,12 @@ export const ThreadView = memo(function ThreadView({
     pinnedToBottomRef.current = true;
     setShowJumpToLatest(false);
     if (container) {
-      container.scrollTop = container.scrollHeight;
-      programmaticTargetScrollTopRef.current = container.scrollTop;
-      lastScrollTopRef.current = container.scrollTop;
+      pinContainerToBottom(container);
     }
     scheduleReadCursorCheck();
   }, [
     hasVisibleContent,
+    pinContainerToBottom,
     scheduleReadCursorCheck,
     scrollContainerRef,
     session,
@@ -1545,9 +1564,51 @@ export const ThreadView = memo(function ThreadView({
     ],
   );
 
+  const scheduleContainerResizeRepin = useCallback(
+    (container: HTMLElement) => {
+      if (containerResizeRafRef.current !== null) {
+        cancelAnimationFrame(containerResizeRafRef.current);
+      }
+      containerResizeRafRef.current = requestAnimationFrame(() => {
+        containerResizeRafRef.current = null;
+        if (!pinnedToBottomRef.current || !atLiveTail) return;
+        pinContainerToBottom(container);
+      });
+    },
+    [atLiveTail, pinContainerToBottom],
+  );
+
+  // Always follow newly sent messages to the bottom (even if scrolled up or viewing earlier history).
+  const prevSessionKeyForSendRef = useRef(sessionKey);
+  useLayoutEffect(() => {
+    if (prevSessionKeyForSendRef.current !== sessionKey) {
+      prevSessionKeyForSendRef.current = sessionKey;
+      lastScrollToBottomSeqRef.current = scrollToBottomSeq;
+      return;
+    }
+    if (scrollToBottomSeq === lastScrollToBottomSeqRef.current) return;
+    lastScrollToBottomSeqRef.current = scrollToBottomSeq;
+
+    setWindowRange(null);
+    pinnedToBottomRef.current = true;
+    setShowJumpToLatest(false);
+
+    const container = scrollContainerRef.current;
+    if (!container) return;
+    pinContainerToBottom(container);
+    scheduleContainerResizeRepin(container);
+  }, [
+    pinContainerToBottom,
+    scheduleContainerResizeRepin,
+    scrollContainerRef,
+    scrollToBottomSeq,
+    sessionKey,
+  ]);
+
   // Auto-pin to bottom when new durable events, live deltas, or optimistic bubbles arrive while pinned.
   const liveTextSignature = liveTail.draftRows.map((d) => d.text.length).join(":");
   const liveActivitySummary = liveTail.mergedActivity?.summary ?? "";
+  const optimisticSignature = optimisticMessages.map((m) => m.idempotencyKey).join(":");
 
   useLayoutEffect(() => {
     if (!pinnedToBottomRef.current || !atLiveTail) return;
@@ -1555,14 +1616,13 @@ export const ThreadView = memo(function ThreadView({
     const container = scrollContainerRef.current;
     if (!container) return;
 
-    container.scrollTop = container.scrollHeight;
-    programmaticTargetScrollTopRef.current = container.scrollTop;
-    lastScrollTopRef.current = container.scrollTop;
+    pinContainerToBottom(container);
   }, [
     atLiveTail,
     liveActivitySummary,
     liveTextSignature,
-    optimisticMessages.length,
+    optimisticSignature,
+    pinContainerToBottom,
     scrollContainerRef,
     sessionKey,
     settledRows.length,
@@ -1648,32 +1708,48 @@ export const ThreadView = memo(function ThreadView({
   }, [onQuote]);
 
   // Keep pinned to bottom when inner content height changes (streaming wraps, content-visibility
-  // settling) or the scroll container itself resizes (mobile keyboard open/close).
+  // settling) or the scroll container itself resizes (mobile keyboard open/close, composer resize).
   useEffect(() => {
     const contentEl = contentRef.current;
     const container = scrollContainerRef.current;
     if (!container) return;
 
     lastClientHeightRef.current = container.clientHeight;
-    const repin = () => {
+    const repin = (viewportChanged: boolean) => {
+      const heightChanged = container.clientHeight !== lastClientHeightRef.current;
       lastClientHeightRef.current = container.clientHeight;
-      if (!pinnedToBottomRef.current || !atLiveTail) return;
-      if (landedSessionKeyRef.current !== sessionKey) return;
-      container.scrollTop = container.scrollHeight;
-      programmaticTargetScrollTopRef.current = container.scrollTop;
-      lastScrollTopRef.current = container.scrollTop;
+      if (!pinnedToBottomRef.current || !atLiveTail || landedSessionKeyRef.current !== sessionKey) {
+        return;
+      }
+      if (viewportChanged) {
+        // Defer to rAF so Shell's visualViewport listener updates --app-viewport-height first.
+        scheduleContainerResizeRepin(container);
+        if (!heightChanged) return;
+      }
+      pinContainerToBottom(container);
     };
 
-    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(repin);
+    const observer =
+      typeof ResizeObserver === "undefined"
+        ? null
+        : new ResizeObserver((entries) => repin(entries.some((e) => e.target === container)));
     if (contentEl) observer?.observe(contentEl);
     observer?.observe(container);
+    const onVvResize = () => repin(true);
     const vv = window.visualViewport;
-    vv?.addEventListener("resize", repin);
+    vv?.addEventListener("resize", onVvResize);
     return () => {
       observer?.disconnect();
-      vv?.removeEventListener("resize", repin);
+      vv?.removeEventListener("resize", onVvResize);
     };
-  }, [atLiveTail, hasVisibleContent, scrollContainerRef, sessionKey]);
+  }, [
+    atLiveTail,
+    hasVisibleContent,
+    pinContainerToBottom,
+    scheduleContainerResizeRepin,
+    scrollContainerRef,
+    sessionKey,
+  ]);
 
   // Advance read cursor when new durable events arrive while pinned at the bottom.
   useEffect(() => {
@@ -1713,13 +1789,14 @@ export const ThreadView = memo(function ThreadView({
 
     const handleScroll = () => {
       const currentTop = container.scrollTop;
-      // Viewport resize (keyboard) while pinned must never unpin or reveal Jump-to-Latest.
-      if (container.clientHeight !== lastClientHeightRef.current) {
+      // Viewport resize (keyboard / composer height change) while pinned must never unpin or reveal Jump-to-Latest.
+      if (
+        containerResizeRafRef.current !== null ||
+        container.clientHeight !== lastClientHeightRef.current
+      ) {
         lastClientHeightRef.current = container.clientHeight;
         if (pinnedToBottomRef.current && atLiveTail) {
-          container.scrollTop = container.scrollHeight;
-          programmaticTargetScrollTopRef.current = container.scrollTop;
-          lastScrollTopRef.current = container.scrollTop;
+          pinContainerToBottom(container);
           return;
         }
       }
@@ -1795,6 +1872,7 @@ export const ThreadView = memo(function ThreadView({
     effectiveStart,
     hasFoldedHistory,
     loadOlderHistory,
+    pinContainerToBottom,
     scheduleReadCursorCheck,
     scrollContainerRef,
     thread?.hasMoreHistory,
@@ -1835,12 +1913,10 @@ export const ThreadView = memo(function ThreadView({
     requestAnimationFrame(() => {
       const container = scrollContainerRef.current;
       if (!container) return;
-      container.scrollTop = container.scrollHeight;
-      programmaticTargetScrollTopRef.current = container.scrollTop;
-      lastScrollTopRef.current = container.scrollTop;
+      pinContainerToBottom(container);
       scheduleReadCursorCheck();
     });
-  }, [scheduleReadCursorCheck, scrollContainerRef]);
+  }, [pinContainerToBottom, scheduleReadCursorCheck, scrollContainerRef]);
 
   useEffect(() => {
     onJumpToLatestChange?.(showJumpToLatest ? handleJumpToLatest : null);
