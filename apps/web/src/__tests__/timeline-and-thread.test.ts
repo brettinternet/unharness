@@ -3,8 +3,10 @@ import type { DurableEventEnvelope } from "@unharness/protocol";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ActivityLine, ActivityStepItem } from "../components/ActivityLine";
+import { SettingsView } from "../components/SettingsView";
 import { ThreadView } from "../components/ThreadView";
 import {
+  extractStepOutcomeChips,
   formatProgressPreviewLine,
   groupActivitySteps,
   parseActivityPayload,
@@ -1126,5 +1128,409 @@ describe("unread divider lifecycle", () => {
         isFocused: false,
       }),
     ).toBe(10);
+  });
+});
+
+describe("activity outcome chips and thinking visibility", () => {
+  test("extractStepOutcomeChips parses diff deltas, match/result/file counts, and non-zero exit codes without cluttering plain steps", () => {
+    expect(
+      extractStepOutcomeChips({
+        id: "tool:diff_inline",
+        kind: "tool",
+        label: "Edit ActivityLine.tsx",
+        status: "ok",
+        detail: { summary: "Edited apps/web/src/components/ActivityLine.tsx (+12 -3)" },
+      }),
+    ).toEqual([{ kind: "diff", added: 12, removed: 3, label: "+12 -3" }]);
+
+    expect(
+      extractStepOutcomeChips({
+        id: "tool:git_stat",
+        kind: "tool",
+        label: "git diff --stat",
+        status: "ok",
+        detail: { summary: "2 files changed, 14 insertions(+), 5 deletions(-)" },
+      }),
+    ).toEqual([
+      { kind: "diff", added: 14, removed: 5, label: "+14 -5" },
+      { kind: "matches", count: 2, unit: "file", label: "2 files" },
+    ]);
+
+    expect(
+      extractStepOutcomeChips({
+        id: "tool:unified_diff",
+        kind: "tool",
+        label: "Patch",
+        status: "ok",
+        detail: {
+          summary: [
+            "--- a/file.ts",
+            "+++ b/file.ts",
+            "@@ -1,3 +1,4 @@",
+            " const a = 1;",
+            "-const b = 2;",
+            "+const b = 3;",
+            "+const c = 4;",
+          ].join("\n"),
+        },
+      }),
+    ).toEqual([{ kind: "diff", added: 2, removed: 1, label: "+2 -1" }]);
+
+    expect(
+      extractStepOutcomeChips({
+        id: "tool:rg",
+        kind: "tool",
+        label: "Search",
+        status: "ok",
+        detail: { summary: "\u001b[32mFound 14 matches\u001b[0m in 3 files" },
+      }),
+    ).toEqual([{ kind: "matches", count: 14, unit: "match", label: "14 matches" }]);
+
+    expect(
+      extractStepOutcomeChips({
+        id: "tool:exit_fail",
+        kind: "tool",
+        label: "Run tests",
+        status: "error",
+        detail: { summary: "Command exited with code 2" },
+      }),
+    ).toEqual([{ kind: "exit_code", code: 2, label: "exit 2" }]);
+
+    expect(
+      extractStepOutcomeChips({
+        id: "tool:json_mcp",
+        kind: "tool",
+        label: "mcp_search",
+        status: "error",
+        detail: {
+          summary:
+            '[host=baja server=repo]\n{"exit_code":1,"stats":{"additions":8,"deletions":2},"matches":["a","b","c"]}',
+        },
+      }),
+    ).toEqual([
+      // Priority order: exit_code, diff (capped at 2 chips total).
+      { kind: "exit_code", code: 1, label: "exit 1" },
+      { kind: "diff", added: 8, removed: 2, label: "+8 -2" },
+    ]);
+
+    expect(
+      extractStepOutcomeChips({
+        id: "tool:json_results",
+        kind: "tool",
+        label: "Web search",
+        status: "ok",
+        detail: { summary: '{"results":[{"id":1},{"id":2},{"id":3}]}' },
+      }),
+    ).toEqual([{ kind: "matches", count: 3, unit: "result", label: "3 results" }]);
+
+    // Progress fallback when summary is absent.
+    expect(
+      extractStepOutcomeChips({
+        id: "tool:progress_only",
+        kind: "tool",
+        label: "grep",
+        status: "running",
+        detail: { progress: "Scanning...\n1 match found" },
+      }),
+    ).toEqual([{ kind: "matches", count: 1, unit: "match", label: "1 match" }]);
+
+    // Plain steps, exit code 0, and non-tool steps produce no outcome chips.
+    expect(
+      extractStepOutcomeChips({
+        id: "tool:plain",
+        kind: "tool",
+        label: "Calendar",
+        status: "ok",
+        detail: { summary: "Found 3 meetings" },
+      }),
+    ).toEqual([]);
+    expect(
+      extractStepOutcomeChips({
+        id: "tool:exit_zero",
+        kind: "tool",
+        label: "Build",
+        status: "ok",
+        detail: { summary: "Completed with exit code 0" },
+      }),
+    ).toEqual([]);
+    expect(
+      extractStepOutcomeChips({
+        id: "thinking:1",
+        kind: "thinking",
+        label: "Thinking",
+        status: "ok",
+        detail: { thinkingText: "exit code 1 (+12 -3) 5 matches" },
+      }),
+    ).toEqual([]);
+  });
+
+  test("ActivityLine renders compact outcome chips alongside duration on single-step and expanded multi-step tool rows", () => {
+    const singleToolRow: ActivityRow = {
+      kind: "activity",
+      key: "activity:single-chip",
+      startSeq: 1,
+      endSeq: 2,
+      active: false,
+      summary: "Edit file · 2s",
+      steps: [
+        {
+          id: "tool:edit_1",
+          kind: "tool",
+          label: "Edit file",
+          status: "ok",
+          startedAt: "2026-12-16T10:00:00.000Z",
+          completedAt: "2026-12-16T10:00:02.000Z",
+          detail: { summary: "Updated src/app.ts (+12 -3)" },
+        },
+      ],
+    };
+
+    const singleHtml = renderToStaticMarkup(createElement(ActivityLine, { row: singleToolRow }));
+    expect(singleHtml).toContain('data-activity-outcome-chip="diff"');
+    expect(singleHtml).toContain("+12");
+    expect(singleHtml).toContain("-3");
+
+    const multiStepRow: ActivityRow = {
+      kind: "activity",
+      key: "activity:multi-chip",
+      startSeq: 3,
+      endSeq: 6,
+      active: false,
+      summary: "Search, Test, Calendar · 6s · 3 steps",
+      steps: [
+        {
+          id: "tool:search",
+          kind: "tool",
+          label: "Search",
+          status: "ok",
+          startedAt: "2026-12-16T10:00:00.000Z",
+          completedAt: "2026-12-16T10:00:02.000Z",
+          detail: { summary: "14 matches in 3 files" },
+        },
+        {
+          id: "tool:test",
+          kind: "tool",
+          label: "Test",
+          status: "error",
+          startedAt: "2026-12-16T10:00:02.000Z",
+          completedAt: "2026-12-16T10:00:05.000Z",
+          detail: { summary: "bun test failed (exit code 1)" },
+        },
+        {
+          id: "tool:plain",
+          kind: "tool",
+          label: "Calendar",
+          status: "ok",
+          startedAt: "2026-12-16T10:00:05.000Z",
+          completedAt: "2026-12-16T10:00:06.000Z",
+          detail: { summary: "Found 3 meetings" },
+        },
+      ],
+    };
+
+    const multiHtml = renderToStaticMarkup(
+      createElement(ActivityLine, { row: multiStepRow, expanded: true }),
+    );
+    expect(multiHtml).toContain('data-activity-outcome-chip="matches"');
+    expect(multiHtml).toContain("14 matches");
+    expect(multiHtml).toContain('data-activity-outcome-chip="exit_code"');
+    expect(multiHtml).toContain("exit 1");
+    expect(multiHtml).toContain("2s");
+    expect(multiHtml).toContain("3s");
+    // Only 2 chips total (plain Calendar step adds none).
+    expect(multiHtml.match(/data-activity-outcome-chip=/g)?.length).toBe(2);
+  });
+
+  test("ActivityLine supports Off, Folded (default), and Open thinking visibility for live and settled rows", () => {
+    const liveMixedRow: ActivityRow = {
+      kind: "activity",
+      key: "activity:live",
+      startSeq: Number.POSITIVE_INFINITY,
+      endSeq: Number.POSITIVE_INFINITY,
+      active: true,
+      live: true,
+      summary: "Thinking · 2 steps",
+      steps: [
+        {
+          id: "tool:t1",
+          kind: "tool",
+          label: "Search repo",
+          status: "ok",
+          detail: { summary: "4 matches" },
+        },
+        {
+          id: "thinking:msg_live:0",
+          kind: "thinking",
+          label: "Thinking",
+          status: "running",
+          detail: { thinkingText: "Tracing live reasoning step." },
+        },
+      ],
+    };
+
+    const livePureThinkingRow: ActivityRow = {
+      kind: "activity",
+      key: "activity:live",
+      startSeq: Number.POSITIVE_INFINITY,
+      endSeq: Number.POSITIVE_INFINITY,
+      active: true,
+      live: true,
+      summary: "Thinking",
+      steps: [
+        {
+          id: "thinking:msg_live_only:0",
+          kind: "thinking",
+          label: "Thinking",
+          status: "running",
+          detail: { thinkingText: "Only thinking here." },
+        },
+      ],
+    };
+
+    const settledMixedRow: ActivityRow = {
+      kind: "activity",
+      key: "activity:40",
+      startSeq: 40,
+      endSeq: 42,
+      active: false,
+      summary: "Search repo, Thinking · 2 steps",
+      steps: [
+        {
+          id: "tool:t1",
+          kind: "tool",
+          label: "Search repo",
+          status: "ok",
+          detail: { summary: "4 matches" },
+        },
+        {
+          id: "thinking:msg_settled:0",
+          kind: "thinking",
+          label: "Thinking",
+          status: "ok",
+          detail: { thinkingText: "Settled reasoning summary." },
+        },
+      ],
+    };
+
+    const settledPureThinkingRow: ActivityRow = {
+      kind: "activity",
+      key: "activity:50",
+      startSeq: 50,
+      endSeq: 50,
+      active: false,
+      summary: "Thinking",
+      steps: [
+        {
+          id: "thinking:msg_settled_only:0",
+          kind: "thinking",
+          label: "Thinking",
+          status: "ok",
+          detail: { thinkingText: "Pure settled thought." },
+        },
+      ],
+    };
+
+    // Folded (default): calm collapsed activity line for both live and settled.
+    const liveFolded = renderToStaticMarkup(
+      createElement(ActivityLine, { row: liveMixedRow, thinkingVisibility: "folded" }),
+    );
+    expect(liveFolded).toContain('data-thinking-visibility="folded"');
+    expect(liveFolded).not.toContain('data-activity-live-thinking="true"');
+    expect(liveFolded).not.toContain("Tracing live reasoning step.");
+
+    const settledFolded = renderToStaticMarkup(
+      createElement(ActivityLine, { row: settledMixedRow, thinkingVisibility: "folded" }),
+    );
+    expect(settledFolded).toContain('aria-expanded="false"');
+    expect(settledFolded).not.toContain("Settled reasoning summary.");
+
+    // Off: hides pure thinking rows completely, and strips thinking from mixed rows.
+    expect(
+      renderToStaticMarkup(
+        createElement(ActivityLine, { row: livePureThinkingRow, thinkingVisibility: "off" }),
+      ),
+    ).toBe("");
+    expect(
+      renderToStaticMarkup(
+        createElement(ActivityLine, { row: settledPureThinkingRow, thinkingVisibility: "off" }),
+      ),
+    ).toBe("");
+
+    const settledOff = renderToStaticMarkup(
+      createElement(ActivityLine, {
+        row: settledMixedRow,
+        thinkingVisibility: "off",
+        expanded: true,
+      }),
+    );
+    expect(settledOff).toContain('data-step-count="1"');
+    expect(settledOff).toContain("Search repo");
+    expect(settledOff).not.toContain("Thinking");
+    expect(settledOff).not.toContain("Settled reasoning summary.");
+
+    // Open: live renders streaming reasoning above the active line; settled opens thinking by default.
+    const liveOpen = renderToStaticMarkup(
+      createElement(ActivityLine, { row: liveMixedRow, thinkingVisibility: "open" }),
+    );
+    expect(liveOpen).toContain('data-activity-live-thinking="true"');
+    expect(liveOpen).toContain("Tracing live reasoning step.");
+    expect(liveOpen.indexOf('data-activity-live-thinking="true"')).toBeLessThan(
+      liveOpen.indexOf("<button"),
+    );
+
+    const settledOpenMixed = renderToStaticMarkup(
+      createElement(ActivityLine, { row: settledMixedRow, thinkingVisibility: "open" }),
+    );
+    expect(settledOpenMixed).toContain('aria-expanded="true"');
+    expect(settledOpenMixed).toContain('data-activity-step-detail="thinking:msg_settled:0"');
+    expect(settledOpenMixed).toContain("Settled reasoning summary.");
+    // Tool step stays collapsed while thinking step is open.
+    expect(settledOpenMixed).not.toContain('data-activity-step-detail="tool:t1"');
+
+    const settledOpenPure = renderToStaticMarkup(
+      createElement(ActivityLine, { row: settledPureThinkingRow, thinkingVisibility: "open" }),
+    );
+    expect(settledOpenPure).toContain('aria-expanded="true"');
+    expect(settledOpenPure).toContain("Pure settled thought.");
+  });
+
+  test("SettingsView exposes Thinking visibility Off / Folded / Open control", () => {
+    const html = renderToStaticMarkup(
+      createElement(SettingsView, {
+        backend: {
+          backendId: "b1",
+          origin: "https://agent.example.test",
+          isHome: true,
+          displayName: "Agent",
+          deviceId: "dev_1",
+          scopes: ["read", "send", "approve"],
+          capabilities: {},
+          commands: [],
+          defaultBusyMode: "steer",
+          maxAttachmentBytes: null,
+          activeSessionId: "main",
+          connectionState: "live",
+          pinnedSessionIds: [],
+          sessionRecency: {},
+          sessions: {},
+          threads: {},
+          pendingApprovals: {},
+          openQuestions: {},
+          composerDrafts: {},
+          composerAttachments: {},
+          composerErrors: {},
+          dockItems: [],
+        },
+        unpairBusy: false,
+        unpairError: null,
+        onUnpair: () => {},
+        onClose: () => {},
+      }),
+    );
+
+    expect(html).toContain('data-testid="thinking-visibility-selector"');
+    expect(html).toContain('data-thinking-visibility-option="off"');
+    expect(html).toContain('data-thinking-visibility-option="folded"');
+    expect(html).toContain('data-thinking-visibility-option="open"');
   });
 });

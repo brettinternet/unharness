@@ -27,12 +27,15 @@ import {
   getStoredDensity,
   getStoredTextSize,
   getStoredTheme,
+  getStoredThinkingVisibility,
   setDarkVariantPreference,
   setDensityPreference,
   setTextSizePreference,
   setThemePreference,
+  setThinkingVisibilityPreference,
   type TextSizePreference,
   type ThemePreference,
+  type ThinkingVisibilityPreference,
   transitionThemeChange,
 } from "../lib/theme";
 import type { BackendState } from "../state/store";
@@ -63,6 +66,12 @@ const TEXT_SIZE_OPTIONS: { value: TextSizePreference; label: string }[] = [
 const DENSITY_OPTIONS: { value: DensityPreference; label: string }[] = [
   { value: "comfortable", label: "Comfortable" },
   { value: "compact", label: "Compact" },
+];
+
+const THINKING_VISIBILITY_OPTIONS: { value: ThinkingVisibilityPreference; label: string }[] = [
+  { value: "off", label: "Off" },
+  { value: "folded", label: "Folded" },
+  { value: "open", label: "Open" },
 ];
 
 function getTapOrigin(event: ReactMouseEvent<HTMLButtonElement>): { x: number; y: number } {
@@ -274,6 +283,9 @@ export function SettingsView({
   const [darkVariant, setDarkVariant] = useState<DarkVariant>(getStoredDarkVariant);
   const [textSize, setTextSize] = useState<TextSizePreference>(getStoredTextSize);
   const [density, setDensity] = useState<DensityPreference>(getStoredDensity);
+  const [thinkingVisibility, setThinkingVisibility] = useState<ThinkingVisibilityPreference>(
+    getStoredThinkingVisibility,
+  );
   const [confirmOpen, setConfirmOpen] = useState(false);
   const settingsDialogRef = useRef<HTMLDivElement | null>(null);
   const confirmDialogRef = useRef<HTMLDivElement | null>(null);
@@ -496,6 +508,41 @@ export function SettingsView({
                       onClick={() => {
                         setDensity(option.value);
                         setDensityPreference(option.value);
+                      }}
+                      className={`state-transition min-h-9 rounded-lg px-2.5 text-xs font-medium ${
+                        selected
+                          ? "bg-[var(--surface-canvas)] text-[var(--text-primary)] shadow-sm"
+                          : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                      }`}
+                    >
+                      {option.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="flex min-h-11 items-center justify-between gap-4 px-4 py-2 text-sm">
+              <span className="shrink-0 text-[var(--text-secondary)]">Thinking</span>
+              <div
+                role="radiogroup"
+                aria-label="Thinking"
+                data-testid="thinking-visibility-selector"
+                className="grid grid-cols-3 gap-0.5 rounded-xl bg-[var(--surface-subtle)] p-0.5"
+              >
+                {THINKING_VISIBILITY_OPTIONS.map((option) => {
+                  const selected = thinkingVisibility === option.value;
+                  return (
+                    // biome-ignore lint/a11y/useSemanticElements: segmented control styled as buttons
+                    <button
+                      key={option.value}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      data-thinking-visibility-option={option.value}
+                      onClick={() => {
+                        setThinkingVisibility(option.value);
+                        setThinkingVisibilityPreference(option.value);
                       }}
                       className={`state-transition min-h-9 rounded-lg px-2.5 text-xs font-medium ${
                         selected
