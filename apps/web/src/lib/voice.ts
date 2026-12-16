@@ -1,4 +1,52 @@
-import { UspApiError } from "./api";
+import { type TranscribeResponse, TranscribeResponseSchema } from "@unharness/protocol";
+import { buildHomeEndpoint, type FetchLike, readProblem, UspApiError } from "./api";
+
+export async function transcribeAudio(
+  origin: string,
+  audio: Blob | ArrayBuffer | Uint8Array,
+  mimeType: string,
+  options: { signal?: AbortSignal; fetchFn?: FetchLike } = {},
+): Promise<TranscribeResponse> {
+  const fetchFn = options.fetchFn ?? fetch;
+  const url = buildHomeEndpoint(origin, "/transcribe");
+  const normalizedType = mimeType.trim() || "audio/webm;codecs=opus";
+  let body: Blob | ArrayBuffer;
+  if (audio instanceof Uint8Array) {
+    const copy = new Uint8Array(audio.byteLength);
+    copy.set(audio);
+    body = copy.buffer;
+  } else {
+    body = audio;
+  }
+
+  const response = await fetchFn(url, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: {
+      "Content-Type": normalizedType,
+      Accept: "application/json",
+    },
+    body,
+    signal: options.signal,
+  });
+
+  if (!response.ok) {
+    const problem = await readProblem(response);
+    throw new UspApiError(
+      response.status,
+      problem?.code ?? "transcribe_failed",
+      problem?.detail ?? problem?.title ?? `Transcription failed (HTTP ${response.status})`,
+      problem,
+    );
+  }
+
+  const json: unknown = await response.json();
+  const parsed = TranscribeResponseSchema.safeParse(json);
+  if (!parsed.success) {
+    throw new UspApiError(502, "invalid_response", "Invalid /transcribe payload from backend");
+  }
+  return parsed.data;
+}
 
 /**
  * Preferred audio container/codec order probed via `MediaRecorder.isTypeSupported`.
@@ -127,22 +175,7 @@ export function computeByteRmsLevel(samples: ArrayLike<number>): number {
   return Math.min(1, Math.max(0, rms * 3.2));
 }
 
-/**
- * Merge a voice transcript into any existing composer draft without overwriting typed text.
- */
-export function mergeTranscriptIntoDraft(existingDraft: string, transcript: string): string {
-  const cleanTranscript = transcript.trim();
-  if (cleanTranscript.length === 0) {
-    return existingDraft;
-  }
-  if (existingDraft.trim().length === 0) {
-    return cleanTranscript;
-  }
-  if (/\s$/.test(existingDraft)) {
-    return `${existingDraft}${cleanTranscript}`;
-  }
-  return `${existingDraft} ${cleanTranscript}`;
-}
+export { mergeTranscriptIntoDraft } from "./voice-draft";
 
 export function formatRecordingDuration(durationMs: number): string {
   const totalSeconds = Math.max(0, Math.floor(durationMs / 1000));

@@ -1,15 +1,10 @@
 import type { QuestionRequest } from "@unharness/protocol";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { focusNeedsYouDock } from "../lib/a11y";
-import { deleteSessionMessage, fetchSessionHistory, UspApiError } from "../lib/api";
-import { buildSessionArtifactIndex, buildSessionLinkIndex } from "../lib/artifact-index";
-import { buildDraftRevisePrompt } from "../lib/artifacts";
-import {
-  extractFilesFromDataTransfer,
-  hasFilesInDataTransfer,
-  processAttachmentFiles,
-} from "../lib/attachments";
-import { DesktopAttentionBadgeManager, isDesktopViewport } from "../lib/attention";
+import { UspApiError } from "../lib/api";
+import { buildDraftRevisePrompt } from "../lib/artifact-helpers";
+import type { SessionArtifactEntry, SessionLinkEntry } from "../lib/artifact-index";
+import { extractFilesFromDataTransfer, hasFilesInDataTransfer } from "../lib/attachment-helpers";
+import type { DesktopAttentionBadgeManager } from "../lib/attention";
 import { clearClearedThroughSeq, getClearedThroughSeq, setClearedThroughSeq } from "../lib/clear";
 import {
   attachStandaloneEdgeSwipeGuard,
@@ -19,19 +14,23 @@ import {
   isStandalonePwa,
 } from "../lib/gestures";
 import { useAnimatedPresence } from "../lib/motion";
-import { DevicePresenceReporter } from "../lib/presence";
+import type { DevicePresenceReporter } from "../lib/presence";
 import { type AppRoute, getRouteSessionId, navigateAppRoute } from "../lib/router";
-import { searchTimelineRows, stepSearchIndex, type ThreadSearchMatch } from "../lib/search";
+import type { ThreadSearchMatch } from "../lib/search";
 import { countNeedsYouBySession, orderSessions } from "../lib/sessions";
 import { savePersistedBackend, savePersistedDraft } from "../lib/storage";
 import { insertQuoteIntoDraft } from "../lib/thread-ergonomics";
 import { type ArtifactRef, buildSettledTimeline } from "../lib/timeline";
 import { type BackendState, toPersistedBackendRecord, useAppStore } from "../state/store";
 import { Composer } from "./Composer";
-import { Dock } from "./Dock";
 import { ArrowDownIcon, LayersIcon, MenuIcon, SearchIcon, SidebarIcon } from "./Icons";
-import { type DrawerDragHandle, SessionDrawer, SessionSidebar } from "./SessionSwitcher";
+import type { DrawerDragHandle } from "./SessionDrawer";
+import { SessionSidebar } from "./SessionSwitcher";
 import { type ThreadSearchTarget, ThreadView } from "./ThreadView";
+
+const SessionDrawer = lazy(() =>
+  import("./SessionDrawer").then((m) => ({ default: m.SessionDrawer })),
+);
 
 const SessionPalette = lazy(() =>
   import("./SessionPalette").then((m) => ({ default: m.SessionPalette })),
@@ -42,8 +41,13 @@ const ThreadSearchBar = lazy(() =>
 );
 
 const EMPTY_SEARCH_MATCHES: ThreadSearchMatch[] = [];
+const EMPTY_SESSION_ARTIFACTS: readonly SessionArtifactEntry[] = [];
+const EMPTY_SESSION_LINKS: readonly SessionLinkEntry[] = [];
 const SEARCH_HISTORY_PAGE_LIMIT = 100;
 const MAX_SEARCH_HISTORY_PAGES = 25;
+
+type ArtifactIndexModule = typeof import("../lib/artifact-index");
+type SearchModule = typeof import("../lib/search");
 
 const ArtifactViewer = lazy(() =>
   import("./ArtifactViewer").then((m) => ({ default: m.ArtifactViewer })),
@@ -53,11 +57,20 @@ const ArtifactIndexSheet = lazy(() =>
   import("./ArtifactIndexSheet").then((m) => ({ default: m.ArtifactIndexSheet })),
 );
 
+const Dock = lazy(() => import("./Dock").then((m) => ({ default: m.Dock })));
+
 const SettingsView = lazy(() =>
   import("./SettingsView").then((m) => ({ default: m.SettingsView })),
 );
 
 const SIDEBAR_STORAGE_KEY = "unharness:sidebar-open";
+
+function isDesktopAttentionViewport(): boolean {
+  if (typeof window === "undefined") return false;
+  const coarse =
+    typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches;
+  return !coarse && window.innerWidth > 768;
+}
 
 function readStoredSidebarOpen(): boolean | null {
   try {
@@ -116,6 +129,8 @@ export function Shell({
     gallery?: readonly ArtifactRef[];
   } | null>(null);
   const [artifactIndexOpen, setArtifactIndexOpen] = useState(false);
+  const [artifactIndexMod, setArtifactIndexMod] = useState<ArtifactIndexModule | null>(null);
+  const [searchMod, setSearchMod] = useState<SearchModule | null>(null);
   const [artifactJumpTarget, setArtifactJumpTarget] = useState<ThreadSearchTarget | null>(null);
   const [explicitReplyQuestionId, setExplicitReplyQuestionId] = useState<string | null>(null);
   const [dismissedQuestionIds, setDismissedQuestionIds] = useState<ReadonlySet<string>>(
@@ -128,7 +143,9 @@ export function Shell({
   const [documentHidden, setDocumentHidden] = useState<boolean>(
     () => typeof document !== "undefined" && document.visibilityState === "hidden",
   );
-  const [desktopViewport, setDesktopViewport] = useState<boolean>(() => isDesktopViewport());
+  const [desktopViewport, setDesktopViewport] = useState<boolean>(() =>
+    isDesktopAttentionViewport(),
+  );
   const attentionManagerRef = useRef<DesktopAttentionBadgeManager | null>(null);
   const handleJumpToLatestChange = useCallback((jump: (() => void) | null) => {
     setJumpToLatest(() => jump);
@@ -281,6 +298,33 @@ export function Shell({
 
   const totalNeedsYouCount =
     Object.keys(backend.pendingApprovals).length + Object.keys(backend.openQuestions).length;
+  const hasDockItems =
+    totalNeedsYouCount > 0 ||
+    backend.dockItems.some((item) => item.group === "background" || item.group === "queued");
+  const [dockMounted, setDockMounted] = useState(hasDockItems);
+
+  useEffect(() => {
+    if (hasDockItems) {
+      setDockMounted(true);
+    }
+  }, [hasDockItems]);
+
+  // Sync app badge with Needs You count (`docs/design.md` §4).
+  useEffect(() => {
+    try {
+      const nav = navigator as Navigator & {
+        setAppBadge?: (count?: number) => Promise<void>;
+        clearAppBadge?: () => Promise<void>;
+      };
+      if (totalNeedsYouCount > 0) {
+        void nav.setAppBadge?.(totalNeedsYouCount)?.catch(() => {});
+      } else {
+        void nav.clearAppBadge?.()?.catch(() => {});
+      }
+    } catch {
+      // App Badging API unsupported.
+    }
+  }, [totalNeedsYouCount]);
   const totalUnreadCount = useMemo(
     () => Object.values(backend.sessions).reduce((sum, s) => sum + Math.max(0, s.unread_count), 0),
     [backend.sessions],
@@ -289,18 +333,27 @@ export function Shell({
   const presenceReporterRef = useRef<DevicePresenceReporter | null>(null);
   const canRead = backend.scopes.includes("read");
 
+  const presenceSessionIdRef = useRef<string | null>(sessionId || null);
+  presenceSessionIdRef.current = sessionId || null;
+
   // Report ephemeral device focus/visibility to backend for server-side cross-device push suppression.
   useEffect(() => {
     if (!canRead) return;
-    const reporter = new DevicePresenceReporter({
-      origin: backend.origin,
-      sessionId: sessionId || null,
+    let cancelled = false;
+    let reporter: DevicePresenceReporter | null = null;
+    void import("../lib/presence").then(({ DevicePresenceReporter: Reporter }) => {
+      if (cancelled) return;
+      reporter = new Reporter({
+        origin: backend.origin,
+        sessionId: presenceSessionIdRef.current,
+      });
+      presenceReporterRef.current = reporter;
+      reporter.start();
     });
-    presenceReporterRef.current = reporter;
-    reporter.start();
     return () => {
-      reporter.stop(true);
-      if (presenceReporterRef.current === reporter) {
+      cancelled = true;
+      reporter?.stop(true);
+      if (reporter && presenceReporterRef.current === reporter) {
         presenceReporterRef.current = null;
       }
     };
@@ -316,7 +369,7 @@ export function Shell({
       setDocumentHidden(document.visibilityState === "hidden");
     };
     const syncViewport = () => {
-      setDesktopViewport(isDesktopViewport());
+      setDesktopViewport(isDesktopAttentionViewport());
     };
     syncVisibility();
     syncViewport();
@@ -329,15 +382,34 @@ export function Shell({
   }, []);
 
   useEffect(() => {
-    if (!attentionManagerRef.current) {
-      attentionManagerRef.current = new DesktopAttentionBadgeManager();
-    }
-    attentionManagerRef.current.update({
+    const input = {
       needsYou: totalNeedsYouCount,
       unread: totalUnreadCount,
       hidden: documentHidden,
       desktop: desktopViewport,
+    };
+    if (attentionManagerRef.current) {
+      attentionManagerRef.current.update(input);
+      return;
+    }
+    if (
+      !desktopViewport ||
+      !documentHidden ||
+      (totalNeedsYouCount === 0 && totalUnreadCount === 0)
+    ) {
+      return;
+    }
+    let cancelled = false;
+    void import("../lib/attention").then(({ DesktopAttentionBadgeManager: Manager }) => {
+      if (cancelled) return;
+      if (!attentionManagerRef.current) {
+        attentionManagerRef.current = new Manager();
+      }
+      attentionManagerRef.current.update(input);
     });
+    return () => {
+      cancelled = true;
+    };
   }, [desktopViewport, documentHidden, totalNeedsYouCount, totalUnreadCount]);
 
   useEffect(
@@ -352,6 +424,7 @@ export function Shell({
     async (files: File[]) => {
       if (!canSend || files.length === 0) return;
       const store = useAppStore.getState();
+      const { processAttachmentFiles } = await import("../lib/attachments");
       const result = await processAttachmentFiles(files, backend.maxAttachmentBytes);
       if (result.accepted.length > 0) {
         store.addComposerAttachments(backend.backendId, sessionId, result.accepted);
@@ -469,14 +542,56 @@ export function Shell({
     [activeThread?.events, activeThread?.messageStatuses],
   );
 
+  const hasPotentialSessionIndex = useMemo(() => {
+    if (Object.keys(settledResult.artifacts).length > 0) return true;
+    for (const row of settledResult.rows) {
+      if (row.kind !== "message") continue;
+      if (row.artifactRefs.length > 0) return true;
+      if (!row.live && row.text.length > 0 && /https?:/i.test(row.text)) return true;
+    }
+    return false;
+  }, [settledResult.artifacts, settledResult.rows]);
+
+  useEffect(() => {
+    if (artifactIndexMod || (!hasPotentialSessionIndex && !artifactIndexOpen)) return;
+    let cancelled = false;
+    void import("../lib/artifact-index").then((mod) => {
+      if (!cancelled) {
+        setArtifactIndexMod(mod);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [artifactIndexMod, artifactIndexOpen, hasPotentialSessionIndex]);
+
+  useEffect(() => {
+    if (!searchOpen || searchMod) return;
+    let cancelled = false;
+    void import("../lib/search").then((mod) => {
+      if (!cancelled) {
+        setSearchMod(mod);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [searchMod, searchOpen]);
+
   const sessionArtifacts = useMemo(
-    () => buildSessionArtifactIndex(settledResult.rows, settledResult.artifacts),
-    [settledResult.artifacts, settledResult.rows],
+    () =>
+      artifactIndexMod
+        ? artifactIndexMod.buildSessionArtifactIndex(settledResult.rows, settledResult.artifacts)
+        : EMPTY_SESSION_ARTIFACTS,
+    [artifactIndexMod, settledResult.artifacts, settledResult.rows],
   );
 
   const sessionLinks = useMemo(
-    () => buildSessionLinkIndex(settledResult.rows),
-    [settledResult.rows],
+    () =>
+      artifactIndexMod
+        ? artifactIndexMod.buildSessionLinkIndex(settledResult.rows)
+        : EMPTY_SESSION_LINKS,
+    [artifactIndexMod, settledResult.rows],
   );
 
   const sessionIndexCount = sessionArtifacts.length + sessionLinks.length;
@@ -489,10 +604,10 @@ export function Shell({
 
   const searchMatches = useMemo(
     () =>
-      searchOpen
-        ? searchTimelineRows(settledResult.rows, searchQuery, settledResult.artifacts)
+      searchOpen && searchMod
+        ? searchMod.searchTimelineRows(settledResult.rows, searchQuery, settledResult.artifacts)
         : EMPTY_SEARCH_MATCHES,
-    [searchOpen, searchQuery, settledResult.artifacts, settledResult.rows],
+    [searchMod, searchOpen, searchQuery, settledResult.artifacts, settledResult.rows],
   );
 
   const activeSearchIndex = useMemo(() => {
@@ -560,15 +675,21 @@ export function Shell({
     setLoadingOlderForSearch(true);
 
     try {
+      const mod = searchMod ?? (await import("../lib/search"));
+      if (!searchMod) {
+        setSearchMod(mod);
+      }
+      if (searchLoadGenerationRef.current !== generation) return;
+
       const initialThread = useAppStore.getState().backends[backend.backendId]?.threads[sessionId];
       const initialTimeline = buildSettledTimeline(
         initialThread?.events ?? [],
         initialThread?.messageStatuses,
       );
       const seenKeys = new Set(
-        searchTimelineRows(initialTimeline.rows, query, initialTimeline.artifacts).map(
-          (m) => m.rowKey,
-        ),
+        mod
+          .searchTimelineRows(initialTimeline.rows, query, initialTimeline.artifacts)
+          .map((m) => m.rowKey),
       );
 
       for (let page = 0; page < MAX_SEARCH_HISTORY_PAGES; page += 1) {
@@ -579,6 +700,7 @@ export function Shell({
         const oldestSeq = currentThread.events[0]?.data.seq;
         if (!oldestSeq || oldestSeq <= 1) return;
 
+        const { fetchSessionHistory } = await import("../lib/session-actions");
         const response = await fetchSessionHistory(backend.origin, sessionId, {
           beforeSeq: oldestSeq,
           limit: SEARCH_HISTORY_PAGE_LIMIT,
@@ -595,7 +717,7 @@ export function Shell({
           updatedThread?.events ?? [],
           updatedThread?.messageStatuses,
         );
-        const allMatches = searchTimelineRows(
+        const allMatches = mod.searchTimelineRows(
           updatedTimeline.rows,
           query,
           updatedTimeline.artifacts,
@@ -618,7 +740,7 @@ export function Shell({
         setLoadingOlderForSearch(false);
       }
     }
-  }, [backend.backendId, backend.origin, loadingOlderForSearch, searchQuery, sessionId]);
+  }, [backend.backendId, backend.origin, loadingOlderForSearch, searchMod, searchQuery, sessionId]);
 
   const handleSearchPrev = useCallback(() => {
     if (searchMatches.length === 0) {
@@ -631,7 +753,8 @@ export function Shell({
       void handleLoadOlderForSearch();
       return;
     }
-    const nextIdx = stepSearchIndex(activeSearchIndex, searchMatches.length, "prev");
+    if (!searchMod) return;
+    const nextIdx = searchMod.stepSearchIndex(activeSearchIndex, searchMatches.length, "prev");
     const target = searchMatches[nextIdx];
     if (!target) return;
     setActiveMatchRowKey(target.rowKey);
@@ -642,16 +765,17 @@ export function Shell({
     handleLoadOlderForSearch,
     loadingOlderForSearch,
     searchMatches,
+    searchMod,
   ]);
 
   const handleSearchNext = useCallback(() => {
-    if (searchMatches.length === 0) return;
-    const nextIdx = stepSearchIndex(activeSearchIndex, searchMatches.length, "next");
+    if (searchMatches.length === 0 || !searchMod) return;
+    const nextIdx = searchMod.stepSearchIndex(activeSearchIndex, searchMatches.length, "next");
     const target = searchMatches[nextIdx];
     if (!target) return;
     setActiveMatchRowKey(target.rowKey);
     setSearchJumpSeq((seq) => seq + 1);
-  }, [activeSearchIndex, searchMatches]);
+  }, [activeSearchIndex, searchMatches, searchMod]);
 
   // `Cmd+F` / `Ctrl+F` opens (or focuses) in-thread search on desktop (`docs/design.md` §11).
   // `Cmd+Shift+Y` / `Ctrl+Shift+Y` focuses the Needs You dock for `↑`/`↓` traversal.
@@ -681,7 +805,12 @@ export function Shell({
         !event.altKey &&
         event.key.toLowerCase() === "y"
       ) {
-        if (focusNeedsYouDock()) {
+        const target = document.querySelector<HTMLElement>(
+          '[data-region="dock"] [data-dock-nav-item="true"]',
+        );
+        if (target) {
+          target.focus();
+          target.scrollIntoView?.({ block: "nearest" });
           event.preventDefault();
         }
         return;
@@ -905,6 +1034,7 @@ export function Shell({
   const handleDeleteMessage = useCallback(
     async (messageId: string) => {
       try {
+        const { deleteSessionMessage } = await import("../lib/session-actions");
         await deleteSessionMessage(backend.origin, sessionId, messageId);
         useAppStore.getState().announce("Message removed from thread");
       } catch (err) {
@@ -1162,6 +1292,7 @@ export function Shell({
           const oldestSeq = currentThread.events[0]?.data.seq;
           if (!oldestSeq || oldestSeq <= 1) return;
 
+          const { fetchSessionHistory } = await import("../lib/session-actions");
           const response = await fetchSessionHistory(backend.origin, sessionId, {
             beforeSeq: oldestSeq,
             limit: SEARCH_HISTORY_PAGE_LIMIT,
@@ -1404,13 +1535,17 @@ export function Shell({
         ) : null}
 
         {/* Region 2: Dock (directly above composer; disappears when empty, max 1/3 viewport) */}
-        <Dock
-          backend={backend}
-          sessionId={sessionId}
-          replyTargetQuestionId={replyTarget?.question_id ?? null}
-          onBindQuestionToComposer={handleBindQuestionToComposer}
-          onUnauthorized={onUnauthorized}
-        />
+        {dockMounted ? (
+          <Suspense fallback={null}>
+            <Dock
+              backend={backend}
+              sessionId={sessionId}
+              replyTargetQuestionId={replyTarget?.question_id ?? null}
+              onBindQuestionToComposer={handleBindQuestionToComposer}
+              onUnauthorized={onUnauthorized}
+            />
+          </Suspense>
+        ) : null}
 
         {/* Region 3: Composer (always unlocked, single thumb-zone action button) */}
         <Composer
@@ -1479,12 +1614,16 @@ export function Shell({
         </Suspense>
       ) : null}
 
-      <SessionDrawer
-        {...navProps}
-        open={drawerOpen}
-        dragHandleRef={drawerDragHandleRef}
-        onClose={() => setDrawerOpen(false)}
-      />
+      {drawerOpen || !desktopViewport ? (
+        <Suspense fallback={null}>
+          <SessionDrawer
+            {...navProps}
+            open={drawerOpen}
+            dragHandleRef={drawerDragHandleRef}
+            onClose={() => setDrawerOpen(false)}
+          />
+        </Suspense>
+      ) : null}
       {paletteOpen ? (
         <Suspense fallback={null}>
           <SessionPalette

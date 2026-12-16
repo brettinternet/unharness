@@ -1,7 +1,6 @@
 import type { ApprovalRequest, QuestionRequest } from "@unharness/protocol";
 import type { ThreadState } from "../state/reducer";
-import { copyTextToClipboard } from "./artifacts";
-import { markdownToCleanHtml, markdownToPlainText } from "./markdown";
+import { copyTextToClipboard } from "./artifact-helpers";
 import type { LiveTailResult, SettledTimelineResult } from "./timeline";
 
 const shortTimeFormatter = new Intl.DateTimeFormat(undefined, {
@@ -114,6 +113,7 @@ export function insertQuoteIntoDraft(currentDraft: string, quoteText: string): s
  * falling back to plain-text clipboard copy when `ClipboardItem` / `navigator.clipboard.write` is unavailable.
  */
 export async function copyCleanMessageToClipboard(markdown: string): Promise<boolean> {
+  const { markdownToCleanHtml, markdownToPlainText } = await import("./markdown-export");
   const plain = markdownToPlainText(markdown);
   const html = markdownToCleanHtml(markdown);
 
@@ -137,28 +137,7 @@ export async function copyCleanMessageToClipboard(markdown: string): Promise<boo
   return copyTextToClipboard(plain);
 }
 
-/** True when the browser exposes the native Web Share API (`navigator.share`). */
-export function canNativeShare(): boolean {
-  return typeof navigator !== "undefined" && typeof navigator.share === "function";
-}
-
-/** Share clean plain text via the native Web Share API. */
-export async function shareMessageText(
-  markdown: string,
-): Promise<"shared" | "aborted" | "unsupported"> {
-  if (!canNativeShare()) {
-    return "unsupported";
-  }
-  try {
-    await navigator.share({ text: markdownToPlainText(markdown) });
-    return "shared";
-  } catch (err) {
-    if (err instanceof DOMException && err.name === "AbortError") {
-      return "aborted";
-    }
-    return "unsupported";
-  }
-}
+export { canNativeShare, shareMessageText } from "./markdown-export";
 
 /** Format elapsed waiting seconds (`0s`, `12s`, `1m 5s`). */
 export function formatElapsedSeconds(totalSeconds: number): string {

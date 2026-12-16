@@ -16,13 +16,15 @@ import {
   useRef,
   useState,
 } from "react";
-import { resolveApprovals, stopSessionWork, UspApiError } from "../lib/api";
+import { UspApiError } from "../lib/api";
 import {
   formatExpiryCountdown,
   formatResolutionResultMessage,
   getBatchApprovableItems,
+  resolveApprovals,
 } from "../lib/approvals";
 import { navigateAppRoute } from "../lib/router";
+import { stopSessionWork } from "../lib/session-actions";
 import { type BackendState, useAppStore } from "../state/store";
 import { CloseIcon } from "./Icons";
 
@@ -147,23 +149,6 @@ export const Dock = memo(function Dock({
   }, [approvals, backend.sessions, questions, sessionId]);
 
   const needsYouCount = needsYouEntries.length;
-
-  // Sync app badge with Needs You count (`docs/design.md` §4).
-  useEffect(() => {
-    try {
-      const nav = navigator as Navigator & {
-        setAppBadge?: (count?: number) => Promise<void>;
-        clearAppBadge?: () => Promise<void>;
-      };
-      if (needsYouCount > 0) {
-        void nav.setAppBadge?.(needsYouCount)?.catch(() => {});
-      } else {
-        void nav.clearAppBadge?.()?.catch(() => {});
-      }
-    } catch {
-      // App Badging API unsupported.
-    }
-  }, [needsYouCount]);
 
   // Collapse expanded card automatically if its approval is resolved via SSE.
   useEffect(() => {

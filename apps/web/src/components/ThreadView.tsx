@@ -13,11 +13,9 @@ import {
   useRef,
   useState,
 } from "react";
-import { advanceSessionReadCursor, fetchSessionHistory } from "../lib/api";
-import { buildDraftRevisePrompt } from "../lib/artifacts";
+import { advanceSessionReadCursor } from "../lib/api";
+import { buildDraftRevisePrompt } from "../lib/artifact-helpers";
 import { editFailedOptimisticMessage, retryFailedOptimisticMessage } from "../lib/outbox";
-import { canAutoAdvanceReadCursor } from "../lib/presence";
-import { applySearchHighlights, clearSearchHighlights } from "../lib/search-highlight";
 import { savePersistedDraft } from "../lib/storage";
 import {
   copyCleanMessageToClipboard,
@@ -83,6 +81,11 @@ const BOTTOM_PAGING_THRESHOLD_PX = 240;
 const PIN_THRESHOLD_PX = 40;
 const READ_CURSOR_DEBOUNCE_MS = 120;
 const SEARCH_HIGHLIGHT_MS = 1800;
+
+function isDocumentFocused(doc: Document): boolean {
+  if (doc.visibilityState === "hidden") return false;
+  return typeof doc.hasFocus === "function" ? doc.hasFocus() : true;
+}
 
 let coldStartMeasured = false;
 
@@ -1414,6 +1417,7 @@ export const ThreadView = memo(function ThreadView({
           const oldestSeq = currentThread.events[0]?.data.seq;
           if (!oldestSeq || oldestSeq <= 1) return;
 
+          const { fetchSessionHistory } = await import("../lib/session-actions");
           const response = await fetchSessionHistory(origin, sessionId, {
             beforeSeq: oldestSeq,
             limit: HISTORY_PAGE_LIMIT,
@@ -1508,7 +1512,7 @@ export const ThreadView = memo(function ThreadView({
   const evaluateReadCursor = useCallback(() => {
     const container = scrollContainerRef.current;
     if (!container || !session) return;
-    if (typeof document !== "undefined" && !canAutoAdvanceReadCursor(document)) return;
+    if (typeof document !== "undefined" && !isDocumentFocused(document)) return;
     if (session.read_seq >= session.last_seq) return;
 
     const containerRect = container.getBoundingClientRect();
@@ -1924,11 +1928,32 @@ export const ThreadView = memo(function ThreadView({
     waitingRunStartedAt,
   ]);
 
+  const searchHighlightModRef = useRef<typeof import("../lib/search-highlight") | null>(null);
+
   // Highlight matched search substrings across visible rows via the CSS Custom Highlight API
   // without mutating memoized Markdown DOM or altering scroll geometry.
   useEffect(() => {
-    applySearchHighlights(contentRef.current, searchQuery, searchTarget?.rowKey ?? null);
-    return () => clearSearchHighlights();
+    if (searchQuery.trim().length === 0) {
+      searchHighlightModRef.current?.clearSearchHighlights();
+      return;
+    }
+    let cancelled = false;
+    const apply = (mod: typeof import("../lib/search-highlight")) => {
+      if (cancelled) return;
+      mod.applySearchHighlights(contentRef.current, searchQuery, searchTarget?.rowKey ?? null);
+    };
+    if (searchHighlightModRef.current) {
+      apply(searchHighlightModRef.current);
+    } else {
+      void import("../lib/search-highlight").then((mod) => {
+        searchHighlightModRef.current = mod;
+        apply(mod);
+      });
+    }
+    return () => {
+      cancelled = true;
+      searchHighlightModRef.current?.clearSearchHighlights();
+    };
   }, [effectiveEnd, effectiveStart, searchQuery, searchTarget?.rowKey, settledRows]);
 
   // Floating selection Quote pill when selecting prose inside an assistant message.
@@ -2061,6 +2086,7 @@ export const ThreadView = memo(function ThreadView({
 
     historyLoadingRef.current = true;
     try {
+      const { fetchSessionHistory } = await import("../lib/session-actions");
       const response = await fetchSessionHistory(origin, sessionId, {
         beforeSeq: oldestSeq,
         limit: HISTORY_PAGE_LIMIT,
@@ -2148,7 +2174,7 @@ export const ThreadView = memo(function ThreadView({
     };
 
     const handleFocusOrVisibility = () => {
-      if (canAutoAdvanceReadCursor(document)) {
+      if (isDocumentFocused(document)) {
         scheduleReadCursorCheck();
       }
     };

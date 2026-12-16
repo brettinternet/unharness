@@ -24,7 +24,8 @@ import {
 import { useCopyFeedback } from "../lib/useCopyFeedback";
 import { HighlightedCode } from "./HighlightedCode";
 import { CheckIcon, ChevronDownIcon, ChevronUpIcon, CopyIcon } from "./Icons";
-import { MathContent } from "./MathContent";
+
+const MathContent = lazy(() => import("./MathContent").then((m) => ({ default: m.MathContent })));
 
 const MermaidBlock = lazy(() =>
   import("./MermaidBlock").then((m) => ({ default: m.MermaidBlock })),
@@ -321,7 +322,14 @@ function renderInlineNodes(
           </code>
         );
       case "math":
-        return <MathContent key={key} tex={node.tex} displayMode={node.display} />;
+        return (
+          <Suspense
+            key={key}
+            fallback={<code>{node.display ? `$$${node.tex}$$` : `$${node.tex}$`}</code>}
+          >
+            <MathContent tex={node.tex} displayMode={node.display} />
+          </Suspense>
+        );
       case "strong":
         return (
           <strong key={key} className="font-semibold">
@@ -434,7 +442,21 @@ function renderBlock(block: MarkdownBlock, keyPrefix: string, nested = false): R
         </Suspense>
       );
     case "math":
-      return <MathContent tex={block.tex} displayMode />;
+      return (
+        <Suspense
+          fallback={
+            <div
+              data-math-block="true"
+              data-math-loading="true"
+              className="my-2 overflow-x-auto rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-code)] px-3 py-2 text-center font-mono text-sm text-[var(--text-secondary)]"
+            >
+              <code>{`$$${block.tex}$$`}</code>
+            </div>
+          }
+        >
+          <MathContent tex={block.tex} displayMode />
+        </Suspense>
+      );
     case "blockquote":
       return (
         <blockquote className="my-2 border-l-[3px] border-[var(--border-strong)] pl-3.5 text-[var(--text-secondary)]">

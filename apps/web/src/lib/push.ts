@@ -1,6 +1,9 @@
-import type { PushSubscriptionRequest } from "@unharness/protocol";
-import { deletePushSubscription, type FetchLike, registerPushSubscription } from "./api";
-import type { HistoryLike, LocationLike } from "./pairing";
+import {
+  type PushSubscriptionRequest,
+  type PushSubscriptionResponse,
+  PushSubscriptionResponseSchema,
+} from "@unharness/protocol";
+import { buildHomeEndpoint, type FetchLike, readProblem, UspApiError } from "./api";
 import {
   deletePersistedPushState,
   loadPersistedPushState,
@@ -9,9 +12,72 @@ import {
 } from "./storage";
 import { registerAppShellServiceWorker } from "./sw";
 
-export interface OpenTarget {
-  sessionId: string;
-  targetId: string;
+export {
+  consumeOpenTargetFragment,
+  extractOpenTargetFromHash,
+  type OpenTarget,
+} from "./open-target";
+
+export async function registerPushSubscription(
+  origin: string,
+  request: PushSubscriptionRequest,
+  fetchFn: FetchLike = fetch,
+): Promise<PushSubscriptionResponse> {
+  const url = buildHomeEndpoint(origin, "/push/subscriptions");
+  const response = await fetchFn(url, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "application/json",
+    },
+    body: JSON.stringify(request),
+  });
+
+  if (!response.ok) {
+    const problem = await readProblem(response);
+    throw new UspApiError(
+      response.status,
+      problem?.code ?? "push_register_failed",
+      problem?.detail ?? problem?.title ?? `Push registration failed (HTTP ${response.status})`,
+      problem,
+    );
+  }
+
+  const json: unknown = await response.json();
+  const parsed = PushSubscriptionResponseSchema.safeParse(json);
+  if (!parsed.success) {
+    throw new UspApiError(502, "invalid_response", "Invalid /push/subscriptions payload");
+  }
+  return parsed.data;
+}
+
+export async function deletePushSubscription(
+  origin: string,
+  subscriptionId: string,
+  fetchFn: FetchLike = fetch,
+): Promise<void> {
+  const url = buildHomeEndpoint(
+    origin,
+    `/push/subscriptions/${encodeURIComponent(subscriptionId)}`,
+  );
+  const response = await fetchFn(url, {
+    method: "DELETE",
+    credentials: "same-origin",
+    headers: { Accept: "application/json" },
+  });
+
+  if (response.status === 404 || response.status === 401 || response.ok) {
+    return;
+  }
+
+  const problem = await readProblem(response);
+  throw new UspApiError(
+    response.status,
+    problem?.code ?? "push_delete_failed",
+    problem?.detail ?? problem?.title ?? `Push unregister failed (HTTP ${response.status})`,
+    problem,
+  );
 }
 
 export type PushEnvironmentStatus = "needs_homescreen" | "denied" | "unsupported" | "ready";
@@ -42,45 +108,6 @@ function base64UrlToUint8Array(input: string): Uint8Array<ArrayBuffer> {
     bytes[i] = binary.charCodeAt(i);
   }
   return bytes;
-}
-
-/**
- * Extract `#open=<session_id>/<target_id>` from a URL hash fragment.
- */
-export function extractOpenTargetFromHash(hash: string): OpenTarget | null {
-  const raw = hash.startsWith("#") ? hash.slice(1) : hash;
-  if (raw.trim() === "") return null;
-  const openParam = new URLSearchParams(raw).get("open");
-  if (!openParam) return null;
-  const slash = openParam.indexOf("/");
-  if (slash <= 0 || slash >= openParam.length - 1) return null;
-  try {
-    const sessionId = decodeURIComponent(openParam.slice(0, slash)).trim();
-    const targetId = decodeURIComponent(openParam.slice(slash + 1)).trim();
-    return sessionId && targetId ? { sessionId, targetId } : null;
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Read `#open=<session_id>/<target_id>` from `location.hash` and strip `open`
- * from browser history via `history.replaceState` (`docs/protocol.md` §9).
- */
-export function consumeOpenTargetFragment(
-  location: LocationLike,
-  history: HistoryLike,
-): OpenTarget | null {
-  const target = extractOpenTargetFromHash(location.hash);
-  if (target === null) return null;
-
-  const raw = location.hash.startsWith("#") ? location.hash.slice(1) : location.hash;
-  const params = new URLSearchParams(raw);
-  params.delete("open");
-  const remaining = params.toString();
-  const nextUrl = `${location.pathname}${location.search}${remaining.length > 0 ? `#${remaining}` : ""}`;
-  history.replaceState(null, "", nextUrl);
-  return target;
 }
 
 export interface PushEnvironmentProbe {

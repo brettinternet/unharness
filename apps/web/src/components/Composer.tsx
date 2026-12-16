@@ -19,20 +19,17 @@ import {
   useRef,
   useState,
 } from "react";
-import { stopSessionWork } from "../lib/api";
 import {
   type ComposerAttachment,
   extractFilesFromDataTransfer,
-  processAttachmentFiles,
   toProtocolAttachments,
   validateAttachmentsLimit,
-} from "../lib/attachments";
+} from "../lib/attachment-helpers";
 import { createSwipeHandlers } from "../lib/gestures";
 import { sendOrQueueMessage } from "../lib/outbox";
 import { savePersistedDraft } from "../lib/storage";
-import { mergeTranscriptIntoDraft } from "../lib/voice";
+import { mergeTranscriptIntoDraft } from "../lib/voice-draft";
 import { type BackendState, useAppStore } from "../state/store";
-import { AttachmentChips } from "./AttachmentChips";
 import {
   ArrowUpIcon,
   CameraIcon,
@@ -43,6 +40,10 @@ import {
   SlashIcon,
   StopSquareIcon,
 } from "./Icons";
+
+const AttachmentChips = lazy(() =>
+  import("./AttachmentChips").then((m) => ({ default: m.AttachmentChips })),
+);
 
 const VoiceRecorder = lazy(() =>
   import("./VoiceRecorder").then((m) => ({ default: m.VoiceRecorder })),
@@ -96,6 +97,7 @@ export function Composer({
   const longPressFiredRef = useRef(false);
   const keepFocusOnSendRef = useRef(false);
   const stopBusyRef = useRef(false);
+  const fileQueueRef = useRef<Promise<void>>(Promise.resolve());
 
   const [stopBusy, setStopBusy] = useState(false);
   const [longPressing, setLongPressing] = useState(false);
@@ -193,21 +195,26 @@ export function Composer({
   }, [menuOpen]);
 
   const handleFiles = useCallback(
-    async (files: File[]) => {
+    (files: File[]) => {
       if (!canSend || files.length === 0) return;
-      const result = await processAttachmentFiles(files, backend.maxAttachmentBytes);
-      if (result.accepted.length > 0) {
-        addComposerAttachments(backend.backendId, sessionId, result.accepted);
-      }
-      if (result.rejected.length > 0) {
-        setComposerError(
-          backend.backendId,
-          sessionId,
-          result.rejected.map((r) => r.reason).join("; "),
-        );
-      } else if (result.accepted.length > 0) {
-        setComposerError(backend.backendId, sessionId, null);
-      }
+      const run = async () => {
+        const { processAttachmentFiles } = await import("../lib/attachments");
+        const result = await processAttachmentFiles(files, backend.maxAttachmentBytes);
+        if (result.accepted.length > 0) {
+          addComposerAttachments(backend.backendId, sessionId, result.accepted);
+        }
+        if (result.rejected.length > 0) {
+          setComposerError(
+            backend.backendId,
+            sessionId,
+            result.rejected.map((r) => r.reason).join("; "),
+          );
+        } else if (result.accepted.length > 0) {
+          setComposerError(backend.backendId, sessionId, null);
+        }
+      };
+      fileQueueRef.current = fileQueueRef.current.then(run, run);
+      return fileQueueRef.current;
     },
     [
       addComposerAttachments,
@@ -391,9 +398,12 @@ export function Composer({
     if (!isRunActive || !canStop || stopBusyRef.current) return;
     stopBusyRef.current = true;
     setStopBusy(true);
-    void stopSessionWork(backend.origin, sessionId, {
-      idempotency_key: generateUuidV7(),
-    })
+    void import("../lib/session-actions")
+      .then(({ stopSessionWork }) =>
+        stopSessionWork(backend.origin, sessionId, {
+          idempotency_key: generateUuidV7(),
+        }),
+      )
       .catch(() => {
         // Non-fatal: stream state stays authoritative.
       })
@@ -734,7 +744,11 @@ export function Composer({
           className="state-transition rounded-[1.625rem] border border-[var(--border-strong)] bg-[var(--surface-composer)] px-2 py-1.5 [box-shadow:var(--shadow-composer)] focus-within:border-[var(--border-composer-focus)]"
         >
           <div className="px-1 empty:hidden">
-            <AttachmentChips attachments={attachments} onRemove={handleRemoveAttachment} />
+            {attachments.length > 0 ? (
+              <Suspense fallback={null}>
+                <AttachmentChips attachments={attachments} onRemove={handleRemoveAttachment} />
+              </Suspense>
+            ) : null}
           </div>
 
           <div className={`grid items-end gap-x-1 ${gridCls}`}>

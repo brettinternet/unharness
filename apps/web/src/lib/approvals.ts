@@ -1,9 +1,51 @@
-import type {
-  ApprovalOption,
-  ApprovalOptionKind,
-  ApprovalRequest,
-  ApprovalResolveResultStatus,
+import {
+  type ApprovalOption,
+  type ApprovalOptionKind,
+  type ApprovalRequest,
+  type ApprovalResolveResultStatus,
+  type ResolveApprovalsRequest,
+  type ResolveApprovalsResponse,
+  ResolveApprovalsResponseSchema,
 } from "@unharness/protocol";
+import { buildHomeEndpoint, type FetchLike, readProblem, UspApiError } from "./api";
+
+export async function resolveApprovals(
+  origin: string,
+  request: ResolveApprovalsRequest,
+  fetchFn: FetchLike = fetch,
+): Promise<ResolveApprovalsResponse> {
+  const url = buildHomeEndpoint(origin, "/approvals/resolve");
+  const response = await fetchFn(url, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "application/json",
+    },
+    body: JSON.stringify(request),
+  });
+
+  if (!response.ok) {
+    const problem = await readProblem(response);
+    throw new UspApiError(
+      response.status,
+      problem?.code ?? "invalid_request",
+      problem?.detail ?? problem?.title ?? `Approval resolve failed (HTTP ${response.status})`,
+      problem,
+    );
+  }
+
+  const json: unknown = await response.json();
+  const parsed = ResolveApprovalsResponseSchema.safeParse(json);
+  if (!parsed.success) {
+    throw new UspApiError(
+      502,
+      "invalid_response",
+      "Invalid /approvals/resolve payload from backend",
+    );
+  }
+  return parsed.data;
+}
 
 export const LONG_ARG_VALUE_CHARS = 120;
 export const LONG_ARG_VALUE_LINES = 3;

@@ -16,13 +16,14 @@ import {
   useState,
 } from "react";
 import { usePrefersReducedMotion } from "../lib/a11y";
-import { resolveApprovals, UspApiError } from "../lib/api";
+import { UspApiError } from "../lib/api";
 import {
   extractBoundArgsFields,
   formatExpiryCountdown,
   formatResolutionResultMessage,
   HOLD_TO_APPROVE_MS,
   isApproveOptionKind,
+  resolveApprovals,
 } from "../lib/approvals";
 import { CloseIcon } from "./Icons";
 

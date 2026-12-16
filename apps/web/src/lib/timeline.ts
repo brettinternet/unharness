@@ -14,7 +14,7 @@ import {
   type ToolCompletedStatus,
 } from "@unharness/protocol";
 import type { LiveDraft, LiveToolProgress } from "../state/reducer";
-import { formatProgressPreviewLine } from "./activity-format";
+import { formatProgressPreviewLine } from "./activity-preview";
 
 export type ActivityStepKind = "thinking" | "tool" | "subagent";
 export type ActivityStepStatus = "running" | "ok" | "error" | "denied" | "canceled";

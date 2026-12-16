@@ -1,10 +1,5 @@
 import { lazy, memo, Suspense, useEffect, useMemo, useRef, useState } from "react";
-import {
-  fetchArtifactBody,
-  formatJsonArtifact,
-  getSafeImageMimeType,
-  parseDiffLines,
-} from "../lib/artifacts";
+import { formatJsonArtifact, parseDiffLines } from "../lib/artifact-helpers";
 import { formatByteSize } from "../lib/format";
 import type { ArtifactRef } from "../lib/timeline";
 import { ArtifactChip } from "./ArtifactChip";
@@ -80,8 +75,13 @@ const InlineMedia = memo(function InlineMedia({
     const controller = new AbortController();
     let objectUrl: string | null = null;
     setFailed(false);
-    void fetchArtifactBody(origin, backendId, artifact.artifactId, { signal: controller.signal })
-      .then(({ entry }) => {
+    void import("../lib/artifacts")
+      .then(({ fetchArtifactBody, getSafeImageMimeType }) =>
+        fetchArtifactBody(origin, backendId, artifact.artifactId, {
+          signal: controller.signal,
+        }).then(({ entry }) => ({ entry, getSafeImageMimeType })),
+      )
+      .then(({ entry, getSafeImageMimeType }) => {
         if (controller.signal.aborted) return;
         const safeMime = getSafeImageMimeType(entry.mimeType || artifact.mimeType, artifact.kind);
         if (safeMime === "application/octet-stream") {

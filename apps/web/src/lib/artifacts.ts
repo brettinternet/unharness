@@ -7,12 +7,24 @@ import {
   USP_BASE_PATH,
 } from "@unharness/protocol";
 import { type FetchLike, UspApiError } from "./api";
-import {
-  deletePersistedDraftEdit,
-  loadPersistedDraftEdit,
-  savePersistedDraftEdit,
-} from "./storage";
+import { registerArtifactCachePurger } from "./artifact-helpers";
 import type { ArtifactRef } from "./timeline";
+
+export {
+  buildDraftRevisePrompt,
+  clearDraftEdits,
+  copyTextToClipboard,
+  type DiffLine,
+  deleteDraftEdit,
+  formatJsonArtifact,
+  getDraftEdit,
+  hydrateDraftEdits,
+  loadDraftEdit,
+  parseDiffLines,
+  purgeArtifactCache,
+  setDraftEdit,
+} from "./artifact-helpers";
+export { formatByteSize } from "./format";
 
 const MAX_CACHE_ENTRIES = 32;
 const MAX_CACHE_BYTES = 16 * 1024 * 1024; // 16 MiB
@@ -80,8 +92,6 @@ export interface ArtifactFetchResult {
 
 const artifactCache = new Map<string, CachedArtifactBody>();
 let cachedTotalBytes = 0;
-
-const draftEdits = new Map<string, string>();
 
 function cacheKey(backendId: string, artifactId: string): string {
   return `${backendId}\0${artifactId}`;
@@ -191,7 +201,7 @@ export function getCachedArtifact(
   return existing;
 }
 
-export function purgeArtifactCache(backendId?: string): void {
+function purgeCachedArtifacts(backendId?: string): void {
   if (!backendId) {
     artifactCache.clear();
     cachedTotalBytes = 0;
@@ -206,68 +216,7 @@ export function purgeArtifactCache(backendId?: string): void {
   }
 }
 
-export function hydrateDraftEdits(backendId: string, edits: Record<string, string>): void {
-  for (const [artifactId, text] of Object.entries(edits)) {
-    const key = cacheKey(backendId, artifactId);
-    if (!draftEdits.has(key)) {
-      draftEdits.set(key, text);
-    }
-  }
-}
-
-export function getDraftEdit(backendId: string, artifactId: string): string | undefined {
-  return draftEdits.get(cacheKey(backendId, artifactId));
-}
-
-export async function loadDraftEdit(
-  backendId: string,
-  artifactId: string,
-): Promise<string | undefined> {
-  const key = cacheKey(backendId, artifactId);
-  const existing = draftEdits.get(key);
-  if (existing !== undefined) return existing;
-  const persisted = await loadPersistedDraftEdit(backendId, artifactId);
-  if (persisted !== null) {
-    if (!draftEdits.has(key)) {
-      draftEdits.set(key, persisted);
-    }
-    return draftEdits.get(key);
-  }
-  return undefined;
-}
-
-export function setDraftEdit(backendId: string, artifactId: string, text: string): void {
-  draftEdits.set(cacheKey(backendId, artifactId), text);
-  void savePersistedDraftEdit(backendId, artifactId, text);
-}
-
-export function deleteDraftEdit(backendId: string, artifactId: string): void {
-  draftEdits.delete(cacheKey(backendId, artifactId));
-  void deletePersistedDraftEdit(backendId, artifactId);
-}
-
-export function buildDraftRevisePrompt(artifact: ArtifactRef): string {
-  const channel = artifact.draft?.channel;
-  const to = artifact.draft?.to?.trim();
-  const details: string[] = [];
-  if (channel === "email") {
-    details.push("email");
-  } else if (channel === "sms") {
-    details.push("SMS");
-  }
-  if (to) {
-    details.push(`to ${to}`);
-  }
-  const context = details.length > 0 ? ` (${details.join(" ")})` : "";
-  const title = artifact.title.trim();
-  if (!title || /^(?:copy\s+)?draft(?:\s+\d+)?$/i.test(title)) {
-    return `Revise this draft${context}: `;
-  }
-  if (/\bdraft$/i.test(title)) {
-    return `Revise the "${title}"${context}: `;
-  }
-  return `Revise the "${title}" draft${context}: `;
-}
+registerArtifactCachePurger(purgeCachedArtifacts);
 
 const DRAFT_MARKDOWN_BLOCK_RE =
   /(^|\n)(?:```|~~~|\$\$|#{1,6}\s|>\s*\[!(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]|[^\n]*\|[^\n]*\n\s*\|?\s*:?-{3,}:?)/i;
@@ -285,19 +234,6 @@ export function shouldRenderDraftAsMarkdown(
   if (/markdown/i.test(mimeType)) return true;
   if (channel === "sms") return false;
   return DRAFT_MARKDOWN_BLOCK_RE.test(text);
-}
-
-export function clearDraftEdits(backendId?: string): void {
-  if (!backendId) {
-    draftEdits.clear();
-    return;
-  }
-  const prefix = `${backendId}\0`;
-  for (const key of draftEdits.keys()) {
-    if (key.startsWith(prefix)) {
-      draftEdits.delete(key);
-    }
-  }
 }
 
 /**
@@ -442,65 +378,4 @@ export function buildSmsHref(draft: ArtifactDraft, body: string): string {
     return `sms:${recipient}`;
   }
   return `sms:${recipient}?body=${encodeURIComponent(body)}`;
-}
-
-export interface DiffLine {
-  kind: "file" | "hunk" | "add" | "remove" | "context";
-  text: string;
-}
-
-export function parseDiffLines(text: string): DiffLine[] {
-  const normalized = text.replace(/\r\n/g, "\n");
-  return normalized.split("\n").map((line) => {
-    if (line.startsWith("+++ ") || line.startsWith("--- ") || line.startsWith("diff --git ")) {
-      return { kind: "file", text: line };
-    }
-    if (line.startsWith("@@")) {
-      return { kind: "hunk", text: line };
-    }
-    if (line.startsWith("+")) {
-      return { kind: "add", text: line };
-    }
-    if (line.startsWith("-")) {
-      return { kind: "remove", text: line };
-    }
-    return { kind: "context", text: line };
-  });
-}
-
-export function formatJsonArtifact(text: string): { formatted: string; valid: boolean } {
-  try {
-    const parsed: unknown = JSON.parse(text);
-    return { formatted: JSON.stringify(parsed, null, 2), valid: true };
-  } catch {
-    return { formatted: text, valid: false };
-  }
-}
-
-export async function copyTextToClipboard(text: string): Promise<boolean> {
-  try {
-    if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(text);
-      return true;
-    }
-  } catch {
-    // Fall through to execCommand fallback.
-  }
-
-  if (typeof document === "undefined") return false;
-  try {
-    const textarea = document.createElement("textarea");
-    textarea.value = text;
-    textarea.setAttribute("readonly", "");
-    textarea.style.position = "fixed";
-    textarea.style.opacity = "0";
-    textarea.style.pointerEvents = "none";
-    document.body.appendChild(textarea);
-    textarea.select();
-    const ok = document.execCommand("copy");
-    document.body.removeChild(textarea);
-    return ok;
-  } catch {
-    return false;
-  }
 }

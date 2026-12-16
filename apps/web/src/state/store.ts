@@ -11,9 +11,9 @@ import type {
   SessionSummary,
 } from "@unharness/protocol";
 import { create } from "zustand";
-import { clearDraftEdits, purgeArtifactCache } from "../lib/artifacts";
-import { type ComposerAttachment, revokeAttachmentPreviews } from "../lib/attachments";
-import type { OpenTarget } from "../lib/push";
+import { clearDraftEdits, purgeArtifactCache } from "../lib/artifact-helpers";
+import { type ComposerAttachment, revokeAttachmentPreviews } from "../lib/attachment-helpers";
+import type { OpenTarget } from "../lib/open-target";
 import { type AppRoute, getRouteSessionId } from "../lib/router";
 import type { ShareTargetPayload } from "../lib/share-target";
 import type {
