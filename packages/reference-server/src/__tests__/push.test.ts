@@ -190,7 +190,7 @@ describe("reference-server push subscriptions and declarative doorbell sender", 
       expect(approvalPush.message.app_badge).toBe(1);
       expect(approvalPush.message.notification.mutable).toBe(true);
       expect(approvalPush.message.notification.navigate).toBe(
-        "https://agent.example.com/#open=main/appr_push_live_1",
+        "https://agent.example.com/s/main/appr_push_live_1",
       );
       expect(approvalPush.message.notification.tag).toBe("main");
       expect(approvalPush.message.notification.title).not.toContain("pat@example.com");

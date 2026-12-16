@@ -420,9 +420,7 @@ describe("Service Worker push doorbell & notificationclick handling (apps/web/pu
       notification: {
         close: () => {},
         data: {
-          session_id: "main",
-          target_id: "appr_01",
-          navigate: "https://agent.example.com/#open=main/appr_01",
+          navigate: "https://agent.example.com/s/main/appr_01",
         },
       },
     });
@@ -437,10 +435,10 @@ describe("Service Worker push doorbell & notificationclick handling (apps/web/pu
         data: {
           session_id: "main",
           target_id: "appr_01",
-          navigate: "https://agent.example.com/#open=main/appr_01",
+          navigate: "https://agent.example.com/s/main/appr_01",
         },
       },
     });
-    expect(swNoWindow.openedWindows).toEqual(["https://agent.example.com/#open=main/appr_01"]);
+    expect(swNoWindow.openedWindows).toEqual(["https://agent.example.com/s/main/appr_01"]);
   });
 });

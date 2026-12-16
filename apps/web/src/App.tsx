@@ -10,6 +10,7 @@ import {
   parsePairingInput,
 } from "./lib/pairing";
 import { consumeOpenTargetFragment, type OpenTarget } from "./lib/push";
+import { type AppRoute, getRouteSessionId, navigateAppRoute, parseAppRoute } from "./lib/router";
 import { consumeColdStartSnapshot, purgeBackendStorage, savePersistedBackend } from "./lib/storage";
 import { BackendStreamManager } from "./lib/stream-manager";
 import { toPersistedBackendRecord, useAppStore } from "./state/store";
@@ -163,16 +164,44 @@ export function App() {
       return;
     }
 
-    const applyOpenTarget = (target: OpenTarget | null) => {
-      if (!target) return;
+    const applyRoute = (nextRoute: AppRoute) => {
       const store = useAppStore.getState();
-      store.setPendingOpenTarget(target);
-      if (store.homeBackendId) {
+      store.setRoute(nextRoute);
+      if (nextRoute.kind === "target") {
+        store.setPendingOpenTarget({
+          sessionId: nextRoute.sessionId,
+          targetId: nextRoute.targetId,
+        });
+        store.setPendingArtifactTarget(null);
+      } else if (nextRoute.kind === "artifact") {
+        store.setPendingArtifactTarget({
+          sessionId: nextRoute.sessionId,
+          artifactId: nextRoute.artifactId,
+        });
+        store.setPendingOpenTarget(null);
+      } else {
+        store.setPendingOpenTarget(null);
+        store.setPendingArtifactTarget(null);
+      }
+
+      const routeSessionId = getRouteSessionId(nextRoute);
+      if (routeSessionId && store.homeBackendId) {
         const backend = store.backends[store.homeBackendId];
-        if (backend && target.sessionId in backend.sessions) {
-          store.setActiveSession(store.homeBackendId, target.sessionId);
+        if (backend && routeSessionId in backend.sessions) {
+          store.setActiveSession(store.homeBackendId, routeSessionId);
         }
       }
+    };
+
+    const applyOpenTarget = (target: OpenTarget | null) => {
+      if (!target) return;
+      const nextRoute: AppRoute = {
+        kind: "target",
+        sessionId: target.sessionId,
+        targetId: target.targetId,
+      };
+      navigateAppRoute(nextRoute, "replace");
+      applyRoute(nextRoute);
     };
 
     const consumeShareIfPresent = () => {
@@ -192,6 +221,7 @@ export function App() {
     };
 
     const fragmentCode = consumePairingFragment(window.location, window.history);
+    applyRoute(parseAppRoute(window.location.pathname));
     applyOpenTarget(consumeOpenTargetFragment(window.location, window.history));
     consumeShareIfPresent();
 
@@ -212,6 +242,10 @@ export function App() {
       }
     })();
 
+    const onPopState = () => {
+      applyRoute(parseAppRoute(window.location.pathname));
+    };
+
     const onHashChange = () => {
       const nextOpen = consumeOpenTargetFragment(window.location, window.history);
       if (nextOpen) {
@@ -230,10 +264,12 @@ export function App() {
       }
     };
 
+    window.addEventListener("popstate", onPopState);
     window.addEventListener("hashchange", onHashChange);
     navigator.serviceWorker?.addEventListener("message", onSwMessage);
     return () => {
       cancelled = true;
+      window.removeEventListener("popstate", onPopState);
       window.removeEventListener("hashchange", onHashChange);
       navigator.serviceWorker?.removeEventListener("message", onSwMessage);
     };

@@ -494,9 +494,9 @@ The push message body is a declarative push message (W3C Push API):
   `app_badge` only inside `notification` leaves `event.appBadge === null` on iOS WebKit).
 - A `notification` object with `mutable: true` (retained alongside top-level `mutable: true` for
   Safari 18.4+ compatibility), fixed generic `title` and `body` strings chosen by `kind`, a **full
-  absolute HTTPS** `navigate: "<home origin>/#open=<session_id>/<target_id>"` (origin-relative
-  `/#open=...` is rejected by WebKit's declarative parser and falls back to classic push),
-  `tag: "<session_id>"`, and `data` holding the doorbell.
+  absolute HTTPS** `navigate: "<home origin>/s/<session_id>/<target_id>"` (origin-relative `/s/...`
+  is rejected by WebKit's declarative parser and falls back to classic push), `tag: "<session_id>"`,
+  and `data` holding the doorbell.
 
 Engines with declarative support show the generic notification and update the Home Screen badge
 even when the service worker fails or is absent, which removes the silent-push revocation risk.
@@ -508,9 +508,9 @@ Notification Text. **Do not await `navigator.setAppBadge()` inside a declarative
 timeout back to the generic fallback; rely on top-level `app_badge` instead, and call
 `navigator.setAppBadge()` only on the classic non-declarative path (`event.data !== null`). Engines
 without declarative support hand the same JSON to the worker on `event.data`. Tapping the
-notification opens or focuses the installed PWA with `#open=<session_id>/<target_id>` (delivered on
-load or via `hashchange`), and the client strips `#open=` from history with
-`history.replaceState` like `#pair=`.
+notification opens or focuses the installed PWA at `/s/<session_id>/<target_id>`, and the client
+normalizes ephemeral approval/question targets back to `/s/<session_id>` with `history.replaceState`
+once focused (legacy `#open=<session_id>/<target_id>` fragments are also stripped and normalized).
 
 ## 10. Bridging ACP
 

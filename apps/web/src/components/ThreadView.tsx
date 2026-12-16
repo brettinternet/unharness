@@ -1,8 +1,10 @@
 import type { ApprovalRequest, QuestionRequest, SessionSummary } from "@unharness/protocol";
 import {
   Fragment,
+  lazy,
   memo,
   type RefObject,
+  Suspense,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -42,11 +44,12 @@ import type { OptimisticMessage, ThreadState } from "../state/reducer";
 import { useAppStore } from "../state/store";
 import { ActivityLine } from "./ActivityLine";
 import { ApprovalCard, CollapsedApprovalRow } from "./ApprovalCard";
-import { DraftCard } from "./DraftCard";
 import { CheckIcon, CopyIcon, MarkdownIcon, QuoteIcon, ShareIcon } from "./Icons";
 import { InlineArtifactPreview, type OpenArtifactFn } from "./InlineArtifactPreview";
 import { MarkdownContent } from "./MarkdownContent";
 import { CollapsedQuestionRow, QuestionCard } from "./QuestionCard";
+
+const DraftCard = lazy(() => import("./DraftCard").then((m) => ({ default: m.DraftCard })));
 
 export const SCRIPT_START_MARK = "unharness:script-start";
 export const FIRST_THREAD_PAINT_MARK = "unharness:first-thread-paint";
@@ -178,13 +181,14 @@ function MessageArtifacts({
       {refs
         .filter((ref) => ref.kind === "draft")
         .map((ref) => (
-          <DraftCard
-            key={ref.artifactId}
-            backendId={backendId}
-            origin={origin}
-            artifact={ref}
-            onRevise={onReviseDraft}
-          />
+          <Suspense key={ref.artifactId} fallback={null}>
+            <DraftCard
+              backendId={backendId}
+              origin={origin}
+              artifact={ref}
+              onRevise={onReviseDraft}
+            />
+          </Suspense>
         ))}
     </div>
   );
@@ -954,30 +958,7 @@ export const ThreadView = memo(function ThreadView({
     }
   }, [session]);
 
-  // Scroll to target message on notification tap (`#open=<session_id>/<message_id>`).
-  const pendingOpenTarget = useAppStore((state) => state.pendingOpenTarget);
-  useEffect(() => {
-    if (!pendingOpenTarget || pendingOpenTarget.sessionId !== sessionId) return;
-    const container = scrollContainerRef.current;
-    if (!container) return;
-    const el = container.querySelector(
-      `[data-message-id="${CSS.escape(pendingOpenTarget.targetId)}"]`,
-    );
-    if (el instanceof HTMLElement) {
-      el.scrollIntoView({ block: "center" });
-      el.setAttribute("data-open-target", "true");
-      useAppStore.getState().setPendingOpenTarget(null);
-    } else if (hasFoldedHistory) {
-      onRevealCleared?.();
-    }
-  }, [
-    hasFoldedHistory,
-    onRevealCleared,
-    pendingOpenTarget,
-    scrollContainerRef,
-    sessionId,
-    settledRows.length,
-  ]);
+  const openTargetHistoryKeyRef = useRef<string | null>(null);
 
   // Adjust sliding window when older history events are prepended at the top.
   useLayoutEffect(() => {
@@ -1024,6 +1005,110 @@ export const ThreadView = memo(function ThreadView({
     () => settledRows.slice(effectiveStart, effectiveEnd),
     [settledRows, effectiveStart, effectiveEnd],
   );
+
+  // Scroll to target message on deep link (`/s/<session_id>/<message_id>` or `#open=`),
+  // shifting the sliding window or paging older history on demand when needed.
+  const pendingOpenTarget = useAppStore((state) => state.pendingOpenTarget);
+  useEffect(() => {
+    if (!pendingOpenTarget || pendingOpenTarget.sessionId !== sessionId) return;
+    const { targetId } = pendingOpenTarget;
+    if (
+      (pendingApprovals && targetId in pendingApprovals) ||
+      (openQuestions && targetId in openQuestions)
+    ) {
+      return;
+    }
+
+    const container = scrollContainerRef.current;
+    if (container) {
+      const el = container.querySelector(`[data-message-id="${CSS.escape(targetId)}"]`);
+      if (el instanceof HTMLElement) {
+        pinnedToBottomRef.current = false;
+        el.scrollIntoView({ block: "center" });
+        el.setAttribute("data-open-target", "true");
+        openTargetHistoryKeyRef.current = null;
+        useAppStore.getState().setPendingOpenTarget(null);
+        return;
+      }
+    }
+
+    const targetIdx = settledRows.findIndex(
+      (row) => row.kind === "message" && row.messageId === targetId,
+    );
+    if (targetIdx !== -1) {
+      if (targetIdx < effectiveStart || targetIdx >= effectiveEnd) {
+        const start = Math.max(0, targetIdx - Math.floor(MAX_RENDERED_ROWS / 2));
+        const end = Math.min(totalSettled, start + MAX_RENDERED_ROWS);
+        setWindowRange({ start, end });
+      }
+      return;
+    }
+
+    if (hasFoldedHistory) {
+      onRevealCleared?.();
+      return;
+    }
+
+    if (!thread?.hasMoreHistory) {
+      return;
+    }
+
+    const loadKey = `${backendId}:${sessionId}:${targetId}`;
+    if (openTargetHistoryKeyRef.current === loadKey) {
+      return;
+    }
+    openTargetHistoryKeyRef.current = loadKey;
+
+    let cancelled = false;
+    void (async () => {
+      try {
+        for (let page = 0; page < 20; page += 1) {
+          if (cancelled) return;
+          const currentThread = useAppStore.getState().backends[backendId]?.threads[sessionId];
+          if (!currentThread?.hasMoreHistory) return;
+          const oldestSeq = currentThread.events[0]?.data.seq;
+          if (!oldestSeq || oldestSeq <= 1) return;
+
+          const response = await fetchSessionHistory(origin, sessionId, {
+            beforeSeq: oldestSeq,
+            limit: HISTORY_PAGE_LIMIT,
+          });
+          if (cancelled) return;
+
+          prependThreadHistory(backendId, sessionId, response.events, response.has_more);
+
+          const foundInPage = response.events.some(
+            (ev) => ev.event === "message.created" && ev.data.message_id === targetId,
+          );
+          if (foundInPage || !response.has_more || response.events.length === 0) {
+            return;
+          }
+        }
+      } catch {
+        // Network/offline failure: leave current thread intact.
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    backendId,
+    effectiveEnd,
+    effectiveStart,
+    hasFoldedHistory,
+    onRevealCleared,
+    openQuestions,
+    origin,
+    pendingApprovals,
+    pendingOpenTarget,
+    prependThreadHistory,
+    scrollContainerRef,
+    sessionId,
+    settledRows,
+    thread?.hasMoreHistory,
+    totalSettled,
+  ]);
 
   // Locate the first unread row key for the unread divider.
   const unreadDividerRowKey = useMemo(() => {

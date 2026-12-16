@@ -215,7 +215,7 @@ function buildNavigateUrl(doorbell) {
     typeof doorbell.target_id === "string" &&
     doorbell.target_id.length > 0
   ) {
-    return `${origin}/#open=${encodeURIComponent(doorbell.session_id)}/${encodeURIComponent(doorbell.target_id)}`;
+    return `${origin}/s/${encodeURIComponent(doorbell.session_id)}/${encodeURIComponent(doorbell.target_id)}`;
   }
   return `${origin}/`;
 }
@@ -495,13 +495,19 @@ self.addEventListener("notificationclick", (event) => {
   if ((!sessionId || !targetId) && typeof navigate === "string") {
     try {
       const parsed = new URL(navigate, self.location.origin);
-      const hash = parsed.hash.startsWith("#") ? parsed.hash.slice(1) : parsed.hash;
-      const openParam = new URLSearchParams(hash).get("open");
-      if (openParam) {
-        const slash = openParam.indexOf("/");
-        if (slash > 0 && slash < openParam.length - 1) {
-          sessionId = decodeURIComponent(openParam.slice(0, slash));
-          targetId = decodeURIComponent(openParam.slice(slash + 1));
+      const pathSegments = parsed.pathname.replace(/\/+$/, "").split("/").filter(Boolean);
+      if (pathSegments.length === 3 && pathSegments[0] === "s") {
+        sessionId = decodeURIComponent(pathSegments[1]);
+        targetId = decodeURIComponent(pathSegments[2]);
+      } else {
+        const hash = parsed.hash.startsWith("#") ? parsed.hash.slice(1) : parsed.hash;
+        const openParam = new URLSearchParams(hash).get("open");
+        if (openParam) {
+          const slash = openParam.indexOf("/");
+          if (slash > 0 && slash < openParam.length - 1) {
+            sessionId = decodeURIComponent(openParam.slice(0, slash));
+            targetId = decodeURIComponent(openParam.slice(slash + 1));
+          }
         }
       }
     } catch {

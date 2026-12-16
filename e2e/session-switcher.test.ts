@@ -43,8 +43,8 @@ describe("E2E: multi-session switcher, pins, Cmd+K, mobile drawer, and single ba
         expect(await page.evaluate(() => localStorage.getItem("unharness:theme"))).toBe("dark");
         await sidebar.waitFor({ state: "visible", timeout: 5000 });
 
-        // Unpair requires confirmation; Cancel stays paired; Esc closes Settings.
-        await sidebar.locator('[data-testid="open-settings-button"]').click();
+        // Reloading on /settings keeps Settings open; Unpair requires confirmation; Cancel stays paired; Esc closes Settings.
+        await settings.waitFor({ state: "visible", timeout: 5000 });
         await page.locator('[data-testid="unpair-device-button"]').click();
         const confirm = page.locator('[data-testid="unpair-confirm-dialog"]');
         await confirm.waitFor({ state: "visible", timeout: 5000 });

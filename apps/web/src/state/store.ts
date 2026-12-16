@@ -14,6 +14,7 @@ import { create } from "zustand";
 import { clearDraftEdits, purgeArtifactCache } from "../lib/artifacts";
 import { type ComposerAttachment, revokeAttachmentPreviews } from "../lib/attachments";
 import type { OpenTarget } from "../lib/push";
+import { type AppRoute, getRouteSessionId } from "../lib/router";
 import type { ShareTargetPayload } from "../lib/share-target";
 import type {
   PersistedBackendCacheRecord,
@@ -48,6 +49,11 @@ export type {
   ThreadState,
 } from "./reducer";
 
+export interface ArtifactTarget {
+  sessionId: string;
+  artifactId: string;
+}
+
 export interface BackendState {
   backendId: string;
   origin: string;
@@ -61,6 +67,7 @@ export interface BackendState {
   maxAttachmentBytes: number | null;
   connectionState: ConnectionState;
   activeSessionId: string;
+  sessionsLoaded?: boolean;
   pinnedSessionIds: string[];
   sessionRecency: Record<string, string>;
   sessions: Record<string, SessionSummary>;
@@ -96,8 +103,12 @@ export interface AppStoreState {
   unpairBusy: boolean;
   unpairError: string | null;
   liveAnnouncement: string;
-  /** Target from `#open=<session_id>/<target_id>` or SW `notificationclick` postMessage. */
+  /** Current client path route (`/`, `/settings`, `/s/<id>`, `/s/<id>/<target>`, `/s/<id>/artifacts/<id>`). */
+  route: AppRoute;
+  /** Target from `/s/<session_id>/<target_id>`, `#open=`, or SW `notificationclick` postMessage. */
   pendingOpenTarget: OpenTarget | null;
+  /** Target from `/s/<session_id>/artifacts/<artifact_id>` deep link. */
+  pendingArtifactTarget: ArtifactTarget | null;
   /** Payload from PWA Web Share Target (`POST /share-target` or `GET /share-target?...`). */
   pendingSharePayload: ShareTargetPayload | null;
 
@@ -155,7 +166,9 @@ export interface AppStoreState {
   setPairError: (message: string | null) => void;
   setUnpairBusy: (busy: boolean) => void;
   setUnpairError: (message: string | null) => void;
+  setRoute: (route: AppRoute) => void;
   setPendingOpenTarget: (target: OpenTarget | null) => void;
+  setPendingArtifactTarget: (target: ArtifactTarget | null) => void;
   setPendingSharePayload: (payload: ShareTargetPayload | null) => void;
   announce: (message: string) => void;
   purgeBackend: (backendId: string) => void;
@@ -176,7 +189,9 @@ const INITIAL_STATE = {
   unpairBusy: false,
   unpairError: null as string | null,
   liveAnnouncement: "",
+  route: { kind: "root" } as AppRoute,
   pendingOpenTarget: null as OpenTarget | null,
+  pendingArtifactTarget: null as ArtifactTarget | null,
   pendingSharePayload: null as ShareTargetPayload | null,
 };
 
@@ -270,8 +285,9 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         };
       }
 
+      const routeSessionId = getRouteSessionId(state.route);
       const activeSessionId =
-        record.activeSessionId ?? existing?.activeSessionId ?? DEFAULT_SESSION_ID;
+        routeSessionId ?? record.activeSessionId ?? existing?.activeSessionId ?? DEFAULT_SESSION_ID;
       const pinnedSessionIds = record.pinnedSessionIds ?? existing?.pinnedSessionIds ?? [];
       const sessionRecency: Record<string, string> = { ...(existing?.sessionRecency ?? {}) };
       for (const s of Object.values(sessions)) {
@@ -293,6 +309,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         maxAttachmentBytes: record.maxAttachmentBytes ?? existing?.maxAttachmentBytes ?? null,
         connectionState,
         activeSessionId,
+        sessionsLoaded: existing?.sessionsLoaded ?? false,
         pinnedSessionIds,
         sessionRecency,
         sessions,
@@ -347,6 +364,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
 
   upsertHomeBackendFromInfo: (origin, info, options) => {
     const existing = get().backends[info.backend_id];
+    const routeSessionId = getRouteSessionId(get().route);
     const nextBackend: BackendState = {
       backendId: info.backend_id,
       origin,
@@ -359,7 +377,8 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       defaultBusyMode: info.default_busy_mode ?? "steer",
       maxAttachmentBytes: info.max_attachment_bytes ?? null,
       connectionState: options?.connectionState ?? existing?.connectionState ?? "live",
-      activeSessionId: existing?.activeSessionId ?? DEFAULT_SESSION_ID,
+      activeSessionId: routeSessionId ?? existing?.activeSessionId ?? DEFAULT_SESSION_ID,
+      sessionsLoaded: existing?.sessionsLoaded ?? false,
       pinnedSessionIds: existing?.pinnedSessionIds ?? [],
       sessionRecency: existing?.sessionRecency ?? {},
       sessions: existing?.sessions ?? {},
@@ -734,7 +753,9 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   setPairError: (pairError) => set({ pairError }),
   setUnpairBusy: (unpairBusy) => set({ unpairBusy }),
   setUnpairError: (unpairError) => set({ unpairError }),
+  setRoute: (route) => set({ route }),
   setPendingOpenTarget: (pendingOpenTarget) => set({ pendingOpenTarget }),
+  setPendingArtifactTarget: (pendingArtifactTarget) => set({ pendingArtifactTarget }),
   setPendingSharePayload: (pendingSharePayload) => set({ pendingSharePayload }),
   announce: (liveAnnouncement) => set({ liveAnnouncement }),
 

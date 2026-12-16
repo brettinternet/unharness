@@ -21,6 +21,7 @@ import {
   formatResolutionResultMessage,
   getBatchApprovableItems,
 } from "../lib/approvals";
+import { navigateAppRoute } from "../lib/router";
 import { generateUuidV7 } from "../lib/uuidv7";
 import { type BackendState, useAppStore } from "../state/store";
 import { ApprovalCard } from "./ApprovalCard";
@@ -167,14 +168,18 @@ export const Dock = memo(function Dock({
     }
   }, [backend.pendingApprovals, expandedApprovalId]);
 
-  // Open target approval card or focus target question card from notification tap (`#open=`).
+  // Open target approval card or focus target question card from deep link (`/s/<session>/<target>` or `#open=`).
   useEffect(() => {
     if (!pendingOpenTarget) return;
-    const { targetId } = pendingOpenTarget;
+    const { sessionId: targetSessionId, targetId } = pendingOpenTarget;
     if (targetId in backend.pendingApprovals) {
       setExpandedApprovalId(targetId);
       setOverflowSheetOpen(false);
-      useAppStore.getState().setPendingOpenTarget(null);
+      const normalizedRoute = { kind: "session" as const, sessionId: targetSessionId };
+      navigateAppRoute(normalizedRoute, "replace");
+      const store = useAppStore.getState();
+      store.setRoute(normalizedRoute);
+      store.setPendingOpenTarget(null);
       return;
     }
     const question = backend.openQuestions[targetId];
@@ -186,7 +191,11 @@ export const Dock = memo(function Dock({
       if (el instanceof HTMLElement) {
         el.scrollIntoView({ block: "nearest" });
       }
-      useAppStore.getState().setPendingOpenTarget(null);
+      const normalizedRoute = { kind: "session" as const, sessionId: targetSessionId };
+      navigateAppRoute(normalizedRoute, "replace");
+      const store = useAppStore.getState();
+      store.setRoute(normalizedRoute);
+      store.setPendingOpenTarget(null);
     }
   }, [
     backend.openQuestions,

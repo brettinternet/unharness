@@ -130,7 +130,7 @@ describe("declarative push message builder and VAPID subject validation", () => 
     expect(message.mutable).toBe(true);
     expect(message.app_badge).toBe(2);
     expect(message.notification.mutable).toBe(true);
-    expect(message.notification.navigate).toBe("https://agent.example.com/#open=main/appr_01945c");
+    expect(message.notification.navigate).toBe("https://agent.example.com/s/main/appr_01945c");
     expect(message.notification.tag).toBe("main");
     expect(message.notification.title).toBe("Approval waiting · Personal Assistant");
     expect(message.notification.data).toEqual(BASE_DOORBELL);

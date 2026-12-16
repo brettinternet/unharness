@@ -16,6 +16,7 @@ import {
   getEdgeSwipeGuardPx,
 } from "../lib/gestures";
 import { useAnimatedPresence } from "../lib/motion";
+import { type AppRoute, getRouteSessionId, navigateAppRoute } from "../lib/router";
 import { searchTimelineRows, stepSearchIndex, type ThreadSearchMatch } from "../lib/search";
 import { countNeedsYouBySession, orderSessions } from "../lib/sessions";
 import { savePersistedBackend, savePersistedDraft } from "../lib/storage";
@@ -91,7 +92,12 @@ export function Shell({
   onUnauthorized,
   onUnpair,
 }: ShellProps) {
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  const route = useAppStore((state) => state.route);
+  const pendingArtifactTarget = useAppStore((state) => state.pendingArtifactTarget);
+  const settingsOpen = route.kind === "settings";
+  const settingsPushedInAppRef = useRef(false);
+  const prevRouteKindRef = useRef(route.kind);
+  const artifactLoadTargetKeyRef = useRef<string | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -184,6 +190,9 @@ export function Shell({
       if (updated) {
         void savePersistedBackend(toPersistedBackendRecord(updated));
       }
+      const nextRoute: AppRoute = { kind: "session", sessionId: nextSessionId };
+      navigateAppRoute(nextRoute, "push");
+      useAppStore.getState().setRoute(nextRoute);
     },
     [backend.backendId],
   );
@@ -215,16 +224,45 @@ export function Shell({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [hasMultipleSessions]);
 
-  // Switch to the target session once it exists in the backend index (`#open=<session>/<target>`).
+  // Sync route session ID with active session and fall back gracefully on unknown sessions.
   useEffect(() => {
-    if (
-      pendingOpenTarget &&
-      pendingOpenTarget.sessionId !== sessionId &&
-      pendingOpenTarget.sessionId in backend.sessions
-    ) {
-      useAppStore.getState().setActiveSession(backend.backendId, pendingOpenTarget.sessionId);
+    const targetSessionId =
+      getRouteSessionId(route) ??
+      pendingOpenTarget?.sessionId ??
+      pendingArtifactTarget?.sessionId ??
+      null;
+    if (!targetSessionId) return;
+
+    if (targetSessionId in backend.sessions) {
+      if (targetSessionId !== sessionId) {
+        useAppStore.getState().setActiveSession(backend.backendId, targetSessionId);
+      }
+      return;
     }
-  }, [backend.backendId, backend.sessions, pendingOpenTarget, sessionId]);
+
+    if (backend.sessionsLoaded) {
+      const fallbackSession =
+        Object.values(backend.sessions).find((s) => s.default) ??
+        Object.values(backend.sessions)[0];
+      const store = useAppStore.getState();
+      if (fallbackSession && fallbackSession.id !== sessionId) {
+        store.setActiveSession(backend.backendId, fallbackSession.id);
+      }
+      store.setPendingOpenTarget(null);
+      store.setPendingArtifactTarget(null);
+      const rootRoute: AppRoute = { kind: "root" };
+      navigateAppRoute(rootRoute, "replace");
+      store.setRoute(rootRoute);
+    }
+  }, [
+    backend.backendId,
+    backend.sessions,
+    backend.sessionsLoaded,
+    pendingArtifactTarget,
+    pendingOpenTarget,
+    route,
+    sessionId,
+  ]);
   const activeSession = backend.sessions[sessionId];
   const activeThread = backend.threads[sessionId];
   const headerTitle = activeSession?.title || backend.displayName;
@@ -807,7 +845,19 @@ export function Shell({
   const renderedArtifact =
     openArtifact ?? (artifactPresence.mounted ? lastArtifactRef.current : null);
 
-  const handleCloseSettings = useCallback(() => setSettingsOpen(false), []);
+  const handleOpenSettings = useCallback(() => {
+    settingsPushedInAppRef.current = true;
+    const nextRoute: AppRoute = { kind: "settings" };
+    navigateAppRoute(nextRoute, "push");
+    useAppStore.getState().setRoute(nextRoute);
+  }, []);
+
+  const handleCloseSettings = useCallback(() => {
+    const nextRoute: AppRoute = { kind: "session", sessionId };
+    navigateAppRoute(nextRoute, settingsPushedInAppRef.current ? "push" : "replace");
+    settingsPushedInAppRef.current = false;
+    useAppStore.getState().setRoute(nextRoute);
+  }, [sessionId]);
 
   const navProps = {
     hasMultipleSessions,
@@ -819,7 +869,7 @@ export function Shell({
     onSelect: handleSelectSession,
     onTogglePin: handleTogglePin,
     onOpenPalette: () => setPaletteOpen(true),
-    onOpenSettings: () => setSettingsOpen(true),
+    onOpenSettings: handleOpenSettings,
   };
 
   const handleOpenArtifact = useCallback(
@@ -838,19 +888,107 @@ export function Shell({
 
   const handleCloseArtifact = useCallback(() => {
     setOpenArtifact(null);
-  }, []);
+    if (useAppStore.getState().route.kind === "artifact") {
+      const nextRoute: AppRoute = { kind: "session", sessionId };
+      navigateAppRoute(nextRoute, "replace");
+      useAppStore.getState().setRoute(nextRoute);
+    }
+  }, [sessionId]);
+
+  // Close deep-linked artifact viewer when browser Back/Forward leaves an artifact route.
+  useEffect(() => {
+    if (prevRouteKindRef.current === "artifact" && route.kind !== "artifact") {
+      setOpenArtifact(null);
+    }
+    prevRouteKindRef.current = route.kind;
+  }, [route.kind]);
 
   // Close open artifact drawer/sheet, artifact index, and thread search when switching backend or session.
   useEffect(() => {
     setOpenArtifact(null);
     setArtifactIndexOpen(false);
     setArtifactJumpTarget(null);
+    artifactLoadTargetKeyRef.current = null;
     searchLoadGenerationRef.current += 1;
     setSearchOpen(false);
     setSearchQuery("");
     setActiveMatchRowKey(null);
     setLoadingOlderForSearch(false);
   }, [backend.backendId, sessionId]);
+
+  // Open target artifact on explicit `/s/<session_id>/artifacts/<artifact_id>` deep link,
+  // paging older history on demand if the artifact predates the initial snapshot.
+  useEffect(() => {
+    if (!pendingArtifactTarget || pendingArtifactTarget.sessionId !== sessionId) return;
+    const { artifactId } = pendingArtifactTarget;
+    const found = settledResult.artifacts[artifactId];
+    if (found) {
+      setOpenArtifact({ artifact: found });
+      useAppStore.getState().setPendingArtifactTarget(null);
+      artifactLoadTargetKeyRef.current = null;
+      return;
+    }
+
+    if (!activeThread?.hasMoreHistory) {
+      return;
+    }
+
+    const targetKey = `${backend.backendId}:${sessionId}:${artifactId}`;
+    if (artifactLoadTargetKeyRef.current === targetKey) {
+      return;
+    }
+    artifactLoadTargetKeyRef.current = targetKey;
+
+    let cancelled = false;
+    void (async () => {
+      try {
+        for (let page = 0; page < MAX_SEARCH_HISTORY_PAGES; page += 1) {
+          if (cancelled) return;
+          const currentThread =
+            useAppStore.getState().backends[backend.backendId]?.threads[sessionId];
+          if (!currentThread?.hasMoreHistory) return;
+          const oldestSeq = currentThread.events[0]?.data.seq;
+          if (!oldestSeq || oldestSeq <= 1) return;
+
+          const response = await fetchSessionHistory(backend.origin, sessionId, {
+            beforeSeq: oldestSeq,
+            limit: SEARCH_HISTORY_PAGE_LIMIT,
+          });
+          if (cancelled) return;
+
+          useAppStore
+            .getState()
+            .prependThreadHistory(backend.backendId, sessionId, response.events, response.has_more);
+
+          const updatedThread =
+            useAppStore.getState().backends[backend.backendId]?.threads[sessionId];
+          const updatedTimeline = buildSettledTimeline(
+            updatedThread?.events ?? [],
+            updatedThread?.messageStatuses,
+          );
+          if (artifactId in updatedTimeline.artifacts) {
+            return;
+          }
+          if (!response.has_more || response.events.length === 0) {
+            return;
+          }
+        }
+      } catch {
+        // Network/offline failure: leave current thread intact.
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    activeThread?.hasMoreHistory,
+    backend.backendId,
+    backend.origin,
+    pendingArtifactTarget,
+    sessionId,
+    settledResult.artifacts,
+  ]);
 
   return (
     <div

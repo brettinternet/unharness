@@ -259,22 +259,22 @@ export function formatGenericNotification(
 }
 
 /**
- * Build a full absolute URL `<home origin>/#open=<session_id>/<target_id>`.
- * WebKit's declarative push parser rejects origin-relative `/#open=...` URLs.
+ * Build a full absolute URL `<home origin>/s/<session_id>/<target_id>`.
+ * WebKit's declarative push parser rejects origin-relative `/s/...` URLs.
  */
 export function buildNavigateUrl(homeOrigin: string, sessionId: string, targetId: string): string {
   const parsed = new URL(homeOrigin);
   if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
     throw new TypeError(`homeOrigin must be http:// or https://, got ${parsed.protocol}`);
   }
-  return `${parsed.origin}/#open=${encodeURIComponent(sessionId)}/${encodeURIComponent(targetId)}`;
+  return `${parsed.origin}/s/${encodeURIComponent(sessionId)}/${encodeURIComponent(targetId)}`;
 }
 
 /**
  * Build a W3C Declarative Push message (`web_push: 8030`) matching iOS WebKit requirements:
  * - top-level `web_push: 8030`, `mutable: true`, and integer `app_badge` from `doorbell.badge`
  * - `notification` with `mutable: true`, generic content-free `title`/`body`, full absolute
- *   `navigate: "<home origin>/#open=<session_id>/<target_id>"`, `tag: "<session_id>"`, and
+ *   `navigate: "<home origin>/s/<session_id>/<target_id>"`, `tag: "<session_id>"`, and
  *   `data` holding the doorbell (+ optional `sealed` preview).
  */
 export function buildDeclarativePushMessage(input: {

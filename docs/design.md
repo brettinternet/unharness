@@ -58,6 +58,14 @@ Mobile                               Desktop (>1 session + artifact open)
   Connection, Shortcuts on desktop, and confirmed device unpairing).
 - **Empty and loading states carry no copy.** An empty thread is the composer. A cached thread
   renders at once and reconciles underneath; there are no skeletons or full-screen spinners.
+- **Path-based deep linking:** `/` opens the `default` (or last-opened) session, `/s/<session_id>`
+  opens a specific session (preserving per-tab session selection across reloads and browser
+  Back/Forward), `/s/<session_id>/<target_id>` jumps to a message (paging older history when needed)
+  or focuses a pending approval/question (normalizing ephemeral approval/question targets to
+  `/s/<session_id>`), `/s/<session_id>/artifacts/<artifact_id>` opens a specific artifact when
+  explicitly navigated to, and `/settings` opens Settings directly. Single-use `#pair=<code>`
+  credentials and `#share=<id>` handoffs remain stripped URL fragments; unauthenticated visits
+  render the pairing screen in place and resume the requested route after pairing.
 
 ## 3. Thread
 

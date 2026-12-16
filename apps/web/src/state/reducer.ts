@@ -91,6 +91,7 @@ export type LiveDeltaItem =
 
 export interface ReducibleBackendState {
   activeSessionId: string;
+  sessionsLoaded?: boolean;
   sessions: Record<string, SessionSummary>;
   sessionRecency?: Record<string, string>;
   threads: Record<string, ThreadState>;
@@ -879,6 +880,7 @@ function applyBackendStreamEvent<T extends ReducibleBackendState>(
       const nextState: T = {
         ...backend,
         activeSessionId,
+        sessionsLoaded: true,
         sessions,
         sessionRecency: nextRecency,
         pendingApprovals,
