@@ -1,6 +1,14 @@
 import { describe, expect, test } from "bun:test";
 import type { DurableEventEnvelope } from "@unharness/protocol";
-import { buildLiveTail, buildSettledTimeline } from "../lib/timeline";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { ActivityLine } from "../components/ActivityLine";
+import {
+  type ActivityRow,
+  buildLiveTail,
+  buildSettledTimeline,
+  formatActivitySummary,
+} from "../lib/timeline";
 import {
   applyDurableEventToThread,
   applyLiveDeltaBatchToThread,
@@ -310,5 +318,164 @@ describe("timeline builder and activity line collapsing", () => {
       { type: "text", text: "Hello world!" },
     ]);
     expect(next.toolProgress.tool_1?.text).toBe("50%");
+  });
+
+  test("omits redundant 1 step suffix for single-step activity summaries while preserving N steps for multi-step", () => {
+    expect(
+      formatActivitySummary(
+        [
+          {
+            id: "thinking:1",
+            kind: "thinking",
+            label: "Thinking",
+            status: "ok",
+            detail: { thinkingText: "**Researching Kitchen Shears**" },
+          },
+        ],
+        false,
+      ),
+    ).toBe("Thinking");
+
+    expect(
+      formatActivitySummary(
+        [
+          {
+            id: "tool:1",
+            kind: "tool",
+            label: "web_search",
+            status: "ok",
+            startedAt: "2026-12-16T03:00:00.000Z",
+            completedAt: "2026-12-16T03:00:05.000Z",
+            detail: { name: "web_search", summary: "Found 5 results" },
+          },
+        ],
+        false,
+      ),
+    ).toBe("web_search · 5s");
+
+    expect(
+      formatActivitySummary(
+        [
+          {
+            id: "thinking:1",
+            kind: "thinking",
+            label: "Thinking",
+            status: "ok",
+            startedAt: "2026-12-16T03:00:00.000Z",
+            completedAt: "2026-12-16T03:00:01.000Z",
+          },
+          {
+            id: "tool:1",
+            kind: "tool",
+            label: "web_search",
+            status: "ok",
+            startedAt: "2026-12-16T03:00:01.000Z",
+            completedAt: "2026-12-16T03:00:06.000Z",
+          },
+        ],
+        false,
+      ),
+    ).toBe("Thinking, web_search · 6s · 2 steps");
+  });
+
+  test("ActivityLine flattens single-step detail inline, renders thinkingText via MarkdownContent, and preserves multi-step list", () => {
+    const singleThinkingRow: ActivityRow = {
+      kind: "activity",
+      key: "activity:1",
+      startSeq: 1,
+      endSeq: 1,
+      active: false,
+      summary: "Thinking",
+      steps: [
+        {
+          id: "thinking:m1:0",
+          kind: "thinking",
+          label: "Thinking",
+          status: "ok",
+          detail: {
+            thinkingText: "**Researching Kitchen Shears**\n\n<script>alert(1)</script>",
+          },
+        },
+      ],
+    };
+
+    const collapsedHtml = renderToStaticMarkup(
+      createElement(ActivityLine, { row: singleThinkingRow }),
+    );
+    expect(collapsedHtml).toContain('aria-expanded="false"');
+    expect(collapsedHtml).toContain("Thinking");
+    expect(collapsedHtml).not.toContain("1 step");
+    expect(collapsedHtml).not.toContain("data-activity-step-detail");
+
+    const expandedHtml = renderToStaticMarkup(
+      createElement(ActivityLine, { row: singleThinkingRow, defaultExpanded: true }),
+    );
+    expect(expandedHtml).toContain('aria-expanded="true"');
+    expect(expandedHtml).toContain('data-activity-step-detail="thinking:m1:0"');
+    expect(expandedHtml).not.toContain("data-activity-steps");
+    expect(expandedHtml).not.toContain("data-activity-step=");
+    expect(expandedHtml).toContain(
+      '<strong class="font-semibold">Researching Kitchen Shears</strong>',
+    );
+    expect(expandedHtml).not.toContain("<script>");
+    expect(expandedHtml).not.toContain("alert(1)");
+
+    const emptySingleRow: ActivityRow = {
+      kind: "activity",
+      key: "activity:2",
+      startSeq: 2,
+      endSeq: 2,
+      active: false,
+      summary: "Ping",
+      steps: [
+        {
+          id: "tool:ping",
+          kind: "tool",
+          label: "Ping",
+          status: "ok",
+        },
+      ],
+    };
+
+    const emptySingleHtml = renderToStaticMarkup(
+      createElement(ActivityLine, { row: emptySingleRow, defaultExpanded: true }),
+    );
+    expect(emptySingleHtml).toContain('disabled=""');
+    expect(emptySingleHtml).not.toContain("aria-expanded");
+    expect(emptySingleHtml).not.toContain("data-activity-step-detail");
+    expect(emptySingleHtml).toContain("Ping");
+
+    const multiStepRow: ActivityRow = {
+      kind: "activity",
+      key: "activity:3",
+      startSeq: 3,
+      endSeq: 5,
+      active: false,
+      summary: "Thinking, web_search · 5s · 2 steps",
+      steps: [
+        {
+          id: "thinking:m2:0",
+          kind: "thinking",
+          label: "Thinking",
+          status: "ok",
+          detail: { thinkingText: "Checking sources." },
+        },
+        {
+          id: "tool:search",
+          kind: "tool",
+          label: "web_search",
+          status: "ok",
+          detail: { name: "web_search", summary: "Found 5 results" },
+        },
+      ],
+    };
+
+    const multiExpandedHtml = renderToStaticMarkup(
+      createElement(ActivityLine, { row: multiStepRow, defaultExpanded: true }),
+    );
+    expect(multiExpandedHtml).toContain('data-activity-steps="true"');
+    expect(multiExpandedHtml).toContain('data-activity-step="thinking"');
+    expect(multiExpandedHtml).toContain('data-activity-step="tool"');
+    expect(multiExpandedHtml).not.toContain("data-activity-step-detail");
   });
 });

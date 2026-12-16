@@ -214,7 +214,9 @@ export function formatActivitySummary(steps: readonly ActivityStep[], active: bo
   if (duration) {
     parts.push(duration);
   }
-  parts.push(stepLabel);
+  if (stepCount > 1 || parts.length === 0) {
+    parts.push(stepLabel);
+  }
   return parts.join(" · ");
 }
 
