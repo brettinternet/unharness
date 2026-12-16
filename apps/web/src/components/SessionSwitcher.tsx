@@ -14,7 +14,7 @@ import { createInteractiveDragHandlers } from "../lib/gestures";
 import { useAnimatedPresence } from "../lib/motion";
 import { filterSessions, type OrderedSessions, type SessionListItem } from "../lib/sessions";
 import type { ConnectionState } from "../state/reducer";
-import { CloseIcon, SettingsIcon, SidebarIcon } from "./Icons";
+import { CloseIcon, LayersIcon, SettingsIcon, SidebarIcon } from "./Icons";
 
 interface SessionListProps {
   ordered: OrderedSessions;
@@ -169,6 +169,8 @@ function SessionGroups({ ordered, activeSessionId, onSelect, onTogglePin }: Sess
 interface NavContentProps extends SessionListProps {
   hasMultipleSessions: boolean;
   status: ConnectionState;
+  artifactCount?: number;
+  onOpenArtifactIndex?: () => void;
   onOpenPalette: () => void;
   onOpenSettings: () => void;
   /** Present only in the desktop sidebar header. */
@@ -186,6 +188,8 @@ export const CONNECTION_LABEL: Record<ConnectionState, string> = {
 function NavContent({
   hasMultipleSessions,
   status,
+  artifactCount = 0,
+  onOpenArtifactIndex,
   ordered,
   activeSessionId,
   onSelect,
@@ -246,6 +250,19 @@ function NavContent({
         ) : null}
       </nav>
       <div className="sticky bottom-0 shrink-0 border-t border-[var(--border-subtle)] bg-[var(--surface-canvas)] p-2">
+        {artifactCount > 0 && onOpenArtifactIndex ? (
+          <button
+            type="button"
+            data-testid="nav-artifact-index-button"
+            aria-label="Session artifacts"
+            onClick={onOpenArtifactIndex}
+            className="touch-target state-transition flex w-full items-center gap-2 rounded-xl px-2.5 text-left text-sm font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
+          >
+            <LayersIcon size={18} />
+            <span className="flex-1">Artifacts</span>
+            <span className="text-xs font-normal text-[var(--text-muted)]">{artifactCount}</span>
+          </button>
+        ) : null}
         <button
           type="button"
           data-testid="open-settings-button"
@@ -302,6 +319,7 @@ export function SessionDrawer({
   onClose,
   onSelect,
   onOpenSettings,
+  onOpenArtifactIndex,
   dragHandleRef,
   ...rest
 }: SessionDrawerProps) {
@@ -456,6 +474,14 @@ export function SessionDrawer({
             onOpenSettings();
             onClose();
           }}
+          onOpenArtifactIndex={
+            onOpenArtifactIndex
+              ? () => {
+                  onOpenArtifactIndex();
+                  onClose();
+                }
+              : undefined
+          }
         />
       </div>
     </div>
@@ -466,6 +492,8 @@ export interface SessionPaletteProps {
   open: boolean;
   ordered: OrderedSessions;
   activeSessionId: string;
+  artifactCount?: number;
+  onOpenArtifactIndex?: () => void;
   onSelect: (sessionId: string) => void;
   onClose: () => void;
 }
@@ -474,6 +502,8 @@ export function SessionPalette({
   open,
   ordered,
   activeSessionId,
+  artifactCount = 0,
+  onOpenArtifactIndex,
   onSelect,
   onClose,
 }: SessionPaletteProps) {
@@ -604,6 +634,23 @@ export function SessionPalette({
             );
           })}
         </div>
+        {artifactCount > 0 && onOpenArtifactIndex ? (
+          <div className="border-t border-[var(--border-subtle)] p-1.5">
+            <button
+              type="button"
+              data-testid="palette-artifact-index-button"
+              onClick={() => {
+                onClose();
+                onOpenArtifactIndex();
+              }}
+              className="touch-target state-transition flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
+            >
+              <LayersIcon size={16} />
+              <span className="flex-1">Session artifacts</span>
+              <span className="text-xs font-normal text-[var(--text-muted)]">{artifactCount}</span>
+            </button>
+          </div>
+        ) : null}
       </div>
     </div>
   );

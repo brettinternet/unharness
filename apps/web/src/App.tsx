@@ -1,5 +1,4 @@
 import { lazy, Suspense, useCallback, useEffect, useRef } from "react";
-import { InsecureTransportScreen, PairingScreen } from "./components/PairingScreen";
 import { Shell } from "./components/Shell";
 import { fetchHomeInfo, pairHomeBackend, UspApiError, unpairHomeBackend } from "./lib/api";
 import { hydrateDraftEdits } from "./lib/artifacts";
@@ -17,6 +16,14 @@ import { toPersistedBackendRecord, useAppStore } from "./state/store";
 
 const ReplaceCredentialDialog = lazy(() =>
   import("./components/Dialogs").then((m) => ({ default: m.ReplaceCredentialDialog })),
+);
+
+const PairingScreen = lazy(() =>
+  import("./components/PairingScreen").then((m) => ({ default: m.PairingScreen })),
+);
+
+const InsecureTransportScreen = lazy(() =>
+  import("./components/PairingScreen").then((m) => ({ default: m.InsecureTransportScreen })),
 );
 
 export function App() {
@@ -168,8 +175,25 @@ export function App() {
       }
     };
 
+    const consumeShareIfPresent = () => {
+      if (
+        window.location.pathname !== "/share-target" &&
+        !window.location.hash.includes("share=")
+      ) {
+        return;
+      }
+      void import("./lib/share-target").then(({ consumeShareTargetFromLocation }) =>
+        consumeShareTargetFromLocation(window.location, window.history).then((payload) => {
+          if (!cancelled && payload) {
+            useAppStore.getState().setPendingSharePayload(payload);
+          }
+        }),
+      );
+    };
+
     const fragmentCode = consumePairingFragment(window.location, window.history);
     applyOpenTarget(consumeOpenTargetFragment(window.location, window.history));
+    consumeShareIfPresent();
 
     void (async () => {
       const snapshot = await consumeColdStartSnapshot(window.location.origin);
@@ -193,6 +217,7 @@ export function App() {
       if (nextOpen) {
         applyOpenTarget(nextOpen);
       }
+      consumeShareIfPresent();
       const nextCode = consumePairingFragment(window.location, window.history);
       if (nextCode === null) return;
       void refreshHomeBackend(nextCode);
@@ -302,7 +327,9 @@ export function App() {
 
   if (phase === "insecure_transport") {
     return (
-      <InsecureTransportScreen message={transportError ?? "Use HTTPS for non-loopback hosts"} />
+      <Suspense fallback={null}>
+        <InsecureTransportScreen message={transportError ?? "Use HTTPS for non-loopback hosts"} />
+      </Suspense>
     );
   }
 
@@ -334,7 +361,11 @@ export function App() {
   }
 
   if (phase === "unpaired") {
-    return <PairingScreen busy={pairBusy} error={pairError} onSubmitPairing={handleManualPair} />;
+    return (
+      <Suspense fallback={null}>
+        <PairingScreen busy={pairBusy} error={pairError} onSubmitPairing={handleManualPair} />
+      </Suspense>
+    );
   }
 
   // Calm empty boot frame: no skeletons or full-screen spinners (`docs/design.md` §2).

@@ -2,6 +2,7 @@ import type { QuestionRequest } from "@unharness/protocol";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { focusNeedsYouDock } from "../lib/a11y";
 import { fetchSessionHistory } from "../lib/api";
+import { buildSessionArtifactIndex } from "../lib/artifact-index";
 import {
   extractFilesFromDataTransfer,
   hasFilesInDataTransfer,
@@ -23,15 +24,18 @@ import { type ArtifactRef, buildSettledTimeline } from "../lib/timeline";
 import { type BackendState, toPersistedBackendRecord, useAppStore } from "../state/store";
 import { Composer } from "./Composer";
 import { Dock } from "./Dock";
-import { ArrowDownIcon, MenuIcon, SearchIcon, SidebarIcon } from "./Icons";
+import { ArrowDownIcon, LayersIcon, MenuIcon, SearchIcon, SidebarIcon } from "./Icons";
 import {
   type DrawerDragHandle,
   SessionDrawer,
   SessionPalette,
   SessionSidebar,
 } from "./SessionSwitcher";
-import { ThreadSearchBar } from "./ThreadSearchBar";
 import { type ThreadSearchTarget, ThreadView } from "./ThreadView";
+
+const ThreadSearchBar = lazy(() =>
+  import("./ThreadSearchBar").then((m) => ({ default: m.ThreadSearchBar })),
+);
 
 const EMPTY_SEARCH_MATCHES: ThreadSearchMatch[] = [];
 const SEARCH_HISTORY_PAGE_LIMIT = 100;
@@ -39,6 +43,10 @@ const MAX_SEARCH_HISTORY_PAGES = 25;
 
 const ArtifactViewer = lazy(() =>
   import("./ArtifactViewer").then((m) => ({ default: m.ArtifactViewer })),
+);
+
+const ArtifactIndexSheet = lazy(() =>
+  import("./ArtifactIndexSheet").then((m) => ({ default: m.ArtifactIndexSheet })),
 );
 
 const SettingsView = lazy(() =>
@@ -96,7 +104,10 @@ export function Shell({
   const [openArtifact, setOpenArtifact] = useState<{
     artifact: ArtifactRef;
     fullscreen?: boolean;
+    gallery?: readonly ArtifactRef[];
   } | null>(null);
+  const [artifactIndexOpen, setArtifactIndexOpen] = useState(false);
+  const [artifactJumpTarget, setArtifactJumpTarget] = useState<ThreadSearchTarget | null>(null);
   const [explicitReplyQuestionId, setExplicitReplyQuestionId] = useState<string | null>(null);
   const [dismissedQuestionIds, setDismissedQuestionIds] = useState<ReadonlySet<string>>(
     () => new Set(),
@@ -115,6 +126,7 @@ export function Shell({
   const scrollContainerRef = useRef<HTMLElement | null>(null);
   const liveAnnouncement = useAppStore((state) => state.liveAnnouncement);
   const pendingOpenTarget = useAppStore((state) => state.pendingOpenTarget);
+  const pendingSharePayload = useAppStore((state) => state.pendingSharePayload);
 
   const sessionId = backend.activeSessionId;
   const sessionCount = Object.keys(backend.sessions).length;
@@ -354,9 +366,43 @@ export function Shell({
     };
   }, [canSend, handleAttachDroppedFiles, settingsOpen]);
 
+  // Route PWA Web Share Target payloads (text, URL, files) into the active session composer.
+  useEffect(() => {
+    if (!pendingSharePayload || !canSend) return;
+    const payload = pendingSharePayload;
+    useAppStore.getState().setPendingSharePayload(null);
+
+    void import("../lib/share-target").then(({ formatSharedText, mergeSharedTextIntoDraft }) => {
+      const sharedText = formatSharedText(payload);
+      if (sharedText.length > 0) {
+        const store = useAppStore.getState();
+        const existing = store.backends[backend.backendId]?.composerDrafts[sessionId] ?? "";
+        const nextDraft = mergeSharedTextIntoDraft(existing, sharedText);
+        store.setComposerDraft(backend.backendId, sessionId, nextDraft);
+        void savePersistedDraft(backend.backendId, sessionId, nextDraft);
+      }
+
+      if (payload.files.length > 0) {
+        void handleAttachDroppedFiles(payload.files);
+      }
+
+      requestAnimationFrame(() => {
+        const input = document.getElementById("composer-input");
+        if (input instanceof HTMLTextAreaElement) {
+          input.focus();
+        }
+      });
+    });
+  }, [backend.backendId, canSend, handleAttachDroppedFiles, pendingSharePayload, sessionId]);
+
   const settledResult = useMemo(
     () => buildSettledTimeline(activeThread?.events ?? [], activeThread?.messageStatuses),
     [activeThread?.events, activeThread?.messageStatuses],
+  );
+
+  const sessionArtifacts = useMemo(
+    () => buildSessionArtifactIndex(settledResult.rows, settledResult.artifacts),
+    [settledResult.artifacts, settledResult.rows],
   );
 
   const searchMatches = useMemo(
@@ -382,6 +428,12 @@ export function Shell({
     if (!match) return null;
     return { rowKey: match.rowKey, seq: searchJumpSeq };
   }, [activeSearchIndex, searchJumpSeq, searchMatches, searchOpen]);
+
+  const effectiveThreadJumpTarget = activeSearchTarget ?? artifactJumpTarget;
+
+  const handleJumpToArtifactRow = useCallback((rowKey: string) => {
+    setArtifactJumpTarget((prev) => ({ rowKey, seq: (prev?.seq ?? 0) + 1 }));
+  }, []);
 
   const handleOpenSearch = useCallback(() => {
     setSearchOpen(true);
@@ -517,7 +569,8 @@ export function Shell({
   // `Cmd+Shift+Y` / `Ctrl+Shift+Y` focuses the Needs You dock for `↑`/`↓` traversal.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (settingsOpen || drawerOpen || paletteOpen || openArtifact !== null) return;
+      if (settingsOpen || drawerOpen || paletteOpen || openArtifact !== null || artifactIndexOpen)
+        return;
       if (
         (event.metaKey || event.ctrlKey) &&
         !event.altKey &&
@@ -541,7 +594,7 @@ export function Shell({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [drawerOpen, handleOpenSearch, openArtifact, paletteOpen, settingsOpen]);
+  }, [artifactIndexOpen, drawerOpen, handleOpenSearch, openArtifact, paletteOpen, settingsOpen]);
 
   // Keep layout pinned cleanly above the virtual keyboard on iOS Safari & standalone PWAs (`docs/architecture.md` §5.3).
   useEffect(() => {
@@ -759,6 +812,8 @@ export function Shell({
   const navProps = {
     hasMultipleSessions,
     status: backend.connectionState,
+    artifactCount: sessionArtifacts.length,
+    onOpenArtifactIndex: () => setArtifactIndexOpen(true),
     ordered: orderedSessions,
     activeSessionId: sessionId,
     onSelect: handleSelectSession,
@@ -768,18 +823,28 @@ export function Shell({
   };
 
   const handleOpenArtifact = useCallback(
-    (artifact: ArtifactRef, options?: { fullscreen?: boolean }) =>
-      setOpenArtifact({ artifact, fullscreen: options?.fullscreen }),
+    (artifact: ArtifactRef, options?: { fullscreen?: boolean; gallery?: readonly ArtifactRef[] }) =>
+      setOpenArtifact({
+        artifact,
+        fullscreen: options?.fullscreen,
+        gallery: options?.gallery,
+      }),
     [],
   );
+
+  const handleSelectArtifactFromGallery = useCallback((nextArtifact: ArtifactRef) => {
+    setOpenArtifact((prev) => (prev ? { ...prev, artifact: nextArtifact } : null));
+  }, []);
 
   const handleCloseArtifact = useCallback(() => {
     setOpenArtifact(null);
   }, []);
 
-  // Close open artifact drawer/sheet and thread search when switching backend or session.
+  // Close open artifact drawer/sheet, artifact index, and thread search when switching backend or session.
   useEffect(() => {
     setOpenArtifact(null);
+    setArtifactIndexOpen(false);
+    setArtifactJumpTarget(null);
     searchLoadGenerationRef.current += 1;
     setSearchOpen(false);
     setSearchQuery("");
@@ -857,36 +922,59 @@ export function Shell({
                 />
               ) : null}
             </div>
-            <button
-              type="button"
-              data-testid="thread-search-button"
-              aria-label="Search thread"
-              aria-expanded={searchOpen}
-              onClick={handleToggleSearch}
-              className="touch-target state-transition -mr-2 ml-auto flex shrink-0 items-center justify-center rounded-xl px-2 text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
-            >
-              <SearchIcon size={18} />
-            </button>
+            <div className="-mr-2 ml-auto flex shrink-0 items-center">
+              {sessionArtifacts.length > 0 ? (
+                <button
+                  type="button"
+                  data-testid="artifact-index-button"
+                  aria-label="Session artifacts"
+                  aria-expanded={artifactIndexOpen}
+                  onClick={() => setArtifactIndexOpen((prev) => !prev)}
+                  className="touch-target state-transition flex shrink-0 items-center justify-center gap-1 rounded-xl px-2 text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
+                >
+                  <LayersIcon size={18} />
+                  <span className="text-xs font-medium">{sessionArtifacts.length}</span>
+                </button>
+              ) : null}
+              <button
+                type="button"
+                data-testid="thread-search-button"
+                aria-label="Search thread"
+                aria-expanded={searchOpen}
+                onClick={handleToggleSearch}
+                className="touch-target state-transition flex shrink-0 items-center justify-center rounded-xl px-2 text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
+              >
+                <SearchIcon size={18} />
+              </button>
+            </div>
           </div>
         </header>
 
         {searchOpen ? (
-          <ThreadSearchBar
-            query={searchQuery}
-            matchCount={searchMatches.length}
-            activeIndex={activeSearchIndex}
-            hasMoreHistory={activeThread?.hasMoreHistory === true}
-            loadingOlder={loadingOlderForSearch}
-            focusSeq={searchFocusSeq}
-            suspendGlobalEscape={settingsOpen || drawerOpen || paletteOpen || openArtifact !== null}
-            onQueryChange={handleSearchQueryChange}
-            onPrev={handleSearchPrev}
-            onNext={handleSearchNext}
-            onLoadOlder={() => {
-              void handleLoadOlderForSearch();
-            }}
-            onClose={handleCloseSearch}
-          />
+          <Suspense fallback={null}>
+            <ThreadSearchBar
+              query={searchQuery}
+              matchCount={searchMatches.length}
+              activeIndex={activeSearchIndex}
+              hasMoreHistory={activeThread?.hasMoreHistory === true}
+              loadingOlder={loadingOlderForSearch}
+              focusSeq={searchFocusSeq}
+              suspendGlobalEscape={
+                settingsOpen ||
+                drawerOpen ||
+                paletteOpen ||
+                openArtifact !== null ||
+                artifactIndexOpen
+              }
+              onQueryChange={handleSearchQueryChange}
+              onPrev={handleSearchPrev}
+              onNext={handleSearchNext}
+              onLoadOlder={() => {
+                void handleLoadOlderForSearch();
+              }}
+              onClose={handleCloseSearch}
+            />
+          </Suspense>
         ) : null}
 
         {/* Region 1: Thread (fills viewport above dock & composer; empty thread carries no copy) */}
@@ -909,7 +997,7 @@ export function Shell({
                 thread={activeThread}
                 settledResult={settledResult}
                 searchQuery={searchOpen ? searchQuery : ""}
-                searchTarget={activeSearchTarget}
+                searchTarget={effectiveThreadJumpTarget}
                 pendingApprovals={backend.pendingApprovals}
                 openQuestions={backend.openQuestions}
                 canApprove={canApprove}
@@ -998,7 +1086,21 @@ export function Shell({
             artifact={renderedArtifact.artifact}
             initialFullscreen={renderedArtifact.fullscreen}
             visualState={openArtifact !== null && artifactPresence.visible ? "open" : "closed"}
+            gallery={renderedArtifact.gallery}
+            onSelectArtifact={handleSelectArtifactFromGallery}
             onClose={handleCloseArtifact}
+          />
+        </Suspense>
+      ) : null}
+
+      {artifactIndexOpen ? (
+        <Suspense fallback={null}>
+          <ArtifactIndexSheet
+            open={artifactIndexOpen}
+            entries={sessionArtifacts}
+            onOpenArtifact={handleOpenArtifact}
+            onJumpToRow={handleJumpToArtifactRow}
+            onClose={() => setArtifactIndexOpen(false)}
           />
         </Suspense>
       ) : null}
@@ -1027,6 +1129,8 @@ export function Shell({
           open={paletteOpen}
           ordered={orderedSessions}
           activeSessionId={sessionId}
+          artifactCount={sessionArtifacts.length}
+          onOpenArtifactIndex={() => setArtifactIndexOpen(true)}
           onSelect={handleSelectSession}
           onClose={() => setPaletteOpen(false)}
         />

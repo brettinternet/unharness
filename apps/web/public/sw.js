@@ -8,6 +8,8 @@ const PRECACHE_URLS = [
 ];
 
 const SHELL_FALLBACK_URL = "/index.html";
+const SHARE_TARGET_CACHE_NAME = "unharness-share-target-v1";
+const SHARE_TARGET_PATH = "/share-target";
 const IDB_NAME = "unharness-client";
 const PUSH_STATE_STORE = "pushState";
 const BACKENDS_STORE = "backends";
@@ -37,14 +39,73 @@ self.addEventListener("activate", (event) => {
   );
 });
 
+async function handleShareTargetPost(request) {
+  try {
+    const formData = await request.formData();
+    const title = typeof formData.get("title") === "string" ? formData.get("title") : "";
+    const text = typeof formData.get("text") === "string" ? formData.get("text") : "";
+    const url = typeof formData.get("url") === "string" ? formData.get("url") : "";
+    const rawFiles = formData.getAll("files");
+    const files = rawFiles.filter(
+      (entry) => entry && typeof entry === "object" && typeof entry.arrayBuffer === "function",
+    );
+
+    if (
+      title.trim().length > 0 ||
+      text.trim().length > 0 ||
+      url.trim().length > 0 ||
+      files.length > 0
+    ) {
+      const shareId =
+        typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+          ? crypto.randomUUID()
+          : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+      const encodedId = encodeURIComponent(shareId);
+      const cache = await caches.open(SHARE_TARGET_CACHE_NAME);
+
+      const fileMetas = [];
+      for (let i = 0; i < files.length; i += 1) {
+        const file = files[i];
+        const name =
+          typeof file.name === "string" && file.name.trim() ? file.name : `shared-file-${i + 1}`;
+        const type =
+          typeof file.type === "string" && file.type ? file.type : "application/octet-stream";
+        fileMetas.push({ name, type });
+        await cache.put(
+          `/__share-target/${encodedId}/file/${i}`,
+          new Response(file, { headers: { "content-type": type } }),
+        );
+      }
+
+      await cache.put(
+        `/__share-target/${encodedId}/meta.json`,
+        new Response(JSON.stringify({ title, text, url, files: fileMetas }), {
+          headers: { "content-type": "application/json; charset=utf-8" },
+        }),
+      );
+
+      return Response.redirect(`/#share=${encodedId}`, 303);
+    }
+  } catch {
+    // Fall through to root redirect on malformed share POST.
+  }
+  return Response.redirect("/", 303);
+}
+
 self.addEventListener("fetch", (event) => {
   const { request } = event;
-  if (request.method !== "GET") {
+  const url = new URL(request.url);
+  if (url.origin !== self.location.origin) {
     return;
   }
 
-  const url = new URL(request.url);
-  if (url.origin !== self.location.origin) {
+  // PWA Web Share Target (`POST /share-target` multipart/form-data).
+  if (request.method === "POST" && url.pathname === SHARE_TARGET_PATH) {
+    event.respondWith(handleShareTargetPost(request));
+    return;
+  }
+
+  if (request.method !== "GET") {
     return;
   }
 

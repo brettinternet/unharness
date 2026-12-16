@@ -60,8 +60,10 @@
 
   /* Diff syntax highlights */
   --diff-add-bg: rgba(16, 185, 129, 0.12);
+  --diff-add-word-bg: rgba(16, 185, 129, 0.28);
   --diff-add-text: #047857;
   --diff-remove-bg: rgba(244, 63, 94, 0.12);
+  --diff-remove-word-bg: rgba(244, 63, 94, 0.28);
   --diff-remove-text: #be123c;
 
   /* Code syntax highlighting (light) */
@@ -137,8 +139,10 @@
     --attention-fg: #fde68a;
 
     --diff-add-bg: rgba(16, 185, 129, 0.16);
+    --diff-add-word-bg: rgba(16, 185, 129, 0.34);
     --diff-add-text: #6ee7b7;
     --diff-remove-bg: rgba(244, 63, 94, 0.16);
+    --diff-remove-word-bg: rgba(244, 63, 94, 0.34);
     --diff-remove-text: #fda4af;
 
     --syntax-keyword: #c4b5fd;
@@ -211,8 +215,10 @@
   --attention-fg: #fde68a;
 
   --diff-add-bg: rgba(16, 185, 129, 0.16);
+  --diff-add-word-bg: rgba(16, 185, 129, 0.34);
   --diff-add-text: #6ee7b7;
   --diff-remove-bg: rgba(244, 63, 94, 0.16);
+  --diff-remove-word-bg: rgba(244, 63, 94, 0.34);
   --diff-remove-text: #fda4af;
 
   --syntax-keyword: #c4b5fd;

@@ -154,7 +154,14 @@ function MessageArtifacts({
   align?: "end";
 }) {
   if (refs.length === 0) return null;
-  const open: OpenArtifactFn = (art, options) => onOpenArtifact?.(art, options);
+  const mediaRefs = refs.filter((ref) => ref.kind === "image" || ref.kind === "svg");
+  const open: OpenArtifactFn = (art, options) => {
+    const isMedia = art.kind === "image" || art.kind === "svg";
+    onOpenArtifact?.(art, {
+      ...options,
+      gallery: options?.gallery ?? (isMedia && mediaRefs.length > 1 ? mediaRefs : undefined),
+    });
+  };
   return (
     <div className={`mt-1 flex flex-col gap-2 ${align === "end" ? "items-end" : ""}`}>
       {refs
