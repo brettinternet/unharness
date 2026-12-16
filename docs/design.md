@@ -128,7 +128,9 @@ briefing`) so unsolicited content is never mistaken for a reply. Messages that a
   via the CSS Custom Highlight API without mutating memoized Markdown DOM. Jumping to a match
   scrolls the target row into view—loading older paginated history on demand when needed—and
   highlights it briefly without breaking pin-to-end when dismissed. `Esc` closes search without
-  stopping an active run.
+  stopping an active run. On mobile, opening search hides the composer to maximize match space above
+  the soft keyboard and restores it when closed; on desktop, focusing the composer closes open
+  search.
 
 ## 4. Dock
 

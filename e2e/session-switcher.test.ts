@@ -26,6 +26,26 @@ describe("E2E: multi-session switcher, pins, Cmd+K, mobile drawer, and single ba
         await page.locator('[data-testid="nav-drawer-button"]').click();
         const sidebar = page.locator('[data-region="session-sidebar"]');
         await sidebar.waitFor({ state: "visible", timeout: 5000 });
+
+        // Sidebar header and main chat header share the exact 3rem (48px) border-box height with 0px bottom-border offset.
+        const headerAlignment = await page.evaluate(() => {
+          const sidebarHeader = document.querySelector<HTMLElement>(
+            '[data-region="session-sidebar"] > div',
+          );
+          const mainHeader = document.querySelector<HTMLElement>("header");
+          if (!sidebarHeader || !mainHeader) return null;
+          const sRect = sidebarHeader.getBoundingClientRect();
+          const mRect = mainHeader.getBoundingClientRect();
+          return {
+            sidebarHeight: sRect.height,
+            mainHeight: mRect.height,
+            bottomDiff: Math.abs(sRect.bottom - mRect.bottom),
+          };
+        });
+        expect(headerAlignment).not.toBeNull();
+        expect(headerAlignment?.sidebarHeight).toBe(48);
+        expect(headerAlignment?.mainHeight).toBe(48);
+        expect(headerAlignment?.bottomDiff).toBe(0);
         await expect(page.locator('[data-testid="nav-drawer-button"]').isVisible()).resolves.toBe(
           false,
         );
