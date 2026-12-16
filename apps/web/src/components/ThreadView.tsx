@@ -57,7 +57,9 @@ export interface ThreadViewProps {
   canApprove?: boolean;
   canSend?: boolean;
   replyTargetQuestionId?: string | null;
+  clearedThroughSeq?: number;
   scrollContainerRef: RefObject<HTMLElement | null>;
+  onRevealCleared?: () => void;
   onOpenArtifact?: OpenArtifactFn;
   onBindQuestionToComposer?: (question: QuestionRequest) => void;
   /** Reports the jump-to-latest action while it applies, null otherwise (Shell renders the floating button). */
@@ -530,7 +532,9 @@ export const ThreadView = memo(function ThreadView({
   canApprove = false,
   canSend = false,
   replyTargetQuestionId = null,
+  clearedThroughSeq = 0,
   scrollContainerRef,
+  onRevealCleared,
   onOpenArtifact,
   onBindQuestionToComposer,
   onJumpToLatestChange,
@@ -574,9 +578,22 @@ export const ThreadView = memo(function ThreadView({
     ? (settledResult.rows.at(-1) as ActivityRow)
     : null;
 
-  const settledRows = useMemo(
+  const allSettledRows = useMemo(
     () => (shouldMergeTrailingActivity ? settledResult.rows.slice(0, -1) : settledResult.rows),
     [settledResult.rows, shouldMergeTrailingActivity],
+  );
+
+  const hasFoldedHistory =
+    clearedThroughSeq > 0 &&
+    (allSettledRows.some((row) => row.endSeq <= clearedThroughSeq) ||
+      Boolean(thread?.hasMoreHistory));
+
+  const settledRows = useMemo(
+    () =>
+      clearedThroughSeq > 0
+        ? allSettledRows.filter((row) => row.endSeq > clearedThroughSeq)
+        : allSettledRows,
+    [allSettledRows, clearedThroughSeq],
   );
 
   // 2. Build live tail (recomputed on rAF delta flushes without touching settled rows).
@@ -633,8 +650,17 @@ export const ThreadView = memo(function ThreadView({
       el.scrollIntoView({ block: "center" });
       el.setAttribute("data-open-target", "true");
       useAppStore.getState().setPendingOpenTarget(null);
+    } else if (hasFoldedHistory) {
+      onRevealCleared?.();
     }
-  }, [pendingOpenTarget, scrollContainerRef, sessionId, settledRows.length]);
+  }, [
+    hasFoldedHistory,
+    onRevealCleared,
+    pendingOpenTarget,
+    scrollContainerRef,
+    sessionId,
+    settledRows.length,
+  ]);
 
   // Adjust sliding window when older history events are prepended at the top.
   useLayoutEffect(() => {
@@ -710,6 +736,7 @@ export const ThreadView = memo(function ThreadView({
   }, [settledResult.rows, thread?.optimisticMessages]);
 
   const hasVisibleContent =
+    hasFoldedHistory ||
     visibleSettledRows.length > 0 ||
     (atLiveTail &&
       (liveTail.mergedActivity !== null ||
@@ -1018,7 +1045,7 @@ export const ThreadView = memo(function ThreadView({
           const nextStart = Math.max(0, effectiveStart - WINDOW_STEP);
           const nextEnd = Math.min(totalSettled, nextStart + MAX_RENDERED_ROWS);
           setWindowRange({ start: nextStart, end: nextEnd });
-        } else if (thread?.hasMoreHistory && !historyLoadingRef.current) {
+        } else if (!hasFoldedHistory && thread?.hasMoreHistory && !historyLoadingRef.current) {
           void loadOlderHistory();
         }
       }
@@ -1054,6 +1081,7 @@ export const ThreadView = memo(function ThreadView({
     atLiveTail,
     effectiveEnd,
     effectiveStart,
+    hasFoldedHistory,
     loadOlderHistory,
     scheduleReadCursorCheck,
     scrollContainerRef,
@@ -1130,6 +1158,19 @@ export const ThreadView = memo(function ThreadView({
       data-has-more-history={thread?.hasMoreHistory ? "true" : "false"}
       className="relative flex flex-col gap-5"
     >
+      {hasFoldedHistory ? (
+        <div className="flex justify-center">
+          <button
+            type="button"
+            data-testid="show-earlier-messages"
+            onClick={onRevealCleared}
+            className="touch-target state-transition rounded-full border border-[var(--border-subtle)] bg-[var(--surface-elevated)] px-4 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
+          >
+            Show earlier messages
+          </button>
+        </div>
+      ) : null}
+
       <SettledRowList
         rows={visibleSettledRows}
         unreadDividerRowKey={unreadDividerRowKey}

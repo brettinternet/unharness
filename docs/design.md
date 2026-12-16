@@ -44,11 +44,13 @@ Mobile                               Desktop (>1 session + artifact open)
   a drawer beside it (or full-screen on expand).
 - **Minimal header & unified left navigation:** The top bar holds only the navigation toggle on the
   left (with an unread/attention dot when collapsed) and the active session title. On mobile the
-  toggle opens a slide-over left drawer; on desktop it collapses or expands the left sidebar
-  (persisted locally). Sessions appear in the drawer/sidebar only when the backend lists more than
-  one, with `Cmd+K` for quick switching, pinned sessions first (client-local), then recency, and a
-  small inline dot for work in progress without reordering rows. Settings lives in the drawer/sidebar
-  footer and opens a dedicated grouped Settings view (Appearance, Notifications, Connection,
+  toggle opens a slide-over left drawer; on desktop it expands the left sidebar (persisted locally
+  across refreshes), and while the sidebar is open the desktop collapse button sits inside the
+  sidebar header beside the `Unharness` brand mark rather than repeating in the main header.
+  Sessions appear in the drawer/sidebar only when the backend lists more than one, with `Cmd+K` for
+  quick switching, pinned sessions first (client-local), then recency, and a small inline dot for
+  work in progress without reordering rows. Settings lives in the drawer/sidebar footer and opens a
+  dedicated grouped Settings view (Appearance, Notifications with Encrypted previews, Connection,
   Shortcuts on desktop, and confirmed device unpairing).
 - **Empty and loading states carry no copy.** An empty thread is the composer. A cached thread
   renders at once and reconciles underneath; there are no skeletons or full-screen spinners.
@@ -111,11 +113,17 @@ the Needs You count.
 ## 5. Composer & Mid-Run Control
 
 - **Generous pill-to-card composer:** On mobile, the idle empty composer is a spacious rounded pill
-  (`+`, full-width textarea, voice button) that expands smoothly into a two-row card on focus,
-  input, attachments, or desktop so the text area always spans the full width without competing with
-  utility icons. Secondary actions (`Take photo`, `Attach file or photo`, `Commands`) tuck cleanly
-  into the `+` popover menu. When the soft keyboard opens on mobile, the viewport resizes via
-  `visualViewport`, drops redundant bottom safe-area padding, and preserves thread scroll pinning.
+  (`+`, full-width textarea, voice button) that expands smoothly into a bordered two-row card on
+  focus, input, attachments, or desktop so the text area always spans the full width without
+  competing with utility icons. Secondary actions (`Take photo`, `Attach file or photo`, `Commands`)
+  tuck cleanly into the `+` popover menu. Sending a message preserves composer focus so follow-ups
+  stay fluid; swiping down on the composer or thread dismisses the virtual keyboard. When the soft
+  keyboard opens on mobile, the viewport resizes via `visualViewport`, drops redundant bottom
+  safe-area padding, and preserves thread scroll pinning.
+- **Touch gestures (mobile):** Swipe right on the thread (starting clear of the screen edge so iOS
+  Safari back-swipe is unaffected) opens the left drawer; swipe left closes it; swipe right in
+  Settings goes back; swipe down dismisses the keyboard, full-screen lightbox (when not zoomed), and
+  mobile bottom sheets.
 - **Always unlocked:** Typing while a run is active never locks the input.
 - **Keys:** `Enter` sends, and steers while a run is active. `Shift+Enter` inserts a newline.
   `Opt+Enter` queues a follow-up instead. `Cmd+.` stops the run. `Esc` only closes overlays, so
@@ -126,8 +134,10 @@ the Needs You count.
   run. On mobile, long-press Send queues a follow-up.
 - **Visible disposition:** Sent bubbles show `steered` or `queued` from the server's response. A
   queued follow-up also appears in the dock, where it can be canceled until it runs.
-- **Commands:** Typing `/` lists the backend's `commands[]`. A command and its reply render as
-  compact system rows, not as conversation.
+- **Commands:** Typing `/` lists the backend's `commands[]` plus the client-local `/clear` command.
+  Server commands and their replies render as compact system rows, not as conversation. `/clear`
+  folds visible history locally for privacy (keeping LLM context and server history intact) with a
+  quiet `Show earlier messages` control at the top to restore it anytime.
 - **Same-frame optimistic feedback:** User messages appear immediately with a client-generated
   `idempotency_key` and reconcile when echoed on the SSE stream.
 - **Nothing typed is lost:** Unsent text persists per session across reloads, and messages sent

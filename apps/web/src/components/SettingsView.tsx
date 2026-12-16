@@ -1,4 +1,5 @@
-import { type ReactNode, useCallback, useEffect, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
+import { createSwipeHandlers } from "../lib/gestures";
 import {
   disablePushNotifications,
   enablePushNotifications,
@@ -167,8 +168,15 @@ function NotificationsSection({ backend }: { backend: BackendState }) {
               </button>
             </div>
             {pushState.subscribed ? (
-              <div className="flex min-h-11 items-center justify-between gap-3 px-4 py-2 text-sm">
-                <span>{pushCap.sealed_previews ? "Sealed previews" : "Previews"}</span>
+              <div className="flex min-h-11 items-center justify-between gap-3 px-4 py-2.5 text-sm">
+                <div className="min-w-0 flex-1">
+                  <div>{pushCap.sealed_previews ? "Encrypted previews" : "Message previews"}</div>
+                  <p className="mt-0.5 text-xs text-[var(--text-muted)]">
+                    {pushCap.sealed_previews
+                      ? "Encrypted for this device; push relays never see message text."
+                      : "Show message text on lock-screen notifications."}
+                  </p>
+                </div>
                 <button
                   type="button"
                   role="switch"
@@ -229,12 +237,25 @@ export function SettingsView({
     return () => window.removeEventListener("keydown", onKeyDown, true);
   }, [confirmOpen, unpairBusy, onClose]);
 
+  const swipeHandlers = useMemo(
+    () =>
+      createSwipeHandlers({
+        minStartX: 24,
+        minDistance: 64,
+        ignoreHorizontalTargets: true,
+        canStart: () => !confirmOpen,
+        onSwipeRight: onClose,
+      }),
+    [confirmOpen, onClose],
+  );
+
   return (
     <div
       data-region="settings"
       role="dialog"
       aria-modal="true"
       aria-label="Settings"
+      {...swipeHandlers}
       className="fixed inset-0 z-40 flex flex-col bg-[var(--surface-grouped)] text-[var(--text-primary)]"
       style={{
         paddingTop: "env(safe-area-inset-top)",
