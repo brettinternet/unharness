@@ -58,6 +58,7 @@ describe("E2E: in-thread content search", () => {
         const searchInput = page.locator('[data-testid="thread-search-input"]');
         const searchCount = page.locator('[data-testid="thread-search-count"]');
         await searchBar.waitFor({ state: "visible" });
+        expect(await page.locator('[data-region="composer"]').isVisible()).toBe(true);
 
         // Query matches loaded messages + activity summaries case-insensitively.
         await searchInput.fill("ITEM #395");
@@ -133,12 +134,29 @@ describe("E2E: in-thread content search", () => {
             .isVisible(),
         ).toBe(true);
 
-        // Jump-to-latest re-pins cleanly to bottom after search dismissal.
+        // Jump-to-latest is horizontally centered (no double -50% X shift) and re-pins cleanly to bottom.
         const jump = page.locator('[data-testid="jump-to-latest"]');
         await jump.waitFor({ state: "visible", timeout: 5000 });
+        await page.waitForTimeout(200);
+        const jumpCenterOffset = await page.evaluate(() => {
+          const btn = document.querySelector<HTMLElement>('[data-testid="jump-to-latest"]');
+          const parent = btn?.offsetParent as HTMLElement | null;
+          if (!btn || !parent) return null;
+          const bRect = btn.getBoundingClientRect();
+          const pRect = parent.getBoundingClientRect();
+          return Math.abs(bRect.left + bRect.width / 2 - (pRect.left + pRect.width / 2));
+        });
+        expect(jumpCenterOffset).not.toBeNull();
+        expect(jumpCenterOffset ?? Number.POSITIVE_INFINITY).toBeLessThanOrEqual(1);
         await jump.click();
         await page.waitForTimeout(200);
         expect(await distFromBottom(page)).toBeLessThanOrEqual(40);
+
+        // On desktop (>= md), focusing the composer textarea closes open search.
+        await page.keyboard.press(`${modifier}+KeyF`);
+        await searchBar.waitFor({ state: "visible" });
+        await page.locator("#composer-input").focus();
+        await searchBar.waitFor({ state: "hidden" });
       },
     );
   }, 30000);
@@ -158,6 +176,9 @@ describe("E2E: in-thread content search", () => {
         await page.waitForTimeout(200);
         expect(await distFromBottom(page)).toBeLessThanOrEqual(40);
 
+        const composer = page.locator('[data-region="composer"]');
+        expect(await composer.isVisible()).toBe(true);
+
         const trigger = page.locator('[data-testid="thread-search-button"]');
         await trigger.waitFor({ state: "visible" });
         await trigger.click();
@@ -165,6 +186,7 @@ describe("E2E: in-thread content search", () => {
         const searchBar = page.locator('[data-testid="thread-search-bar"]');
         const searchInput = page.locator('[data-testid="thread-search-input"]');
         await searchBar.waitFor({ state: "visible" });
+        expect(await composer.isVisible()).toBe(false);
 
         await searchInput.fill("trace notes");
         await page.waitForFunction(
@@ -179,6 +201,7 @@ describe("E2E: in-thread content search", () => {
 
         await page.keyboard.press("Escape");
         await searchBar.waitFor({ state: "hidden" });
+        expect(await composer.isVisible()).toBe(true);
         await page.waitForTimeout(200);
         expect(await distFromBottom(page)).toBeLessThanOrEqual(40);
       },

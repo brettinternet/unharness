@@ -48,8 +48,10 @@ export interface ComposerProps {
   backend: BackendState;
   sessionId: string;
   isRunActive: boolean;
+  hiddenOnMobile?: boolean;
   replyTarget?: QuestionRequest | null;
   replyTargetSessionTitle?: string;
+  onFocus?: () => void;
   onClearScreen?: () => void;
   onDismissReplyTarget?: () => void;
   onReplySent?: (questionId: string) => void;
@@ -60,8 +62,10 @@ export function Composer({
   backend,
   sessionId,
   isRunActive,
+  hiddenOnMobile = false,
   replyTarget = null,
   replyTargetSessionTitle,
+  onFocus,
   onClearScreen,
   onDismissReplyTarget,
   onReplySent,
@@ -592,7 +596,11 @@ export function Composer({
       ref={footerRef}
       data-region="composer"
       {...composerSwipe}
-      className="composer-footer relative shrink-0 bg-[var(--surface-canvas)]"
+      className={
+        hiddenOnMobile
+          ? "composer-footer relative hidden shrink-0 bg-[var(--surface-canvas)] md:block"
+          : "composer-footer relative shrink-0 bg-[var(--surface-canvas)]"
+      }
     >
       <div className="composer-inner relative mx-auto w-full max-w-[var(--column-max-width)] px-3 pb-3 pt-1.5 sm:px-4">
         <input
@@ -794,7 +802,10 @@ export function Composer({
               onChange={(event) => updateDraft(event.target.value)}
               onKeyDown={handleComposerKeyDown}
               onPaste={handlePaste}
-              onFocus={() => setFocused(true)}
+              onFocus={() => {
+                setFocused(true);
+                onFocus?.();
+              }}
               onBlur={() => setFocused(false)}
               className={`min-h-[var(--touch-target-min)] max-h-48 w-full resize-none bg-transparent px-2.5 py-2.5 text-base leading-[var(--leading-ui)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus-visible:outline-none ${
                 voiceActive ? "hidden" : inputCls

@@ -494,6 +494,12 @@ export function Shell({
     }
   }, [handleCloseSearch, handleOpenSearch, searchOpen]);
 
+  const handleComposerFocus = useCallback(() => {
+    if (searchOpen) {
+      handleCloseSearch();
+    }
+  }, [handleCloseSearch, searchOpen]);
+
   const handleSearchQueryChange = useCallback((nextQuery: string) => {
     searchLoadGenerationRef.current += 1;
     setLoadingOlderForSearch(false);
@@ -699,20 +705,34 @@ export function Shell({
       ? (backend.sessions[replyTarget.session_id]?.title ?? replyTarget.session_id)
       : undefined;
 
-  const handleBindQuestionToComposer = useCallback((question: QuestionRequest) => {
-    if (!question.allow_text) return;
-    setDismissedQuestionIds((prev) => {
-      if (!prev.has(question.question_id)) return prev;
-      const next = new Set(prev);
-      next.delete(question.question_id);
-      return next;
-    });
-    setExplicitReplyQuestionId(question.question_id);
-    const input = document.getElementById("composer-input");
-    if (input instanceof HTMLTextAreaElement) {
-      input.focus();
-    }
-  }, []);
+  const handleBindQuestionToComposer = useCallback(
+    (question: QuestionRequest) => {
+      if (!question.allow_text) return;
+      if (searchOpen) {
+        handleCloseSearch();
+      }
+      setDismissedQuestionIds((prev) => {
+        if (!prev.has(question.question_id)) return prev;
+        const next = new Set(prev);
+        next.delete(question.question_id);
+        return next;
+      });
+      setExplicitReplyQuestionId(question.question_id);
+      const input = document.getElementById("composer-input");
+      if (input instanceof HTMLTextAreaElement) {
+        input.focus();
+      }
+      if (searchOpen) {
+        requestAnimationFrame(() => {
+          const currentInput = document.getElementById("composer-input");
+          if (currentInput instanceof HTMLTextAreaElement) {
+            currentInput.focus();
+          }
+        });
+      }
+    },
+    [handleCloseSearch, searchOpen],
+  );
 
   const handleDismissReplyTarget = useCallback(() => {
     if (!replyTarget) return;
@@ -772,6 +792,9 @@ export function Shell({
         useAppStore.getState().backends[backend.backendId]?.composerDrafts[sessionId] ?? "";
       const nextDraft = insertQuoteIntoDraft(latestDraft, rawText);
       if (nextDraft === latestDraft) return;
+      if (searchOpen) {
+        handleCloseSearch();
+      }
       useAppStore.getState().setComposerDraft(backend.backendId, sessionId, nextDraft);
       void savePersistedDraft(backend.backendId, sessionId, nextDraft);
       const input = document.getElementById("composer-input");
@@ -787,7 +810,7 @@ export function Shell({
         }
       });
     },
-    [backend.backendId, sessionId],
+    [backend.backendId, handleCloseSearch, searchOpen, sessionId],
   );
 
   const drawerDragHandleRef = useRef<DrawerDragHandle | null>(null);
@@ -1019,8 +1042,8 @@ export function Shell({
         {...drawerOpenDragHandlers}
         className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
       >
-        <header className="sticky top-0 z-10 shrink-0 border-b border-[var(--border-subtle)] bg-[var(--surface-canvas)]">
-          <div className="mx-auto flex h-12 w-full max-w-[var(--column-max-width)] items-center gap-2 px-3 sm:px-4">
+        <header className="sticky top-0 z-10 h-12 shrink-0 border-b border-[var(--border-subtle)] bg-[var(--surface-canvas)]">
+          <div className="mx-auto flex h-full w-full max-w-[var(--column-max-width)] items-center gap-2 px-3 sm:px-4">
             <button
               type="button"
               data-testid="nav-drawer-button"
@@ -1202,8 +1225,10 @@ export function Shell({
           backend={backend}
           sessionId={sessionId}
           isRunActive={isRunActive}
+          hiddenOnMobile={searchOpen}
           replyTarget={replyTarget}
           replyTargetSessionTitle={replyTargetSessionTitle}
+          onFocus={handleComposerFocus}
           onClearScreen={handleClearScreen}
           onDismissReplyTarget={handleDismissReplyTarget}
           onReplySent={handleReplySent}
