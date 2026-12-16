@@ -1,6 +1,6 @@
 import { Dialog } from "@base-ui/react/dialog";
-import { type ReactNode, useMemo } from "react";
-import { createSwipeHandlers } from "../lib/gestures";
+import { type ReactNode, useCallback, useMemo, useRef } from "react";
+import { createInteractiveDragHandlers } from "../lib/gestures";
 import { CloseIcon } from "./Icons";
 
 const SHEET_SAFE_AREA_STYLE = { paddingBottom: "max(1rem, env(safe-area-inset-bottom))" } as const;
@@ -26,24 +26,86 @@ export interface DockSheetsProps {
 
 /** Mobile bottom sheets, lazily loaded so `@base-ui/react/dialog` stays out of initial JS. */
 export default function DockSheets({ approvalSheet, overflowSheet }: DockSheetsProps) {
+  const approvalPopupRef = useRef<HTMLDivElement | null>(null);
+  const approvalBackdropRef = useRef<HTMLDivElement | null>(null);
+  const overflowPopupRef = useRef<HTMLDivElement | null>(null);
+  const overflowBackdropRef = useRef<HTMLDivElement | null>(null);
+
+  const applySheetDrag = useCallback(
+    (
+      popup: HTMLDivElement | null,
+      backdrop: HTMLDivElement | null,
+      offsetPx: number,
+      progress: number,
+    ) => {
+      if (popup) {
+        popup.dataset.dragging = "true";
+        popup.style.transform = `translate3d(0, ${offsetPx}px, 0)`;
+      }
+      if (backdrop) {
+        backdrop.dataset.dragging = "true";
+        backdrop.style.opacity = String(1 - progress);
+      }
+    },
+    [],
+  );
+
+  const clearSheetDrag = useCallback(
+    (popup: HTMLDivElement | null, backdrop: HTMLDivElement | null) => {
+      if (popup) {
+        delete popup.dataset.dragging;
+        popup.style.transform = "";
+      }
+      if (backdrop) {
+        delete backdrop.dataset.dragging;
+        backdrop.style.opacity = "";
+      }
+    },
+    [],
+  );
+
   const approvalSwipe = useMemo(
     () =>
-      createSwipeHandlers({
-        minDistance: 64,
+      createInteractiveDragHandlers({
+        axis: "y",
+        direction: "positive",
+        minFlickDistance: 64,
         canStart: (event) => event.currentTarget.scrollTop <= 0,
-        onSwipeDown: approvalSheet.onClose,
+        getMaxDistance: () => approvalPopupRef.current?.getBoundingClientRect().height || 360,
+        onDragStart: () => {
+          applySheetDrag(approvalPopupRef.current, approvalBackdropRef.current, 0, 0);
+        },
+        onDragMove: (offsetPx, progress) => {
+          applySheetDrag(approvalPopupRef.current, approvalBackdropRef.current, offsetPx, progress);
+        },
+        onDragEnd: (committed) => {
+          clearSheetDrag(approvalPopupRef.current, approvalBackdropRef.current);
+          if (committed) approvalSheet.onClose();
+        },
       }),
-    [approvalSheet.onClose],
+    [applySheetDrag, approvalSheet.onClose, clearSheetDrag],
   );
   const overflowSwipe = useMemo(
     () =>
-      createSwipeHandlers({
-        minDistance: 64,
+      createInteractiveDragHandlers({
+        axis: "y",
+        direction: "positive",
+        minFlickDistance: 64,
         canStart: (event) =>
           !window.matchMedia("(min-width: 768px)").matches && event.currentTarget.scrollTop <= 0,
-        onSwipeDown: () => overflowSheet.onOpenChange(false),
+        getMaxDistance: () => overflowPopupRef.current?.getBoundingClientRect().height || 420,
+        onDragStart: () => {
+          applySheetDrag(overflowPopupRef.current, overflowBackdropRef.current, 0, 0);
+        },
+        onDragMove: (offsetPx, progress) => {
+          applySheetDrag(overflowPopupRef.current, overflowBackdropRef.current, offsetPx, progress);
+        },
+        onDragEnd: (committed) => {
+          clearSheetDrag(overflowPopupRef.current, overflowBackdropRef.current);
+          if (committed) overflowSheet.onOpenChange(false);
+        },
       }),
-    [overflowSheet.onOpenChange],
+    [applySheetDrag, clearSheetDrag, overflowSheet.onOpenChange],
   );
 
   return (
@@ -56,12 +118,16 @@ export default function DockSheets({ approvalSheet, overflowSheet }: DockSheetsP
         }}
       >
         <Dialog.Portal>
-          <Dialog.Backdrop className="fixed inset-0 z-40 bg-black/45 state-transition" />
+          <Dialog.Backdrop
+            ref={approvalBackdropRef}
+            className="dialog-sheet-backdrop fixed inset-0 z-40 bg-black/45"
+          />
           <Dialog.Popup
+            ref={approvalPopupRef}
             data-testid="approval-bottom-sheet"
             style={SHEET_SAFE_AREA_STYLE}
             {...approvalSwipe}
-            className="fixed inset-x-0 bottom-0 z-50 max-h-[85dvh] overflow-y-auto rounded-t-2xl border-t border-[var(--border-subtle)] bg-[var(--surface-canvas)] p-4 shadow-xl"
+            className="dialog-sheet-panel fixed inset-x-0 bottom-0 z-50 max-h-[85dvh] overflow-y-auto rounded-t-2xl border-t border-[var(--border-subtle)] bg-[var(--surface-canvas)] p-4 shadow-xl"
           >
             <div className="mb-3 flex justify-center" aria-hidden="true">
               <span className="h-1 w-9 rounded-full bg-[var(--border-strong)]" />
@@ -75,12 +141,16 @@ export default function DockSheets({ approvalSheet, overflowSheet }: DockSheetsP
       {/* Overflow sheet when Needs You exceeds 3 items (`docs/design.md` §4) */}
       <Dialog.Root open={overflowSheet.open} onOpenChange={overflowSheet.onOpenChange}>
         <Dialog.Portal>
-          <Dialog.Backdrop className="fixed inset-0 z-40 bg-black/45 state-transition" />
+          <Dialog.Backdrop
+            ref={overflowBackdropRef}
+            className="dialog-sheet-backdrop fixed inset-0 z-40 bg-black/45"
+          />
           <Dialog.Popup
+            ref={overflowPopupRef}
             data-testid="dock-overflow-sheet"
             style={SHEET_SAFE_AREA_STYLE}
             {...overflowSwipe}
-            className="fixed inset-x-0 bottom-0 z-50 max-h-[85dvh] overflow-y-auto rounded-t-2xl border-t border-[var(--border-subtle)] bg-[var(--surface-canvas)] p-4 shadow-xl md:left-1/2 md:top-1/2 md:bottom-auto md:w-[min(42rem,calc(100vw-2rem))] md:-translate-x-1/2 md:-translate-y-1/2 md:rounded-2xl md:border"
+            className="dialog-sheet-panel dialog-sheet-panel--centered fixed inset-x-0 bottom-0 z-50 max-h-[85dvh] overflow-y-auto rounded-t-2xl border-t border-[var(--border-subtle)] bg-[var(--surface-canvas)] p-4 shadow-xl md:left-1/2 md:top-1/2 md:bottom-auto md:w-[min(42rem,calc(100vw-2rem))] md:rounded-2xl md:border"
           >
             <div className="mb-2 flex justify-center md:hidden" aria-hidden="true">
               <span className="h-1 w-9 rounded-full bg-[var(--border-strong)]" />

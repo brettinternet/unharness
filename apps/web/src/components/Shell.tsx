@@ -9,7 +9,12 @@ import {
 } from "../lib/attachments";
 import { DesktopAttentionBadgeManager, isDesktopViewport } from "../lib/attention";
 import { clearClearedThroughSeq, getClearedThroughSeq, setClearedThroughSeq } from "../lib/clear";
-import { createSwipeHandlers } from "../lib/gestures";
+import {
+  createInteractiveDragHandlers,
+  createSwipeHandlers,
+  getEdgeSwipeGuardPx,
+} from "../lib/gestures";
+import { useAnimatedPresence } from "../lib/motion";
 import { searchTimelineRows, stepSearchIndex, type ThreadSearchMatch } from "../lib/search";
 import { countNeedsYouBySession, orderSessions } from "../lib/sessions";
 import { savePersistedBackend, savePersistedDraft } from "../lib/storage";
@@ -19,7 +24,12 @@ import { type BackendState, toPersistedBackendRecord, useAppStore } from "../sta
 import { Composer } from "./Composer";
 import { Dock } from "./Dock";
 import { ArrowDownIcon, MenuIcon, SearchIcon, SidebarIcon } from "./Icons";
-import { SessionDrawer, SessionPalette, SessionSidebar } from "./SessionSwitcher";
+import {
+  type DrawerDragHandle,
+  SessionDrawer,
+  SessionPalette,
+  SessionSidebar,
+} from "./SessionSwitcher";
 import { ThreadSearchBar } from "./ThreadSearchBar";
 import { type ThreadSearchTarget, ThreadView } from "./ThreadView";
 
@@ -689,17 +699,42 @@ export function Shell({
     [backend.backendId, sessionId],
   );
 
-  const threadSwipeHandlers = useMemo(
+  const drawerDragHandleRef = useRef<DrawerDragHandle | null>(null);
+  const drawerOverlayBlockedRef = useRef(false);
+  drawerOverlayBlockedRef.current =
+    drawerOpen || settingsOpen || paletteOpen || openArtifact !== null;
+
+  const drawerOpenDragHandlers = useMemo(
     () =>
-      createSwipeHandlers({
-        minStartX: 24,
-        minDistance: 64,
+      createInteractiveDragHandlers({
+        axis: "x",
+        direction: "positive",
+        minStartX: getEdgeSwipeGuardPx,
+        minFlickDistance: 56,
         ignoreHorizontalTargets: true,
-        onSwipeRight: () => {
-          if (!window.matchMedia("(min-width: 768px)").matches) {
+        canStart: () =>
+          !drawerOverlayBlockedRef.current && !window.matchMedia("(min-width: 768px)").matches,
+        getMaxDistance: () => drawerDragHandleRef.current?.getDrawerWidth() ?? 288,
+        onDragStart: () => {
+          drawerDragHandleRef.current?.beginOpenDrag();
+        },
+        onDragMove: (offsetPx, progress) => {
+          drawerDragHandleRef.current?.updateOpenDrag(offsetPx, progress);
+        },
+        onDragEnd: (committed) => {
+          drawerDragHandleRef.current?.endOpenDrag(committed);
+          if (committed) {
             setDrawerOpen(true);
           }
         },
+      }),
+    [],
+  );
+
+  const threadSwipeHandlers = useMemo(
+    () =>
+      createSwipeHandlers({
+        minDistance: 64,
         onSwipeDown: () => {
           const input = document.getElementById("composer-input");
           if (input instanceof HTMLTextAreaElement && document.activeElement === input) {
@@ -709,6 +744,15 @@ export function Shell({
       }),
     [],
   );
+
+  const settingsPresence = useAnimatedPresence(settingsOpen);
+  const artifactPresence = useAnimatedPresence(openArtifact !== null);
+  const lastArtifactRef = useRef(openArtifact);
+  if (openArtifact !== null) {
+    lastArtifactRef.current = openArtifact;
+  }
+  const renderedArtifact =
+    openArtifact ?? (artifactPresence.mounted ? lastArtifactRef.current : null);
 
   const handleCloseSettings = useCallback(() => setSettingsOpen(false), []);
 
@@ -768,7 +812,10 @@ export function Shell({
         <SessionSidebar {...navProps} onCollapseSidebar={handleToggleDesktopSidebar} />
       ) : null}
 
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+      <div
+        {...drawerOpenDragHandlers}
+        className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+      >
         <header className="sticky top-0 z-10 shrink-0 border-b border-[var(--border-subtle)] bg-[var(--surface-canvas)]">
           <div className="mx-auto flex h-12 w-full max-w-[var(--column-max-width)] items-center gap-2 px-3 sm:px-4">
             <button
@@ -886,7 +933,7 @@ export function Shell({
               aria-label="Jump to latest"
               onMouseDown={(event) => event.preventDefault()}
               onClick={jumpToLatest}
-              className="touch-target state-transition absolute bottom-3 left-1/2 z-10 flex -translate-x-1/2 items-center justify-center rounded-full bg-[var(--surface-composer)] text-[var(--text-primary)] [box-shadow:var(--shadow-float)] hover:bg-[var(--surface-subtle)]"
+              className="touch-target state-transition animate-pill-in absolute bottom-3 left-1/2 z-10 flex -translate-x-1/2 items-center justify-center rounded-full bg-[var(--surface-composer)] text-[var(--text-primary)] [box-shadow:var(--shadow-float)] hover:bg-[var(--surface-subtle)]"
             >
               <ArrowDownIcon size={20} />
             </button>
@@ -943,31 +990,38 @@ export function Shell({
         </div>
       </div>
 
-      {openArtifact ? (
+      {artifactPresence.mounted && renderedArtifact ? (
         <Suspense fallback={null}>
           <ArtifactViewer
             backendId={backend.backendId}
             origin={backend.origin}
-            artifact={openArtifact.artifact}
-            initialFullscreen={openArtifact.fullscreen}
+            artifact={renderedArtifact.artifact}
+            initialFullscreen={renderedArtifact.fullscreen}
+            visualState={openArtifact !== null && artifactPresence.visible ? "open" : "closed"}
             onClose={handleCloseArtifact}
           />
         </Suspense>
       ) : null}
 
-      {settingsOpen ? (
+      {settingsPresence.mounted ? (
         <Suspense fallback={null}>
           <SettingsView
             backend={backend}
             unpairBusy={unpairBusy}
             unpairError={unpairError}
+            visualState={settingsOpen && settingsPresence.visible ? "open" : "closed"}
             onUnpair={onUnpair}
             onClose={handleCloseSettings}
           />
         </Suspense>
       ) : null}
 
-      <SessionDrawer {...navProps} open={drawerOpen} onClose={() => setDrawerOpen(false)} />
+      <SessionDrawer
+        {...navProps}
+        open={drawerOpen}
+        dragHandleRef={drawerDragHandleRef}
+        onClose={() => setDrawerOpen(false)}
+      />
       {hasMultipleSessions ? (
         <SessionPalette
           open={paletteOpen}

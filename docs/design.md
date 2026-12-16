@@ -148,10 +148,11 @@ pending Needs You and unread attention counts, clearing automatically once seen.
   stay fluid; swiping down on the composer or thread dismisses the virtual keyboard. When the soft
   keyboard opens on mobile, the viewport resizes via `visualViewport`, drops redundant bottom
   safe-area padding, and preserves thread scroll pinning.
-- **Touch gestures (mobile):** Swipe right on the thread (starting clear of the screen edge so iOS
-  Safari back-swipe is unaffected) opens the left drawer; swipe left closes it; swipe right in
-  Settings goes back; swipe down dismisses the keyboard, full-screen lightbox (when not zoomed), and
-  mobile bottom sheets.
+- **Touch gestures (mobile):** Swipe right across the shell (including from the left edge in
+  standalone PWA mode, or clear of the 16 px browser-tab edge guard so iOS Safari back-swipe stays
+  unaffected) tracks the left drawer 1:1 with the finger and opens it; swipe left tracks and closes
+  it; swipe right in Settings tracks and goes back; swipe down dismisses the keyboard, full-screen
+  lightbox (when not zoomed), and mobile bottom sheets with live drag feedback.
 - **Always unlocked:** Typing while a run is active never locks the input.
 - **Keys:** `Enter` sends, and steers while a run is active. `Shift+Enter` inserts a newline.
   `Opt+Enter` queues a follow-up instead. `Cmd+.` stops the run. `Esc` only closes overlays, so
@@ -247,9 +248,10 @@ ordinary state, not an error screen.
   attention hue is reserved for Needs You items and approval cards, so color always means "act".
 - **Shape follows role:** Assistant prose has no bubble; user messages are compact bubbles; activity
   lines and dock rows are single quiet lines.
-- **Motion only for state change** (activity line expand, card collapse on resolve), at most 150 ms,
-  and none under `prefers-reduced-motion`. Light and dark follow the system by default, with an
-  optional explicit Light or Dark override in Settings.
+- **Motion only for state change** (drawer/sheet/Settings transitions, jump-to-latest pill,
+  activity line expand, card collapse on resolve), compositor-only (`transform`/`opacity`) at most
+  150 ms, and none under `prefers-reduced-motion`. Light and dark follow the system by default, with
+  an optional explicit Light or Dark override in Settings.
 - **App icon:** Layered Glass Panes icon rendered locally across vector favicon, 180 px
   `apple-touch-icon`, standard 192/512 px, and maskable 512 px PWA assets.
 - **Accessible by default:** 44 pt minimum touch targets, a visually hidden `Skip to composer`

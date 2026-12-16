@@ -10,7 +10,7 @@ import {
   getSafeImageMimeType,
   parseDiffLines,
 } from "../lib/artifacts";
-import { createSwipeHandlers } from "../lib/gestures";
+import { createInteractiveDragHandlers, createSwipeHandlers } from "../lib/gestures";
 import type { ArtifactRef } from "../lib/timeline";
 import { DraftCard } from "./DraftCard";
 import { HighlightedCode } from "./HighlightedCode";
@@ -22,6 +22,7 @@ export interface ArtifactViewerProps {
   origin: string;
   artifact: ArtifactRef | null;
   initialFullscreen?: boolean;
+  visualState?: "open" | "closed";
   onClose: () => void;
 }
 
@@ -199,6 +200,7 @@ export const ArtifactViewer = memo(function ArtifactViewer({
   origin,
   artifact,
   initialFullscreen = false,
+  visualState = "open",
   onClose,
 }: ArtifactViewerProps) {
   const [result, setResult] = useState<ArtifactFetchResult | null>(null);
@@ -340,12 +342,51 @@ export const ArtifactViewer = memo(function ArtifactViewer({
     [onClose, zoomed],
   );
 
+  const backdropRef = useRef<HTMLDivElement | null>(null);
+
   const sheetHeaderSwipe = useMemo(
     () =>
-      createSwipeHandlers({
-        minDistance: 56,
+      createInteractiveDragHandlers({
+        axis: "y",
+        direction: "positive",
+        minFlickDistance: 56,
         canStart: () => !fullscreen && !window.matchMedia("(min-width: 768px)").matches,
-        onSwipeDown: onClose,
+        getMaxDistance: () => viewerContainerRef.current?.getBoundingClientRect().height || 420,
+        onDragStart: () => {
+          const panel = viewerContainerRef.current;
+          const backdrop = backdropRef.current;
+          if (panel) {
+            panel.dataset.dragging = "true";
+            panel.style.transform = "translate3d(0, 0, 0)";
+          }
+          if (backdrop) {
+            backdrop.dataset.dragging = "true";
+            backdrop.style.opacity = "1";
+          }
+        },
+        onDragMove: (offsetPx, progress) => {
+          const panel = viewerContainerRef.current;
+          const backdrop = backdropRef.current;
+          if (panel) {
+            panel.style.transform = `translate3d(0, ${offsetPx}px, 0)`;
+          }
+          if (backdrop) {
+            backdrop.style.opacity = String(1 - progress);
+          }
+        },
+        onDragEnd: (committed) => {
+          const panel = viewerContainerRef.current;
+          const backdrop = backdropRef.current;
+          if (panel) {
+            delete panel.dataset.dragging;
+            panel.style.transform = "";
+          }
+          if (backdrop) {
+            delete backdrop.dataset.dragging;
+            backdrop.style.opacity = "";
+          }
+          if (committed) onClose();
+        },
       }),
     [fullscreen, onClose],
   );
@@ -472,17 +513,19 @@ export const ArtifactViewer = memo(function ArtifactViewer({
 
   const asideClass = fullscreen
     ? "state-transition fixed inset-0 z-50 flex h-[100dvh] w-screen max-w-none flex-col overflow-hidden rounded-none bg-[var(--surface-canvas)] text-[var(--text-primary)]"
-    : "state-transition fixed inset-x-0 bottom-0 z-50 flex max-h-[85dvh] flex-col overflow-hidden rounded-t-2xl border-t border-[var(--border-subtle)] bg-[var(--surface-canvas)] text-[var(--text-primary)] shadow-2xl md:static md:inset-auto md:z-auto md:h-full md:max-h-none md:w-[min(36rem,45vw)] md:shrink-0 md:rounded-none md:border-l md:border-t-0 md:shadow-none";
+    : "sheet-panel fixed inset-x-0 bottom-0 z-50 flex max-h-[85dvh] flex-col overflow-hidden rounded-t-2xl border-t border-[var(--border-subtle)] bg-[var(--surface-canvas)] text-[var(--text-primary)] shadow-2xl md:static md:inset-auto md:z-auto md:h-full md:max-h-none md:w-[min(36rem,45vw)] md:shrink-0 md:rounded-none md:border-l md:border-t-0 md:shadow-none";
 
   return (
     <>
       {/* Mobile bottom-sheet backdrop */}
       {fullscreen ? null : (
         <div
+          ref={backdropRef}
           aria-hidden="true"
           data-testid="artifact-backdrop"
+          data-state={visualState}
           onClick={onClose}
-          className="fixed inset-0 z-40 bg-black/45 md:hidden"
+          className="sheet-backdrop fixed inset-0 z-40 bg-black/45 md:hidden"
         />
       )}
 
@@ -496,6 +539,7 @@ export const ArtifactViewer = memo(function ArtifactViewer({
         aria-modal="true"
         aria-label={artifact.title}
         data-testid="artifact-viewer"
+        data-state={visualState}
         data-artifact-viewer={artifact.artifactId}
         data-artifact-kind={artifact.kind}
         data-artifact-source={result?.source ?? (loading ? "loading" : "idle")}
