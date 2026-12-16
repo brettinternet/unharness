@@ -135,7 +135,7 @@ export const DiffView = memo(function DiffView({ text }: { text: string }) {
   }, [parsed.files]);
 
   return (
-    <div ref={containerRef} className="flex flex-col gap-2">
+    <div ref={containerRef} className="flex min-w-0 flex-col gap-2">
       {parsed.files.length > 1 ? (
         <nav
           aria-label="Diff files"
@@ -439,12 +439,12 @@ export const JsonArtifactView = memo(function JsonArtifactView({ text }: { text:
     }`;
 
   return (
-    <div data-artifact-json="true" className="flex flex-col gap-2">
-      <div className="flex flex-wrap items-center justify-between gap-2">
+    <div data-artifact-json="true" className="flex min-w-0 flex-col gap-2">
+      <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
         <div
           role="tablist"
           aria-label="JSON view mode"
-          className="inline-flex rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-subtle)] p-0.5"
+          className="inline-flex shrink-0 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-subtle)] p-0.5"
         >
           <button
             type="button"
@@ -468,7 +468,7 @@ export const JsonArtifactView = memo(function JsonArtifactView({ text }: { text:
           </button>
         </div>
 
-        <div className="flex items-center gap-2 text-xs text-[var(--text-muted)]">
+        <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs text-[var(--text-muted)]">
           <span data-testid="json-total-nodes">
             {totalCount} {totalCount === 1 ? "node" : "nodes"}
           </span>
@@ -568,7 +568,11 @@ export const DelimitedTableView = memo(function DelimitedTableView({
     }`;
 
   return (
-    <div data-artifact-csv="true" data-delimited-format={format} className="flex flex-col gap-2">
+    <div
+      data-artifact-csv="true"
+      data-delimited-format={format}
+      className="flex min-w-0 flex-col gap-2"
+    >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div
           role="tablist"
@@ -1249,53 +1253,104 @@ export const ArtifactViewer = memo(function ArtifactViewer({
   );
 
   const backdropRef = useRef<HTMLDivElement | null>(null);
+  const backdropGuardCleanupRef = useRef<(() => void) | null>(null);
+  const sheetHeaderGuardCleanupRef = useRef<(() => void) | null>(null);
+  const fullscreenRef = useRef(fullscreen);
+  fullscreenRef.current = fullscreen;
 
-  const sheetHeaderSwipe = useMemo(
-    () =>
-      createInteractiveDragHandlers({
-        axis: "y",
-        direction: "positive",
-        minFlickDistance: 56,
-        canStart: () => !fullscreen && !window.matchMedia("(min-width: 768px)").matches,
-        getMaxDistance: () => viewerContainerRef.current?.getBoundingClientRect().height || 420,
-        onDragStart: () => {
-          const panel = viewerContainerRef.current;
-          const backdrop = backdropRef.current;
-          if (panel) {
-            panel.dataset.dragging = "true";
-            panel.style.transform = "translate3d(0, 0, 0)";
-          }
-          if (backdrop) {
-            backdrop.dataset.dragging = "true";
-            backdrop.style.opacity = "1";
-          }
-        },
-        onDragMove: (offsetPx, progress) => {
-          const panel = viewerContainerRef.current;
-          const backdrop = backdropRef.current;
-          if (panel) {
-            panel.style.transform = `translate3d(0, ${offsetPx}px, 0)`;
-          }
-          if (backdrop) {
-            backdrop.style.opacity = String(1 - progress);
-          }
-        },
-        onDragEnd: (committed) => {
-          const panel = viewerContainerRef.current;
-          const backdrop = backdropRef.current;
-          if (panel) {
-            delete panel.dataset.dragging;
-            panel.style.transform = "";
-          }
-          if (backdrop) {
-            delete backdrop.dataset.dragging;
-            backdrop.style.opacity = "";
-          }
-          if (committed) onClose();
-        },
-      }),
-    [fullscreen, onClose],
-  );
+  const setBackdropRef = useCallback((node: HTMLDivElement | null) => {
+    backdropGuardCleanupRef.current?.();
+    backdropGuardCleanupRef.current = null;
+    backdropRef.current = node;
+    if (node) {
+      const onTouchMove = (event: TouchEvent) => {
+        if (event.cancelable) event.preventDefault();
+      };
+      node.addEventListener("touchmove", onTouchMove, { passive: false });
+      backdropGuardCleanupRef.current = () => node.removeEventListener("touchmove", onTouchMove);
+    }
+  }, []);
+
+  const setSheetHeaderRef = useCallback((node: HTMLDivElement | null) => {
+    sheetHeaderGuardCleanupRef.current?.();
+    sheetHeaderGuardCleanupRef.current = null;
+    if (node) {
+      const onTouchMove = (event: TouchEvent) => {
+        if (
+          event.cancelable &&
+          !fullscreenRef.current &&
+          !window.matchMedia("(min-width: 768px)").matches
+        ) {
+          event.preventDefault();
+        }
+      };
+      node.addEventListener("touchmove", onTouchMove, { passive: false });
+      sheetHeaderGuardCleanupRef.current = () => node.removeEventListener("touchmove", onTouchMove);
+    }
+  }, []);
+
+  const sheetHeaderSwipe = useMemo(() => {
+    const base = createInteractiveDragHandlers({
+      axis: "y",
+      direction: "positive",
+      minFlickDistance: 56,
+      canStart: () => !fullscreen && !window.matchMedia("(min-width: 768px)").matches,
+      getMaxDistance: () => viewerContainerRef.current?.getBoundingClientRect().height || 420,
+      onDragStart: () => {
+        const panel = viewerContainerRef.current;
+        const backdrop = backdropRef.current;
+        if (panel) {
+          panel.dataset.dragging = "true";
+          panel.style.transform = "translate3d(0, 0, 0)";
+        }
+        if (backdrop) {
+          backdrop.dataset.dragging = "true";
+          backdrop.style.opacity = "1";
+        }
+      },
+      onDragMove: (offsetPx, progress) => {
+        const panel = viewerContainerRef.current;
+        const backdrop = backdropRef.current;
+        if (panel) {
+          panel.style.transform = `translate3d(0, ${offsetPx}px, 0)`;
+        }
+        if (backdrop) {
+          backdrop.style.opacity = String(1 - progress);
+        }
+      },
+      onDragEnd: (committed) => {
+        const panel = viewerContainerRef.current;
+        const backdrop = backdropRef.current;
+        if (panel) {
+          delete panel.dataset.dragging;
+          panel.style.transform = "";
+        }
+        if (backdrop) {
+          delete backdrop.dataset.dragging;
+          backdrop.style.opacity = "";
+        }
+        if (committed) onClose();
+      },
+    });
+    return {
+      onTouchStart: (event: Parameters<typeof base.onTouchStart>[0]) => {
+        event.stopPropagation();
+        base.onTouchStart(event);
+      },
+      onTouchMove: (event: Parameters<typeof base.onTouchMove>[0]) => {
+        event.stopPropagation();
+        base.onTouchMove(event);
+      },
+      onTouchEnd: (event: Parameters<typeof base.onTouchEnd>[0]) => {
+        event.stopPropagation();
+        base.onTouchEnd(event);
+      },
+      onTouchCancel: (event: Parameters<typeof base.onTouchStart>[0]) => {
+        event.stopPropagation();
+        base.onTouchCancel();
+      },
+    };
+  }, [fullscreen, onClose]);
 
   if (!artifact) {
     return null;
@@ -1465,19 +1520,21 @@ export const ArtifactViewer = memo(function ArtifactViewer({
 
   const asideClass = fullscreen
     ? "state-transition fixed inset-0 z-50 flex h-[100dvh] w-screen max-w-none flex-col overflow-hidden rounded-none bg-[var(--surface-canvas)] text-[var(--text-primary)]"
-    : "sheet-panel fixed inset-x-0 bottom-0 z-50 flex max-h-[85dvh] flex-col overflow-hidden rounded-t-2xl border-t border-[var(--border-subtle)] bg-[var(--surface-canvas)] text-[var(--text-primary)] shadow-2xl md:static md:inset-auto md:z-auto md:h-full md:max-h-none md:w-[min(36rem,45vw)] md:shrink-0 md:rounded-none md:border-l md:border-t-0 md:shadow-none";
+    : "sheet-panel fixed inset-x-0 bottom-0 z-50 flex max-h-[85dvh] w-full max-w-full flex-col overflow-hidden overflow-x-hidden overscroll-none rounded-t-2xl border-t border-[var(--border-subtle)] bg-[var(--surface-canvas)] text-[var(--text-primary)] shadow-2xl md:static md:inset-auto md:z-auto md:h-full md:max-h-none md:w-[min(36rem,45vw)] md:shrink-0 md:rounded-none md:border-l md:border-t-0 md:shadow-none";
 
   return (
     <>
       {/* Mobile bottom-sheet backdrop */}
       {fullscreen ? null : (
         <div
-          ref={backdropRef}
+          ref={setBackdropRef}
           aria-hidden="true"
           data-testid="artifact-backdrop"
           data-state={visualState}
           onClick={onClose}
-          className="sheet-backdrop fixed inset-0 z-40 bg-black/45 md:hidden"
+          onTouchStart={(event) => event.stopPropagation()}
+          onTouchMove={(event) => event.stopPropagation()}
+          className="sheet-backdrop fixed inset-0 z-40 touch-none overscroll-none bg-black/45 md:hidden"
         />
       )}
 
@@ -1496,6 +1553,7 @@ export const ArtifactViewer = memo(function ArtifactViewer({
         data-artifact-kind={artifact.kind}
         data-artifact-source={result?.source ?? (loading ? "loading" : "idle")}
         data-fullscreen={fullscreen ? "true" : "false"}
+        onTouchStart={(event) => event.stopPropagation()}
         className={asideClass}
         style={{
           paddingTop: fullscreen ? "env(safe-area-inset-top)" : undefined,
@@ -1503,7 +1561,11 @@ export const ArtifactViewer = memo(function ArtifactViewer({
         }}
       >
         {/* Mobile drag-handle + header swipe-down to dismiss */}
-        <div {...sheetHeaderSwipe} className="shrink-0">
+        <div
+          ref={setSheetHeaderRef}
+          {...sheetHeaderSwipe}
+          className="shrink-0 touch-none select-none md:touch-auto md:select-auto"
+        >
           <div
             className={fullscreen ? "hidden" : "flex justify-center pt-2 md:hidden"}
             aria-hidden="true"
@@ -1511,12 +1573,12 @@ export const ArtifactViewer = memo(function ArtifactViewer({
             <span className="h-1 w-9 rounded-full bg-[var(--border-strong)]" />
           </div>
 
-          <header className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-4 py-2.5">
+          <header className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-4 py-2.5 md:h-12 md:py-0">
             <div className="min-w-0 flex-1">
               <h2 className="truncate text-base font-semibold leading-[var(--leading-ui)]">
                 {artifact.title}
               </h2>
-              <div className="mt-0.5 flex items-center gap-2 text-xs text-[var(--text-muted)]">
+              <div className="mt-0.5 flex items-center gap-2 text-xs leading-tight text-[var(--text-muted)] md:mt-0">
                 <span>{kindLabel}</span>
                 {byteSize > 0 ? (
                   <span className="font-mono">{formatByteSize(byteSize)}</span>
@@ -1557,7 +1619,7 @@ export const ArtifactViewer = memo(function ArtifactViewer({
           </header>
         </div>
 
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4">
+        <div className="min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain p-4">
           {artifact.kind === "draft" ? (
             <DraftCard
               key={artifact.artifactId}

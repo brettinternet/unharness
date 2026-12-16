@@ -1,6 +1,11 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import type { TouchEvent as ReactTouchEvent } from "react";
 import { createInteractiveDragHandlers, getEdgeSwipeGuardPx } from "../lib/gestures";
+import {
+  attachNonPassiveTouchMoveGuard,
+  attachScrollableSheetDragGuard,
+  createIsolatedSheetDragHandlers,
+} from "../lib/sheet-touch";
 
 function touchEvent(x: number, y: number, target?: unknown): ReactTouchEvent<HTMLElement> {
   const point = { clientX: x, clientY: y };
@@ -134,5 +139,122 @@ describe("createInteractiveDragHandlers", () => {
     handlers.onTouchEnd(touchEvent(130, 205));
 
     expect(ends).toEqual([false, true]);
+  });
+
+  it("stops touch propagation via createIsolatedSheetDragHandlers", () => {
+    let stopped = 0;
+    const handlers = createIsolatedSheetDragHandlers({
+      axis: "y",
+      direction: "positive",
+      getMaxDistance: () => 300,
+      onDragMove: () => {},
+      onDragEnd: () => {},
+    });
+    const mk = (x: number, y: number) => ({
+      ...touchEvent(x, y),
+      stopPropagation: () => {
+        stopped += 1;
+      },
+    });
+
+    handlers.onTouchStart(mk(40, 100));
+    handlers.onTouchMove(mk(40, 140));
+    handlers.onTouchEnd(mk(40, 140));
+    expect(stopped).toBe(3);
+  });
+});
+
+describe("mobile sheet non-passive touchmove guards", () => {
+  type ListenerRecord = {
+    listener: (event: TouchEvent) => void;
+    options?: AddEventListenerOptions;
+  };
+
+  function createFakeElement(scrollTop = 0) {
+    const listeners = new Map<string, ListenerRecord[]>();
+    const el = {
+      scrollTop,
+      dataset: {} as Record<string, string>,
+      addEventListener(
+        type: string,
+        listener: (event: TouchEvent) => void,
+        options?: AddEventListenerOptions,
+      ) {
+        const list = listeners.get(type) ?? [];
+        list.push({ listener, options });
+        listeners.set(type, list);
+      },
+      removeEventListener(type: string, listener: (event: TouchEvent) => void) {
+        const list = listeners.get(type) ?? [];
+        listeners.set(
+          type,
+          list.filter((entry) => entry.listener !== listener),
+        );
+      },
+      dispatch(type: string, x: number, y: number) {
+        let defaultPrevented = false;
+        const event = {
+          cancelable: true,
+          touches: [{ clientX: x, clientY: y }],
+          preventDefault() {
+            defaultPrevented = true;
+          },
+        } as unknown as TouchEvent;
+        for (const entry of listeners.get(type) ?? []) {
+          entry.listener(event);
+        }
+        return defaultPrevented;
+      },
+      getListeners(type: string) {
+        return listeners.get(type) ?? [];
+      },
+    };
+    return el;
+  }
+
+  it("attachNonPassiveTouchMoveGuard registers passive:false and cancels matching moves", () => {
+    const el = createFakeElement();
+    let allow = true;
+    const detach = attachNonPassiveTouchMoveGuard(el as unknown as HTMLElement, () => allow);
+
+    const registered = el.getListeners("touchmove");
+    expect(registered).toHaveLength(1);
+    expect(registered[0]?.options?.passive).toBe(false);
+
+    expect(el.dispatch("touchmove", 50, 120)).toBe(true);
+    allow = false;
+    expect(el.dispatch("touchmove", 50, 140)).toBe(false);
+
+    detach();
+    expect(el.getListeners("touchmove")).toHaveLength(0);
+  });
+
+  it("attachScrollableSheetDragGuard blocks downward bleed at scrollTop 0 without blocking inner scroll", () => {
+    const el = createFakeElement(0);
+    const detach = attachScrollableSheetDragGuard(el as unknown as HTMLElement);
+
+    expect(el.getListeners("touchmove")[0]?.options?.passive).toBe(false);
+
+    // Downward pull at scrollTop === 0 prevents native scroll bleed.
+    el.dispatch("touchstart", 100, 200);
+    expect(el.dispatch("touchmove", 102, 224)).toBe(true);
+    el.dispatch("touchend", 102, 224);
+
+    // Upward swipe (scrolling sheet content down) is not prevented.
+    el.dispatch("touchstart", 100, 200);
+    expect(el.dispatch("touchmove", 100, 170)).toBe(false);
+    el.dispatch("touchend", 100, 170);
+
+    // Downward pull when sheet is scrolled down (scrollTop > 0) scrolls sheet back up.
+    el.scrollTop = 80;
+    el.dispatch("touchstart", 100, 200);
+    expect(el.dispatch("touchmove", 100, 230)).toBe(false);
+
+    // Active drag always prevents default even if scrollTop changes.
+    el.dataset.dragging = "true";
+    expect(el.dispatch("touchmove", 100, 250)).toBe(true);
+
+    detach();
+    expect(el.getListeners("touchmove")).toHaveLength(0);
   });
 });

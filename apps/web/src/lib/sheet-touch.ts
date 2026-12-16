@@ -1,0 +1,115 @@
+import type { TouchEvent as ReactTouchEvent } from "react";
+import { createInteractiveDragHandlers, type InteractiveDragOptions } from "./gestures";
+
+/**
+ * Non-passive touchmove guards and isolated drag handlers for lazily loaded mobile bottom sheets.
+ * Kept in a separate module so sheet-only helpers stay out of the initial JS bundle.
+ */
+
+/**
+ * Wrap `createInteractiveDragHandlers` so touch events stop propagating to ancestor swipe handlers
+ * (such as the shell's edge-drawer drag handler when a sheet renders via a React Portal).
+ */
+export function createIsolatedSheetDragHandlers(options: InteractiveDragOptions) {
+  const base = createInteractiveDragHandlers(options);
+  return {
+    onTouchStart(event: ReactTouchEvent<HTMLElement>) {
+      event.stopPropagation();
+      base.onTouchStart(event);
+    },
+    onTouchMove(event: ReactTouchEvent<HTMLElement>) {
+      event.stopPropagation();
+      base.onTouchMove(event);
+    },
+    onTouchEnd(event: ReactTouchEvent<HTMLElement>) {
+      event.stopPropagation();
+      base.onTouchEnd(event);
+    },
+    onTouchCancel(event: ReactTouchEvent<HTMLElement>) {
+      event.stopPropagation();
+      base.onTouchCancel();
+    },
+  };
+}
+
+/**
+ * Attach a non-passive `touchmove` listener that calls `event.preventDefault()` whenever
+ * `shouldPrevent(event)` returns true. Required on mobile browsers (especially iOS Safari)
+ * because React's synthetic `onTouchMove` is passive and cannot stop background thread scrolling
+ * or rubber-banding during sheet drags or backdrop touches.
+ */
+export function attachNonPassiveTouchMoveGuard(
+  element: HTMLElement,
+  shouldPrevent: (event: TouchEvent) => boolean = () => true,
+): () => void {
+  const onTouchMove = (event: TouchEvent) => {
+    if (event.cancelable && shouldPrevent(event)) {
+      event.preventDefault();
+    }
+  };
+  element.addEventListener("touchmove", onTouchMove, { passive: false });
+  return () => {
+    element.removeEventListener("touchmove", onTouchMove);
+  };
+}
+
+/**
+ * Prevent background scroll bleed on a scrollable bottom sheet during downward pull-to-dismiss
+ * while preserving normal vertical scrolling of the sheet's own content.
+ */
+export function attachScrollableSheetDragGuard(
+  element: HTMLElement,
+  isEnabled: () => boolean = () => true,
+): () => void {
+  let startX = 0;
+  let startY = 0;
+  let tracking = false;
+
+  const onTouchStart = (event: TouchEvent) => {
+    if (event.touches.length !== 1 || !isEnabled()) {
+      tracking = false;
+      return;
+    }
+    const touch = event.touches[0];
+    if (!touch) {
+      tracking = false;
+      return;
+    }
+    startX = touch.clientX;
+    startY = touch.clientY;
+    tracking = true;
+  };
+
+  const onTouchMove = (event: TouchEvent) => {
+    if (!tracking || !event.cancelable || !isEnabled()) return;
+    if (event.touches.length !== 1) return;
+    const touch = event.touches[0];
+    if (!touch) return;
+
+    if (element.dataset.dragging === "true") {
+      event.preventDefault();
+      return;
+    }
+
+    const dy = touch.clientY - startY;
+    const dx = Math.abs(touch.clientX - startX);
+    if (element.scrollTop <= 0 && dy > 0 && dy >= dx) {
+      event.preventDefault();
+    }
+  };
+
+  const onTouchEnd = () => {
+    tracking = false;
+  };
+
+  element.addEventListener("touchstart", onTouchStart, { passive: true });
+  element.addEventListener("touchmove", onTouchMove, { passive: false });
+  element.addEventListener("touchend", onTouchEnd, { passive: true });
+  element.addEventListener("touchcancel", onTouchEnd, { passive: true });
+  return () => {
+    element.removeEventListener("touchstart", onTouchStart);
+    element.removeEventListener("touchmove", onTouchMove);
+    element.removeEventListener("touchend", onTouchEnd);
+    element.removeEventListener("touchcancel", onTouchEnd);
+  };
+}
