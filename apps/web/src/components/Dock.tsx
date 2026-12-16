@@ -23,8 +23,13 @@ import {
   getBatchApprovableItems,
   resolveApprovals,
 } from "../lib/approvals";
+import {
+  promoteQueuedFollowUpToSteer,
+  pullQueuedFollowUpToComposer,
+} from "../lib/queued-followups";
 import { navigateAppRoute } from "../lib/router";
 import { stopSessionWork } from "../lib/session-actions";
+import { focusComposerAtEnd } from "../lib/useArtifactCardActions";
 import { type BackendState, useAppStore } from "../state/store";
 import { CloseIcon } from "./Icons";
 
@@ -43,6 +48,7 @@ export interface DockProps {
   sessionId: string;
   replyTargetQuestionId: string | null;
   onBindQuestionToComposer: (question: QuestionRequest) => void;
+  onMessageSent?: () => void;
   onUnauthorized?: () => void;
 }
 
@@ -80,6 +86,7 @@ export const Dock = memo(function Dock({
   sessionId,
   replyTargetQuestionId,
   onBindQuestionToComposer,
+  onMessageSent,
   onUnauthorized,
 }: DockProps) {
   const isMobile = useIsMobileViewport();
@@ -101,6 +108,7 @@ export const Dock = memo(function Dock({
 
   const canSend = backend.scopes.includes("send");
   const canStop = canSend && backend.capabilities.stop === true;
+  const canSteer = canSend && backend.capabilities.steer === true;
   const canApprove = backend.scopes.includes("approve") && backend.capabilities.approvals !== false;
   const canBatchApprove = canApprove && backend.capabilities.batch_approvals === true;
 
@@ -350,6 +358,84 @@ export const Dock = memo(function Dock({
         });
     },
     [backend.origin, canStop, onUnauthorized, sessionId, stoppingIds],
+  );
+
+  const handleEditQueued = useCallback(
+    (targetId: string, text: string) => {
+      if (!canStop || !canSend || stoppingIds[targetId] || !text.trim()) return;
+      setStoppingIds((prev) => ({ ...prev, [targetId]: true }));
+      void pullQueuedFollowUpToComposer({
+        backendId: backend.backendId,
+        origin: backend.origin,
+        sessionId,
+        targetId,
+        text,
+        getExistingDraft: () =>
+          useAppStore.getState().backends[backend.backendId]?.composerDrafts[sessionId] ?? "",
+        setDraft: (nextDraft) => {
+          useAppStore.getState().setComposerDraft(backend.backendId, sessionId, nextDraft);
+        },
+        focusComposer: focusComposerAtEnd,
+      })
+        .catch((err: unknown) => {
+          if (err instanceof UspApiError && err.status === 401) {
+            onUnauthorized?.();
+          }
+        })
+        .finally(() => {
+          setStoppingIds((prev) => {
+            if (!(targetId in prev)) return prev;
+            const next = { ...prev };
+            delete next[targetId];
+            return next;
+          });
+        });
+    },
+    [backend.backendId, backend.origin, canSend, canStop, onUnauthorized, sessionId, stoppingIds],
+  );
+
+  const handlePromoteQueuedToSteer = useCallback(
+    (targetId: string, text: string) => {
+      if (!canStop || !canSteer || !canSend || stoppingIds[targetId] || !text.trim()) return;
+      setStoppingIds((prev) => ({ ...prev, [targetId]: true }));
+      void promoteQueuedFollowUpToSteer({
+        backendId: backend.backendId,
+        origin: backend.origin,
+        sessionId,
+        targetId,
+        text,
+        onUnauthorized,
+      })
+        .then((res) => {
+          if (res.promoted) {
+            onMessageSent?.();
+          }
+        })
+        .catch((err: unknown) => {
+          if (err instanceof UspApiError && err.status === 401) {
+            onUnauthorized?.();
+          }
+        })
+        .finally(() => {
+          setStoppingIds((prev) => {
+            if (!(targetId in prev)) return prev;
+            const next = { ...prev };
+            delete next[targetId];
+            return next;
+          });
+        });
+    },
+    [
+      backend.backendId,
+      backend.origin,
+      canSend,
+      canSteer,
+      canStop,
+      onMessageSent,
+      onUnauthorized,
+      sessionId,
+      stoppingIds,
+    ],
   );
 
   // `↑` / `↓` moves through Needs You items when the dock has focus; `Esc` closes expanded card.
@@ -643,27 +729,69 @@ export const Dock = memo(function Dock({
             );
           })}
 
-          {/* 3. Queued follow-ups (cancelable until started) */}
+          {/* 3. Queued follow-ups (tap to edit in composer, promote to steer, or cancel) */}
           {queuedItems.map((item) => {
             const targetId = item.targetId;
+            const queuedText = (item.text ?? "").trim();
+            const isBusy = Boolean(targetId && stoppingIds[targetId]);
+            const canEdit = Boolean(canStop && canSend && targetId && queuedText.length > 0);
+            const canPromote = Boolean(canEdit && canSteer);
             return (
               <div
                 key={item.id}
                 data-dock-group="queued"
                 data-target-id={targetId}
-                className="touch-target flex items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-3 text-sm text-[var(--text-secondary)]"
+                className="touch-target flex items-center justify-between gap-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-canvas)] pl-3 pr-1 text-sm text-[var(--text-secondary)]"
               >
-                <span className="truncate">{item.title}</span>
-                {canStop && targetId ? (
+                {canEdit && targetId ? (
                   <button
                     type="button"
-                    aria-label="Cancel queued message"
-                    disabled={Boolean(stoppingIds[targetId])}
-                    onClick={() => handleStopTarget(targetId)}
-                    className="touch-target state-transition shrink-0 rounded-xl px-2.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)] disabled:opacity-40"
+                    data-testid="queued-item-edit"
+                    aria-label={`Edit queued follow-up: ${item.title}`}
+                    disabled={isBusy}
+                    onClick={() => handleEditQueued(targetId, queuedText)}
+                    className="touch-target state-transition flex min-w-0 flex-1 items-center rounded-lg text-left text-sm text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-40"
                   >
-                    Cancel
+                    <span className="truncate">{item.title}</span>
                   </button>
+                ) : (
+                  <span className="min-w-0 flex-1 truncate">{item.title}</span>
+                )}
+                {canStop && targetId ? (
+                  <div className="flex shrink-0 items-center gap-0.5">
+                    {canEdit ? (
+                      <button
+                        type="button"
+                        data-testid="queued-item-edit-button"
+                        disabled={isBusy}
+                        onClick={() => handleEditQueued(targetId, queuedText)}
+                        className="touch-target state-transition shrink-0 rounded-xl px-2 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)] disabled:opacity-40"
+                      >
+                        Edit
+                      </button>
+                    ) : null}
+                    {canPromote ? (
+                      <button
+                        type="button"
+                        data-testid="queued-item-steer-button"
+                        disabled={isBusy}
+                        onClick={() => handlePromoteQueuedToSteer(targetId, queuedText)}
+                        className="touch-target state-transition shrink-0 rounded-xl px-2 text-xs font-semibold text-[var(--accent)] hover:bg-[var(--accent-subtle)] disabled:opacity-40"
+                      >
+                        Steer
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      data-testid="queued-item-cancel-button"
+                      aria-label="Cancel queued message"
+                      disabled={isBusy}
+                      onClick={() => handleStopTarget(targetId)}
+                      className="touch-target state-transition flex shrink-0 items-center justify-center rounded-xl text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)] disabled:opacity-40"
+                    >
+                      <CloseIcon size={14} />
+                    </button>
+                  </div>
                 ) : null}
               </div>
             );

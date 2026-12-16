@@ -2,6 +2,7 @@ import { memo } from "react";
 import type { OrderedSessions, SessionListItem } from "../lib/sessions";
 import type { ConnectionState } from "../state/reducer";
 import { CloseIcon, LayersIcon, SettingsIcon, SidebarIcon } from "./Icons";
+import { SessionStateMark } from "./SessionStateMark";
 
 interface SessionListProps {
   ordered: OrderedSessions;
@@ -22,7 +23,6 @@ const SessionRow = memo(function SessionRow({
   onTogglePin: (sessionId: string) => void;
 }) {
   const { session, pinned, needsYouCount } = item;
-  const working = session.status === "working";
   const unread = session.unread_count;
 
   return (
@@ -43,15 +43,11 @@ const SessionRow = memo(function SessionRow({
         onClick={() => onSelect(session.id)}
         className="touch-target flex min-w-0 flex-1 items-center gap-2 rounded-xl px-2.5 py-2 text-left text-sm font-medium"
       >
-        <span
-          data-testid="session-activity-dot"
-          data-active={working ? "true" : "false"}
-          aria-hidden="true"
-          className={`h-2 w-2 shrink-0 rounded-full ${
-            working ? "bg-[var(--accent)]" : "bg-transparent"
-          }`}
+        <SessionStateMark
+          status={session.status}
+          needsYouCount={needsYouCount}
+          unreadCount={unread}
         />
-        {working ? <span className="sr-only">Running</span> : null}
         <span className="min-w-0 flex-1 truncate">{session.title || session.id}</span>
         {needsYouCount > 0 ? (
           <span

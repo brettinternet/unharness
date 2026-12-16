@@ -1,6 +1,16 @@
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { parseBackendStreamEvent, type SessionSummary } from "@unharness/protocol";
-import { countNeedsYouBySession, filterSessions, orderSessions } from "../lib/sessions";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { SessionStateMark } from "../components/SessionStateMark";
+import {
+  countNeedsYouBySession,
+  filterSessions,
+  orderSessions,
+  resolveSessionStateMark,
+} from "../lib/sessions";
 import { type ReducibleBackendState, reduceBackendEvent } from "../state/reducer";
 
 function makeSession(overrides: Partial<SessionSummary> & { id: string }): SessionSummary {
@@ -161,5 +171,83 @@ describe("session switcher ordering, pinning, and stable recency", () => {
     const ordered = orderSessions(sessions, [], {}, counts);
     expect(filterSessions(ordered.all, "home").map((i) => i.session.id)).toEqual(["sess_deploy"]);
     expect(filterSessions(ordered.all, "MAIN").map((i) => i.session.id)).toEqual(["main"]);
+  });
+});
+
+describe("shape-coded session state marks", () => {
+  test("maps Needs You > Error > Working > Unread > Idle to distinct colorblind-safe shapes and labels", () => {
+    expect(
+      resolveSessionStateMark({ status: "working", needsYouCount: 2, unreadCount: 5 }),
+    ).toEqual({
+      kind: "needs_you",
+      shape: "pause",
+      label: "Needs you",
+    });
+    expect(resolveSessionStateMark({ status: "error", needsYouCount: 0, unreadCount: 3 })).toEqual({
+      kind: "error",
+      shape: "cross",
+      label: "Error",
+    });
+    expect(
+      resolveSessionStateMark({ status: "working", needsYouCount: 0, unreadCount: 3 }),
+    ).toEqual({
+      kind: "working",
+      shape: "quadrant",
+      label: "Working",
+    });
+    expect(resolveSessionStateMark({ status: "idle", needsYouCount: 0, unreadCount: 2 })).toEqual({
+      kind: "unread",
+      shape: "solid",
+      label: "Unread",
+    });
+    expect(resolveSessionStateMark({ status: "idle", needsYouCount: 0, unreadCount: 0 })).toEqual({
+      kind: "idle",
+      shape: "hollow",
+      label: "Idle",
+    });
+  });
+
+  test("renders distinct accessible geometric marks and stays still under prefers-reduced-motion", () => {
+    const workingHtml = renderToStaticMarkup(
+      createElement(SessionStateMark, { status: "working", needsYouCount: 0, unreadCount: 0 }),
+    );
+    expect(workingHtml).toContain('role="img"');
+    expect(workingHtml).toContain('aria-label="Working"');
+    expect(workingHtml).toContain('data-state="working"');
+    expect(workingHtml).toContain('data-shape="quadrant"');
+    expect(workingHtml.match(/session-mark-quad-/g)).toHaveLength(4);
+
+    const needsYouHtml = renderToStaticMarkup(
+      createElement(SessionStateMark, { status: "working", needsYouCount: 1, unreadCount: 0 }),
+    );
+    expect(needsYouHtml).toContain('aria-label="Needs you"');
+    expect(needsYouHtml).toContain('data-shape="pause"');
+    expect(needsYouHtml.match(/<rect\b/g)).toHaveLength(2);
+
+    const errorHtml = renderToStaticMarkup(
+      createElement(SessionStateMark, { status: "error", needsYouCount: 0, unreadCount: 0 }),
+    );
+    expect(errorHtml).toContain('aria-label="Error"');
+    expect(errorHtml).toContain('data-shape="cross"');
+    expect(errorHtml).toContain("<path");
+
+    const unreadHtml = renderToStaticMarkup(
+      createElement(SessionStateMark, { status: "idle", needsYouCount: 0, unreadCount: 4 }),
+    );
+    expect(unreadHtml).toContain('aria-label="Unread"');
+    expect(unreadHtml).toContain('data-shape="solid"');
+    expect(unreadHtml).toContain('fill="currentColor"');
+
+    const idleHtml = renderToStaticMarkup(
+      createElement(SessionStateMark, { status: "idle", needsYouCount: 0, unreadCount: 0 }),
+    );
+    expect(idleHtml).toContain('aria-label="Idle"');
+    expect(idleHtml).toContain('data-shape="hollow"');
+    expect(idleHtml).toContain('fill="none"');
+
+    const tokensCss = readFileSync(resolve(import.meta.dirname, "../styles/tokens.css"), "utf8");
+    expect(tokensCss).toMatch(
+      /@media \(prefers-reduced-motion: reduce\)[\s\S]*\.session-mark-quad\s*\{[\s\S]*animation:\s*none;/,
+    );
   });
 });

@@ -1,8 +1,18 @@
 import type { QuestionRequest } from "@unharness/protocol";
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { UspApiError } from "../lib/api";
 import { clearClearedThroughSeq, getClearedThroughSeq, setClearedThroughSeq } from "../lib/clear";
 import { useAnimatedPresence } from "../lib/motion";
+import { NoticeManager } from "../lib/notices";
 import { type AppRoute, getRouteSessionId, navigateAppRoute } from "../lib/router";
 import { countNeedsYouBySession, orderSessions } from "../lib/sessions";
 import { savePersistedBackend, savePersistedDraft } from "../lib/storage";
@@ -18,6 +28,7 @@ import {
 import { useThreadSearch } from "../lib/useThreadSearch";
 import { type BackendState, toPersistedBackendRecord, useAppStore } from "../state/store";
 import { Composer } from "./Composer";
+import { EdgeNoticeToast } from "./EdgeNoticeToast";
 import { ArrowDownIcon } from "./Icons";
 import type { DrawerDragHandle } from "./SessionDrawer";
 import { SessionSidebar } from "./SessionSwitcher";
@@ -117,6 +128,10 @@ export function Shell({
   const [clearedThroughSeq, setClearedThroughSeqState] = useState<number>(() =>
     getClearedThroughSeq(backend.backendId, sessionId),
   );
+  const noticeManager = useMemo(() => new NoticeManager(), []);
+  const notices = useSyncExternalStore(noticeManager.subscribe, noticeManager.getSnapshot);
+
+  useEffect(() => () => noticeManager.clear(), [noticeManager]);
 
   // Sync local `/clear` fold watermark when switching backend or session.
   useEffect(() => {
@@ -410,20 +425,34 @@ export function Shell({
       activeThread?.events.at(-1)?.data.seq ?? 0,
     );
     if (latestSeq <= 0) return;
+    const prevSeq = getClearedThroughSeq(backend.backendId, sessionId);
     setClearedThroughSeq(backend.backendId, sessionId, latestSeq);
     setClearedThroughSeqState(latestSeq);
+    noticeManager.push({
+      id: `clear:${backend.backendId}:${sessionId}`,
+      message: "Screen cleared",
+      action: {
+        label: "Undo",
+        onAction: () => {
+          setClearedThroughSeq(backend.backendId, sessionId, prevSeq);
+          setClearedThroughSeqState(prevSeq);
+        },
+      },
+    });
   }, [
     activeSession?.last_seq,
     activeThread?.events,
     activeThread?.lastSeq,
     backend.backendId,
+    noticeManager,
     sessionId,
   ]);
 
   const handleRevealCleared = useCallback(() => {
     clearClearedThroughSeq(backend.backendId, sessionId);
     setClearedThroughSeqState(0);
-  }, [backend.backendId, sessionId]);
+    noticeManager.dismiss(`clear:${backend.backendId}:${sessionId}`);
+  }, [backend.backendId, noticeManager, sessionId]);
 
   const handleQuoteText = useCallback(
     (rawText: string) => {
@@ -447,13 +476,22 @@ export function Shell({
         const { deleteSessionMessage } = await import("../lib/session-actions");
         await deleteSessionMessage(backend.origin, sessionId, messageId);
         useAppStore.getState().announce("Message removed from thread");
+        noticeManager.push({
+          id: `delete:${messageId}`,
+          message: "Message removed from thread",
+        });
       } catch (err) {
         if (err instanceof UspApiError && err.status === 401) {
           onUnauthorized?.();
+          return;
         }
+        noticeManager.push({
+          id: `delete-error:${messageId}`,
+          message: err instanceof Error ? err.message : "Could not remove message",
+        });
       }
     },
-    [backend.origin, onUnauthorized, sessionId],
+    [backend.origin, noticeManager, onUnauthorized, sessionId],
   );
 
   const settingsPresence = useAnimatedPresence(settingsOpen);
@@ -564,6 +602,16 @@ export function Shell({
 
         {/* Region 1: Thread (fills viewport above dock & composer; empty thread carries no copy) */}
         <div className="relative flex min-h-0 flex-1 flex-col">
+          <EdgeNoticeToast
+            notices={notices}
+            offsetForJumpPill={jumpToLatest !== null}
+            onHoverChange={(id, hovered) => noticeManager.setHovered(id, hovered)}
+            onFocusChange={(id, focused) => noticeManager.setFocused(id, focused)}
+            onTriggerAction={(id) => {
+              noticeManager.triggerAction(id);
+            }}
+            onDismiss={(id) => noticeManager.dismiss(id)}
+          />
           <main
             ref={scrollContainerRef}
             data-region="thread"
@@ -645,6 +693,7 @@ export function Shell({
               sessionId={sessionId}
               replyTargetQuestionId={replyTarget?.question_id ?? null}
               onBindQuestionToComposer={handleBindQuestionToComposer}
+              onMessageSent={handleMessageSent}
               onUnauthorized={onUnauthorized}
             />
           </Suspense>
