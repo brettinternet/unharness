@@ -131,9 +131,14 @@ briefing`) so unsolicited content is never mistaken for a reply. Messages that a
   line numbers, intra-line word highlights, and multi-file jump navigation. Binary and non-text
   artifacts (`application/pdf`, `application/octet-stream`, `application/zip`, `audio/*`, `video/*`,
   etc.) never fall through to UTF-8 text decoding and instead render a safe metadata and Blob
-  Download card. `html` artifacts never auto-render inline and remain tap-to-open chips into a
-  scriptless opaque-origin sandboxed iframe. Nothing ever auto-opens a drawer or modal on session
-  reopen.
+  Download card. Declarative `card` artifacts (`application/vnd.unharness.card+json`) render
+  natively inline when `inline_preview` parses as a valid card (or as a tap-to-open chip when
+  absent/truncated) and open in `ArtifactViewer` with a **Card / Raw JSON** toggle, falling back
+  cleanly to `JsonArtifactView` on invalid payloads; card actions prefill the composer for review
+  (`send_message`), open only session-referenced artifacts (`open_artifact`), or link to validated
+  `http:`/`https:` URLs with visible destination hosts (`open_url`). `html` artifacts never
+  auto-render inline and remain tap-to-open chips into a scriptless opaque-origin sandboxed iframe.
+  Nothing ever auto-opens a drawer or modal on session reopen.
 - **Draft cards:** Outbound drafts (messages, emails, PR replies) render as cards with a single
   **Preview / Edit** toggle in the card header: Preview renders Markdown, fenced code, math, and
   Mermaid diagrams live via `<MarkdownContent>` (while preserving plain line breaks for simple

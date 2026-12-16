@@ -43,10 +43,10 @@ import {
 import { useCopyFeedback } from "../lib/useCopyFeedback";
 import type { OptimisticMessage, ThreadState } from "../state/reducer";
 import { useAppStore } from "../state/store";
+import type { CardActionHandlers } from "./CardArtifactView";
 import { CheckIcon, CopyIcon, MarkdownIcon, QuoteIcon, ShareIcon } from "./Icons";
 import { InlineArtifactPreview, type OpenArtifactFn } from "./InlineArtifactPreview";
 import { MarkdownContent } from "./MarkdownContent";
-import { CollapsedQuestionRow, QuestionCard } from "./QuestionCard";
 
 const ActivityLine = lazy(() =>
   import("./ActivityLine").then((m) => ({ default: m.ActivityLine })),
@@ -58,6 +58,12 @@ const CollapsedApprovalRow = lazy(() =>
   import("./CollapsedApprovalRow").then((m) => ({ default: m.CollapsedApprovalRow })),
 );
 const DraftCard = lazy(() => import("./DraftCard").then((m) => ({ default: m.DraftCard })));
+const QuestionCard = lazy(() =>
+  import("./QuestionCard").then((m) => ({ default: m.QuestionCard })),
+);
+const CollapsedQuestionRow = lazy(() =>
+  import("./QuestionCard").then((m) => ({ default: m.CollapsedQuestionRow })),
+);
 
 export const SCRIPT_START_MARK = "unharness:script-start";
 export const FIRST_THREAD_PAINT_MARK = "unharness:first-thread-paint";
@@ -155,6 +161,7 @@ function MessageArtifacts({
   origin,
   onOpenArtifact,
   onReviseDraft,
+  cardActions,
   align,
 }: {
   refs: ArtifactRef[];
@@ -162,6 +169,7 @@ function MessageArtifacts({
   origin: string;
   onOpenArtifact?: OpenArtifactFn;
   onReviseDraft?: (artifact: ArtifactRef) => void;
+  cardActions?: CardActionHandlers;
   align?: "end";
 }) {
   if (refs.length === 0) return null;
@@ -184,6 +192,7 @@ function MessageArtifacts({
             origin={origin}
             artifact={ref}
             onOpen={open}
+            cardActions={cardActions}
           />
         ))}
       {refs
@@ -210,6 +219,7 @@ const MessageRowView = memo(function MessageRowView({
   searchHighlighted,
   onOpenArtifact,
   onReviseDraft,
+  cardActions,
   onQuote,
 }: {
   row: MessageRow;
@@ -219,6 +229,7 @@ const MessageRowView = memo(function MessageRowView({
   searchHighlighted?: boolean;
   onOpenArtifact?: OpenArtifactFn;
   onReviseDraft?: (artifact: ArtifactRef) => void;
+  cardActions?: CardActionHandlers;
   onQuote?: (text: string) => void;
 }) {
   const articleRef = useRef<HTMLElement | null>(null);
@@ -293,6 +304,7 @@ const MessageRowView = memo(function MessageRowView({
           backendId={backendId}
           origin={origin}
           onOpenArtifact={onOpenArtifact}
+          cardActions={cardActions}
           align="end"
         />
         {dispositionLabel ? (
@@ -381,6 +393,7 @@ const MessageRowView = memo(function MessageRowView({
         origin={origin}
         onOpenArtifact={onOpenArtifact}
         onReviseDraft={onReviseDraft}
+        cardActions={cardActions}
       />
       {!row.live && row.text.length > 0 ? (
         <MessageActions text={row.text} timestamp={row.timestamp} onQuote={handleQuoteMessage} />
@@ -651,6 +664,7 @@ const SettledRowList = memo(function SettledRowList({
   replyTargetQuestionId,
   onOpenArtifact,
   onReviseDraft,
+  cardActions,
   onQuote,
   onBindQuestionToComposer,
   onUnauthorized,
@@ -669,6 +683,7 @@ const SettledRowList = memo(function SettledRowList({
   replyTargetQuestionId: string | null;
   onOpenArtifact?: OpenArtifactFn;
   onReviseDraft?: (artifact: ArtifactRef) => void;
+  cardActions?: CardActionHandlers;
   onQuote?: (text: string) => void;
   onBindQuestionToComposer?: (question: QuestionRequest) => void;
   onUnauthorized?: () => void;
@@ -774,7 +789,9 @@ const SettledRowList = memo(function SettledRowList({
             ) : row.kind === "question" ? (
               isQuestionCollapsed ? (
                 <div className={justResolved ? "animate-resolved-settle" : undefined}>
-                  <CollapsedQuestionRow row={row} />
+                  <Suspense fallback={null}>
+                    <CollapsedQuestionRow row={row} />
+                  </Suspense>
                 </div>
               ) : (
                 <div
@@ -787,16 +804,18 @@ const SettledRowList = memo(function SettledRowList({
                   data-search-highlighted={isSearchHighlighted ? "true" : undefined}
                   className="thread-row"
                 >
-                  <QuestionCard
-                    backendId={backendId}
-                    origin={origin}
-                    question={row.question}
-                    canSend={canSend}
-                    surface="thread"
-                    isBoundToComposer={replyTargetQuestionId === row.question.question_id}
-                    onBindToComposer={onBindQuestionToComposer}
-                    onUnauthorized={onUnauthorized}
-                  />
+                  <Suspense fallback={null}>
+                    <QuestionCard
+                      backendId={backendId}
+                      origin={origin}
+                      question={row.question}
+                      canSend={canSend}
+                      surface="thread"
+                      isBoundToComposer={replyTargetQuestionId === row.question.question_id}
+                      onBindToComposer={onBindQuestionToComposer}
+                      onUnauthorized={onUnauthorized}
+                    />
+                  </Suspense>
                 </div>
               )
             ) : (
@@ -808,6 +827,7 @@ const SettledRowList = memo(function SettledRowList({
                 searchHighlighted={isSearchHighlighted}
                 onOpenArtifact={onOpenArtifact}
                 onReviseDraft={onReviseDraft}
+                cardActions={cardActions}
                 onQuote={onQuote}
               />
             )}
@@ -1486,6 +1506,45 @@ export const ThreadView = memo(function ThreadView({
     [backendId, sessionId],
   );
 
+  const handleCardSendMessage = useCallback(
+    (text: string) => {
+      const store = useAppStore.getState();
+      store.setComposerDraft(backendId, sessionId, text);
+      void savePersistedDraft(backendId, sessionId, text);
+      focusComposerAtEnd();
+    },
+    [backendId, sessionId],
+  );
+
+  const availableArtifactIds = useMemo(
+    () => new Set(Object.keys(settledResult.artifacts)),
+    [settledResult.artifacts],
+  );
+
+  const handleCardOpenArtifactById = useCallback(
+    (artifactId: string) => {
+      const target = settledResult.artifacts[artifactId];
+      if (!target || !onOpenArtifact) return;
+      onOpenArtifact(target);
+    },
+    [onOpenArtifact, settledResult.artifacts],
+  );
+
+  const cardActions = useMemo<CardActionHandlers>(
+    () => ({
+      onSendMessage: canSend ? handleCardSendMessage : undefined,
+      onOpenArtifactById: onOpenArtifact ? handleCardOpenArtifactById : undefined,
+      availableArtifactIds,
+    }),
+    [
+      availableArtifactIds,
+      canSend,
+      handleCardOpenArtifactById,
+      handleCardSendMessage,
+      onOpenArtifact,
+    ],
+  );
+
   // Auto-pin to bottom when new durable events, live deltas, or optimistic bubbles arrive while pinned.
   const liveTextSignature = liveTail.draftRows.map((d) => d.text.length).join(":");
   const liveActivitySummary = liveTail.mergedActivity?.summary ?? "";
@@ -1839,6 +1898,7 @@ export const ThreadView = memo(function ThreadView({
         replyTargetQuestionId={replyTargetQuestionId}
         onOpenArtifact={onOpenArtifact}
         onReviseDraft={canSend ? handleReviseDraft : undefined}
+        cardActions={cardActions}
         onQuote={onQuote}
         onBindQuestionToComposer={onBindQuestionToComposer}
         onUnauthorized={onUnauthorized}

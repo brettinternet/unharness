@@ -22,6 +22,7 @@ export {
   startReferenceServer,
 } from "./server";
 export {
+  buildSampleCardArtifact,
   REFERENCE_COMMANDS,
   ReferenceSimulator,
   type ReferenceSimulatorOptions,

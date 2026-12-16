@@ -12,6 +12,7 @@ export const ArtifactKindSchema = z.enum([
   "json",
   "text",
   "draft",
+  "card",
 ]);
 export type ArtifactKind = z.infer<typeof ArtifactKindSchema>;
 
@@ -52,3 +53,5 @@ export const TranscribeResponseSchema = z.looseObject({
   text: z.string(),
 });
 export type TranscribeResponse = z.infer<typeof TranscribeResponseSchema>;
+
+export * from "./card";

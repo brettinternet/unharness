@@ -10,6 +10,7 @@ import {
 import {
   ArtifactDraftSchema,
   ArtifactMetadataSchema,
+  CardArtifactSchema,
   TranscribeResponseSchema,
 } from "./schemas/artifacts";
 import { ProblemDetailsSchema, USP_BASE_PATH, USP_PROTOCOL_VERSION } from "./schemas/common";
@@ -154,6 +155,7 @@ export function generateOpenApiDocument(): JsonObject {
     QuestionRequest: toComponentSchema(QuestionRequestSchema),
     ArtifactDraft: toComponentSchema(ArtifactDraftSchema),
     ArtifactMetadata: toComponentSchema(ArtifactMetadataSchema),
+    CardArtifact: toComponentSchema(CardArtifactSchema),
     TranscribeResponse: toComponentSchema(TranscribeResponseSchema),
     PushSubscriptionRequest: toComponentSchema(PushSubscriptionRequestSchema),
     PushSubscriptionResponse: toComponentSchema(PushSubscriptionResponseSchema),

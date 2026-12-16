@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, memo, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import {
   fetchArtifactBody,
   formatByteSize,
@@ -8,9 +8,14 @@ import {
 } from "../lib/artifacts";
 import type { ArtifactRef } from "../lib/timeline";
 import { ArtifactChip } from "./ArtifactChip";
+import type { CardActionHandlers } from "./CardArtifactView";
 import { HighlightedCode } from "./HighlightedCode";
 import { ExpandIcon } from "./Icons";
 import { MarkdownContent } from "./MarkdownContent";
+
+const LazyInlineCardPreview = lazy(() =>
+  import("./CardArtifactView").then((m) => ({ default: m.InlineCardPreview })),
+);
 
 export type OpenArtifactFn = (
   artifact: ArtifactRef,
@@ -22,6 +27,7 @@ export interface InlineArtifactPreviewProps {
   origin: string;
   artifact: ArtifactRef;
   onOpen: OpenArtifactFn;
+  cardActions?: CardActionHandlers;
 }
 
 const FRAME_CLASS =
@@ -32,6 +38,7 @@ const KIND_LABELS: Record<string, string> = {
   diff: "Diff",
   json: "JSON",
   text: "Text",
+  card: "Card",
 };
 
 /**
@@ -259,11 +266,21 @@ const InlineTextCard = memo(function InlineTextCard({
 export const InlineArtifactPreview = memo(function InlineArtifactPreview(
   props: InlineArtifactPreviewProps,
 ) {
-  const { artifact, onOpen } = props;
+  const { artifact, onOpen, cardActions } = props;
+
   switch (artifact.kind) {
     case "image":
     case "svg":
       return <InlineMedia {...props} />;
+    case "card":
+      if (artifact.inlinePreview) {
+        return (
+          <Suspense fallback={<ArtifactChip artifact={artifact} onOpen={onOpen} />}>
+            <LazyInlineCardPreview artifact={artifact} onOpen={onOpen} cardActions={cardActions} />
+          </Suspense>
+        );
+      }
+      return <ArtifactChip artifact={artifact} onOpen={onOpen} />;
     case "diff":
     case "markdown":
     case "json":

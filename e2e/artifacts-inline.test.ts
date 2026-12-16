@@ -696,4 +696,45 @@ describe("E2E: inline rich artifact previews and full-screen viewer", () => {
       },
     );
   }, 45000);
+
+  test("renders declarative card artifacts inline and in ArtifactViewer with Card/Raw JSON toggle and safe composer prefill", async () => {
+    await withScenario(browser, { viewport: { width: 1024, height: 800 } }, async ({ page }) => {
+      const input = page.locator("#composer-input");
+      await input.waitFor({ state: "visible" });
+      await input.fill("Show homelab status card");
+      await page.keyboard.press("Enter");
+
+      const inlineCard = page.locator('[data-artifact-kind="card"][data-inline-artifact-preview]');
+      await inlineCard.waitFor({ state: "visible", timeout: 10000 });
+      await inlineCard.locator('[data-artifact-card="true"]').waitFor({ state: "visible" });
+
+      // Collapsible section starts closed and expands on click.
+      const sectionToggle = inlineCard.locator('[data-card-section-toggle="Diagnostics"]');
+      expect(await sectionToggle.getAttribute("aria-expanded")).toBe("false");
+      await sectionToggle.click();
+      expect(await sectionToggle.getAttribute("aria-expanded")).toBe("true");
+      expect(await inlineCard.textContent()).toContain("systemctl --failed --no-pager");
+
+      // open_url displays destination host and uses safe rel.
+      const urlAction = inlineCard.locator('[data-card-action="open_url"]');
+      expect(await urlAction.getAttribute("data-card-url-host")).toBe("status.example.test");
+      expect(await urlAction.getAttribute("rel")).toBe("noopener noreferrer");
+
+      // send_message prefills composer for review (never blind auto-send).
+      await inlineCard.locator('[data-card-action="send_message"]').click();
+      expect(await input.inputValue()).toBe(
+        "Re-run homelab health checks and report any regressions.",
+      );
+
+      // Opening in ArtifactViewer shows Card / Raw JSON toggle.
+      await inlineCard.locator("button[data-artifact-ref]").click();
+      const viewer = page.locator('[data-testid="artifact-viewer"]');
+      await viewer.waitFor({ state: "visible" });
+      await viewer.locator('[data-testid="card-mode-card"]').waitFor({ state: "visible" });
+      await viewer.locator('[data-testid="card-mode-raw"]').click();
+      await viewer.locator('[data-artifact-json="true"]').waitFor({ state: "visible" });
+      await viewer.locator('[data-testid="card-mode-card"]').click();
+      await viewer.locator('[data-artifact-card="true"]').waitFor({ state: "visible" });
+    });
+  }, 45000);
 });

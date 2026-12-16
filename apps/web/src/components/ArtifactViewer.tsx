@@ -1,3 +1,4 @@
+import { parseCardArtifact } from "@unharness/protocol";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useFocusTrap } from "../lib/a11y";
 import {
@@ -24,6 +25,7 @@ import {
 import { createInteractiveDragHandlers } from "../lib/gestures";
 import type { ArtifactRef } from "../lib/timeline";
 import { useLightboxGestures } from "../lib/useLightboxGestures";
+import { type CardActionHandlers, CardArtifactView } from "./CardArtifactView";
 import { DraftCard } from "./DraftCard";
 import { HighlightedCode } from "./HighlightedCode";
 import {
@@ -47,6 +49,7 @@ export interface ArtifactViewerProps {
   gallery?: readonly ArtifactRef[];
   onSelectArtifact?: (artifact: ArtifactRef) => void;
   onReviseDraft?: (artifact: ArtifactRef) => void;
+  cardActions?: CardActionHandlers;
   onClose: () => void;
 }
 
@@ -59,6 +62,7 @@ const KIND_LABELS: Record<ArtifactRef["kind"], string> = {
   json: "JSON",
   text: "Text",
   draft: "Draft",
+  card: "Card",
 };
 
 const TEXT_COPYABLE_KINDS = new Set<ArtifactRef["kind"]>([
@@ -68,6 +72,7 @@ const TEXT_COPYABLE_KINDS = new Set<ArtifactRef["kind"]>([
   "text",
   "html",
   "svg",
+  "card",
 ]);
 
 const SPECIALIZED_ARTIFACT_KINDS = new Set<ArtifactRef["kind"]>([
@@ -751,6 +756,75 @@ export const DelimitedTableView = memo(function DelimitedTableView({
 });
 
 // ---------------------------------------------------------------------------
+// Declarative Card View (Card / Raw JSON toggle, fallback to JsonArtifactView)
+// ---------------------------------------------------------------------------
+
+export const CardArtifactViewerBody = memo(function CardArtifactViewerBody({
+  text,
+  cardActions,
+}: {
+  text: string;
+  cardActions?: CardActionHandlers;
+}) {
+  const parsed = useMemo(() => parseCardArtifact(text), [text]);
+  const [mode, setMode] = useState<"card" | "raw">("card");
+
+  if (!parsed.ok) {
+    return (
+      <div data-card-fallback="json" className="min-w-0">
+        <JsonArtifactView text={text} />
+      </div>
+    );
+  }
+
+  const tabClass = (active: boolean) =>
+    `state-transition rounded-lg px-2.5 py-1 text-xs font-medium ${
+      active
+        ? "bg-[var(--surface-canvas)] text-[var(--text-primary)] shadow-xs"
+        : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+    }`;
+
+  return (
+    <div data-artifact-card-viewer="true" className="flex min-w-0 flex-col gap-3">
+      <div className="flex items-center justify-between gap-2">
+        <div
+          role="tablist"
+          aria-label="Card view mode"
+          className="inline-flex shrink-0 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-subtle)] p-0.5"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === "card"}
+            data-testid="card-mode-card"
+            onClick={() => setMode("card")}
+            className={tabClass(mode === "card")}
+          >
+            Card
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === "raw"}
+            data-testid="card-mode-raw"
+            onClick={() => setMode("raw")}
+            className={tabClass(mode === "raw")}
+          >
+            Raw JSON
+          </button>
+        </div>
+      </div>
+
+      {mode === "card" ? (
+        <CardArtifactView card={parsed.card} {...cardActions} />
+      ) : (
+        <JsonArtifactView text={text} />
+      )}
+    </div>
+  );
+});
+
+// ---------------------------------------------------------------------------
 // ArtifactBodyContent
 // ---------------------------------------------------------------------------
 
@@ -761,6 +835,7 @@ export interface ArtifactBodyContentProps {
   bytes: Uint8Array;
   mimeType: string;
   blobUrl: string | null;
+  cardActions?: CardActionHandlers;
 }
 
 /**
@@ -771,6 +846,7 @@ export interface ArtifactBodyContentProps {
  *   no `allow-same-origin`, inherits parent strict CSP).
  * - `svg` renders ONLY through `<img src="blob:...">` (scripts and subresources never execute).
  * - `markdown` renders through safe `MarkdownContent` (no raw HTML, remote images inert).
+ * - `card` renders declarative schema-validated blocks natively without raw HTML or JS execution.
  */
 export const ArtifactBodyContent = memo(function ArtifactBodyContent({
   backendId,
@@ -779,6 +855,7 @@ export const ArtifactBodyContent = memo(function ArtifactBodyContent({
   bytes,
   mimeType,
   blobUrl,
+  cardActions,
 }: ArtifactBodyContentProps) {
   const effectiveMime = mimeType || artifact.mimeType;
   const isBinary = isBinaryFallbackArtifact(artifact.kind, effectiveMime);
@@ -856,6 +933,11 @@ export const ArtifactBodyContent = memo(function ArtifactBodyContent({
     case "json":
       return <JsonArtifactView text={text} />;
 
+    case "card":
+      return (
+        <CardArtifactViewerBody key={artifact.artifactId} text={text} cardActions={cardActions} />
+      );
+
     case "draft":
       return <DraftCard backendId={backendId} origin={origin} artifact={artifact} />;
 
@@ -899,6 +981,7 @@ export const ArtifactViewer = memo(function ArtifactViewer({
   gallery,
   onSelectArtifact,
   onReviseDraft,
+  cardActions,
   onClose,
 }: ArtifactViewerProps) {
   const [result, setResult] = useState<ArtifactFetchResult | null>(null);
@@ -1515,6 +1598,19 @@ export const ArtifactViewer = memo(function ArtifactViewer({
               bytes={result.entry.bytes}
               mimeType={effectiveMime}
               blobUrl={blobUrl}
+              cardActions={
+                cardActions
+                  ? {
+                      ...cardActions,
+                      onSendMessage: cardActions.onSendMessage
+                        ? (text) => {
+                            onClose();
+                            cardActions.onSendMessage?.(text);
+                          }
+                        : undefined,
+                    }
+                  : undefined
+              }
             />
           ) : null}
         </div>

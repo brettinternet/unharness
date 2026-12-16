@@ -418,10 +418,31 @@ the session stream and `GET /events`; later answers return `409 question_closed`
 
 ## 7. Artifacts
 
-`kind` is `markdown | html | svg | diff | image | json | text | draft`. A `draft` is text the user
-will send elsewhere; its optional `draft` field (`{"channel": "email" | "sms" | "other", "to"?:
-"...", "subject"?: "..."}`) lets the client offer a prefilled hand-off. `inline_preview` is at most
-4 KiB.
+`kind` is `markdown | html | svg | diff | image | json | text | draft | card`. A `draft` is text
+the user will send elsewhere; its optional `draft` field (`{"channel": "email" | "sms" | "other",
+"to"?: "...", "subject"?: "..."}`) lets the client offer a prefilled hand-off. `inline_preview` is
+at most 4 KiB.
+
+A `card` artifact carries structured, declarative UI JSON (`mime_type:
+"application/vnd.unharness.card+json"`, validated by `CardArtifactSchema` with `version: 1`,
+optional top-level `title` / `subtitle` / `badge` / `tone`, and `blocks[]`). Clients render cards
+natively without executing untrusted tool HTML or JavaScript, and fall back to the JSON viewer when
+a payload fails schema validation. Supported block types are:
+
+- `header`: `title`, optional `subtitle`, `badge`, `tone` (`neutral | accent | ok | warn | error`).
+- `fields`: `items[]` of `{ label, value, mono?, copyable? }`.
+- `table`: `columns[]` (`{ key, label, align? }`), `rows[]` (primitive string/number/boolean cells
+  or `{ text, badge?, tone?, mono? }`), optional `sortable`.
+- `list`: `items[]` of `{ title, subtitle?, badge?, tone?, mono? }`.
+- `callout`: `tone`, `text`.
+- `code`: `code`, optional `language`, `label`.
+- `section`: collapsible disclosure with `title`, optional `default_open`, and nested `blocks[]`
+  (bounded to max nesting depth 3).
+- `actions`: `items[]` restricted strictly to `send_message` (`label`, `text`, optional `confirm?`;
+  clients MUST prefill the composer for user review and never silently auto-send), `open_artifact`
+  (`label`, `artifact_id`; clients MUST open only artifacts referenced in the session), and
+  `open_url` (`label`, `url` restricted to `http:` / `https:` without embedded credentials,
+  displaying the destination host). Card actions MUST NEVER resolve approvals or execute scripts.
 
 `GET /artifacts/:id` serves the full body with `ETag`, `X-Content-Type-Options: nosniff`, and
 `Content-Security-Policy: sandbox; default-src 'none'` so direct navigation can never execute it.

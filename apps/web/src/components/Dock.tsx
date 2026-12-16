@@ -25,10 +25,12 @@ import { navigateAppRoute } from "../lib/router";
 import { generateUuidV7 } from "../lib/uuidv7";
 import { type BackendState, useAppStore } from "../state/store";
 import { CloseIcon } from "./Icons";
-import { QuestionCard } from "./QuestionCard";
 
 const ApprovalCard = lazy(() =>
   import("./ApprovalCard").then((m) => ({ default: m.ApprovalCard })),
+);
+const QuestionCard = lazy(() =>
+  import("./QuestionCard").then((m) => ({ default: m.QuestionCard })),
 );
 const DockSheets = lazy(() => import("./DockSheets"));
 
@@ -425,20 +427,22 @@ export const Dock = memo(function Dock({
     if (entry.kind === "question") {
       return (
         <div key={entry.id} data-dock-group="needs_you" data-dock-nav-item="true" tabIndex={-1}>
-          <QuestionCard
-            backendId={backend.backendId}
-            origin={backend.origin}
-            question={entry.question}
-            canSend={canSend}
-            sessionTitle={entry.sessionTitle}
-            surface="dock"
-            isBoundToComposer={replyTargetQuestionId === entry.question.question_id}
-            onBindToComposer={(q) => {
-              onBindQuestionToComposer(q);
-              if (insideSheet) setOverflowSheetOpen(false);
-            }}
-            onUnauthorized={onUnauthorized}
-          />
+          <Suspense fallback={null}>
+            <QuestionCard
+              backendId={backend.backendId}
+              origin={backend.origin}
+              question={entry.question}
+              canSend={canSend}
+              sessionTitle={entry.sessionTitle}
+              surface="dock"
+              isBoundToComposer={replyTargetQuestionId === entry.question.question_id}
+              onBindToComposer={(q) => {
+                onBindQuestionToComposer(q);
+                if (insideSheet) setOverflowSheetOpen(false);
+              }}
+              onUnauthorized={onUnauthorized}
+            />
+          </Suspense>
         </div>
       );
     }

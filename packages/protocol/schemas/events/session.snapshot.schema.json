@@ -965,7 +965,8 @@
                           "image",
                           "json",
                           "text",
-                          "draft"
+                          "draft",
+                          "card"
                         ]
                       },
                       "title": {

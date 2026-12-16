@@ -5,6 +5,7 @@ import type {
   ArtifactKind,
   ArtifactMetadata,
   BusyMode,
+  CardArtifact,
   CommandInfo,
   DurableEventDataMap,
   DurableEventType,
@@ -18,7 +19,7 @@ import type {
   SendMessageResponse,
   StopResponse,
 } from "@unharness/protocol";
-import { MAX_INLINE_PREVIEW_BYTES } from "@unharness/protocol";
+import { CARD_ARTIFACT_MIME_TYPE, MAX_INLINE_PREVIEW_BYTES } from "@unharness/protocol";
 import {
   type CreateApprovalInput,
   type DurableEventPayload,
@@ -97,6 +98,121 @@ function truncateUtf8(text: string, maxBytes: number): string {
  * `message.updated`), commands (`handled` + system reply), context markers, questions,
  * lazy artifacts, unsolicited proactive events, and all three approval execution models.
  */
+/**
+ * Build a declarative `CardArtifact` fixture exercising every USP card block type
+ * (header, fields, sortable table, list, callout, code, collapsible section, and safe actions).
+ */
+export function buildSampleCardArtifact(referencedArtifactId?: string): CardArtifact {
+  const actions: Array<
+    | { action: "send_message"; label: string; text: string; confirm?: boolean }
+    | { action: "open_artifact"; label: string; artifact_id: string }
+    | { action: "open_url"; label: string; url: string }
+  > = [
+    {
+      action: "send_message",
+      label: "Re-run checks",
+      text: "Re-run homelab health checks and report any regressions.",
+    },
+    {
+      action: "open_url",
+      label: "Status docs",
+      url: "https://status.example.test/homelab",
+    },
+  ];
+  if (referencedArtifactId) {
+    actions.splice(1, 0, {
+      action: "open_artifact",
+      label: "Inspect raw log",
+      artifact_id: referencedArtifactId,
+    });
+  }
+
+  return {
+    version: 1,
+    title: "Homelab Snapshot",
+    subtitle: "Scheduled check · 09:00 UTC",
+    badge: "Healthy",
+    tone: "ok",
+    blocks: [
+      {
+        type: "fields",
+        items: [
+          { label: "Host", value: "home-nas.example.test", mono: true, copyable: true },
+          { label: "Uptime", value: "42d 6h" },
+        ],
+      },
+      {
+        type: "table",
+        sortable: true,
+        columns: [
+          { key: "service", label: "Service" },
+          { key: "status", label: "Status" },
+          { key: "latency_ms", label: "Latency (ms)", align: "right" },
+        ],
+        rows: [
+          {
+            service: { text: "backup-sync", mono: true },
+            status: { text: "ok", badge: "0 warnings", tone: "ok" },
+            latency_ms: 18,
+          },
+          {
+            service: { text: "media-index", mono: true },
+            status: { text: "degraded", badge: "retry", tone: "warn" },
+            latency_ms: 142,
+          },
+        ],
+      },
+      {
+        type: "callout",
+        tone: "warn",
+        text: "media-index retried once during overnight compaction.",
+      },
+      {
+        type: "section",
+        title: "Diagnostics",
+        default_open: false,
+        blocks: [
+          {
+            type: "header",
+            title: "Recent jobs",
+            badge: "2 runs",
+            tone: "neutral",
+          },
+          {
+            type: "list",
+            items: [
+              {
+                title: "zfs-scrub",
+                subtitle: "Completed with 0 repaired bytes",
+                badge: "ok",
+                tone: "ok",
+                mono: true,
+              },
+              {
+                title: "cert-renew",
+                subtitle: "Valid for 64 more days",
+                badge: "ok",
+                tone: "neutral",
+                mono: true,
+              },
+            ],
+          },
+          {
+            type: "code",
+            label: "check-command",
+            language: "bash",
+            code: "systemctl --failed --no-pager",
+          },
+        ],
+      },
+      {
+        type: "actions",
+        items: actions,
+      },
+    ],
+  };
+}
+
 export class ReferenceSimulator {
   private readonly hub: UspSessionHub;
   private readonly store: ReferenceStore;
@@ -1399,7 +1515,19 @@ export class ReferenceSimulator {
     }
 
     let createdArtifactId: string | undefined;
-    if (lower.includes("artifact") || lower.includes("draft")) {
+    if (lower.includes("card")) {
+      const card = buildSampleCardArtifact();
+      const cardJson = JSON.stringify(card, null, 2);
+      const art = await this.createArtifact(session, {
+        run_id: control.runId,
+        kind: "card",
+        title: card.title ?? "Homelab Snapshot",
+        mime_type: CARD_ARTIFACT_MIME_TYPE,
+        body: cardJson,
+        inline_preview: cardJson,
+      });
+      createdArtifactId = art.artifact_id;
+    } else if (lower.includes("artifact") || lower.includes("draft")) {
       const art = await this.createArtifact(session, {
         run_id: control.runId,
         kind: "draft",

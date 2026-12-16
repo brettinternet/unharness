@@ -16,6 +16,7 @@ const KIND_LABELS: Record<ArtifactRef["kind"], string> = {
   json: "JSON",
   text: "Text",
   draft: "Draft",
+  card: "Card",
 };
 
 export const ArtifactChip = memo(function ArtifactChip({ artifact, onOpen }: ArtifactChipProps) {

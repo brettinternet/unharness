@@ -989,6 +989,51 @@ export function Shell({
     [backend.backendId, sessionId],
   );
 
+  const handleCardSendMessageFromViewer = useCallback(
+    (text: string) => {
+      const store = useAppStore.getState();
+      store.setComposerDraft(backend.backendId, sessionId, text);
+      void savePersistedDraft(backend.backendId, sessionId, text);
+      requestAnimationFrame(() => {
+        const input = document.getElementById("composer-input");
+        if (input instanceof HTMLTextAreaElement) {
+          input.focus();
+          const len = input.value.length;
+          input.setSelectionRange(len, len);
+        }
+      });
+    },
+    [backend.backendId, sessionId],
+  );
+
+  const availableArtifactIds = useMemo(
+    () => new Set(Object.keys(settledResult.artifacts)),
+    [settledResult.artifacts],
+  );
+
+  const handleCardOpenArtifactByIdFromViewer = useCallback(
+    (artifactId: string) => {
+      const target = settledResult.artifacts[artifactId];
+      if (!target) return;
+      setOpenArtifact({ artifact: target });
+    },
+    [settledResult.artifacts],
+  );
+
+  const viewerCardActions = useMemo(
+    () => ({
+      onSendMessage: backend.scopes.includes("send") ? handleCardSendMessageFromViewer : undefined,
+      onOpenArtifactById: handleCardOpenArtifactByIdFromViewer,
+      availableArtifactIds,
+    }),
+    [
+      availableArtifactIds,
+      backend.scopes,
+      handleCardOpenArtifactByIdFromViewer,
+      handleCardSendMessageFromViewer,
+    ],
+  );
+
   const handleOpenSettings = useCallback(() => {
     settingsPushedInAppRef.current = true;
     const nextRoute: AppRoute = { kind: "settings" };
@@ -1377,6 +1422,7 @@ export function Shell({
             onReviseDraft={
               backend.scopes.includes("send") ? handleReviseDraftFromViewer : undefined
             }
+            cardActions={viewerCardActions}
             onClose={handleCloseArtifact}
           />
         </Suspense>
