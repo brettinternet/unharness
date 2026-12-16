@@ -22,6 +22,8 @@ export interface DockItem {
   id: string;
   group: "needs_you" | "background" | "queued";
   title: string;
+  /** Full text of a queued follow-up message, used for Edit / Steer / Stop recovery. */
+  text?: string;
   sessionTitle?: string;
   /** Target ID for `POST /sessions/:id/stop` (e.g. queued `message_id` or `subagent_id`). */
   targetId?: string;
@@ -504,7 +506,7 @@ export function deriveDockItems(state: ReducibleBackendState): DockItem[] {
   const activeThread = state.threads[activeId];
   if (activeThread) {
     const runningSubagents = new Map<string, string>();
-    const queuedMessages: Array<{ id: string; title: string }> = [];
+    const queuedMessages: Array<{ id: string; title: string; text: string }> = [];
     const deletedMessageIds = new Set<string>();
     for (const env of activeThread.events) {
       if (env.event === "message.deleted" && "message_id" in env.data) {
@@ -529,16 +531,20 @@ export function deriveDockItems(state: ReducibleBackendState): DockItem[] {
         const msgId = String(env.data.message_id);
         const status = activeThread.messageStatuses[msgId];
         if (!deletedMessageIds.has(msgId) && status !== "started" && status !== "canceled") {
-          const textPart =
+          const textParts =
             "parts" in env.data && Array.isArray(env.data.parts)
-              ? env.data.parts.find(
-                  (p): p is { type: "text"; text: string } =>
-                    typeof p === "object" && p !== null && p.type === "text" && "text" in p,
-                )
-              : undefined;
+              ? env.data.parts
+                  .filter(
+                    (p): p is { type: "text"; text: string } =>
+                      typeof p === "object" && p !== null && p.type === "text" && "text" in p,
+                  )
+                  .map((p) => p.text)
+              : [];
+          const fullText = textParts.join("\n").trim();
           queuedMessages.push({
             id: msgId,
-            title: textPart?.text ?? "Queued follow-up",
+            title: fullText || "Queued follow-up",
+            text: fullText,
           });
         }
       }
@@ -558,6 +564,7 @@ export function deriveDockItems(state: ReducibleBackendState): DockItem[] {
         id: `queued:${msg.id}`,
         group: "queued",
         title: msg.title,
+        text: msg.text,
         targetId: msg.id,
       });
     }

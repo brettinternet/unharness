@@ -50,8 +50,10 @@ Mobile                               Desktop (>1 session + artifact open)
   left sidebar (persisted locally across refreshes), and while the sidebar is open the desktop
   collapse button sits inside the sidebar header beside the `Unharness` brand mark rather than
   repeating in the main header. Sessions appear in the drawer/sidebar only when the backend lists
-  more than one, pinned sessions first (client-local), then recency, and a small inline dot for
-  work in progress without reordering rows. `Cmd+K` opens the command palette in both
+  more than one, pinned sessions first (client-local), then recency, with a compact colorblind-safe
+  shape-coded state mark (stepping 4-quadrant square for working, pause bars for Needs You, cross
+  for error, solid for unread, hollow for idle; still under `prefers-reduced-motion`) without
+  reordering rows. `Cmd+K` opens the command palette in both
   single-session and multi-session modes (switching sessions when there is more than one, and
   jumping to Session artifacts & links, Search thread, or Settings); on touch devices it opens
   without auto-focusing the search input so recent sessions and quick actions remain visible above
@@ -200,7 +202,10 @@ It holds, in this order:
    that session's title and resolve without switching threads.
 2. **Background work:** Subagents and deep workers still running after their turn ended, each with
    its own stop control.
-3. **Queued:** Follow-ups waiting for the current run, each cancelable until it starts.
+3. **Queued:** Follow-ups waiting for the current run; tap a queued row (or `Edit`) to pull it back
+   into the composer, promote it to `Steer`, or cancel it until it starts. Stopping an active run
+   that has queued follow-ups surfaces a compact dismissible recovery bar (`Send` / `Dismiss`) above
+   the composer so queued messages are not silently lost.
 
 Resolving a card in the dock or in the thread collapses it in both, on every device; resolved
 approval and question history rows stay collapsed in the thread by default and expand on tap to
@@ -256,7 +261,9 @@ reflect pending Needs You and unread attention counts, clearing automatically on
 - **Commands:** Typing `/` lists the backend's `commands[]` plus the client-local `/clear` command.
   Server commands and their replies render as compact system rows, not as conversation. `/clear`
   folds visible history locally for privacy (keeping LLM context and server history intact) with a
-  quiet `Show earlier messages` control at the top to restore it anytime.
+  quiet `Show earlier messages` control at the top to restore it anytime and an edge notice toast
+  offering `Undo` (whose dismiss timer pauses on pointer hover or keyboard focus, protects labeled
+  Undo actions from eviction by routine notices, and also confirms `Remove from thread` feedback).
 - **Same-frame optimistic feedback:** User messages appear immediately with a client-generated
   `idempotency_key` and reconcile when echoed on the SSE stream. If a send fails with a client
   error, the bubble offers Retry (reusing the same `idempotency_key`), Edit in composer (restoring

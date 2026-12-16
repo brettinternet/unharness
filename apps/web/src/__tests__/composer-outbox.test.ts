@@ -12,6 +12,14 @@ import {
   retryFailedOptimisticMessage,
   sendOrQueueMessage,
 } from "../lib/outbox";
+import {
+  formatRecoveredQueueSummary,
+  mergeQueuedTextIntoDraft,
+  promoteQueuedFollowUpToSteer,
+  pullQueuedFollowUpToComposer,
+  sendRecoveredQueuedMessages,
+  stopRunAndRecoverQueued,
+} from "../lib/queued-followups";
 import { buildSettledTimeline } from "../lib/timeline";
 import {
   applyDurableEventToThread,
@@ -154,6 +162,7 @@ describe("optimistic messages, dispositions, and message.updated timeline", () =
         id: "queued:msg_q1",
         group: "queued",
         title: "Follow up later",
+        text: "Follow up later",
         targetId: "msg_q1",
       },
     ]);
@@ -454,5 +463,156 @@ describe("offline outbox retry and idempotent deduplication", () => {
     expect(backend?.threads.main?.optimisticMessages).toHaveLength(0);
     expect(backend?.composerDrafts.main).toBe("Original message");
     expect(backend?.composerAttachments.main?.map((a) => a.name)).toEqual(["notes.txt"]);
+  });
+});
+
+describe("queued follow-up edit, promote-to-steer, and stop-run recovery", () => {
+  it("pullQueuedFollowUpToComposer cancels queued item and merges text into composer draft", async () => {
+    let draft = "Existing draft";
+    const saved: string[] = [];
+    let focused = 0;
+    const stopCalls: Array<{ target_id?: string }> = [];
+
+    const pulled = await pullQueuedFollowUpToComposer({
+      backendId: "b1",
+      origin: "http://127.0.0.1:4100",
+      sessionId: "main",
+      targetId: "msg_q1",
+      text: "Check staging logs too",
+      getExistingDraft: () => draft,
+      setDraft: (next) => {
+        draft = next;
+      },
+      saveDraft: async (_b, _s, next) => {
+        saved.push(next);
+      },
+      focusComposer: () => {
+        focused += 1;
+      },
+      stopWork: async (_origin, _sessionId, req) => {
+        stopCalls.push({ target_id: req.target_id });
+        return { stopped: true, target_id: req.target_id };
+      },
+    });
+
+    expect(pulled).toEqual({
+      pulled: true,
+      draft: "Existing draft\n\nCheck staging logs too",
+    });
+    expect(stopCalls).toEqual([{ target_id: "msg_q1" }]);
+    expect(draft).toBe("Existing draft\n\nCheck staging logs too");
+    expect(saved).toEqual(["Existing draft\n\nCheck staging logs too"]);
+    expect(focused).toBe(1);
+    expect(mergeQueuedTextIntoDraft("   ", "Only queued")).toBe("Only queued");
+
+    // If the queued message already started on the server (stopped: false), do not touch draft.
+    const raced = await pullQueuedFollowUpToComposer({
+      backendId: "b1",
+      origin: "http://127.0.0.1:4100",
+      sessionId: "main",
+      targetId: "msg_q2",
+      text: "Already running",
+      getExistingDraft: () => draft,
+      setDraft: (next) => {
+        draft = next;
+      },
+      stopWork: async (_origin, _sessionId, req) => ({ stopped: false, target_id: req.target_id }),
+    });
+    expect(raced).toEqual({ pulled: false });
+    expect(draft).toBe("Existing draft\n\nCheck staging logs too");
+  });
+
+  it("promoteQueuedFollowUpToSteer cancels queued message and resends with steer mode only if stopped", async () => {
+    const sent: Array<{ text: string; mode?: string }> = [];
+
+    const promoted = await promoteQueuedFollowUpToSteer({
+      backendId: "b1",
+      origin: "http://127.0.0.1:4100",
+      sessionId: "main",
+      targetId: "msg_q1",
+      text: "Switch to prod config",
+      stopWork: async (_origin, _sessionId, req) => ({ stopped: true, target_id: req.target_id }),
+      sendMessage: (params) => {
+        sent.push({ text: params.text, mode: params.mode });
+      },
+    });
+    expect(promoted).toEqual({ promoted: true });
+    expect(sent).toEqual([{ text: "Switch to prod config", mode: "steer" }]);
+
+    const skipped = await promoteQueuedFollowUpToSteer({
+      backendId: "b1",
+      origin: "http://127.0.0.1:4100",
+      sessionId: "main",
+      targetId: "msg_q2",
+      text: "Already started",
+      stopWork: async (_origin, _sessionId, req) => ({ stopped: false, target_id: req.target_id }),
+      sendMessage: (params) => {
+        sent.push({ text: params.text, mode: params.mode });
+      },
+    });
+    expect(skipped).toEqual({ promoted: false });
+    expect(sent).toHaveLength(1);
+  });
+
+  it("stopRunAndRecoverQueued cancels queued follow-ups before stopping the run and Send dispatches recovered messages", async () => {
+    const callOrder: Array<string | undefined> = [];
+
+    const result = await stopRunAndRecoverQueued({
+      origin: "http://127.0.0.1:4100",
+      sessionId: "main",
+      queuedItems: [
+        { targetId: "msg_q1", text: "First follow-up" },
+        { targetId: "msg_q2", text: "Second follow-up" },
+      ],
+      stopWork: async (_origin, _sessionId, req) => {
+        callOrder.push(req.target_id);
+        return { stopped: true, target_id: req.target_id };
+      },
+    });
+
+    // Queued messages are canceled BEFORE stopping the active run so the server cannot auto-drain them.
+    expect(callOrder).toEqual(["msg_q1", "msg_q2", undefined]);
+    expect(result.stopped).toBe(true);
+    expect(result.recovered).toEqual([
+      { id: "msg_q1", text: "First follow-up" },
+      { id: "msg_q2", text: "Second follow-up" },
+    ]);
+    expect(formatRecoveredQueueSummary(result.recovered)).toBe(
+      "2 queued messages paused · First follow-up",
+    );
+    expect(formatRecoveredQueueSummary(result.recovered.slice(0, 1))).toBe("First follow-up");
+
+    // Sending recovered messages with follow_up capability sends the first normally and queues the rest.
+    const sentWithQueue: Array<{ text: string; mode?: string }> = [];
+    const countA = sendRecoveredQueuedMessages({
+      backendId: "b1",
+      origin: "http://127.0.0.1:4100",
+      sessionId: "main",
+      items: result.recovered,
+      canFollowUp: true,
+      sendMessage: (params) => {
+        sentWithQueue.push({ text: params.text, mode: params.mode });
+      },
+    });
+    expect(countA).toBe(2);
+    expect(sentWithQueue).toEqual([
+      { text: "First follow-up", mode: undefined },
+      { text: "Second follow-up", mode: "follow_up" },
+    ]);
+
+    // Without follow_up capability, multiple recovered messages join cleanly into one send.
+    const sentJoined: Array<{ text: string; mode?: string }> = [];
+    const countB = sendRecoveredQueuedMessages({
+      backendId: "b1",
+      origin: "http://127.0.0.1:4100",
+      sessionId: "main",
+      items: result.recovered,
+      canFollowUp: false,
+      sendMessage: (params) => {
+        sentJoined.push({ text: params.text, mode: params.mode });
+      },
+    });
+    expect(countB).toBe(1);
+    expect(sentJoined).toEqual([{ text: "First follow-up\n\nSecond follow-up", mode: undefined }]);
   });
 });

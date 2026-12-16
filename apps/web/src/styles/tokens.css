@@ -375,6 +375,37 @@
   animation: unharness-pulse 1.8s ease-in-out infinite;
 }
 
+@keyframes unharness-quadrant-step {
+  0%,
+  24.9% {
+    opacity: 1;
+  }
+  25%,
+  100% {
+    opacity: 0.28;
+  }
+}
+
+.session-mark-quad {
+  animation: unharness-quadrant-step 960ms steps(1, end) infinite;
+}
+
+.session-mark-quad-1 {
+  animation-delay: 0ms;
+}
+
+.session-mark-quad-2 {
+  animation-delay: 240ms;
+}
+
+.session-mark-quad-3 {
+  animation-delay: 480ms;
+}
+
+.session-mark-quad-4 {
+  animation-delay: 720ms;
+}
+
 @media (prefers-reduced-motion: reduce) {
   :root {
     --duration-state: 0ms;
@@ -431,6 +462,11 @@
 @media (prefers-reduced-motion: reduce) {
   .animate-calm-pulse {
     animation: none;
+  }
+
+  .session-mark-quad {
+    animation: none;
+    opacity: 0.85;
   }
 }
 

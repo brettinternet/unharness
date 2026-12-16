@@ -212,10 +212,18 @@ describe("E2E: multi-session switcher, pins, Cmd+K, mobile drawer, and single ba
         });
 
         const opsRow = sidebar.locator('[data-testid="session-row"][data-session-id="ops"]');
-        await opsRow.locator('[data-testid="session-activity-dot"][data-active="true"]').waitFor({
-          state: "visible",
-          timeout: 5000,
-        });
+        await sidebar
+          .locator('[data-testid="session-row"][data-session-id="ops"][data-status="working"]')
+          .waitFor({
+            state: "visible",
+            timeout: 5000,
+          });
+        await opsRow
+          .locator('[data-testid="session-state-mark"][data-state="needs_you"][data-shape="pause"]')
+          .waitFor({
+            state: "visible",
+            timeout: 5000,
+          });
         await opsRow.locator('[data-testid="session-needs-you-badge"]').waitFor({
           state: "visible",
           timeout: 5000,
@@ -229,10 +237,12 @@ describe("E2E: multi-session switcher, pins, Cmd+K, mobile drawer, and single ba
         expect(await rowIds()).toEqual(pinnedOrder);
 
         opsLog.appendDurable("run.finished", { run_id: "run_ops_live", status: "completed" });
-        await opsRow.locator('[data-testid="session-activity-dot"][data-active="false"]').waitFor({
-          state: "attached",
-          timeout: 5000,
-        });
+        await sidebar
+          .locator('[data-testid="session-row"][data-session-id="ops"][data-status="idle"]')
+          .waitFor({
+            state: "attached",
+            timeout: 5000,
+          });
         // Order did NOT change when run stopped, and no SSE was opened for `ops` yet.
         expect(await rowIds()).toEqual(pinnedOrder);
         expect(sseRequests.some((p) => p === "/usp/v1/sessions/ops/events")).toBe(false);

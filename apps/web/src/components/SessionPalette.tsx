@@ -3,6 +3,7 @@ import { useFocusTrap } from "../lib/a11y";
 import { filterSessions, type OrderedSessions, type SessionListItem } from "../lib/sessions";
 import { isCoarsePointerDevice } from "../lib/touch-feedback";
 import { LayersIcon, SearchIcon, SettingsIcon } from "./Icons";
+import { SessionStateMark } from "./SessionStateMark";
 
 /**
  * Returns `true` when opening the command palette should immediately focus the search input.
@@ -234,7 +235,6 @@ export function SessionPalette({
               const isSelected = idx === selectedIndex;
               if (entry.kind === "session") {
                 const { item } = entry;
-                const working = item.session.status === "working";
                 return (
                   <button
                     key={item.session.id}
@@ -251,10 +251,10 @@ export function SessionPalette({
                         : "text-[var(--text-secondary)]"
                     }`}
                   >
-                    <span
-                      className={`h-2 w-2 shrink-0 rounded-full ${
-                        working ? "bg-[var(--accent)]" : "bg-transparent"
-                      }`}
+                    <SessionStateMark
+                      status={item.session.status}
+                      needsYouCount={item.needsYouCount}
+                      unreadCount={item.session.unread_count}
                     />
                     <span className="min-w-0 flex-1 truncate">
                       {item.session.title || item.session.id}

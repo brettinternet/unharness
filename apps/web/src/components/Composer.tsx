@@ -18,6 +18,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { UspApiError } from "../lib/api";
 import {
   type ComposerAttachment,
   extractFilesFromDataTransfer,
@@ -26,6 +27,12 @@ import {
 } from "../lib/attachment-helpers";
 import { createSwipeHandlers } from "../lib/gestures";
 import { sendOrQueueMessage } from "../lib/outbox";
+import {
+  formatRecoveredQueueSummary,
+  type RecoveredQueuedMessage,
+  sendRecoveredQueuedMessages,
+  stopRunAndRecoverQueued,
+} from "../lib/queued-followups";
 import { savePersistedDraft } from "../lib/storage";
 import { useComposerFeatures } from "../lib/useComposerFeatures";
 import { mergeTranscriptIntoDraft } from "../lib/voice-draft";
@@ -100,6 +107,9 @@ export function Composer({
   const [draftInput, setDraftInput] = useState<ClientContext["input"]>("text");
   const [focused, setFocused] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [recoveredQueuedBySession, setRecoveredQueuedBySession] = useState<
+    Record<string, RecoveredQueuedMessage[]>
+  >({});
 
   const setComposerDraft = useAppStore((state) => state.setComposerDraft);
   const addComposerAttachments = useAppStore((state) => state.addComposerAttachments);
@@ -363,18 +373,85 @@ export function Composer({
     if (!isRunActive || !canStop || stopBusyRef.current) return;
     stopBusyRef.current = true;
     setStopBusy(true);
-    void import("../lib/session-actions")
-      .then(({ stopSessionWork }) =>
-        stopSessionWork(backend.origin, sessionId, { idempotency_key: generateUuidV7() }),
+    const queuedItems = backend.dockItems
+      .filter(
+        (item): item is typeof item & { targetId: string } =>
+          item.group === "queued" && typeof item.targetId === "string" && item.targetId.length > 0,
       )
-      .catch(() => {
+      .map((item) => ({
+        targetId: item.targetId,
+        text: item.text ?? "",
+      }));
+
+    const stopPromise =
+      queuedItems.length > 0
+        ? stopRunAndRecoverQueued({
+            origin: backend.origin,
+            sessionId,
+            queuedItems,
+          }).then((result) => {
+            if (result.recovered.length > 0) {
+              setRecoveredQueuedBySession((prev) => ({
+                ...prev,
+                [sessionId]: [...(prev[sessionId] ?? []), ...result.recovered],
+              }));
+            }
+          })
+        : import("../lib/session-actions").then(({ stopSessionWork }) =>
+            stopSessionWork(backend.origin, sessionId, {
+              idempotency_key: generateUuidV7(),
+            }),
+          );
+
+    void stopPromise
+      .catch((err: unknown) => {
+        if (err instanceof UspApiError && err.status === 401) {
+          onUnauthorized?.();
+        }
         // Non-fatal: stream state stays authoritative.
       })
       .finally(() => {
         stopBusyRef.current = false;
         setStopBusy(false);
       });
-  }, [backend.origin, canStop, isRunActive, sessionId]);
+  }, [backend.dockItems, backend.origin, canStop, isRunActive, onUnauthorized, sessionId]);
+
+  const recoveredQueued = recoveredQueuedBySession[sessionId] ?? [];
+
+  const handleDismissRecoveredQueued = useCallback(() => {
+    setRecoveredQueuedBySession((prev) => {
+      if (!(sessionId in prev)) return prev;
+      const next = { ...prev };
+      delete next[sessionId];
+      return next;
+    });
+  }, [sessionId]);
+
+  const handleSendRecoveredQueued = useCallback(() => {
+    if (!canSend || recoveredQueued.length === 0) return;
+    const dispatched = sendRecoveredQueuedMessages({
+      backendId: backend.backendId,
+      origin: backend.origin,
+      sessionId,
+      items: recoveredQueued,
+      canFollowUp,
+      onUnauthorized,
+    });
+    handleDismissRecoveredQueued();
+    if (dispatched > 0) {
+      onMessageSent?.();
+    }
+  }, [
+    backend.backendId,
+    backend.origin,
+    canFollowUp,
+    canSend,
+    handleDismissRecoveredQueued,
+    onMessageSent,
+    onUnauthorized,
+    recoveredQueued,
+    sessionId,
+  ]);
 
   // Global `Cmd+.` (and `Ctrl+.` on non-macOS) stops the active run (`docs/design.md` §5 & §11).
   // `Esc` intentionally NEVER stops a run.
@@ -571,6 +648,39 @@ export function Composer({
             activeIndex={activeCommandIdx}
             onSelect={(cmd) => selectCommand(cmd, "activate")}
           />
+        ) : null}
+
+        {recoveredQueued.length > 0 ? (
+          <div
+            role="status"
+            data-testid="stopped-queue-recovery-bar"
+            className="mb-2 flex items-center justify-between gap-2 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-elevated)] py-1 pl-3 pr-1.5 text-xs text-[var(--text-primary)]"
+          >
+            <span className="min-w-0 flex-1 truncate">
+              <span className="font-semibold text-[var(--text-secondary)]">Queued:</span>{" "}
+              {formatRecoveredQueueSummary(recoveredQueued)}
+            </span>
+            <div className="flex shrink-0 items-center gap-1">
+              {canSend ? (
+                <button
+                  type="button"
+                  data-testid="stopped-queue-send"
+                  onClick={handleSendRecoveredQueued}
+                  className="touch-target state-transition shrink-0 rounded-lg bg-[var(--accent)] px-2.5 text-xs font-semibold text-[var(--accent-fg)] hover:opacity-90"
+                >
+                  Send
+                </button>
+              ) : null}
+              <button
+                type="button"
+                data-testid="stopped-queue-dismiss"
+                onClick={handleDismissRecoveredQueued}
+                className="touch-target state-transition shrink-0 rounded-lg px-2 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
+              >
+                Dismiss
+              </button>
+            </div>
+          </div>
         ) : null}
 
         {replyTarget ? (
