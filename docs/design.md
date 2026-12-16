@@ -91,10 +91,12 @@ Mobile                               Desktop (>1 session + artifact open)
   timestamps on hover and to assistive tech.
 - **One activity line per stretch of work:** Consecutive thinking, tool calls, and subagent steps
   collapse into a single quiet line that names what it touched and how long it took
-  (`Calendar, Mail · 42s · 6 steps`). Expanding it lists the steps; each step expands to its detail.
-  While a run is active the line shows the current step, and before the first activity step or token
-  delta arrives a calm pulsing waiting indicator shows elapsed seconds. A thread of ten tool calls
-  reads as prose with one line between paragraphs, not ten pills.
+  (`Calendar, Mail · 42s · 6 steps`, or simply `Thinking` / `web_search · 5s` for a single step).
+  Expanding a single-step line reveals its detail directly inline (or stays non-expandable when the
+  step has no detail); expanding a multi-step line lists each step, and each step expands to its
+  detail. While a run is active the line shows the current step, and before the first activity step
+  or token delta arrives a calm pulsing waiting indicator shows elapsed seconds. A thread of ten
+  tool calls reads as prose with one line between paragraphs, not ten pills.
 - **Lands on the first unread:** Opening a thread with unread events positions it at the first one,
   under a divider, with a floating circular `↓` button above the composer whenever scrolled away
   from the latest message. A morning briefing is read from its top, not found by scrolling up from
