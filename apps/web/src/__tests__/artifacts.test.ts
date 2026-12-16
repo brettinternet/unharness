@@ -1,10 +1,15 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import type { DurableEventEnvelope } from "@unharness/protocol";
+import {
+  CARD_ARTIFACT_MIME_TYPE,
+  type CardArtifact,
+  type DurableEventEnvelope,
+} from "@unharness/protocol";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ActivityLine } from "../components/ActivityLine";
 import { ArtifactIndexSheet } from "../components/ArtifactIndexSheet";
 import { ArtifactBodyContent, DiffView, JsonArtifactView } from "../components/ArtifactViewer";
+import { CardArtifactView, InlineCardPreview } from "../components/CardArtifactView";
 import { DraftCard } from "../components/DraftCard";
 import { InlineArtifactPreview } from "../components/InlineArtifactPreview";
 import {
@@ -1004,5 +1009,275 @@ describe("ArtifactViewer rich renderers (JSON tree, CSV/TSV table, enhanced diff
     expect(binMarkup).toContain('data-artifact-binary-download="true"');
     expect(binMarkup).toContain("application/octet-stream");
     expect(binMarkup).not.toContain("data-artifact-text");
+  });
+});
+
+describe("Declarative card artifacts (CardArtifactView, InlineArtifactPreview, ArtifactViewer)", () => {
+  const SAMPLE_CARD: CardArtifact = {
+    version: 1,
+    title: "Homelab Snapshot",
+    subtitle: "09:00 UTC",
+    badge: "Healthy",
+    tone: "ok",
+    blocks: [
+      {
+        type: "header",
+        title: "Cluster <script>alert(1)</script>",
+        subtitle: "2 nodes",
+        badge: "live",
+        tone: "accent",
+      },
+      {
+        type: "fields",
+        items: [
+          { label: "Host", value: "home-nas.example.test", mono: true, copyable: true },
+          { label: "Uptime", value: "42d 6h" },
+        ],
+      },
+      {
+        type: "table",
+        sortable: true,
+        columns: [
+          { key: "service", label: "Service" },
+          { key: "latency", label: "Latency", align: "right" },
+        ],
+        rows: [
+          {
+            service: { text: "backup-sync", badge: "ok", tone: "ok", mono: true },
+            latency: 18,
+          },
+          { service: "media-index", latency: 142 },
+        ],
+      },
+      {
+        type: "list",
+        items: [
+          {
+            title: "zfs-scrub",
+            subtitle: "0 repaired bytes",
+            badge: "ok",
+            tone: "ok",
+            mono: true,
+          },
+        ],
+      },
+      {
+        type: "callout",
+        tone: "warn",
+        text: "media-index retried once.",
+      },
+      {
+        type: "code",
+        label: "check",
+        language: "bash",
+        code: "systemctl --failed",
+      },
+      {
+        type: "section",
+        title: "Expanded Details",
+        default_open: true,
+        blocks: [
+          {
+            type: "callout",
+            tone: "error",
+            text: "Nested callout inside open section",
+          },
+        ],
+      },
+      {
+        type: "section",
+        title: "Collapsed Details",
+        default_open: false,
+        blocks: [
+          {
+            type: "callout",
+            tone: "neutral",
+            text: "Hidden until toggled",
+          },
+        ],
+      },
+      {
+        type: "actions",
+        items: [
+          {
+            action: "send_message",
+            label: "Re-run checks",
+            text: "Re-run homelab checks",
+            confirm: true,
+          },
+          {
+            action: "open_artifact",
+            label: "Open Log",
+            artifact_id: "art_log_01",
+          },
+          {
+            action: "open_artifact",
+            label: "Unreferenced Artifact",
+            artifact_id: "art_unknown_99",
+          },
+          {
+            action: "open_url",
+            label: "Status Docs",
+            url: "https://status.example.test/homelab",
+          },
+        ],
+      },
+    ],
+  };
+
+  test("CardArtifactView renders all block types, escapes raw HTML, and enforces safe actions", () => {
+    const html = renderToStaticMarkup(
+      createElement(CardArtifactView, {
+        card: SAMPLE_CARD,
+        onSendMessage: () => {},
+        onOpenArtifactById: () => {},
+        availableArtifactIds: new Set(["art_log_01"]),
+      }),
+    );
+
+    expect(html).toContain('data-artifact-card="true"');
+    expect(html).toContain('data-card-header="root"');
+    expect(html).toContain("Homelab Snapshot");
+    expect(html).toContain('data-card-block="header"');
+    // Raw HTML/script tags must be escaped, never executed
+    expect(html).not.toContain("<script>");
+    expect(html).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
+
+    // Fields, table (sortable), list, callout, code, sections
+    expect(html).toContain('data-card-block="fields"');
+    expect(html).toContain('data-card-copy-field="Host"');
+    expect(html).toContain('data-card-block="table"');
+    expect(html).toContain('data-card-table-sort="service"');
+    expect(html).toContain("backup-sync");
+    expect(html).toContain('data-card-block="list"');
+    expect(html).toContain("zfs-scrub");
+    expect(html).toContain('data-card-block="callout"');
+    expect(html).toContain("media-index retried once.");
+    expect(html).toContain('data-card-block="code"');
+    expect(html).toContain('data-card-copy-code="true"');
+
+    // Collapsible sections respect default_open
+    expect(html).toContain('data-card-section-toggle="Expanded Details"');
+    expect(html).toContain("Nested callout inside open section");
+    expect(html).toContain('data-card-section-toggle="Collapsed Details"');
+    expect(html).not.toContain("Hidden until toggled");
+
+    // Actions: send_message (prefill/confirm), open_artifact (referenced only), open_url (host shown)
+    expect(html).toContain('data-card-action="send_message"');
+    expect(html).toContain('data-card-action-confirm-required="true"');
+
+    // Referenced artifact button is enabled; unreferenced artifact button is disabled
+    expect(html).toContain('data-card-artifact-id="art_log_01"');
+    expect(html).not.toMatch(/data-card-artifact-id="art_log_01"[^>]* disabled="/);
+    expect(html).toMatch(/data-card-artifact-id="art_unknown_99"[^>]* disabled="/);
+
+    // open_url displays destination host and uses safe rel/target attributes
+    expect(html).toContain('data-card-action="open_url"');
+    expect(html).toContain('href="https://status.example.test/homelab"');
+    expect(html).toContain('data-card-url-host="status.example.test"');
+    expect(html).toContain('rel="noopener noreferrer"');
+    expect(html).toContain(">status.example.test<");
+  });
+
+  test("InlineCardPreview and InlineArtifactPreview render valid card inline and fall back to chip when absent or truncated", () => {
+    const validCardJson = JSON.stringify(SAMPLE_CARD);
+    const validHtml = renderToStaticMarkup(
+      createElement(InlineCardPreview, {
+        artifact: {
+          artifactId: "art_card_1",
+          kind: "card",
+          title: "Homelab Snapshot",
+          mimeType: CARD_ARTIFACT_MIME_TYPE,
+          byteSize: validCardJson.length,
+          inlinePreview: validCardJson,
+        },
+        onOpen: () => {},
+      }),
+    );
+    expect(validHtml).toContain('data-inline-artifact-preview="art_card_1"');
+    expect(validHtml).toContain('data-artifact-card="true"');
+
+    const truncatedHtml = renderToStaticMarkup(
+      createElement(InlineCardPreview, {
+        artifact: {
+          artifactId: "art_card_2",
+          kind: "card",
+          title: "Truncated Card",
+          mimeType: CARD_ARTIFACT_MIME_TYPE,
+          byteSize: 8000,
+          inlinePreview: '{"version":1,"blocks":[',
+        },
+        onOpen: () => {},
+      }),
+    );
+    expect(truncatedHtml).toContain('data-artifact-ref="art_card_2"');
+    expect(truncatedHtml).not.toContain('data-artifact-card="true"');
+
+    const absentHtml = renderToStaticMarkup(
+      createElement(InlineArtifactPreview, {
+        backendId: "b1",
+        origin: "http://127.0.0.1:4174",
+        artifact: {
+          artifactId: "art_card_3",
+          kind: "card",
+          title: "Lazy Card",
+          mimeType: CARD_ARTIFACT_MIME_TYPE,
+          byteSize: 512,
+        },
+        onOpen: () => {},
+      }),
+    );
+    expect(absentHtml).toContain('data-artifact-ref="art_card_3"');
+    expect(absentHtml).not.toContain('data-artifact-card="true"');
+  });
+
+  test("ArtifactBodyContent renders Card/Raw JSON toggle for valid cards and falls back to JsonArtifactView on invalid payloads", () => {
+    const encoder = new TextEncoder();
+    const validBytes = encoder.encode(JSON.stringify(SAMPLE_CARD));
+    const validHtml = renderToStaticMarkup(
+      createElement(ArtifactBodyContent, {
+        backendId: "b1",
+        origin: "http://127.0.0.1:4174",
+        artifact: {
+          artifactId: "art_card_v1",
+          kind: "card",
+          title: "Homelab Snapshot",
+          mimeType: CARD_ARTIFACT_MIME_TYPE,
+          byteSize: validBytes.byteLength,
+        },
+        bytes: validBytes,
+        mimeType: CARD_ARTIFACT_MIME_TYPE,
+        blobUrl: null,
+      }),
+    );
+    expect(validHtml).toContain('data-artifact-card-viewer="true"');
+    expect(validHtml).toContain('data-testid="card-mode-card"');
+    expect(validHtml).toContain('data-testid="card-mode-raw"');
+    expect(validHtml).toContain('data-artifact-card="true"');
+
+    const invalidPayload = JSON.stringify({
+      version: 99,
+      blocks: [{ type: "actions", items: [{ action: "resolve_approval", approval_id: "x" }] }],
+    });
+    const invalidBytes = encoder.encode(invalidPayload);
+    const fallbackHtml = renderToStaticMarkup(
+      createElement(ArtifactBodyContent, {
+        backendId: "b1",
+        origin: "http://127.0.0.1:4174",
+        artifact: {
+          artifactId: "art_card_bad",
+          kind: "card",
+          title: "Malformed Card",
+          mimeType: CARD_ARTIFACT_MIME_TYPE,
+          byteSize: invalidBytes.byteLength,
+        },
+        bytes: invalidBytes,
+        mimeType: CARD_ARTIFACT_MIME_TYPE,
+        blobUrl: null,
+      }),
+    );
+    expect(fallbackHtml).toContain('data-card-fallback="json"');
+    expect(fallbackHtml).toContain('data-artifact-json="true"');
+    expect(fallbackHtml).not.toContain('data-artifact-card="true"');
   });
 });

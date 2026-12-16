@@ -1,7 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import {
   ALL_EVENT_SCHEMAS,
+  ArtifactMetadataSchema,
   AttentionResponseSchema,
+  CARD_ARTIFACT_MIME_TYPE,
+  CardArtifactSchema,
   DeclarativePushMessageSchema,
   formatEventId,
   HistoryResponseSchema,
@@ -14,7 +17,9 @@ import {
   PushSubscriptionRequestSchema,
   PushUrgencySchema,
   parseBackendStreamEvent,
+  parseCardArtifact,
   parseEventId,
+  parseSafeCardUrl,
   parseSessionStreamEvent,
   ResolveApprovalsRequestSchema,
   ResolveApprovalsResponseSchema,
@@ -489,5 +494,201 @@ describe("USP SSE events: durable vs live, unknown tolerance, and strict known v
     }
 
     expect(Object.keys(ALL_EVENT_SCHEMAS).length).toBe(22);
+  });
+});
+
+describe("declarative card artifact schema (usp/1)", () => {
+  const VALID_CARD = {
+    version: 1 as const,
+    title: "Homelab Snapshot",
+    subtitle: "09:00 UTC",
+    badge: "Healthy",
+    tone: "ok" as const,
+    blocks: [
+      {
+        type: "header" as const,
+        title: "Cluster Summary",
+        subtitle: "2 nodes",
+        badge: "live",
+        tone: "accent" as const,
+      },
+      {
+        type: "fields" as const,
+        items: [
+          { label: "Host", value: "home-nas.example.test", mono: true, copyable: true },
+          { label: "Uptime", value: "42d 6h" },
+        ],
+      },
+      {
+        type: "table" as const,
+        sortable: true,
+        columns: [
+          { key: "service", label: "Service" },
+          { key: "latency", label: "Latency", align: "right" as const },
+        ],
+        rows: [
+          {
+            service: { text: "backup-sync", badge: "ok", tone: "ok" as const, mono: true },
+            latency: 18,
+          },
+          { service: "media-index", latency: 142 },
+        ],
+      },
+      {
+        type: "list" as const,
+        items: [
+          {
+            title: "zfs-scrub",
+            subtitle: "0 repaired bytes",
+            badge: "ok",
+            tone: "ok" as const,
+            mono: true,
+          },
+        ],
+      },
+      {
+        type: "callout" as const,
+        tone: "warn" as const,
+        text: "One retry during overnight compaction.",
+      },
+      {
+        type: "code" as const,
+        label: "check",
+        language: "bash",
+        code: "systemctl --failed",
+      },
+      {
+        type: "section" as const,
+        title: "Level 1",
+        default_open: true,
+        blocks: [
+          {
+            type: "section" as const,
+            title: "Level 2",
+            blocks: [
+              {
+                type: "section" as const,
+                title: "Level 3",
+                blocks: [{ type: "callout" as const, tone: "neutral" as const, text: "Depth 3" }],
+              },
+            ],
+          },
+        ],
+      },
+      {
+        type: "actions" as const,
+        items: [
+          {
+            action: "send_message" as const,
+            label: "Re-run checks",
+            text: "Re-run homelab checks",
+            confirm: true,
+          },
+          { action: "open_artifact" as const, label: "View log", artifact_id: "art_log_01" },
+          { action: "open_url" as const, label: "Docs", url: "https://status.example.test/docs" },
+        ],
+      },
+    ],
+  };
+
+  test("validates kind: 'card' artifact metadata and all card block types up to depth 3", () => {
+    const meta = ArtifactMetadataSchema.safeParse({
+      artifact_id: "art_card_01",
+      kind: "card",
+      title: "Homelab Snapshot",
+      mime_type: CARD_ARTIFACT_MIME_TYPE,
+      byte_size: 512,
+    });
+    expect(meta.success).toBe(true);
+
+    const parsed = CardArtifactSchema.safeParse(VALID_CARD);
+    expect(parsed.success).toBe(true);
+
+    const fromJson = parseCardArtifact(JSON.stringify(VALID_CARD));
+    expect(fromJson.ok).toBe(true);
+  });
+
+  test("rejects section nesting beyond max depth 3", () => {
+    const tooDeep = {
+      version: 1,
+      blocks: [
+        {
+          type: "section",
+          title: "L1",
+          blocks: [
+            {
+              type: "section",
+              title: "L2",
+              blocks: [
+                {
+                  type: "section",
+                  title: "L3",
+                  blocks: [
+                    {
+                      type: "section",
+                      title: "L4",
+                      blocks: [{ type: "callout", tone: "neutral", text: "Too deep" }],
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+    expect(CardArtifactSchema.safeParse(tooDeep).success).toBe(false);
+  });
+
+  test("strictly enforces safe action types, http(s) URLs without credentials, and rejects unknown fields", () => {
+    expect(parseSafeCardUrl("https://status.example.test/path?q=1")).toEqual({
+      href: "https://status.example.test/path?q=1",
+      host: "status.example.test",
+    });
+    expect(parseSafeCardUrl("http://127.0.0.1:4174/")).toEqual({
+      href: "http://127.0.0.1:4174/",
+      host: "127.0.0.1:4174",
+    });
+
+    for (const badUrl of [
+      "javascript:alert(1)",
+      "data:text/html,<script>alert(1)</script>",
+      "file:///etc/passwd",
+      "mailto:pat@example.test",
+      "https://trusted.example.test@evil.example.test/login",
+      "not a url",
+    ]) {
+      expect(parseSafeCardUrl(badUrl)).toBeNull();
+      const res = CardArtifactSchema.safeParse({
+        version: 1,
+        blocks: [{ type: "actions", items: [{ action: "open_url", label: "Bad", url: badUrl }] }],
+      });
+      expect(res.success).toBe(false);
+    }
+
+    // Disallowed approval/script actions are rejected
+    expect(
+      CardArtifactSchema.safeParse({
+        version: 1,
+        blocks: [
+          {
+            type: "actions",
+            items: [{ action: "resolve_approval", label: "Approve", approval_id: "appr_1" }],
+          },
+        ],
+      }).success,
+    ).toBe(false);
+
+    // Unknown extra properties are rejected (strictObject)
+    expect(
+      CardArtifactSchema.safeParse({
+        version: 1,
+        html: "<script>alert(1)</script>",
+        blocks: [],
+      }).success,
+    ).toBe(false);
+
+    // Invalid JSON fails cleanly via parseCardArtifact
+    expect(parseCardArtifact("{broken").ok).toBe(false);
   });
 });

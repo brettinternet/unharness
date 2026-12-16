@@ -5,9 +5,12 @@ import { join, resolve } from "node:path";
 import {
   type ApprovalRequest,
   type AttentionResponse,
+  CARD_ARTIFACT_MIME_TYPE,
+  CardArtifactSchema,
   type HistoryResponse,
   type InfoResponse,
   type ListSessionsResponse,
+  parseCardArtifact,
   parseSseStream,
   type RawSseFrame,
   type ResolveApprovalsResponse,
@@ -18,6 +21,7 @@ import {
   validateStrictCsp,
 } from "@unharness/protocol";
 import {
+  buildSampleCardArtifact,
   NAMED_SCENARIOS,
   type ReferenceServerHandle,
   runCli,
@@ -863,6 +867,69 @@ describe("named deterministic scenarios", () => {
     expect(snapshotFrames[0]?.id).toBe("ep_offline_resume:19");
     expect(snapshotFrames.some((f) => f.event === "message.partial")).toBe(true);
     expect(snapshotFrames.some((f) => f.event === "tool.progress")).toBe(true);
+  });
+
+  test("emits and serves a valid declarative card artifact fixture when prompted with 'card'", async () => {
+    const sample = buildSampleCardArtifact("art_ref_01");
+    expect(CardArtifactSchema.safeParse(sample).success).toBe(true);
+
+    const handle = trackServer(
+      await startReferenceServer({
+        port: 0,
+        dbPath: makeTempDbPath("card.sqlite"),
+      }),
+    );
+    const { token } = await pairBearer(handle, "CardDevice");
+    const headers = {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+    };
+
+    const sendRes = await fetch(`${handle.url}${USP_BASE_PATH}/sessions/main/messages`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        idempotency_key: "01945c90-7a10-7000-8000-000000000099",
+        text: "Show homelab status card",
+      }),
+    });
+    expect(sendRes.status).toBe(202);
+
+    const frames = await collectSseUntil(
+      `${handle.url}${USP_BASE_PATH}/sessions/main/events`,
+      { Authorization: `Bearer ${token}` },
+      (list) => list.some((f) => f.event === "run.finished"),
+      4000,
+    );
+
+    const historyRes = await fetch(`${handle.url}${USP_BASE_PATH}/sessions/main/history?limit=50`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const history = (await historyRes.json()) as HistoryResponse;
+    const cardEvent = history.events.find(
+      (ev) => ev.event === "artifact.created" && (ev.data as { kind?: string }).kind === "card",
+    );
+    expect(cardEvent).toBeDefined();
+    expect(frames.length).toBeGreaterThan(0);
+
+    const meta = cardEvent?.data as {
+      artifact_id: string;
+      kind: string;
+      mime_type: string;
+      inline_preview?: string;
+    };
+    expect(meta.mime_type).toBe(CARD_ARTIFACT_MIME_TYPE);
+    expect(meta.inline_preview).toBeDefined();
+    expect(parseCardArtifact(meta.inline_preview ?? "").ok).toBe(true);
+
+    const bodyRes = await fetch(`${handle.url}${USP_BASE_PATH}/artifacts/${meta.artifact_id}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    expect(bodyRes.status).toBe(200);
+    expect(bodyRes.headers.get("content-type")).toContain(CARD_ARTIFACT_MIME_TYPE);
+    expect(bodyRes.headers.get("content-security-policy")).toBe("sandbox; default-src 'none'");
+    const bodyText = await bodyRes.text();
+    expect(parseCardArtifact(bodyText).ok).toBe(true);
   });
 });
 
