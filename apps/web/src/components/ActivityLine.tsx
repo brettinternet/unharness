@@ -1,4 +1,5 @@
 import { memo, useState } from "react";
+import { useAnimatedPresence } from "../lib/motion";
 import {
   type ActivityRow,
   type ActivityStep,
@@ -40,6 +41,7 @@ const ActivityStepItem = memo(function ActivityStepItem({
   onOpenArtifact?: (artifact: ArtifactRef) => void;
 }) {
   const [open, setOpen] = useState(false);
+  const detailPresence = useAnimatedPresence(open && Boolean(step.detail));
   const expandable = hasStepDetail(step);
   const duration = getStepDuration(step);
   const statusLabel =
@@ -90,57 +92,64 @@ const ActivityStepItem = memo(function ActivityStepItem({
         ) : null}
       </button>
 
-      {open && step.detail ? (
+      {detailPresence.mounted && step.detail ? (
         <div
-          data-activity-step-detail={step.id}
-          className="space-y-1.5 bg-[var(--surface-elevated)] px-3 py-2 text-xs text-[var(--text-secondary)]"
+          className="collapse-grid"
+          data-state={open && detailPresence.visible ? "open" : "closed"}
         >
-          {step.detail.thinkingText ? (
-            <p className="whitespace-pre-wrap break-words leading-[var(--leading-prose)]">
-              {step.detail.thinkingText}
-            </p>
-          ) : null}
-          {step.detail.name ? (
-            <div className="font-mono text-[var(--text-muted)]">{step.detail.name}</div>
-          ) : null}
-          {step.detail.model ? (
-            <div className="font-mono text-[var(--text-muted)]">{step.detail.model}</div>
-          ) : null}
-          {step.detail.argsPreview ? (
-            <pre className="overflow-x-auto rounded-lg bg-[var(--surface-subtle)] p-2 font-mono text-xs text-[var(--text-primary)]">
-              {step.detail.argsPreview}
-            </pre>
-          ) : null}
-          {step.detail.progress ? (
-            <div className="text-[var(--text-secondary)]">{step.detail.progress}</div>
-          ) : null}
-          {step.detail.summary ? (
-            <div className="whitespace-pre-wrap break-words text-[var(--text-primary)]">
-              {step.detail.summary}
+          <div className="collapse-grid-inner">
+            <div
+              data-activity-step-detail={step.id}
+              className="space-y-1.5 bg-[var(--surface-elevated)] px-3 py-2 text-xs text-[var(--text-secondary)]"
+            >
+              {step.detail.thinkingText ? (
+                <p className="whitespace-pre-wrap break-words leading-[var(--leading-prose)]">
+                  {step.detail.thinkingText}
+                </p>
+              ) : null}
+              {step.detail.name ? (
+                <div className="font-mono text-[var(--text-muted)]">{step.detail.name}</div>
+              ) : null}
+              {step.detail.model ? (
+                <div className="font-mono text-[var(--text-muted)]">{step.detail.model}</div>
+              ) : null}
+              {step.detail.argsPreview ? (
+                <pre className="overflow-x-auto rounded-lg bg-[var(--surface-subtle)] p-2 font-mono text-xs text-[var(--text-primary)]">
+                  {step.detail.argsPreview}
+                </pre>
+              ) : null}
+              {step.detail.progress ? (
+                <div className="text-[var(--text-secondary)]">{step.detail.progress}</div>
+              ) : null}
+              {step.detail.summary ? (
+                <div className="whitespace-pre-wrap break-words text-[var(--text-primary)]">
+                  {step.detail.summary}
+                </div>
+              ) : null}
+              {step.detail.artifactId && onOpenArtifact ? (
+                <div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const id = step.detail?.artifactId;
+                      if (!id) return;
+                      const ref = artifacts?.[id] ?? {
+                        artifactId: id,
+                        title: id,
+                        kind: "text" as const,
+                        mimeType: "text/plain; charset=utf-8",
+                        byteSize: 0,
+                      };
+                      onOpenArtifact(ref);
+                    }}
+                    className="touch-target state-transition inline-flex items-center rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-2.5 text-xs font-medium text-[var(--accent)] hover:bg-[var(--accent-subtle)]"
+                  >
+                    Open {artifacts?.[step.detail.artifactId]?.title ?? step.detail.artifactId}
+                  </button>
+                </div>
+              ) : null}
             </div>
-          ) : null}
-          {step.detail.artifactId && onOpenArtifact ? (
-            <div>
-              <button
-                type="button"
-                onClick={() => {
-                  const id = step.detail?.artifactId;
-                  if (!id) return;
-                  const ref = artifacts?.[id] ?? {
-                    artifactId: id,
-                    title: id,
-                    kind: "text" as const,
-                    mimeType: "text/plain; charset=utf-8",
-                    byteSize: 0,
-                  };
-                  onOpenArtifact(ref);
-                }}
-                className="touch-target state-transition inline-flex items-center rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-2.5 text-xs font-medium text-[var(--accent)] hover:bg-[var(--accent-subtle)]"
-              >
-                Open {artifacts?.[step.detail.artifactId]?.title ?? step.detail.artifactId}
-              </button>
-            </div>
-          ) : null}
+          </div>
         </div>
       ) : null}
     </li>
@@ -163,6 +172,7 @@ export const ActivityLine = memo(function ActivityLine({
   onOpenArtifact,
 }: ActivityLineProps) {
   const [expanded, setExpanded] = useState(false);
+  const stepsPresence = useAnimatedPresence(expanded);
 
   return (
     <div
@@ -194,20 +204,27 @@ export const ActivityLine = memo(function ActivityLine({
         <span className="truncate">{row.summary}</span>
       </button>
 
-      {expanded ? (
-        <ul
-          data-activity-steps="true"
-          className="mt-1 overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-canvas)]"
+      {stepsPresence.mounted ? (
+        <div
+          className="collapse-grid"
+          data-state={expanded && stepsPresence.visible ? "open" : "closed"}
         >
-          {row.steps.map((step) => (
-            <ActivityStepItem
-              key={step.id}
-              step={step}
-              artifacts={artifacts}
-              onOpenArtifact={onOpenArtifact}
-            />
-          ))}
-        </ul>
+          <div className="collapse-grid-inner">
+            <ul
+              data-activity-steps="true"
+              className="mt-1 overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-canvas)]"
+            >
+              {row.steps.map((step) => (
+                <ActivityStepItem
+                  key={step.id}
+                  step={step}
+                  artifacts={artifacts}
+                  onOpenArtifact={onOpenArtifact}
+                />
+              ))}
+            </ul>
+          </div>
+        </div>
       ) : null}
     </div>
   );

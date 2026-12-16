@@ -105,8 +105,9 @@ describe("E2E: modern composer, + menu, and mobile keyboard pinning", () => {
         });
         expect(await page.evaluate(() => document.activeElement?.id)).not.toBe("composer-input");
 
-        // Swiping right on the thread opens the mobile drawer; swiping left closes it.
-        await page.evaluate(() => {
+        // Swiping right across the shell tracks the mobile drawer 1:1 with the finger and opens it;
+        // swiping left tracks and closes it.
+        const midDragState = await page.evaluate(async () => {
           const el = document.querySelector('[data-region="thread"]');
           if (!el) throw new Error("Missing thread");
           const makeTouch = (x: number) =>
@@ -114,18 +115,43 @@ describe("E2E: modern composer, + menu, and mobile keyboard pinning", () => {
           el.dispatchEvent(
             new TouchEvent("touchstart", {
               bubbles: true,
-              touches: [makeTouch(48)],
-              changedTouches: [makeTouch(48)],
+              touches: [makeTouch(20)],
+              changedTouches: [makeTouch(20)],
             }),
           );
+          el.dispatchEvent(
+            new TouchEvent("touchmove", {
+              bubbles: true,
+              touches: [makeTouch(42)],
+              changedTouches: [makeTouch(42)],
+            }),
+          );
+          await new Promise((resolve) => requestAnimationFrame(resolve));
+          el.dispatchEvent(
+            new TouchEvent("touchmove", {
+              bubbles: true,
+              touches: [makeTouch(150)],
+              changedTouches: [makeTouch(150)],
+            }),
+          );
+          const panel = document.querySelector<HTMLElement>(
+            '[data-region="nav-drawer"] .drawer-panel',
+          );
+          const snapshot = {
+            dragging: panel?.dataset.dragging ?? null,
+            transform: panel?.style.transform ?? "",
+          };
           el.dispatchEvent(
             new TouchEvent("touchend", {
               bubbles: true,
               touches: [],
-              changedTouches: [makeTouch(160)],
+              changedTouches: [makeTouch(150)],
             }),
           );
+          return snapshot;
         });
+        expect(midDragState.dragging).toBe("true");
+        expect(midDragState.transform).toContain("translate3d(");
         const drawer = page.locator('[data-region="nav-drawer"]');
         await drawer.waitFor({ state: "visible", timeout: 5000 });
         await page.evaluate(() => {
@@ -141,10 +167,17 @@ describe("E2E: modern composer, + menu, and mobile keyboard pinning", () => {
             }),
           );
           el.dispatchEvent(
+            new TouchEvent("touchmove", {
+              bubbles: true,
+              touches: [makeTouch(120)],
+              changedTouches: [makeTouch(120)],
+            }),
+          );
+          el.dispatchEvent(
             new TouchEvent("touchend", {
               bubbles: true,
               touches: [],
-              changedTouches: [makeTouch(60)],
+              changedTouches: [makeTouch(40)],
             }),
           );
         });

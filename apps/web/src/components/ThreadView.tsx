@@ -652,6 +652,7 @@ const SettledRowList = memo(function SettledRowList({
   onUnauthorized?: () => void;
 }) {
   let prevDayKey: string | null = null;
+  const seenOpenCardKeysRef = useRef<Set<string>>(new Set());
 
   return (
     <>
@@ -665,7 +666,21 @@ const SettledRowList = memo(function SettledRowList({
           dayDividerLabel = formatDayDividerLabel(rowTs);
           prevDayKey = dayKey;
         }
-
+        const isApprovalCollapsed =
+          row.kind === "approval" &&
+          (row.resolution !== undefined ||
+            (pendingApprovals !== undefined && !(row.approval.approval_id in pendingApprovals)));
+        const isQuestionCollapsed =
+          row.kind === "question" &&
+          (row.resolution !== undefined ||
+            (openQuestions !== undefined && !(row.question.question_id in openQuestions)));
+        if (
+          (row.kind === "approval" && !isApprovalCollapsed) ||
+          (row.kind === "question" && !isQuestionCollapsed)
+        ) {
+          seenOpenCardKeysRef.current.add(row.key);
+        }
+        const justResolved = seenOpenCardKeysRef.current.has(row.key);
         return (
           <Fragment key={row.key}>
             {dayDividerLabel && dayKey ? (
@@ -700,10 +715,10 @@ const SettledRowList = memo(function SettledRowList({
                 onOpenArtifact={onOpenArtifact}
               />
             ) : row.kind === "approval" ? (
-              row.resolution !== undefined ||
-              (pendingApprovals !== undefined &&
-                !(row.approval.approval_id in pendingApprovals)) ? (
-                <CollapsedApprovalRow row={row} />
+              isApprovalCollapsed ? (
+                <div className={justResolved ? "animate-resolved-settle" : undefined}>
+                  <CollapsedApprovalRow row={row} />
+                </div>
               ) : (
                 <div
                   data-row-kind="approval"
@@ -725,9 +740,10 @@ const SettledRowList = memo(function SettledRowList({
                 </div>
               )
             ) : row.kind === "question" ? (
-              row.resolution !== undefined ||
-              (openQuestions !== undefined && !(row.question.question_id in openQuestions)) ? (
-                <CollapsedQuestionRow row={row} />
+              isQuestionCollapsed ? (
+                <div className={justResolved ? "animate-resolved-settle" : undefined}>
+                  <CollapsedQuestionRow row={row} />
+                </div>
               ) : (
                 <div
                   data-row-kind="question"

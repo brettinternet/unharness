@@ -1,6 +1,6 @@
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useFocusTrap } from "../lib/a11y";
-import { createSwipeHandlers } from "../lib/gestures";
+import { createInteractiveDragHandlers, getEdgeSwipeGuardPx } from "../lib/gestures";
 import {
   disablePushNotifications,
   enablePushNotifications,
@@ -17,6 +17,7 @@ export interface SettingsViewProps {
   backend: BackendState;
   unpairBusy: boolean;
   unpairError: string | null;
+  visualState?: "open" | "closed";
   onUnpair: () => void;
   onClose: () => void;
 }
@@ -218,6 +219,7 @@ export function SettingsView({
   backend,
   unpairBusy,
   unpairError,
+  visualState = "open",
   onUnpair,
   onClose,
 }: SettingsViewProps) {
@@ -254,12 +256,36 @@ export function SettingsView({
 
   const swipeHandlers = useMemo(
     () =>
-      createSwipeHandlers({
-        minStartX: 24,
-        minDistance: 64,
+      createInteractiveDragHandlers({
+        axis: "x",
+        direction: "positive",
+        minStartX: getEdgeSwipeGuardPx,
+        minFlickDistance: 64,
         ignoreHorizontalTargets: true,
-        canStart: () => !confirmOpen,
-        onSwipeRight: onClose,
+        canStart: () => !confirmOpen && !window.matchMedia("(min-width: 768px)").matches,
+        getMaxDistance: () =>
+          settingsDialogRef.current?.getBoundingClientRect().width || window.innerWidth || 390,
+        onDragStart: () => {
+          const el = settingsDialogRef.current;
+          if (el) {
+            el.dataset.dragging = "true";
+            el.style.transform = "translate3d(0, 0, 0)";
+          }
+        },
+        onDragMove: (offsetPx) => {
+          const el = settingsDialogRef.current;
+          if (el) {
+            el.style.transform = `translate3d(${offsetPx}px, 0, 0)`;
+          }
+        },
+        onDragEnd: (committed) => {
+          const el = settingsDialogRef.current;
+          if (el) {
+            delete el.dataset.dragging;
+            el.style.transform = "";
+          }
+          if (committed) onClose();
+        },
       }),
     [confirmOpen, onClose],
   );
@@ -269,11 +295,12 @@ export function SettingsView({
       ref={settingsDialogRef}
       tabIndex={-1}
       data-region="settings"
+      data-state={visualState}
       role="dialog"
       aria-modal="true"
       aria-label="Settings"
       {...swipeHandlers}
-      className="fixed inset-0 z-40 flex flex-col bg-[var(--surface-grouped)] text-[var(--text-primary)]"
+      className="settings-panel fixed inset-0 z-40 flex flex-col bg-[var(--surface-grouped)] text-[var(--text-primary)]"
       style={{
         paddingTop: "env(safe-area-inset-top)",
         paddingBottom: "env(safe-area-inset-bottom)",

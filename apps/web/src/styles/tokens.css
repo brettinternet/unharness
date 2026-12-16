@@ -385,3 +385,158 @@
   background-color: var(--search-active-bg);
   color: inherit;
 }
+
+/* Compositor-only overlay transitions (`docs/design.md` §10: <=150ms, GPU transform/opacity) */
+.drawer-backdrop,
+.sheet-backdrop {
+  opacity: 0;
+  transition: opacity var(--duration-state) var(--ease-state);
+  will-change: opacity;
+}
+
+.drawer-backdrop[data-state="open"],
+.sheet-backdrop[data-state="open"] {
+  opacity: 1;
+}
+
+.drawer-panel {
+  transform: translate3d(-100%, 0, 0);
+  transition: transform var(--duration-state) var(--ease-state);
+  will-change: transform;
+}
+
+.drawer-panel[data-state="open"] {
+  transform: translate3d(0, 0, 0);
+}
+
+.sheet-panel {
+  transform: translate3d(0, 100%, 0);
+  transition: transform var(--duration-state) var(--ease-state);
+  will-change: transform;
+}
+
+.sheet-panel[data-state="open"] {
+  transform: translate3d(0, 0, 0);
+}
+
+/* Base UI Dialog sheets (`data-starting-style` / `data-ending-style`) */
+.dialog-sheet-backdrop {
+  opacity: 1;
+  transition: opacity var(--duration-state) var(--ease-state);
+  will-change: opacity;
+}
+
+.dialog-sheet-backdrop[data-starting-style],
+.dialog-sheet-backdrop[data-ending-style] {
+  opacity: 0;
+}
+
+.dialog-sheet-panel {
+  transform: translate3d(0, 0, 0);
+  transition: transform var(--duration-state) var(--ease-state);
+  will-change: transform;
+}
+
+.dialog-sheet-panel[data-starting-style],
+.dialog-sheet-panel[data-ending-style] {
+  transform: translate3d(0, 100%, 0);
+}
+
+@media (min-width: 768px) {
+  .sheet-panel {
+    transform: none;
+    transition: none;
+    will-change: auto;
+  }
+
+  .dialog-sheet-panel--centered {
+    opacity: 1;
+    transform: translate3d(-50%, -50%, 0) scale(1);
+    transition:
+      opacity var(--duration-state) var(--ease-state),
+      transform var(--duration-state) var(--ease-state);
+  }
+
+  .dialog-sheet-panel--centered[data-starting-style],
+  .dialog-sheet-panel--centered[data-ending-style] {
+    opacity: 0;
+    transform: translate3d(-50%, -48%, 0) scale(0.98);
+  }
+}
+
+.settings-panel {
+  opacity: 0;
+  transform: translate3d(100%, 0, 0);
+  transition:
+    transform var(--duration-state) var(--ease-state),
+    opacity var(--duration-state) var(--ease-state);
+  will-change: transform, opacity;
+}
+
+.settings-panel[data-state="open"] {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+}
+
+@media (min-width: 768px) {
+  .settings-panel {
+    transform: translate3d(0, 6px, 0);
+  }
+
+  .settings-panel[data-state="open"] {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+[data-dragging="true"] {
+  transition: none !important;
+}
+
+@keyframes unharness-pill-in {
+  from {
+    opacity: 0;
+    transform: translate3d(-50%, 6px, 0) scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(-50%, 0, 0) scale(1);
+  }
+}
+
+.animate-pill-in {
+  animation: unharness-pill-in 120ms var(--ease-state) both;
+}
+
+@keyframes unharness-resolved-settle {
+  from {
+    opacity: 0.65;
+    transform: translate3d(0, -3px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.animate-resolved-settle {
+  animation: unharness-resolved-settle var(--duration-state) var(--ease-state) both;
+}
+
+.collapse-grid {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows var(--duration-state) var(--ease-state),
+    opacity var(--duration-state) var(--ease-state);
+}
+
+.collapse-grid[data-state="open"] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.collapse-grid-inner {
+  overflow: hidden;
+  min-height: 0;
+}
