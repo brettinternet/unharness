@@ -2,7 +2,7 @@ import type { QuestionRequest } from "@unharness/protocol";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { focusNeedsYouDock } from "../lib/a11y";
 import { fetchSessionHistory } from "../lib/api";
-import { buildSessionArtifactIndex } from "../lib/artifact-index";
+import { buildSessionArtifactIndex, buildSessionLinkIndex } from "../lib/artifact-index";
 import { buildDraftRevisePrompt } from "../lib/artifacts";
 import {
   extractFilesFromDataTransfer,
@@ -438,6 +438,19 @@ export function Shell({
     () => buildSessionArtifactIndex(settledResult.rows, settledResult.artifacts),
     [settledResult.artifacts, settledResult.rows],
   );
+
+  const sessionLinks = useMemo(
+    () => buildSessionLinkIndex(settledResult.rows),
+    [settledResult.rows],
+  );
+
+  const sessionIndexCount = sessionArtifacts.length + sessionLinks.length;
+  const sessionIndexLabel =
+    sessionArtifacts.length > 0 && sessionLinks.length > 0
+      ? "Session artifacts and links"
+      : sessionLinks.length > 0
+        ? "Session links"
+        : "Session artifacts";
 
   const searchMatches = useMemo(
     () =>
@@ -952,6 +965,7 @@ export function Shell({
     hasMultipleSessions,
     status: backend.connectionState,
     artifactCount: sessionArtifacts.length,
+    linkCount: sessionLinks.length,
     onOpenArtifactIndex: () => setArtifactIndexOpen(true),
     ordered: orderedSessions,
     activeSessionId: sessionId,
@@ -1150,17 +1164,17 @@ export function Shell({
               ) : null}
             </div>
             <div className="-mr-2 ml-auto flex shrink-0 items-center">
-              {sessionArtifacts.length > 0 ? (
+              {sessionIndexCount > 0 ? (
                 <button
                   type="button"
                   data-testid="artifact-index-button"
-                  aria-label="Session artifacts"
+                  aria-label={sessionIndexLabel}
                   aria-expanded={artifactIndexOpen}
                   onClick={() => setArtifactIndexOpen((prev) => !prev)}
                   className="touch-target state-transition flex shrink-0 items-center justify-center gap-1 rounded-xl px-2 text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
                 >
                   <LayersIcon size={18} />
-                  <span className="text-xs font-medium">{sessionArtifacts.length}</span>
+                  <span className="text-xs font-medium">{sessionIndexCount}</span>
                 </button>
               ) : null}
               <button
@@ -1330,6 +1344,7 @@ export function Shell({
           <ArtifactIndexSheet
             open={artifactIndexOpen}
             entries={sessionArtifacts}
+            links={sessionLinks}
             onOpenArtifact={handleOpenArtifact}
             onJumpToRow={handleJumpToArtifactRow}
             onClose={() => setArtifactIndexOpen(false)}
@@ -1364,6 +1379,7 @@ export function Shell({
             ordered={orderedSessions}
             activeSessionId={sessionId}
             artifactCount={sessionArtifacts.length}
+            linkCount={sessionLinks.length}
             onOpenArtifactIndex={() => setArtifactIndexOpen(true)}
             onOpenSearch={handleOpenSearch}
             onOpenSettings={handleOpenSettings}

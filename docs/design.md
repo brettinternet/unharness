@@ -44,20 +44,24 @@ Mobile                               Desktop (>1 session + artifact open)
   a drawer beside it (or full-screen on expand).
 - **Minimal header & unified left navigation:** The top bar holds only the navigation toggle on the
   left (with an unread/attention dot when collapsed), the active session title, and quiet search
-  and session artifact index triggers on the right (the artifact index button appears only when the
-  active session has artifacts or drafts). On mobile the toggle opens a slide-over left drawer; on
-  desktop it expands the left sidebar (persisted locally across refreshes), and while the sidebar is
-  open the desktop collapse button sits inside the sidebar header beside the `Unharness` brand mark
-  rather than repeating in the main header. Sessions appear in the drawer/sidebar only when the
-  backend lists more than one, pinned sessions first (client-local), then recency, and a small
-  inline dot for work in progress without reordering rows. `Cmd+K` opens the command palette in
-  both single-session and multi-session modes (switching sessions when there is more than one, and
-  jumping to Session artifacts, Search thread, or Settings).
-  A compact session artifact index (accessible from the header, drawer/sidebar, or `Cmd+K`) lists
-  every artifact and draft created in the active session so users can open or jump directly to any
-  item without scrolling through the full thread. Settings lives in the drawer/sidebar footer and
-  opens a dedicated grouped Settings view (Appearance, Notifications with Encrypted previews,
-  Connection, Shortcuts on desktop, and confirmed device unpairing).
+  and session Artifacts & Links index triggers on the right (the `LayersIcon` index button appears
+  only when the active session has user-facing artifacts, drafts, or shared links, showing their
+  combined count). On mobile the toggle opens a slide-over left drawer; on desktop it expands the
+  left sidebar (persisted locally across refreshes), and while the sidebar is open the desktop
+  collapse button sits inside the sidebar header beside the `Unharness` brand mark rather than
+  repeating in the main header. Sessions appear in the drawer/sidebar only when the backend lists
+  more than one, pinned sessions first (client-local), then recency, and a small inline dot for
+  work in progress without reordering rows. `Cmd+K` opens the command palette in both
+  single-session and multi-session modes (switching sessions when there is more than one, and
+  jumping to Session artifacts & links, Search thread, or Settings).
+  A compact session Artifacts & Links index (accessible from the header, drawer/sidebar, or
+  `Cmd+K`) lists user-facing artifacts/drafts and deduplicated safe `http:`/`https:` links from
+  settled messages behind segmented `Artifacts` / `Links` tabs when both exist (or directly when
+  only one has items), with per-tab filtering, direct open, and jump-to-row navigation. Raw
+  tool-output overflow artifacts referenced only by activity/tool steps stay out of the default
+  Artifacts list and remain openable from their expanded activity step. Settings lives in the
+  drawer/sidebar footer and opens a dedicated grouped Settings view (Appearance, Notifications with
+  Encrypted previews, Connection, Shortcuts on desktop, and confirmed device unpairing).
 - **Empty and loading states carry no copy.** An empty thread is the composer. A cached thread
   renders at once and reconciles underneath; there are no skeletons or full-screen spinners.
 - **Path-based deep linking:** `/` opens the `default` (or last-opened) session, `/s/<session_id>`

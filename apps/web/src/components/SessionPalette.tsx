@@ -9,6 +9,7 @@ export interface SessionPaletteProps {
   ordered: OrderedSessions;
   activeSessionId: string;
   artifactCount?: number;
+  linkCount?: number;
   onOpenArtifactIndex?: () => void;
   onOpenSearch?: () => void;
   onOpenSettings?: () => void;
@@ -38,6 +39,7 @@ export function SessionPalette({
   ordered,
   activeSessionId,
   artifactCount = 0,
+  linkCount = 0,
   onOpenArtifactIndex,
   onOpenSearch,
   onOpenSettings,
@@ -62,12 +64,19 @@ export function SessionPalette({
     }
 
     const actions: PaletteActionItem[] = [];
-    if (artifactCount > 0 && onOpenArtifactIndex) {
+    const indexCount = artifactCount + linkCount;
+    if (indexCount > 0 && onOpenArtifactIndex) {
+      const label =
+        artifactCount > 0 && linkCount > 0
+          ? "Session artifacts & links"
+          : linkCount > 0
+            ? "Session links"
+            : "Session artifacts";
       actions.push({
         kind: "action",
         id: "artifacts",
-        label: "Session artifacts",
-        badge: String(artifactCount),
+        label,
+        badge: String(indexCount),
         testId: "palette-artifact-index-button",
         run: onOpenArtifactIndex,
       });
@@ -101,6 +110,7 @@ export function SessionPalette({
   }, [
     artifactCount,
     hasMultipleSessions,
+    linkCount,
     onOpenArtifactIndex,
     onOpenSearch,
     onOpenSettings,

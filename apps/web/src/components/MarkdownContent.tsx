@@ -1,7 +1,9 @@
 import {
   Fragment,
+  lazy,
   memo,
   type ReactNode,
+  Suspense,
   useCallback,
   useEffect,
   useMemo,
@@ -23,7 +25,10 @@ import { useCopyFeedback } from "../lib/useCopyFeedback";
 import { HighlightedCode } from "./HighlightedCode";
 import { CheckIcon, ChevronDownIcon, ChevronUpIcon, CopyIcon } from "./Icons";
 import { MathContent } from "./MathContent";
-import { MermaidBlock } from "./MermaidBlock";
+
+const MermaidBlock = lazy(() =>
+  import("./MermaidBlock").then((m) => ({ default: m.MermaidBlock })),
+);
 
 const CODE_COLLAPSE_THRESHOLD = 40;
 const CODE_COLLAPSE_PREVIEW_LINES = 20;
@@ -414,7 +419,20 @@ function renderBlock(block: MarkdownBlock, keyPrefix: string, nested = false): R
     case "code":
       return <CodeBlock lang={block.lang} code={block.code} />;
     case "mermaid":
-      return <MermaidBlock code={block.code} closed={block.closed} />;
+      return (
+        <Suspense
+          fallback={
+            <div
+              data-mermaid-block="true"
+              className="my-2 overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-code)] px-3 py-2 text-xs text-[var(--text-muted)]"
+            >
+              Diagram
+            </div>
+          }
+        >
+          <MermaidBlock code={block.code} closed={block.closed} />
+        </Suspense>
+      );
     case "math":
       return <MathContent tex={block.tex} displayMode />;
     case "blockquote":

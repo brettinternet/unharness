@@ -2,10 +2,17 @@ import { afterEach, describe, expect, test } from "bun:test";
 import type { DurableEventEnvelope } from "@unharness/protocol";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { ActivityLine } from "../components/ActivityLine";
+import { ArtifactIndexSheet } from "../components/ArtifactIndexSheet";
 import { ArtifactBodyContent, DiffView, JsonArtifactView } from "../components/ArtifactViewer";
 import { DraftCard } from "../components/DraftCard";
 import { InlineArtifactPreview } from "../components/InlineArtifactPreview";
-import { buildSessionArtifactIndex, filterSessionArtifacts } from "../lib/artifact-index";
+import {
+  buildSessionArtifactIndex,
+  buildSessionLinkIndex,
+  filterSessionArtifacts,
+  filterSessionLinks,
+} from "../lib/artifact-index";
 import {
   clampLightboxPan,
   computePinchTransform,
@@ -680,5 +687,254 @@ describe("ArtifactViewer rich renderers (JSON tree, CSV/TSV table, enhanced diff
     expect(filterSessionArtifacts(index, "diff").map((e) => e.artifact.artifactId)).toEqual([
       "art_diff",
     ]);
+  });
+
+  test("excludes raw tool-output overflow artifacts from default index while keeping them openable in ActivityLine", () => {
+    const events: DurableEventEnvelope[] = [
+      {
+        event: "tool.started",
+        data: {
+          seq: 1,
+          ts: "2026-12-16T02:00:00.000Z",
+          run_id: "r1",
+          tool_call_id: "tc1",
+          name: "web_search",
+          display: "Search docs",
+        },
+      },
+      {
+        event: "artifact.created",
+        data: {
+          seq: 2,
+          ts: "2026-12-16T02:00:01.000Z",
+          artifact_id: "art_tool_dump",
+          kind: "json",
+          title: "web_search output",
+          mime_type: "application/json",
+          byte_size: 4096,
+        },
+      },
+      {
+        event: "tool.completed",
+        data: {
+          seq: 3,
+          ts: "2026-12-16T02:00:02.000Z",
+          run_id: "r1",
+          tool_call_id: "tc1",
+          status: "ok",
+          summary: "5 results",
+          artifact_id: "art_tool_dump",
+        },
+      },
+      {
+        event: "artifact.created",
+        data: {
+          seq: 4,
+          ts: "2026-12-16T02:00:03.000Z",
+          artifact_id: "art_shared",
+          kind: "markdown",
+          title: "Summary.md",
+          mime_type: "text/markdown",
+          byte_size: 300,
+        },
+      },
+      {
+        event: "tool.started",
+        data: {
+          seq: 5,
+          ts: "2026-12-16T02:00:04.000Z",
+          run_id: "r1",
+          tool_call_id: "tc2",
+          name: "write_report",
+          display: "Write summary",
+        },
+      },
+      {
+        event: "tool.completed",
+        data: {
+          seq: 6,
+          ts: "2026-12-16T02:00:05.000Z",
+          run_id: "r1",
+          tool_call_id: "tc2",
+          status: "ok",
+          artifact_id: "art_shared",
+        },
+      },
+      {
+        event: "message.created",
+        data: {
+          seq: 7,
+          ts: "2026-12-16T02:00:06.000Z",
+          message_id: "m1",
+          role: "assistant",
+          origin: "user",
+          parts: [
+            { type: "text", text: "Here is the summary." },
+            { type: "artifact", artifact_id: "art_shared" },
+          ],
+        },
+      },
+    ];
+
+    const timeline = buildSettledTimeline(events);
+    const index = buildSessionArtifactIndex(timeline.rows, timeline.artifacts);
+
+    // Tool-only overflow dump is excluded; artifact attached to a message stays indexed.
+    expect(index.map((e) => e.artifact.artifactId)).toEqual(["art_shared"]);
+    expect(index[0]?.rowKey).toBe("msg:m1:7");
+
+    // The tool-output artifact remains in timeline.artifacts and openable from ActivityLine.
+    expect(timeline.artifacts.art_tool_dump?.title).toBe("web_search output");
+    const activityRow = timeline.rows.find((row) => row.kind === "activity");
+    expect(activityRow?.kind).toBe("activity");
+    if (activityRow?.kind === "activity") {
+      const singleStepRow = { ...activityRow, steps: activityRow.steps.slice(0, 1) };
+      const html = renderToStaticMarkup(
+        createElement(ActivityLine, {
+          row: singleStepRow,
+          defaultExpanded: true,
+          artifacts: timeline.artifacts,
+          onOpenArtifact: () => {},
+        }),
+      );
+      expect(html).toContain("Open web_search output");
+    }
+  });
+
+  test("buildSessionLinkIndex extracts safe http/https links, strips www. for displayHost, deduplicates newest-first, and filters", () => {
+    const events: DurableEventEnvelope[] = [
+      {
+        event: "message.created",
+        data: {
+          seq: 1,
+          ts: "2026-12-16T03:00:00.000Z",
+          message_id: "m1",
+          role: "assistant",
+          origin: "user",
+          parts: [
+            {
+              type: "text",
+              text: [
+                "Read [Old Docs](https://www.example.com/docs) and [Mail](mailto:hi@example.com).",
+                "Ignore [XSS](javascript:alert(1)) and `https://ignored-inline.example.com`.",
+                "```",
+                "https://ignored-codeblock.example.com",
+                "```",
+              ].join("\n\n"),
+            },
+          ],
+        },
+      },
+      {
+        event: "message.created",
+        data: {
+          seq: 2,
+          ts: "2026-12-16T03:01:00.000Z",
+          message_id: "m2",
+          role: "user",
+          origin: "user",
+          parts: [
+            {
+              type: "text",
+              text: "Check http://status.example.test/incident and **[Updated Docs](https://www.example.com/docs)**",
+            },
+          ],
+        },
+      },
+    ];
+
+    const timeline = buildSettledTimeline(events);
+    const links = buildSessionLinkIndex(timeline.rows);
+
+    expect(links).toEqual([
+      {
+        href: "https://www.example.com/docs",
+        host: "www.example.com",
+        displayHost: "example.com",
+        label: "Updated Docs",
+        rowKey: "msg:m2:2",
+        seq: 2,
+      },
+      {
+        href: "http://status.example.test/incident",
+        host: "status.example.test",
+        displayHost: "status.example.test",
+        label: "http://status.example.test/incident",
+        rowKey: "msg:m2:2",
+        seq: 2,
+      },
+    ]);
+
+    expect(filterSessionLinks(links, "updated").map((l) => l.href)).toEqual([
+      "https://www.example.com/docs",
+    ]);
+    expect(filterSessionLinks(links, "status.example").map((l) => l.href)).toEqual([
+      "http://status.example.test/incident",
+    ]);
+    expect(filterSessionLinks(links, "/docs").map((l) => l.href)).toEqual([
+      "https://www.example.com/docs",
+    ]);
+  });
+
+  test("ArtifactIndexSheet renders segmented tabs when both exist, and safe external Link rows with Jump", () => {
+    const sampleArtifact: ArtifactRef = {
+      artifactId: "art_1",
+      title: "Report.md",
+      kind: "markdown",
+      mimeType: "text/markdown",
+      byteSize: 256,
+    };
+    const artifactEntries = [{ artifact: sampleArtifact, rowKey: "msg:m1:1", seq: 1 }];
+    const linkEntries = [
+      {
+        href: "https://www.example.com/guide",
+        host: "www.example.com",
+        displayHost: "example.com",
+        label: "User Guide",
+        rowKey: "msg:m2:2",
+        seq: 2,
+      },
+    ];
+
+    // Both present: renders segmented tabs defaulting to Artifacts.
+    const bothHtml = renderToStaticMarkup(
+      createElement(ArtifactIndexSheet, {
+        open: true,
+        entries: artifactEntries,
+        links: linkEntries,
+        onOpenArtifact: () => {},
+        onJumpToRow: () => {},
+        onClose: () => {},
+      }),
+    );
+    expect(bothHtml).toContain('role="tablist"');
+    expect(bothHtml).toContain('data-testid="artifact-index-tab-artifacts"');
+    expect(bothHtml).toContain('data-testid="artifact-index-tab-links"');
+    expect(bothHtml).toContain('data-active-tab="artifacts"');
+    expect(bothHtml).toContain("Report.md");
+    expect(bothHtml).toContain('data-testid="artifact-index-filter"');
+    expect(bothHtml).toContain("text-base");
+
+    // Links only (or Links tab active): renders safe external link + stripped displayHost pill + Jump.
+    const linksOnlyHtml = renderToStaticMarkup(
+      createElement(ArtifactIndexSheet, {
+        open: true,
+        entries: [],
+        links: linkEntries,
+        onOpenArtifact: () => {},
+        onJumpToRow: () => {},
+        onClose: () => {},
+      }),
+    );
+    expect(linksOnlyHtml).not.toContain('role="tablist"');
+    expect(linksOnlyHtml).toContain('data-active-tab="links"');
+    expect(linksOnlyHtml).toContain('data-testid="artifact-index-link-row"');
+    expect(linksOnlyHtml).toContain('href="https://www.example.com/guide"');
+    expect(linksOnlyHtml).toContain('target="_blank"');
+    expect(linksOnlyHtml).toContain('rel="noopener noreferrer nofollow"');
+    expect(linksOnlyHtml).toContain('data-testid="artifact-index-link-host"');
+    expect(linksOnlyHtml).toContain(">example.com<");
+    expect(linksOnlyHtml).toContain('data-testid="artifact-index-jump"');
+    expect(linksOnlyHtml).toContain('aria-label="Jump to User Guide in thread"');
   });
 });

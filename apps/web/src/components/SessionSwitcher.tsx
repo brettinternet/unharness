@@ -170,6 +170,7 @@ interface NavContentProps extends SessionListProps {
   hasMultipleSessions: boolean;
   status: ConnectionState;
   artifactCount?: number;
+  linkCount?: number;
   onOpenArtifactIndex?: () => void;
   onOpenPalette: () => void;
   onOpenSettings: () => void;
@@ -189,6 +190,7 @@ function NavContent({
   hasMultipleSessions,
   status,
   artifactCount = 0,
+  linkCount = 0,
   onOpenArtifactIndex,
   ordered,
   activeSessionId,
@@ -199,6 +201,19 @@ function NavContent({
   onCollapseSidebar,
   onClose,
 }: NavContentProps) {
+  const indexCount = artifactCount + linkCount;
+  const indexLabel =
+    artifactCount > 0 && linkCount > 0
+      ? "Artifacts & Links"
+      : linkCount > 0
+        ? "Links"
+        : "Artifacts";
+  const indexAriaLabel =
+    artifactCount > 0 && linkCount > 0
+      ? "Session artifacts and links"
+      : linkCount > 0
+        ? "Session links"
+        : "Session artifacts";
   return (
     <>
       <div className="flex h-12 shrink-0 items-center gap-2 border-b border-[var(--border-subtle)] px-3">
@@ -250,17 +265,17 @@ function NavContent({
         ) : null}
       </nav>
       <div className="sticky bottom-0 shrink-0 border-t border-[var(--border-subtle)] bg-[var(--surface-canvas)] p-2">
-        {artifactCount > 0 && onOpenArtifactIndex ? (
+        {indexCount > 0 && onOpenArtifactIndex ? (
           <button
             type="button"
             data-testid="nav-artifact-index-button"
-            aria-label="Session artifacts"
+            aria-label={indexAriaLabel}
             onClick={onOpenArtifactIndex}
             className="touch-target state-transition flex w-full items-center gap-2 rounded-xl px-2.5 text-left text-sm font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
           >
             <LayersIcon size={18} />
-            <span className="flex-1">Artifacts</span>
-            <span className="text-xs font-normal text-[var(--text-muted)]">{artifactCount}</span>
+            <span className="flex-1">{indexLabel}</span>
+            <span className="text-xs font-normal text-[var(--text-muted)]">{indexCount}</span>
           </button>
         ) : null}
         <button
