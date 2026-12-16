@@ -61,7 +61,7 @@ Mobile                               Desktop (>1 session + artifact open)
   tool-output overflow artifacts referenced only by activity/tool steps stay out of the default
   Artifacts list and remain openable from their expanded activity step. Settings lives in the
   drawer/sidebar footer and opens a dedicated grouped Settings view (Appearance, Notifications with
-  Encrypted previews, Connection, Shortcuts on desktop, and confirmed device unpairing).
+  Message previews, Connection, Shortcuts on desktop, and confirmed device unpairing).
 - **Empty and loading states carry no copy.** An empty thread is the composer. A cached thread
   renders at once and reconciles underneath; there are no skeletons or full-screen spinners.
 - **Path-based deep linking:** `/` opens the `default` (or last-opened) session, `/s/<session_id>`

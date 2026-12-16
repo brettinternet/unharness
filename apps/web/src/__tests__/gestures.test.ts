@@ -1,6 +1,10 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import type { TouchEvent as ReactTouchEvent } from "react";
-import { createInteractiveDragHandlers, getEdgeSwipeGuardPx } from "../lib/gestures";
+import {
+  attachStandaloneEdgeSwipeGuard,
+  createInteractiveDragHandlers,
+  getEdgeSwipeGuardPx,
+} from "../lib/gestures";
 import {
   attachNonPassiveTouchMoveGuard,
   attachScrollableSheetDragGuard,
@@ -256,5 +260,28 @@ describe("mobile sheet non-passive touchmove guards", () => {
 
     detach();
     expect(el.getListeners("touchmove")).toHaveLength(0);
+  });
+
+  it("attachStandaloneEdgeSwipeGuard prevents native back-swipe on left-edge touches only when enabled", () => {
+    const el = createFakeElement();
+    let enabled = true;
+    const detach = attachStandaloneEdgeSwipeGuard(el as unknown as HTMLElement, {
+      isEnabled: () => enabled,
+    });
+
+    const registered = el.getListeners("touchstart");
+    expect(registered).toHaveLength(1);
+    expect(registered[0]?.options?.passive).toBe(false);
+
+    // Left-edge touch prevents default (blocks iOS WKWebView edge back-swipe).
+    expect(el.dispatch("touchstart", 12, 200)).toBe(true);
+    // Mid-screen touch is never prevented.
+    expect(el.dispatch("touchstart", 80, 200)).toBe(false);
+    // Disabled guard does not prevent default.
+    enabled = false;
+    expect(el.dispatch("touchstart", 12, 200)).toBe(false);
+
+    detach();
+    expect(el.getListeners("touchstart")).toHaveLength(0);
   });
 });

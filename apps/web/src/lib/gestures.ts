@@ -315,3 +315,45 @@ export function createInteractiveDragHandlers(options: InteractiveDragOptions) {
     },
   };
 }
+
+const STANDALONE_EDGE_SKIP_SELECTOR =
+  'button, a, input, textarea, select, label, [role="button"], [data-no-swipe], header';
+const STANDALONE_EDGE_GUARD_WIDTH_PX = 28;
+
+/**
+ * Prevent iOS standalone PWA (`WKWebView`) from hijacking left-edge swipes as native
+ * back-history navigation (for example after a Declarative Web Push notification navigates
+ * the window to `/s/<session>/<target>`), so our interactive sidebar drawer drag wins instead.
+ *
+ * Touch events still propagate normally to React's `onTouchStart`/`onTouchMove`/`onTouchEnd`.
+ */
+export function attachStandaloneEdgeSwipeGuard(
+  element: HTMLElement,
+  options: {
+    edgeWidthPx?: number;
+    isEnabled: () => boolean;
+  },
+): () => void {
+  const edgeWidthPx = options.edgeWidthPx ?? STANDALONE_EDGE_GUARD_WIDTH_PX;
+
+  const onTouchStart = (event: TouchEvent) => {
+    if (!event.cancelable || event.touches.length !== 1 || !options.isEnabled()) {
+      return;
+    }
+    const touch = event.touches[0];
+    if (!touch || touch.clientX > edgeWidthPx) {
+      return;
+    }
+    const target =
+      typeof Element !== "undefined" && event.target instanceof Element ? event.target : null;
+    if (target?.closest(STANDALONE_EDGE_SKIP_SELECTOR)) {
+      return;
+    }
+    event.preventDefault();
+  };
+
+  element.addEventListener("touchstart", onTouchStart, { passive: false });
+  return () => {
+    element.removeEventListener("touchstart", onTouchStart);
+  };
+}

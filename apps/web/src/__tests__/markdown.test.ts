@@ -527,3 +527,61 @@ describe("Mermaid diagram parsing and SVG sanitization", () => {
     expect(clean).toContain("<rect");
   });
 });
+
+describe("Inline emphasis with code spans, nested asterisks, and <details> disclosures", () => {
+  test("parses bold/italic/links containing inline code without leaking raw asterisks", () => {
+    const boldWithCode = renderMd("**Apple Reminders (`reminders_add`)** is default");
+    expect(boldWithCode).toContain('<strong class="font-semibold">Apple Reminders (<code');
+    expect(boldWithCode).toContain("reminders_add</code>)</strong>");
+    expect(boldWithCode).not.toContain("**");
+
+    const codeOnlyBold = renderMd("**`status`**");
+    expect(codeOnlyBold).toContain('<strong class="font-semibold"><code');
+    expect(codeOnlyBold).not.toContain("**");
+
+    const linkWithCode = renderMd("[`file.ts`](https://example.com/file.ts)");
+    expect(linkWithCode).toContain("<a ");
+    expect(linkWithCode).toContain("file.ts</code>");
+  });
+
+  test("handles triple and nested asterisk emphasis cleanly", () => {
+    const triple = renderMd("***bold italic***");
+    expect(triple).toContain('<strong class="font-semibold"><em>bold italic</em></strong>');
+    expect(triple).not.toContain("*");
+
+    const trailingItalic = renderMd("**Prefix *Title***");
+    expect(trailingItalic).toContain(
+      '<strong class="font-semibold">Prefix <em>Title</em></strong>',
+    );
+    expect(trailingItalic).not.toContain("*");
+
+    const leadingItalic = renderMd("***Title* (2026):** note");
+    expect(leadingItalic).toContain(
+      '<strong class="font-semibold"><em>Title</em> (2026):</strong> note',
+    );
+    expect(leadingItalic).not.toContain("*");
+  });
+
+  test("parses <details><summary> into safe collapsible disclosure blocks and strips injected HTML", () => {
+    const md = [
+      "<details>",
+      "<summary>More **details** <script>alert(1)</script></summary>",
+      "- **Item:** `value`",
+      "</details>",
+    ].join("\n");
+
+    const blocks = splitMarkdownBlocks(md);
+    expect(blocks).toHaveLength(1);
+    const parsed = parseMarkdownBlock(blocks[0] ?? "");
+    expect(parsed.type).toBe("details");
+
+    const html = renderMd(md);
+    expect(html).toContain("<details");
+    expect(html).toContain("<summary");
+    expect(html).toContain('More <strong class="font-semibold">details</strong>');
+    expect(html).toContain('<strong class="font-semibold">Item:</strong>');
+    expect(html).toContain("value</code>");
+    expect(html).not.toMatch(/<script\b/i);
+    expect(html).not.toContain("alert(1)");
+  });
+});

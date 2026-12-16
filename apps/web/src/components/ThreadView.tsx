@@ -353,9 +353,12 @@ const MessageRowView = memo(function MessageRowView({
         data-search-match={searchMatchAttr}
         data-search-highlighted={searchHighlightAttr}
         title={fullTimestamp ?? undefined}
-        className="thread-row whitespace-pre-wrap break-words rounded-xl bg-[var(--surface-elevated)] px-3 py-1.5 text-xs text-[var(--text-secondary)]"
+        className="thread-row break-words rounded-xl bg-[var(--surface-elevated)] px-3 py-1.5 text-xs leading-[var(--leading-ui)] text-[var(--text-secondary)]"
       >
-        {row.text}
+        <MarkdownContent
+          text={row.text}
+          className="text-xs leading-[var(--leading-ui)] text-[var(--text-secondary)]"
+        />
       </div>
     );
   }

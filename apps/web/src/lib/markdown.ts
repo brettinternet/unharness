@@ -42,6 +42,7 @@ export type MarkdownBlock =
   | { type: "math"; tex: string }
   | { type: "blockquote"; blocks: MarkdownBlock[] }
   | { type: "callout"; kind: CalloutKind; blocks: MarkdownBlock[] }
+  | { type: "details"; summary: InlineNode[]; blocks: MarkdownBlock[] }
   | { type: "list"; ordered: boolean; start: number; items: MarkdownListItem[] }
   | { type: "hr" }
   | {
@@ -180,6 +181,7 @@ export function splitMarkdownBlocks(markdown: string): string[] {
   let fenceChar: "`" | "~" | null = null;
   let fenceLen = 0;
   let inMathBlock = false;
+  let detailsDepth = 0;
 
   const flush = () => {
     if (current.length === 0) return;
@@ -191,6 +193,31 @@ export function splitMarkdownBlocks(markdown: string): string[] {
   };
 
   for (const line of lines) {
+    if (detailsDepth > 0) {
+      current.push(line);
+      if (fenceChar !== null) {
+        const closeMatch = new RegExp(`^ {0,3}${fenceChar}{${fenceLen},}\\s*$`).exec(line);
+        if (closeMatch) {
+          fenceChar = null;
+          fenceLen = 0;
+        }
+        continue;
+      }
+      const openInnerFence = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+      if (openInnerFence?.[1]) {
+        fenceChar = openInnerFence[1][0] as "`" | "~";
+        fenceLen = openInnerFence[1].length;
+        continue;
+      }
+      const opens = (line.match(/<details(?:\s[^>]*)?>/gi) ?? []).length;
+      const closes = (line.match(/<\/details\s*>/gi) ?? []).length;
+      detailsDepth = Math.max(0, detailsDepth + opens - closes);
+      if (detailsDepth === 0) {
+        flush();
+      }
+      continue;
+    }
+
     if (fenceChar !== null) {
       current.push(line);
       const closeMatch = new RegExp(`^ {0,3}${fenceChar}{${fenceLen},}\\s*$`).exec(line);
@@ -217,6 +244,19 @@ export function splitMarkdownBlocks(markdown: string): string[] {
       fenceChar = openFence[1][0] as "`" | "~";
       fenceLen = openFence[1].length;
       current.push(line);
+      continue;
+    }
+
+    if (/^ {0,3}<details(?:\s[^>]*)?>/i.test(line)) {
+      flush();
+      const opens = (line.match(/<details(?:\s[^>]*)?>/gi) ?? []).length;
+      const closes = (line.match(/<\/details\s*>/gi) ?? []).length;
+      if (opens <= closes) {
+        blocks.push(line.trim());
+      } else {
+        detailsDepth = opens - closes;
+        current.push(line);
+      }
       continue;
     }
 
@@ -491,6 +531,25 @@ export function parseMarkdownBlock(blockText: string): MarkdownBlock {
     };
   }
 
+  // 1c. Collapsible disclosure (`<details><summary>Title</summary>...</details>`).
+  // Parsed into structured safe AST nodes (zero raw HTML pass-through).
+  if (/^ {0,3}<details(?:\s[^>]*)?>/i.test(blockText)) {
+    const innerRaw = blockText
+      .replace(/^ {0,3}<details(?:\s[^>]*)?>/i, "")
+      .replace(/<\/details\s*>\s*$/i, "");
+    const summaryMatch = /^\s*<summary(?:\s[^>]*)?>([\s\S]*?)<\/summary\s*>/i.exec(innerRaw);
+    const rawSummary = summaryMatch?.[1]?.trim() ?? "";
+    const rawBody = summaryMatch ? innerRaw.slice(summaryMatch[0].length).trim() : innerRaw.trim();
+    const summary = parseInlineMarkdown(rawSummary.length > 0 ? rawSummary : "Details");
+    const innerBlocks =
+      rawBody.length > 0 ? splitMarkdownBlocks(rawBody).map(parseMarkdownBlock) : [];
+    return {
+      type: "details",
+      summary: summary.length > 0 ? summary : [{ type: "text", text: "Details" }],
+      blocks: innerBlocks,
+    };
+  }
+
   // 2. Horizontal rule
   if (lines.length === 1 && /^ {0,3}(?:[-*_]\s*){3,}$/.test(first)) {
     return { type: "hr" };
@@ -608,30 +667,85 @@ function extractUrlFromDestination(rawDest: string): string {
   return spaceIdx === -1 ? trimmed : trimmed.slice(0, spaceIdx);
 }
 
+const INLINE_PLACEHOLDER_RE = /\uE000INL(\d+)\uE001/g;
+
+function restoreInlinePlaceholders(
+  nodes: readonly InlineNode[],
+  placeholders: readonly InlineNode[],
+): InlineNode[] {
+  if (placeholders.length === 0) return [...nodes];
+  const out: InlineNode[] = [];
+  for (const node of nodes) {
+    switch (node.type) {
+      case "text": {
+        if (!node.text.includes("\uE000INL")) {
+          out.push(node);
+          break;
+        }
+        let lastIndex = 0;
+        INLINE_PLACEHOLDER_RE.lastIndex = 0;
+        for (
+          let match = INLINE_PLACEHOLDER_RE.exec(node.text);
+          match !== null;
+          match = INLINE_PLACEHOLDER_RE.exec(node.text)
+        ) {
+          if (match.index > lastIndex) {
+            out.push({ type: "text", text: node.text.slice(lastIndex, match.index) });
+          }
+          const idx = Number(match[1]);
+          const replacement = placeholders[idx];
+          if (replacement) {
+            out.push(replacement);
+          }
+          lastIndex = match.index + match[0].length;
+        }
+        if (lastIndex < node.text.length) {
+          out.push({ type: "text", text: node.text.slice(lastIndex) });
+        }
+        break;
+      }
+      case "strong":
+      case "em":
+      case "del":
+        out.push({
+          type: node.type,
+          children: restoreInlinePlaceholders(node.children, placeholders),
+        });
+        break;
+      case "link":
+        out.push({
+          ...node,
+          children: restoreInlinePlaceholders(node.children, placeholders),
+        });
+        break;
+      default:
+        out.push(node);
+        break;
+    }
+  }
+  return out;
+}
+
 /** Parse inline Markdown into safe `InlineNode[]`. */
 export function parseInlineMarkdown(rawText: string, depth = 0): InlineNode[] {
   if (rawText.length === 0) return [];
 
-  // Preserve inline code spans verbatim before stripping raw HTML from surrounding text.
-  const nodes: InlineNode[] = [];
-  let cursor = 0;
-
-  const pushNonMathSegment = (segment: string) => {
-    if (segment.length === 0) return;
-    const cleaned = stripRawHtml(segment);
-    if (cleaned.length === 0) return;
-    nodes.push(...parseInlineNoCode(cleaned, depth));
+  // Mask inline code spans (`` `...` ``) and inline math (`$...$` / `$$...$$`) into opaque
+  // placeholders before stripping raw HTML and parsing emphasis/links so constructs like
+  // `**Apple Reminders (`reminders_add`)**`, `[`file.ts`](url)`, and `**$x + y$**` stay intact.
+  const placeholders: InlineNode[] = [];
+  const addPlaceholder = (node: InlineNode): string => {
+    const idx = placeholders.length;
+    placeholders.push(node);
+    return `\uE000INL${idx}\uE001`;
   };
 
-  // Preserve inline math (`$...$` and `$$...$$`) verbatim before stripping raw HTML from
-  // surrounding text so comparisons like `$a < b$` stay intact while math renders via safe MathML.
-  const pushPlainSegment = (segment: string) => {
-    if (segment.length === 0) return;
-    if (!segment.includes("$")) {
-      pushNonMathSegment(segment);
-      return;
+  const maskMathInSegment = (segment: string): string => {
+    if (segment.length === 0 || !segment.includes("$")) {
+      return segment;
     }
 
+    let out = "";
     let plainStart = 0;
     let i = 0;
 
@@ -665,9 +779,9 @@ export function parseInlineMarkdown(rawText: string, depth = 0): InlineNode[] {
           const tex = segment.slice(i + 2, closeIdx).trim();
           if (tex.length > 0) {
             if (i > plainStart) {
-              pushNonMathSegment(segment.slice(plainStart, i));
+              out += segment.slice(plainStart, i);
             }
-            nodes.push({ type: "math", tex, display: true });
+            out += addPlaceholder({ type: "math", tex, display: true });
             i = closeIdx + 2;
             plainStart = i;
             continue;
@@ -711,9 +825,9 @@ export function parseInlineMarkdown(rawText: string, depth = 0): InlineNode[] {
       if (matchedClose !== -1) {
         const tex = segment.slice(i + 1, matchedClose);
         if (i > plainStart) {
-          pushNonMathSegment(segment.slice(plainStart, i));
+          out += segment.slice(plainStart, i);
         }
-        nodes.push({ type: "math", tex, display: false });
+        out += addPlaceholder({ type: "math", tex, display: false });
         i = matchedClose + 1;
         plainStart = i;
         continue;
@@ -723,14 +837,18 @@ export function parseInlineMarkdown(rawText: string, depth = 0): InlineNode[] {
     }
 
     if (plainStart < segment.length) {
-      pushNonMathSegment(segment.slice(plainStart));
+      out += segment.slice(plainStart);
     }
+    return out;
   };
+
+  let masked = "";
+  let cursor = 0;
 
   while (cursor < rawText.length) {
     const tickStart = rawText.indexOf("`", cursor);
     if (tickStart === -1) {
-      pushPlainSegment(rawText.slice(cursor));
+      masked += maskMathInSegment(rawText.slice(cursor));
       break;
     }
 
@@ -741,12 +859,12 @@ export function parseInlineMarkdown(rawText: string, depth = 0): InlineNode[] {
     const delimiter = "`".repeat(tickCount);
     const closeIdx = rawText.indexOf(delimiter, tickStart + tickCount);
     if (closeIdx === -1) {
-      pushPlainSegment(rawText.slice(cursor));
+      masked += maskMathInSegment(rawText.slice(cursor));
       break;
     }
 
     if (tickStart > cursor) {
-      pushPlainSegment(rawText.slice(cursor, tickStart));
+      masked += maskMathInSegment(rawText.slice(cursor, tickStart));
     }
 
     let codeContent = rawText.slice(tickStart + tickCount, closeIdx);
@@ -758,11 +876,14 @@ export function parseInlineMarkdown(rawText: string, depth = 0): InlineNode[] {
     ) {
       codeContent = codeContent.slice(1, -1);
     }
-    nodes.push({ type: "code", text: codeContent });
+    masked += addPlaceholder({ type: "code", text: codeContent });
     cursor = closeIdx + tickCount;
   }
 
-  return nodes;
+  const cleaned = stripRawHtml(masked);
+  if (cleaned.length === 0) return [];
+  const parsed = parseInlineNoCode(cleaned, depth);
+  return restoreInlinePlaceholders(parsed, placeholders);
 }
 
 function parseInlineNoCode(text: string, depth: number): InlineNode[] {
@@ -886,17 +1007,77 @@ function parseInlineNoCode(text: string, depth: number): InlineNode[] {
       }
     }
 
-    // Strong: `**...**` or `__...__`
-    if ((ch === "*" && text[i + 1] === "*") || (ch === "_" && text[i + 1] === "_")) {
+    // Strong + emphasis: `***...***` or `___...___`
+    if (
+      ((ch === "*" && text[i + 1] === "*" && text[i + 2] === "*") ||
+        (ch === "_" && text[i + 1] === "_" && text[i + 2] === "_")) &&
+      i + 3 < text.length &&
+      !/\s/.test(text[i + 3] ?? "")
+    ) {
+      const triple = ch + ch + ch;
+      let searchFrom = i + 3;
+      while (searchFrom < text.length) {
+        const closeIdx = text.indexOf(triple, searchFrom);
+        if (closeIdx === -1) break;
+        if (closeIdx > i + 3 && !/\s/.test(text[closeIdx - 1] ?? "")) {
+          flushText();
+          nodes.push({
+            type: "strong",
+            children: [
+              {
+                type: "em",
+                children: parseInlineNoCode(text.slice(i + 3, closeIdx), depth + 1),
+              },
+            ],
+          });
+          i = closeIdx + 3;
+          searchFrom = -1;
+          break;
+        }
+        searchFrom = closeIdx + 1;
+      }
+      if (searchFrom === -1) {
+        continue;
+      }
+    }
+
+    // Strong: `**...**` or `__...__` (handles nested `**Prefix *Title***` and `***Title* (year):**`)
+    if (
+      ((ch === "*" && text[i + 1] === "*") || (ch === "_" && text[i + 1] === "_")) &&
+      i + 2 < text.length &&
+      !/\s/.test(text[i + 2] ?? "")
+    ) {
       const marker = ch + ch;
-      const closeIdx = text.indexOf(marker, i + 2);
-      if (closeIdx !== -1 && closeIdx > i + 2) {
+      let searchFrom = i + 2;
+      let matchedClose = -1;
+      while (searchFrom < text.length) {
+        const closeIdx = text.indexOf(marker, searchFrom);
+        if (closeIdx === -1) break;
+        if (closeIdx > i + 2 && !/\s/.test(text[closeIdx - 1] ?? "")) {
+          matchedClose = closeIdx;
+          // If closing delimiter is `***` (e.g. `**Prefix *Title***`) and the inner span has an
+          // odd number of single markers, give the first marker to the inner `*...*` emphasis.
+          if (text[closeIdx + 2] === ch) {
+            const inner = text.slice(i + 2, closeIdx);
+            let singleCount = 0;
+            for (let k = 0; k < inner.length; k += 1) {
+              if (inner[k] === ch) singleCount += 1;
+            }
+            if (singleCount % 2 === 1) {
+              matchedClose = closeIdx + 1;
+            }
+          }
+          break;
+        }
+        searchFrom = closeIdx + 1;
+      }
+      if (matchedClose !== -1) {
         flushText();
         nodes.push({
           type: "strong",
-          children: parseInlineNoCode(text.slice(i + 2, closeIdx), depth + 1),
+          children: parseInlineNoCode(text.slice(i + 2, matchedClose), depth + 1),
         });
-        i = closeIdx + 2;
+        i = matchedClose + 2;
         continue;
       }
     }
@@ -1041,6 +1222,14 @@ function blockToPlainText(block: MarkdownBlock): string {
         .join("\n\n");
       return body.length > 0 ? `${label}: ${body}` : label;
     }
+    case "details": {
+      const summary = inlineNodesToPlainText(block.summary);
+      const body = block.blocks
+        .map(blockToPlainText)
+        .filter((chunk) => chunk.length > 0)
+        .join("\n\n");
+      return body.length > 0 ? `${summary}\n${body}` : summary;
+    }
     case "list":
       return listItemsToPlainText(block.items, block.ordered, block.start);
     case "hr":
@@ -1119,6 +1308,11 @@ function blockToCleanHtml(block: MarkdownBlock): string {
     case "callout": {
       const label = escapeHtmlText(formatCalloutLabel(block.kind));
       return `<blockquote><p><strong>${label}</strong></p>${block.blocks.map(blockToCleanHtml).join("")}</blockquote>`;
+    }
+    case "details": {
+      const summary = inlineNodesToCleanHtml(block.summary);
+      const body = block.blocks.map(blockToCleanHtml).join("");
+      return `<details><summary>${summary}</summary>${body}</details>`;
     }
     case "list": {
       const tag = block.ordered ? "ol" : "ul";

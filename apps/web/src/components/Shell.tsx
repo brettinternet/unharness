@@ -12,9 +12,11 @@ import {
 import { DesktopAttentionBadgeManager, isDesktopViewport } from "../lib/attention";
 import { clearClearedThroughSeq, getClearedThroughSeq, setClearedThroughSeq } from "../lib/clear";
 import {
+  attachStandaloneEdgeSwipeGuard,
   createInteractiveDragHandlers,
   createSwipeHandlers,
   getEdgeSwipeGuardPx,
+  isStandalonePwa,
 } from "../lib/gestures";
 import { useAnimatedPresence } from "../lib/motion";
 import { type AppRoute, getRouteSessionId, navigateAppRoute } from "../lib/router";
@@ -867,10 +869,25 @@ export function Shell({
     [backend.backendId, handleCloseSearch, searchOpen, sessionId],
   );
 
+  const mainColumnRef = useRef<HTMLDivElement | null>(null);
   const drawerDragHandleRef = useRef<DrawerDragHandle | null>(null);
   const drawerOverlayBlockedRef = useRef(false);
   drawerOverlayBlockedRef.current =
-    drawerOpen || settingsOpen || paletteOpen || openArtifact !== null;
+    drawerOpen || settingsOpen || paletteOpen || openArtifact !== null || artifactIndexOpen;
+
+  // In iOS standalone PWAs, tapping a Declarative Web Push notification navigates the WKWebView
+  // and pushes a history entry; intercept left-edge touchstart so WKWebView does not hijack the
+  // sidebar swipe gesture as a native back-navigation swipe.
+  useEffect(() => {
+    const node = mainColumnRef.current;
+    if (!node) return;
+    return attachStandaloneEdgeSwipeGuard(node, {
+      isEnabled: () =>
+        isStandalonePwa() &&
+        !drawerOverlayBlockedRef.current &&
+        !window.matchMedia("(min-width: 768px)").matches,
+    });
+  }, []);
 
   const drawerOpenDragHandlers = useMemo(
     () =>
@@ -1119,6 +1136,7 @@ export function Shell({
       ) : null}
 
       <div
+        ref={mainColumnRef}
         {...drawerOpenDragHandlers}
         className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
       >

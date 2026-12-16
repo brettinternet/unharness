@@ -174,11 +174,11 @@ function NotificationsSection({ backend }: { backend: BackendState }) {
             {pushState.subscribed ? (
               <div className="flex min-h-11 items-center justify-between gap-3 px-4 py-2.5 text-sm">
                 <div className="min-w-0 flex-1">
-                  <div>{pushCap.sealed_previews ? "Encrypted previews" : "Message previews"}</div>
+                  <div>Message previews</div>
                   <p className="mt-0.5 text-xs text-[var(--text-muted)]">
                     {pushCap.sealed_previews
-                      ? "Encrypted for this device; push relays never see message text."
-                      : "Show message text on lock-screen notifications."}
+                      ? "Show message text in notifications (end-to-end encrypted). Off shows generic alerts."
+                      : "Show message text in notifications. Off shows generic alerts."}
                   </p>
                 </div>
                 <button

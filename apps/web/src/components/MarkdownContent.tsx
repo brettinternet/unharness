@@ -464,6 +464,26 @@ function renderBlock(block: MarkdownBlock, keyPrefix: string, nested = false): R
         </aside>
       );
     }
+    case "details":
+      return (
+        <details
+          data-markdown-details="true"
+          className="my-2 overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)]"
+        >
+          <summary className="cursor-pointer select-none px-3 py-2 text-sm font-medium text-[var(--text-primary)] hover:bg-[var(--surface-subtle)]">
+            {renderInlineNodes(block.summary, `${keyPrefix}-summary`)}
+          </summary>
+          {block.blocks.length > 0 ? (
+            <div className="border-t border-[var(--border-subtle)] px-3 py-2 text-sm">
+              {block.blocks.map((inner, idx) => (
+                <Fragment key={`${keyPrefix}-det-${idx}`}>
+                  {renderBlock(inner, `${keyPrefix}-det-${idx}`)}
+                </Fragment>
+              ))}
+            </div>
+          ) : null}
+        </details>
+      );
     case "list": {
       const listSpacing = nested ? "mt-1 mb-0" : "my-2";
       const renderItems = () =>
@@ -520,16 +540,14 @@ function renderBlock(block: MarkdownBlock, keyPrefix: string, nested = false): R
         return (
           <ol
             start={block.start}
-            className={`${listSpacing} list-decimal space-y-1 pl-5 text-base leading-[var(--leading-prose)]`}
+            className={`${listSpacing} list-decimal space-y-1 pl-5 leading-[var(--leading-prose)]`}
           >
             {renderItems()}
           </ol>
         );
       }
       return (
-        <ul
-          className={`${listSpacing} list-disc space-y-1 pl-5 text-base leading-[var(--leading-prose)]`}
-        >
+        <ul className={`${listSpacing} list-disc space-y-1 pl-5 leading-[var(--leading-prose)]`}>
           {renderItems()}
         </ul>
       );
