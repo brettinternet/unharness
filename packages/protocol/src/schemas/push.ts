@@ -27,6 +27,22 @@ export const PushSubscriptionResponseSchema = z.looseObject({
 });
 export type PushSubscriptionResponse = z.infer<typeof PushSubscriptionResponseSchema>;
 
+export const DevicePresenceStateSchema = z.enum(["focused", "visible", "hidden"]);
+export type DevicePresenceState = z.infer<typeof DevicePresenceStateSchema>;
+
+export const DevicePresenceRequestSchema = z.looseObject({
+  state: DevicePresenceStateSchema,
+  session_id: z.optional(z.nullable(NonEmptyStringSchema)),
+});
+export type DevicePresenceRequest = z.infer<typeof DevicePresenceRequestSchema>;
+
+export const DevicePresenceResponseSchema = z.looseObject({
+  state: DevicePresenceStateSchema,
+  session_id: z.nullable(NonEmptyStringSchema),
+  expires_at: TimestampSchema,
+});
+export type DevicePresenceResponse = z.infer<typeof DevicePresenceResponseSchema>;
+
 export const PushDoorbellKindSchema = z.enum(["approval", "question", "message"]);
 export type PushDoorbellKind = z.infer<typeof PushDoorbellKindSchema>;
 

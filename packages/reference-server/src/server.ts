@@ -2,6 +2,7 @@ import { resolve } from "node:path";
 import {
   type BusyMode,
   CreateSessionRequestSchema,
+  DevicePresenceRequestSchema,
   type DurableEventType,
   HistoryQuerySchema,
   type InfoResponse,
@@ -23,6 +24,8 @@ import {
   bytesToBase64Url,
   type CookieOptions,
   createStaticBundleHandler,
+  DEFAULT_MESSAGE_PUSH_GRACE_MS,
+  DevicePresenceRegistry,
   DeviceRegistry,
   type DurableEventPayload,
   formatPairingUrl,
@@ -68,6 +71,10 @@ export interface ReferenceServerPushOptions {
   homeOrigin?: string;
   /** Pluggable push transport (defaults to an in-memory recording transport exposed on `sentPushes`). */
   transport?: PushTransport;
+  /** Grace window (ms) before dispatching `message` doorbells so active readers can cancel via `/read` (default: 2500). */
+  messagePushGraceMs?: number;
+  /** TTL (ms) for ephemeral device presence heartbeats (default: 60000). */
+  presenceTtlMs?: number;
 }
 
 const SUPPORTED_AUDIO_PREFIXES = [
@@ -137,6 +144,7 @@ export interface ReferenceServerHandle {
   readonly store: ReferenceStore;
   readonly registry: DeviceRegistry;
   readonly pushRegistry: PushSubscriptionRegistry;
+  readonly presenceRegistry: DevicePresenceRegistry;
   readonly pushDispatcher: PushDispatcher | null;
   readonly sentPushes: readonly PushSendInput[];
   readonly hub: UspSessionHub;
@@ -286,6 +294,11 @@ export async function startReferenceServer(
   });
   const pushEnabled = options.push !== false;
   const pushOpts = options.push === false ? undefined : options.push;
+  const presenceRegistry = new DevicePresenceRegistry({
+    ttlMs: pushOpts?.presenceTtlMs,
+    now,
+  });
+  const messagePushGraceMs = pushOpts?.messagePushGraceMs ?? DEFAULT_MESSAGE_PUSH_GRACE_MS;
   const vapidPublicKey = pushEnabled
     ? (pushOpts?.vapidPublicKey ?? (await generateEphemeralVapidPublicKey()))
     : null;
@@ -382,6 +395,7 @@ export async function startReferenceServer(
         });
       } else if (eventType === "message.created") {
         const msg = data as {
+          seq: number;
           message_id: string;
           role: "user" | "assistant" | "system";
           parts: Array<{ type: string; text?: string }>;
@@ -390,12 +404,15 @@ export async function startReferenceServer(
           const textPart = msg.parts.find(
             (part) => part.type === "text" && typeof part.text === "string" && part.text.trim(),
           );
+          const messageSeq = msg.seq;
           void pushDispatcher.sendDoorbell({
             kind: "message",
             session_id: session.id,
             target_id: msg.message_id,
             urgency: "normal",
             badge,
+            graceMs: messagePushGraceMs,
+            isAlreadyRead: () => session.getSummary().read_seq >= messageSeq,
             preview: {
               title: session.getSummary().title,
               body: textPart?.text?.trim() || "New message",
@@ -632,6 +649,7 @@ export async function startReferenceServer(
         return auth.response();
       }
       pushRegistry.deleteForDevice(auth.device.device_id);
+      presenceRegistry.delete(auth.device.device_id);
       registry.revokeDevice(auth.device.device_id);
       const headers =
         auth.authMode === "cookie"
@@ -912,6 +930,36 @@ export async function startReferenceServer(
       return new Response(null, { status: 204 });
     }
 
+    // POST /usp/v1/presence (scope: read)
+    if (method === "POST" && subPath === "/presence") {
+      const auth = await registry.authenticateRequest(request, {
+        requiredScope: "read",
+        allowedOrigins: getAllowedOrigins(),
+      });
+      if (!auth.ok) {
+        return auth.response();
+      }
+      const bodyResult = await readBoundedJsonBody(request, 4 * 1024);
+      if (!bodyResult.ok) {
+        return bodyResult.response;
+      }
+      const parsed = DevicePresenceRequestSchema.safeParse(bodyResult.data);
+      if (!parsed.success) {
+        return problemResponse(400, "invalid_request", {
+          detail: parsed.error.message,
+        });
+      }
+      const record = presenceRegistry.update(auth.device.device_id, parsed.data);
+      return jsonResponse(
+        {
+          state: record.state,
+          session_id: record.session_id,
+          expires_at: new Date(record.expires_at).toISOString(),
+        },
+        200,
+      );
+    }
+
     // Session-scoped routes: /sessions/:id/{events,history,messages,read,stop}
     const sessionMatch = /^\/sessions\/([^/]+)\/(events|history|messages|read|stop)$/.exec(subPath);
     if (sessionMatch?.[1] !== undefined && sessionMatch[2] !== undefined) {
@@ -1135,6 +1183,7 @@ export async function startReferenceServer(
       });
     pushDispatcher = new PushDispatcher({
       registry: pushRegistry,
+      presence: presenceRegistry,
       transport,
       backendId,
       displayName,
@@ -1158,6 +1207,7 @@ export async function startReferenceServer(
     store,
     registry,
     pushRegistry,
+    presenceRegistry,
     pushDispatcher,
     sentPushes,
     hub,
@@ -1175,6 +1225,7 @@ export async function startReferenceServer(
         return;
       }
       stopped = true;
+      pushDispatcher?.shutdown();
       simulator.shutdown();
       hub.closeAllStreams();
       void server.stop(true);

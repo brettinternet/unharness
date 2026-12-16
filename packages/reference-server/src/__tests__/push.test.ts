@@ -217,4 +217,149 @@ describe("reference-server push subscriptions and declarative doorbell sender", 
     });
     expect(res.status).toBe(501);
   });
+
+  test("POST /presence suppresses pushes across devices when focused, single-device when visible unfocused, and cancels message push on read cursor", async () => {
+    const server = await spawnServer({
+      push: {
+        homeOrigin: "https://agent.example.com",
+        vapidSubject: "https://agent.example.com",
+        messagePushGraceMs: 40,
+      },
+    });
+    const desktop = await pairBearer(server, "Desktop");
+    const phone = await pairBearer(server, "iPhone");
+    const sendOnly = await pairBearer(server, "Shortcut", ["send"]);
+
+    // send-only device cannot report presence
+    const forbidden = await fetch(`${server.url}${USP_BASE_PATH}/presence`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${sendOnly.token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ state: "focused", session_id: "main" }),
+    });
+    expect(forbidden.status).toBe(403);
+
+    // Subscribe both desktop and phone
+    for (const [dev, ep] of [
+      [desktop, "https://push.example.com/desktop"],
+      [phone, "https://push.example.com/phone"],
+    ] as const) {
+      const subRes = await fetch(`${server.url}${USP_BASE_PATH}/push/subscriptions`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${dev.token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ endpoint: ep, keys: { p256dh: "BKey", auth: "Auth" } }),
+      });
+      expect(subRes.status).toBe(200);
+    }
+
+    // 1. Desktop focused on "main" -> approval doorbell suppressed for ALL devices
+    const focusRes = await fetch(`${server.url}${USP_BASE_PATH}/presence`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${desktop.token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ state: "focused", session_id: "main" }),
+    });
+    expect(focusRes.status).toBe(200);
+
+    await server.hub.approvals.createApproval({
+      session_id: "main",
+      approval_id: "appr_suppressed_all",
+      tool_name: "mail_send",
+      args: { to: ["pat@example.com"] },
+      title: "Suppressed approval",
+      risk: "normal",
+      expires_at: new Date(Date.now() + 300_000).toISOString(),
+      options: [{ id: "allow", label: "Allow", kind: "allow_once" }],
+    });
+    await new Promise((r) => setTimeout(r, 25));
+    expect(
+      server.sentPushes.filter(
+        (p) => p.message.notification.data.target_id === "appr_suppressed_all",
+      ),
+    ).toHaveLength(0);
+
+    // 2. Desktop visible (tab open, window unfocused) -> desktop suppressed, phone STILL notified
+    const visibleRes = await fetch(`${server.url}${USP_BASE_PATH}/presence`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${desktop.token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ state: "visible", session_id: "main" }),
+    });
+    expect(visibleRes.status).toBe(200);
+
+    await server.hub.approvals.createApproval({
+      session_id: "main",
+      approval_id: "appr_phone_only",
+      tool_name: "mail_send",
+      args: { to: ["pat@example.com"] },
+      title: "Phone only approval",
+      risk: "normal",
+      expires_at: new Date(Date.now() + 300_000).toISOString(),
+      options: [{ id: "allow", label: "Allow", kind: "allow_once" }],
+    });
+    await new Promise((r) => setTimeout(r, 25));
+    const phoneOnlyPushes = server.sentPushes.filter(
+      (p) => p.message.notification.data.target_id === "appr_phone_only",
+    );
+    expect(phoneOnlyPushes.map((p) => p.subscription.device_id)).toEqual([phone.deviceId]);
+
+    // 3. Desktop hidden + assistant message read via POST /sessions/main/read within grace window -> cancelled
+    await fetch(`${server.url}${USP_BASE_PATH}/presence`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${desktop.token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ state: "hidden", session_id: null }),
+    });
+
+    const mainSession = server.hub.getSession("main");
+    expect(mainSession).not.toBeNull();
+    if (mainSession) {
+      const appended = server.simulator.appendDurable(mainSession, "message.created", {
+        message_id: "msg_cancelled_by_read",
+        role: "assistant",
+        origin: "proactive",
+        parts: [{ type: "text", text: "Read before grace expiry" }],
+      });
+      const readRes = await fetch(`${server.url}${USP_BASE_PATH}/sessions/main/read`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${desktop.token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ seq: appended.data.seq }),
+      });
+      expect(readRes.status).toBe(200);
+
+      await new Promise((r) => setTimeout(r, 70));
+      expect(
+        server.sentPushes.filter(
+          (p) => p.message.notification.data.target_id === "msg_cancelled_by_read",
+        ),
+      ).toHaveLength(0);
+
+      // Unread assistant message delivers after grace window
+      server.simulator.appendDurable(mainSession, "message.created", {
+        message_id: "msg_delivered_after_grace",
+        role: "assistant",
+        origin: "proactive",
+        parts: [{ type: "text", text: "Still unread after grace window" }],
+      });
+      await new Promise((r) => setTimeout(r, 70));
+      const delivered = server.sentPushes.filter(
+        (p) => p.message.notification.data.target_id === "msg_delivered_after_grace",
+      );
+      expect(delivered).toHaveLength(2);
+    }
+  });
 });

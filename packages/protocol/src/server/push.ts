@@ -2,6 +2,8 @@ import { canonicalJson } from "../action-hash";
 import {
   type DeclarativePushMessage,
   DeclarativePushMessageSchema,
+  type DevicePresenceRequest,
+  type DevicePresenceState,
   type PushDoorbell,
   type PushDoorbellKind,
   PushDoorbellSchema,
@@ -18,6 +20,8 @@ export const SEALED_PREVIEW_KEY_BYTES = 32;
 export const SEALED_PREVIEW_NONCE_BYTES = 12;
 export const MAX_SEALED_PREVIEW_PLAINTEXT_BYTES = 1024;
 export const DEFAULT_PUSH_TTL_SECONDS = 300;
+export const DEFAULT_DEVICE_PRESENCE_TTL_MS = 60_000;
+export const DEFAULT_MESSAGE_PUSH_GRACE_MS = 2_500;
 
 const utf8Encoder = new TextEncoder();
 const utf8Decoder = new TextDecoder("utf-8", { fatal: true });
@@ -470,6 +474,94 @@ export type PushSendResult =
 
 export type PushTransport = (input: PushSendInput) => Promise<PushSendResult>;
 
+// ---------------------------------------------------------------------------
+// Device Presence Registry (Cross-Device Push Suppression)
+// ---------------------------------------------------------------------------
+
+export interface DevicePresenceRecord {
+  device_id: string;
+  state: DevicePresenceState;
+  session_id: string | null;
+  updated_at: number;
+  expires_at: number;
+}
+
+export interface DevicePresenceRegistryOptions {
+  ttlMs?: number;
+  now?: () => number;
+}
+
+export interface PushSuppressionDecision {
+  suppressAll: boolean;
+  suppressedDeviceIds: Set<string>;
+}
+
+/**
+ * Ephemeral per-device focus/visibility tracker used by `PushDispatcher` to
+ * suppress redundant push notifications server-side (required on iOS WebKit,
+ * where service workers cannot safely drop pushes).
+ */
+export class DevicePresenceRegistry {
+  private readonly records = new Map<string, DevicePresenceRecord>();
+  private readonly ttlMs: number;
+  private readonly now: () => number;
+
+  constructor(options: DevicePresenceRegistryOptions = {}) {
+    this.ttlMs = options.ttlMs ?? DEFAULT_DEVICE_PRESENCE_TTL_MS;
+    this.now = options.now ?? Date.now;
+  }
+
+  update(deviceId: string, request: DevicePresenceRequest): DevicePresenceRecord {
+    const nowMs = this.now();
+    const record: DevicePresenceRecord = {
+      device_id: deviceId,
+      state: request.state,
+      session_id: request.state === "hidden" ? null : (request.session_id ?? null),
+      updated_at: nowMs,
+      expires_at: nowMs + this.ttlMs,
+    };
+    this.records.set(deviceId, record);
+    return { ...record };
+  }
+
+  get(deviceId: string): DevicePresenceRecord | null {
+    const rec = this.records.get(deviceId);
+    if (!rec) return null;
+    if (this.now() >= rec.expires_at) {
+      this.records.delete(deviceId);
+      return null;
+    }
+    return { ...rec };
+  }
+
+  delete(deviceId: string): boolean {
+    return this.records.delete(deviceId);
+  }
+
+  evaluatePushSuppression(sessionId: string): PushSuppressionDecision {
+    const nowMs = this.now();
+    const suppressedDeviceIds = new Set<string>();
+
+    for (const [deviceId, rec] of this.records.entries()) {
+      if (nowMs >= rec.expires_at) {
+        this.records.delete(deviceId);
+        continue;
+      }
+      if (rec.session_id !== sessionId) {
+        continue;
+      }
+      if (rec.state === "focused") {
+        return { suppressAll: true, suppressedDeviceIds };
+      }
+      if (rec.state === "visible") {
+        suppressedDeviceIds.add(deviceId);
+      }
+    }
+
+    return { suppressAll: false, suppressedDeviceIds };
+  }
+}
+
 export interface PushDispatcherOptions {
   registry: PushSubscriptionRegistry;
   transport: PushTransport;
@@ -480,6 +572,7 @@ export interface PushDispatcherOptions {
   vapidSubject: string;
   sealedPreviews?: boolean;
   defaultTtlSeconds?: number;
+  presence?: DevicePresenceRegistry;
 }
 
 export interface DispatchDoorbellInput {
@@ -492,6 +585,10 @@ export interface DispatchDoorbellInput {
   badge: number;
   preview?: SealedPreviewPlaintext;
   ttlSeconds?: number;
+  /** Optional delay (ms) before dispatch so active readers advancing `read_seq` can cancel push. */
+  graceMs?: number;
+  /** Evaluated before dispatch (and after `graceMs` if set); returning `true` suppresses the doorbell. */
+  isAlreadyRead?: () => boolean;
 }
 
 export interface PushDeliverySummary {
@@ -499,6 +596,7 @@ export interface PushDeliverySummary {
   delivered: number;
   failed: number;
   removedGone: number;
+  suppressed?: number;
 }
 
 export class PushDispatcher {
@@ -511,6 +609,12 @@ export class PushDispatcher {
   private readonly vapidSubject: string;
   private readonly sealedPreviews: boolean;
   private readonly defaultTtlSeconds: number;
+  private readonly presence: DevicePresenceRegistry | null;
+  private readonly pendingGraceTimers = new Set<{
+    timer: ReturnType<typeof setTimeout>;
+    cancel: () => void;
+  }>();
+  private closed = false;
 
   constructor(options: PushDispatcherOptions) {
     this.registry = options.registry;
@@ -522,15 +626,95 @@ export class PushDispatcher {
     this.vapidSubject = validateVapidSubject(options.vapidSubject);
     this.sealedPreviews = options.sealedPreviews ?? true;
     this.defaultTtlSeconds = options.defaultTtlSeconds ?? DEFAULT_PUSH_TTL_SECONDS;
+    this.presence = options.presence ?? null;
+  }
+
+  /** Cancel any pending grace-window timers (called on server shutdown). */
+  shutdown(): void {
+    this.closed = true;
+    for (const entry of this.pendingGraceTimers) {
+      clearTimeout(entry.timer);
+      entry.cancel();
+    }
+    this.pendingGraceTimers.clear();
   }
 
   async sendDoorbell(input: DispatchDoorbellInput): Promise<PushDeliverySummary> {
-    const subscriptions = this.registry.listAll();
+    if (this.closed) {
+      return { attempted: 0, delivered: 0, failed: 0, removedGone: 0 };
+    }
+
+    if (input.isAlreadyRead?.()) {
+      const total = this.registry.listAll().length;
+      return {
+        attempted: 0,
+        delivered: 0,
+        failed: 0,
+        removedGone: 0,
+        ...(total > 0 ? { suppressed: total } : {}),
+      };
+    }
+
+    const graceMs = input.graceMs ?? 0;
+    if (graceMs > 0) {
+      const completed = await new Promise<boolean>((resolve) => {
+        const entry = {
+          timer: setTimeout(() => {
+            this.pendingGraceTimers.delete(entry);
+            resolve(!this.closed);
+          }, graceMs),
+          cancel: () => resolve(false),
+        };
+        this.pendingGraceTimers.add(entry);
+      });
+      if (!completed || this.closed) {
+        return { attempted: 0, delivered: 0, failed: 0, removedGone: 0 };
+      }
+      if (input.isAlreadyRead?.()) {
+        const total = this.registry.listAll().length;
+        return {
+          attempted: 0,
+          delivered: 0,
+          failed: 0,
+          removedGone: 0,
+          ...(total > 0 ? { suppressed: total } : {}),
+        };
+      }
+    }
+
+    const allSubscriptions = this.registry.listAll();
+    if (allSubscriptions.length === 0) {
+      return { attempted: 0, delivered: 0, failed: 0, removedGone: 0 };
+    }
+
+    let subscriptions = allSubscriptions;
+    let suppressedCount = 0;
+
+    if (this.presence !== null) {
+      const decision = this.presence.evaluatePushSuppression(input.session_id);
+      if (decision.suppressAll) {
+        return {
+          attempted: 0,
+          delivered: 0,
+          failed: 0,
+          removedGone: 0,
+          suppressed: allSubscriptions.length,
+        };
+      }
+      if (decision.suppressedDeviceIds.size > 0) {
+        subscriptions = allSubscriptions.filter(
+          (sub) => !decision.suppressedDeviceIds.has(sub.device_id),
+        );
+        suppressedCount = allSubscriptions.length - subscriptions.length;
+      }
+    }
+
     const summary: PushDeliverySummary = {
       attempted: subscriptions.length,
       delivered: 0,
       failed: 0,
       removedGone: 0,
+      ...(suppressedCount > 0 ? { suppressed: suppressedCount } : {}),
     };
 
     if (subscriptions.length === 0) {

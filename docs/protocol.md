@@ -81,6 +81,7 @@ Design lineage:
 | `POST /transcribe`               | `voice_stt`      | Upload recorded audio, receive a transcript                      |
 | `POST /push/subscriptions`       | `push`           | Register a Web Push subscription for this device                 |
 | `DELETE /push/subscriptions/:id` | `push`           | Unregister a push subscription                                   |
+| `POST /presence`                 | Optional         | Report ephemeral device focus/visibility for push suppression    |
 
 ### Capability Negotiation (`GET /info`)
 
@@ -145,11 +146,11 @@ them for life. Interactive devices get all three. A Shortcut or script gets `sen
 leaked automation token can submit a prompt but cannot read a thread, silence an escalation, or
 approve an action.
 
-| Scope     | Grants                                                                                         |
-| --------- | ---------------------------------------------------------------------------------------------- |
-| `read`    | Sessions, attention, both streams, history, artifacts, the read cursor, and push subscriptions |
-| `send`    | Messages (including question answers and commands), stop, transcription, and session creation  |
-| `approve` | `POST /approvals/resolve`                                                                      |
+| Scope     | Grants                                                                                                   |
+| --------- | -------------------------------------------------------------------------------------------------------- |
+| `read`    | Sessions, attention, both streams, history, artifacts, the read cursor, presence, and push subscriptions |
+| `send`    | Messages (including question answers and commands), stop, transcription, and session creation            |
+| `approve` | `POST /approvals/resolve`                                                                                |
 
 `GET /info` and `DELETE /devices/current` accept any valid credential.
 
@@ -518,6 +519,32 @@ without declarative support hand the same JSON to the worker on `event.data`. Ta
 notification opens or focuses the installed PWA at `/s/<session_id>/<target_id>`, and the client
 normalizes ephemeral approval/question targets back to `/s/<session_id>` with `history.replaceState`
 once focused (legacy `#open=<session_id>/<target_id>` fragments are also stripped and normalized).
+
+### Presence & Cross-Device Push Suppression
+
+Because iOS WebKit displays the generic fallback whenever a mutable declarative push worker omits
+`showNotification(...)` (and revokes classic subscriptions after repeated silent pushes),
+notification suppression MUST happen server-side before dispatching a doorbell—never inside the
+service worker.
+
+`POST /presence` (scope `read`) accepts `{"state": "focused" | "visible" | "hidden", "session_id"?: "<id>" | null}`
+and returns `{"state": "...", "session_id": "..." | null, "expires_at": "<RFC 3339>"}`. Records are
+ephemeral, keyed by `device_id`, and expire automatically (default 60s TTL; clients send transitions
+immediately and heartbeat every ~30s while visible/focused, and clear on device revocation):
+
+- **`focused`** (`document.visibilityState === "visible" && document.hasFocus()`): if any device is
+  actively `focused` on `session_id` with a fresh TTL, the backend suppresses doorbells for
+  `session_id` across **all** devices.
+- **`visible`** (`visibilityState === "visible" && !document.hasFocus()`, e.g. a tab open on a
+  second monitor or behind another window): the backend suppresses doorbells for **that device
+  only** (its live SSE stream already renders the update) while **still delivering to other
+  devices** (such as a phone). Clients gate automatic `POST /sessions/:id/read` advancement on
+  window focus so unattended open tabs do not silently mark messages read.
+- **`hidden` / expired / other session**: doorbells deliver normally.
+
+For `kind: "message"` doorbells, backends MAY also apply a short read-cursor grace window (default
+2.5s): if `read_seq` advances past the message's `seq` before the window expires, the backend
+cancels push dispatch.
 
 ## 10. Bridging ACP
 

@@ -1,5 +1,8 @@
 import {
   assertSecureUspUrl,
+  type DevicePresenceRequest,
+  type DevicePresenceResponse,
+  DevicePresenceResponseSchema,
   type HistoryResponse,
   HistoryResponseSchema,
   type InfoResponse,
@@ -459,4 +462,37 @@ export async function deletePushSubscription(
     problem?.detail ?? problem?.title ?? `Push unregister failed (HTTP ${response.status})`,
     problem,
   );
+}
+
+/**
+ * Best-effort ephemeral presence report (`POST /usp/v1/presence`) for
+ * server-side cross-device push suppression. Silently returns `null` when
+ * offline or unsupported by an older backend.
+ */
+export async function reportDevicePresence(
+  origin: string,
+  request: DevicePresenceRequest,
+  fetchFn: FetchLike = fetch,
+): Promise<DevicePresenceResponse | null> {
+  const url = buildHomeEndpoint(origin, "/presence");
+  try {
+    const response = await fetchFn(url, {
+      method: "POST",
+      credentials: "same-origin",
+      keepalive: request.state === "hidden",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
+      body: JSON.stringify(request),
+    });
+    if (!response.ok) {
+      return null;
+    }
+    const json: unknown = await response.json();
+    const parsed = DevicePresenceResponseSchema.safeParse(json);
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
+  }
 }

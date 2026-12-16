@@ -19,6 +19,7 @@ import {
   isStandalonePwa,
 } from "../lib/gestures";
 import { useAnimatedPresence } from "../lib/motion";
+import { DevicePresenceReporter } from "../lib/presence";
 import { type AppRoute, getRouteSessionId, navigateAppRoute } from "../lib/router";
 import { searchTimelineRows, stepSearchIndex, type ThreadSearchMatch } from "../lib/search";
 import { countNeedsYouBySession, orderSessions } from "../lib/sessions";
@@ -276,6 +277,30 @@ export function Shell({
     () => Object.values(backend.sessions).reduce((sum, s) => sum + Math.max(0, s.unread_count), 0),
     [backend.sessions],
   );
+
+  const presenceReporterRef = useRef<DevicePresenceReporter | null>(null);
+  const canRead = backend.scopes.includes("read");
+
+  // Report ephemeral device focus/visibility to backend for server-side cross-device push suppression.
+  useEffect(() => {
+    if (!canRead) return;
+    const reporter = new DevicePresenceReporter({
+      origin: backend.origin,
+      sessionId: sessionId || null,
+    });
+    presenceReporterRef.current = reporter;
+    reporter.start();
+    return () => {
+      reporter.stop(true);
+      if (presenceReporterRef.current === reporter) {
+        presenceReporterRef.current = null;
+      }
+    };
+  }, [backend.origin, canRead]);
+
+  useEffect(() => {
+    presenceReporterRef.current?.setSessionId(sessionId || null);
+  }, [sessionId]);
 
   // Track document visibility and desktop viewport for background tab attention badges.
   useEffect(() => {

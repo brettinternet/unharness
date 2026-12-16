@@ -1,13 +1,20 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import type { PushDoorbell } from "@unharness/protocol";
+import type { DevicePresenceRequest, PushDoorbell } from "@unharness/protocol";
 import {
   base64UrlToBytes,
   buildDeclarativePushMessage,
   bytesToBase64Url,
   sealPreview,
 } from "@unharness/protocol/server";
+import {
+  canAutoAdvanceReadCursor,
+  computeDevicePresenceState,
+  DevicePresenceReporter,
+  type PresenceDocumentLike,
+  type PresenceWindowLike,
+} from "../lib/presence";
 import {
   consumeOpenTargetFragment,
   extractOpenTargetFromHash,
@@ -538,5 +545,105 @@ describe("Service Worker push doorbell & notificationclick handling (apps/web/pu
       },
     });
     expect(swNoWindow.openedWindows).toEqual(["https://agent.example.com/s/main/appr_01"]);
+  });
+});
+
+describe("Device presence reporting & focus-gated read cursor", () => {
+  test("distinguishes focused vs visible-unfocused vs hidden and gates auto-read on focus", () => {
+    expect(computeDevicePresenceState({ visibilityState: "visible", hasFocus: () => true })).toBe(
+      "focused",
+    );
+    expect(computeDevicePresenceState({ visibilityState: "visible", hasFocus: () => false })).toBe(
+      "visible",
+    );
+    expect(computeDevicePresenceState({ visibilityState: "hidden", hasFocus: () => true })).toBe(
+      "hidden",
+    );
+
+    expect(canAutoAdvanceReadCursor({ visibilityState: "visible", hasFocus: () => true })).toBe(
+      true,
+    );
+    expect(canAutoAdvanceReadCursor({ visibilityState: "visible", hasFocus: () => false })).toBe(
+      false,
+    );
+    expect(canAutoAdvanceReadCursor({ visibilityState: "hidden", hasFocus: () => false })).toBe(
+      false,
+    );
+  });
+
+  test("DevicePresenceReporter reports transitions, dedupes repeats, heartbeats while active, and stops on hide", async () => {
+    let visibilityState: DocumentVisibilityState = "visible";
+    let focused = true;
+    const docListeners = new Map<string, Set<() => void>>();
+    const winListeners = new Map<string, Set<() => void>>();
+
+    const add = (map: Map<string, Set<() => void>>, type: string, fn: () => void) => {
+      const set = map.get(type) ?? new Set();
+      set.add(fn);
+      map.set(type, set);
+    };
+    const remove = (map: Map<string, Set<() => void>>, type: string, fn: () => void) => {
+      map.get(type)?.delete(fn);
+    };
+    const emit = (map: Map<string, Set<() => void>>, type: string) => {
+      for (const fn of map.get(type) ?? []) fn();
+    };
+
+    const doc: PresenceDocumentLike = {
+      get visibilityState() {
+        return visibilityState;
+      },
+      hasFocus: () => focused,
+      addEventListener: (t, fn) => add(docListeners, t, fn),
+      removeEventListener: (t, fn) => remove(docListeners, t, fn),
+    };
+    const win: PresenceWindowLike = {
+      addEventListener: (t, fn) => add(winListeners, t, fn),
+      removeEventListener: (t, fn) => remove(winListeners, t, fn),
+    };
+
+    const reported: DevicePresenceRequest[] = [];
+    const reporter = new DevicePresenceReporter({
+      origin: "https://agent.example.com",
+      sessionId: "main",
+      heartbeatIntervalMs: 25,
+      document: doc,
+      window: win,
+      reportFn: async (_origin, req) => {
+        reported.push(req);
+      },
+    });
+
+    reporter.start();
+    expect(reported).toEqual([{ state: "focused", session_id: "main" }]);
+
+    // Repeated focus event with no state change is deduped
+    emit(winListeners, "focus");
+    expect(reported).toHaveLength(1);
+
+    // Window blur -> visible (unfocused)
+    focused = false;
+    emit(winListeners, "blur");
+    expect(reported.at(-1)).toEqual({ state: "visible", session_id: "main" });
+
+    // Switching session emits updated session_id
+    reporter.setSessionId("work");
+    expect(reported.at(-1)).toEqual({ state: "visible", session_id: "work" });
+
+    // Heartbeat fires while visible
+    const beforeHeartbeat = reported.length;
+    await new Promise((r) => setTimeout(r, 40));
+    expect(reported.length).toBeGreaterThan(beforeHeartbeat);
+    expect(reported.at(-1)).toEqual({ state: "visible", session_id: "work" });
+
+    // Hiding tab reports hidden with null session_id and halts heartbeat
+    visibilityState = "hidden";
+    emit(docListeners, "visibilitychange");
+    expect(reported.at(-1)).toEqual({ state: "hidden", session_id: null });
+    const countAfterHide = reported.length;
+    await new Promise((r) => setTimeout(r, 40));
+    expect(reported.length).toBe(countAfterHide);
+
+    reporter.stop();
   });
 });

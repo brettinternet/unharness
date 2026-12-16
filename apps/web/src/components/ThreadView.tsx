@@ -15,6 +15,7 @@ import {
 import { advanceSessionReadCursor, fetchSessionHistory } from "../lib/api";
 import { buildDraftRevisePrompt } from "../lib/artifacts";
 import { editFailedOptimisticMessage, retryFailedOptimisticMessage } from "../lib/outbox";
+import { canAutoAdvanceReadCursor } from "../lib/presence";
 import { applySearchHighlights, clearSearchHighlights } from "../lib/search-highlight";
 import { savePersistedDraft } from "../lib/storage";
 import {
@@ -1213,7 +1214,7 @@ export const ThreadView = memo(function ThreadView({
   const evaluateReadCursor = useCallback(() => {
     const container = scrollContainerRef.current;
     if (!container || !session) return;
-    if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
+    if (typeof document !== "undefined" && !canAutoAdvanceReadCursor(document)) return;
     if (session.read_seq >= session.last_seq) return;
 
     const containerRect = container.getBoundingClientRect();
@@ -1745,17 +1746,19 @@ export const ThreadView = memo(function ThreadView({
       scheduleReadCursorCheck();
     };
 
-    const handleVisibility = () => {
-      if (document.visibilityState === "visible") {
+    const handleFocusOrVisibility = () => {
+      if (canAutoAdvanceReadCursor(document)) {
         scheduleReadCursorCheck();
       }
     };
 
     container.addEventListener("scroll", handleScroll, { passive: true });
-    document.addEventListener("visibilitychange", handleVisibility);
+    document.addEventListener("visibilitychange", handleFocusOrVisibility);
+    window.addEventListener("focus", handleFocusOrVisibility);
     return () => {
       container.removeEventListener("scroll", handleScroll);
-      document.removeEventListener("visibilitychange", handleVisibility);
+      document.removeEventListener("visibilitychange", handleFocusOrVisibility);
+      window.removeEventListener("focus", handleFocusOrVisibility);
     };
   }, [
     atLiveTail,

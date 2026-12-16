@@ -4,6 +4,7 @@ import {
   base64UrlToBytes,
   buildDeclarativePushMessage,
   bytesToBase64Url,
+  DevicePresenceRegistry,
   MAX_SEALED_PREVIEW_PLAINTEXT_BYTES,
   openPreview,
   PushDispatcher,
@@ -357,5 +358,149 @@ describe("PushSubscriptionRegistry and PushDispatcher", () => {
         await openPreview(key1, { ...delivery.message.notification.data, urgency: "high" }),
       ).toBeNull();
     }
+  });
+
+  test("DevicePresenceRegistry and PushDispatcher suppress pushes by focus vs unfocused visibility and expire stale TTL", async () => {
+    let clock = 1_000_000;
+    const now = () => clock;
+    const registry = new PushSubscriptionRegistry({ now });
+    const presence = new DevicePresenceRegistry({ ttlMs: 60_000, now });
+
+    registry.register("dev_desktop", sampleSub("https://push.example.com/desktop", null));
+    registry.register("dev_phone", sampleSub("https://push.example.com/phone", null));
+
+    const sent: PushSendInput[] = [];
+    const dispatcher = new PushDispatcher({
+      registry,
+      presence,
+      backendId: "acme-personal",
+      displayName: "Personal Assistant",
+      homeOrigin: "https://agent.example.com",
+      vapidPublicKey: "BExampleVapidPublicKey",
+      vapidSubject: "https://agent.example.com",
+      transport: async (input) => {
+        sent.push(input);
+        return { ok: true, status: 201 };
+      },
+    });
+
+    // 1. Desktop actively focused on "main" -> suppresses ALL devices (desktop + phone)
+    presence.update("dev_desktop", { state: "focused", session_id: "main" });
+    const focusedSummary = await dispatcher.sendDoorbell({
+      kind: "message",
+      session_id: "main",
+      target_id: "msg_1",
+      urgency: "normal",
+      badge: 0,
+    });
+    expect(focusedSummary).toEqual({
+      attempted: 0,
+      delivered: 0,
+      failed: 0,
+      removedGone: 0,
+      suppressed: 2,
+    });
+    expect(sent).toHaveLength(0);
+
+    // 2. Desktop tab visible but window unfocused -> suppresses desktop only; phone STILL gets push
+    presence.update("dev_desktop", { state: "visible", session_id: "main" });
+    const visibleSummary = await dispatcher.sendDoorbell({
+      kind: "message",
+      session_id: "main",
+      target_id: "msg_2",
+      urgency: "normal",
+      badge: 0,
+    });
+    expect(visibleSummary).toEqual({
+      attempted: 1,
+      delivered: 1,
+      failed: 0,
+      removedGone: 0,
+      suppressed: 1,
+    });
+    expect(sent.map((s) => s.subscription.device_id)).toEqual(["dev_phone"]);
+
+    // 3. Desktop focused on a different session -> no suppression for "main"
+    sent.length = 0;
+    presence.update("dev_desktop", { state: "focused", session_id: "other" });
+    const otherSessionSummary = await dispatcher.sendDoorbell({
+      kind: "message",
+      session_id: "main",
+      target_id: "msg_3",
+      urgency: "normal",
+      badge: 0,
+    });
+    expect(otherSessionSummary).toEqual({ attempted: 2, delivered: 2, failed: 0, removedGone: 0 });
+    expect(sent).toHaveLength(2);
+
+    // 4. Stale focused presence past TTL -> expires and no longer suppresses
+    sent.length = 0;
+    presence.update("dev_desktop", { state: "focused", session_id: "main" });
+    clock += 60_000;
+    expect(presence.get("dev_desktop")).toBeNull();
+    const expiredSummary = await dispatcher.sendDoorbell({
+      kind: "message",
+      session_id: "main",
+      target_id: "msg_4",
+      urgency: "normal",
+      badge: 0,
+    });
+    expect(expiredSummary).toEqual({ attempted: 2, delivered: 2, failed: 0, removedGone: 0 });
+    expect(sent).toHaveLength(2);
+  });
+
+  test("PushDispatcher grace window cancels message push when read_seq advances before expiry", async () => {
+    const registry = new PushSubscriptionRegistry();
+    registry.register("dev_phone", sampleSub("https://push.example.com/phone", null));
+
+    const sent: PushSendInput[] = [];
+    const dispatcher = new PushDispatcher({
+      registry,
+      backendId: "acme-personal",
+      displayName: "Personal Assistant",
+      homeOrigin: "https://agent.example.com",
+      vapidPublicKey: "BExampleVapidPublicKey",
+      vapidSubject: "https://agent.example.com",
+      transport: async (input) => {
+        sent.push(input);
+        return { ok: true, status: 201 };
+      },
+    });
+
+    // Marked read during grace window -> cancelled before transport
+    let isRead = false;
+    const cancelledPromise = dispatcher.sendDoorbell({
+      kind: "message",
+      session_id: "main",
+      target_id: "msg_grace_read",
+      urgency: "normal",
+      badge: 0,
+      graceMs: 30,
+      isAlreadyRead: () => isRead,
+    });
+    isRead = true;
+    const cancelled = await cancelledPromise;
+    expect(cancelled).toEqual({
+      attempted: 0,
+      delivered: 0,
+      failed: 0,
+      removedGone: 0,
+      suppressed: 1,
+    });
+    expect(sent).toHaveLength(0);
+
+    // Still unread after grace window -> delivered
+    const delivered = await dispatcher.sendDoorbell({
+      kind: "message",
+      session_id: "main",
+      target_id: "msg_grace_unread",
+      urgency: "normal",
+      badge: 0,
+      graceMs: 15,
+      isAlreadyRead: () => false,
+    });
+    expect(delivered).toEqual({ attempted: 1, delivered: 1, failed: 0, removedGone: 0 });
+    expect(sent).toHaveLength(1);
+    expect(sent[0]?.message.notification.data.target_id).toBe("msg_grace_unread");
   });
 });

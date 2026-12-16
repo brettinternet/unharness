@@ -41,6 +41,8 @@ import {
 import { PairRequestSchema, PairResponseSchema } from "./schemas/pairing";
 import {
   DeclarativePushMessageSchema,
+  DevicePresenceRequestSchema,
+  DevicePresenceResponseSchema,
   PushDoorbellSchema,
   PushSubscriptionRequestSchema,
   PushSubscriptionResponseSchema,
@@ -155,6 +157,8 @@ export function generateOpenApiDocument(): JsonObject {
     TranscribeResponse: toComponentSchema(TranscribeResponseSchema),
     PushSubscriptionRequest: toComponentSchema(PushSubscriptionRequestSchema),
     PushSubscriptionResponse: toComponentSchema(PushSubscriptionResponseSchema),
+    DevicePresenceRequest: toComponentSchema(DevicePresenceRequestSchema),
+    DevicePresenceResponse: toComponentSchema(DevicePresenceResponseSchema),
     SealedPreview: toComponentSchema(SealedPreviewSchema),
     SealedPreviewPlaintext: toComponentSchema(SealedPreviewPlaintextSchema),
     PushDoorbell: toComponentSchema(PushDoorbellSchema),
@@ -611,6 +615,25 @@ export function generateOpenApiDocument(): JsonObject {
           responses: {
             "204": { description: "Subscription deleted" },
             "404": problemErrorResponse("Subscription not found"),
+            ...defaultAuthErrors,
+          },
+        },
+      },
+      "/presence": {
+        post: {
+          operationId: "reportDevicePresence",
+          summary:
+            "Report ephemeral device focus/visibility state for cross-device push suppression",
+          requestBody: {
+            required: true,
+            content: jsonContent("DevicePresenceRequest"),
+          },
+          responses: {
+            "200": {
+              description: "Recorded device presence with TTL expiration",
+              content: jsonContent("DevicePresenceResponse"),
+            },
+            "400": problemErrorResponse("Invalid presence payload"),
             ...defaultAuthErrors,
           },
         },
