@@ -65,7 +65,9 @@ describe("USP conformance suite against reference-server", () => {
         (c) => c.status === "skip" && c.id !== "transport.tls_x25519mlkem768",
       );
       expect(nonTlsSkipped).toEqual([]);
-      expect(report.summary.passed).toBe(16);
+      expect(report.checks.find((c) => c.id === "messages.delete_message")?.status).toBe("pass");
+      expect(report.checks.find((c) => c.id === "presence.device_presence")?.status).toBe("pass");
+      expect(report.summary.passed).toBe(18);
     } finally {
       handle.stop();
     }
@@ -115,8 +117,70 @@ describe("USP conformance suite against reference-server", () => {
       expect(parsed.ok).toBe(true);
       expect(parsed.protocol).toBe("usp/1");
       expect(parsed.summary.failed).toBe(0);
-      expect(parsed.summary.passed).toBe(16);
+      expect(parsed.checks.find((c) => c.id === "messages.delete_message")?.status).toBe("pass");
+      expect(parsed.checks.find((c) => c.id === "presence.device_presence")?.status).toBe("pass");
+      expect(parsed.summary.passed).toBe(18);
     } finally {
+      handle.stop();
+    }
+  });
+
+  test("capability-gated delete_message and optional presence checks skip cleanly when unsupported", async () => {
+    const handle = await startReferenceServer({
+      hostname: "127.0.0.1",
+      port: 0,
+      dbPath: ":memory:",
+      scenario: "approval-race",
+      stepDelayMs: 15,
+      keepaliveIntervalMs: 60_000,
+    });
+
+    const proxy = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      async fetch(req) {
+        const url = new URL(req.url);
+        if (req.method === "POST" && url.pathname === "/usp/v1/presence") {
+          return new Response(
+            JSON.stringify({
+              type: "https://unharness.dev/problems/capability_unsupported",
+              title: "Capability Unsupported",
+              status: 501,
+              code: "capability_unsupported",
+            }),
+            { status: 501, headers: { "Content-Type": "application/problem+json" } },
+          );
+        }
+        const upstream = await fetch(`${handle.url}${url.pathname}${url.search}`, {
+          method: req.method,
+          headers: req.headers,
+          body: req.method === "GET" || req.method === "HEAD" ? undefined : req.body,
+        });
+        if (req.method === "GET" && url.pathname === "/usp/v1/info" && upstream.status === 200) {
+          const info = (await upstream.json()) as { capabilities: Record<string, unknown> };
+          info.capabilities.delete_message = false;
+          return new Response(JSON.stringify(info), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        return upstream;
+      },
+    });
+
+    try {
+      const primary = await handle.mintPairingCode({ scopes: ["read", "send", "approve"] });
+      const report = await runConformanceSuite({
+        baseUrl: `http://127.0.0.1:${proxy.port}`,
+        pairingLink: primary.code,
+      });
+
+      expect(report.ok).toBe(true);
+      expect(report.summary.failed).toBe(0);
+      expect(report.checks.find((c) => c.id === "messages.delete_message")?.status).toBe("skip");
+      expect(report.checks.find((c) => c.id === "presence.device_presence")?.status).toBe("skip");
+    } finally {
+      proxy.stop(true);
       handle.stop();
     }
   });
