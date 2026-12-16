@@ -2,11 +2,15 @@ export type ThemePreference = "system" | "light" | "dark";
 export type DarkVariant = "default" | "warm";
 export type TextSizePreference = "small" | "default" | "large";
 export type DensityPreference = "comfortable" | "compact";
+export type ThinkingVisibilityPreference = "off" | "folded" | "open";
 
 export const THEME_STORAGE_KEY = "unharness:theme";
 export const DARK_VARIANT_STORAGE_KEY = "unharness:dark-variant";
 export const TEXT_SIZE_STORAGE_KEY = "unharness:text-size";
 export const DENSITY_STORAGE_KEY = "unharness:density";
+export const THINKING_VISIBILITY_STORAGE_KEY = "unharness:thinking-visibility";
+
+const thinkingVisibilityListeners = new Set<() => void>();
 
 const THEME_COLORS = {
   light: "#ffffff",
@@ -46,6 +50,49 @@ export function getStoredDensity(): DensityPreference {
   } catch {
     return "comfortable";
   }
+}
+
+export function getStoredThinkingVisibility(): ThinkingVisibilityPreference {
+  try {
+    const value = localStorage.getItem(THINKING_VISIBILITY_STORAGE_KEY);
+    return value === "off" || value === "open" ? value : "folded";
+  } catch {
+    return "folded";
+  }
+}
+
+export function setThinkingVisibilityPreference(visibility: ThinkingVisibilityPreference): void {
+  try {
+    if (visibility === "folded") {
+      localStorage.removeItem(THINKING_VISIBILITY_STORAGE_KEY);
+    } else {
+      localStorage.setItem(THINKING_VISIBILITY_STORAGE_KEY, visibility);
+    }
+  } catch {
+    // Storage unavailable: listeners still receive the in-memory update.
+  }
+  for (const listener of thinkingVisibilityListeners) {
+    listener();
+  }
+}
+
+export function subscribeThinkingVisibility(listener: () => void): () => void {
+  thinkingVisibilityListeners.add(listener);
+  if (typeof window === "undefined" || typeof window.addEventListener !== "function") {
+    return () => {
+      thinkingVisibilityListeners.delete(listener);
+    };
+  }
+  const onStorage = (event: StorageEvent) => {
+    if (event.key === null || event.key === THINKING_VISIBILITY_STORAGE_KEY) {
+      listener();
+    }
+  };
+  window.addEventListener("storage", onStorage);
+  return () => {
+    thinkingVisibilityListeners.delete(listener);
+    window.removeEventListener("storage", onStorage);
+  };
 }
 
 function syncThemeColorMetas(theme: ThemePreference, darkVariant: DarkVariant): void {

@@ -119,7 +119,13 @@ Mobile                               Desktop (>1 session + artifact open)
   `[host=... server=...]` above JSON payloads), collapsing long payloads behind an explicit expand
   toggle; ANSI escape codes are stripped from `tool.progress` and summaries, multi-line progress
   renders in a compact scrollable monospace log box, and `error`, `denied`, and `canceled` steps
-  show distinct status badges with a one-tap Copy action on expanded output. While a run is active
+  show distinct status badges with a one-tap Copy action on expanded output. Tool steps also surface
+  compact parsed outcome chips (diff `+N -M` line deltas, match/result/file counts, and non-zero
+  exit codes) alongside duration when structured or recognizable summary data is present, leaving
+  plain steps uncluttered. A per-browser Thinking visibility preference in Settings → Appearance
+  (`Off` / `Folded` / `Open`, defaulting to calm `Folded`) hides thinking steps (`Off`), keeps them
+  tucked behind the collapsed activity disclosure (`Folded`), or streams live thinking above the
+  active line and opens settled thinking disclosures by default (`Open`). While a run is active
   the line shows the current step, and before the first activity step or token delta arrives a calm
   pulsing waiting indicator shows elapsed seconds. A thread of ten tool calls reads as prose with
   one line between paragraphs, not ten pills.
@@ -346,8 +352,8 @@ ordinary state, not an error screen.
   150 ms, and none under `prefers-reduced-motion`. Light and dark follow the system by default, with
   an optional explicit Light or Dark override (using a reduced-motion-safe circular
   `document.startViewTransition` reveal from the tap point), an optional Warm dark reading surface
-  variant, and rem/token-backed Text size (`Small` / `Default` / `Large`) and Density (`Comfortable`
-  / `Compact`) controls in Settings → Appearance.
+  variant, rem/token-backed Text size (`Small` / `Default` / `Large`) and Density (`Comfortable`
+  / `Compact`) controls, and Thinking visibility (`Off` / `Folded` / `Open`) in Settings → Appearance.
 - **App icon:** Layered Glass Panes icon rendered locally across vector favicon, 180 px
   `apple-touch-icon`, standard 192/512 px, and maskable 512 px PWA assets.
 - **Accessible by default:** 44 pt minimum touch targets, a visually hidden `Skip to composer`

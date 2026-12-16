@@ -1,11 +1,23 @@
-import { memo, useCallback, useEffect, useMemo, useState } from "react";
-import { groupActivitySteps, parseActivityPayload, stripAnsi } from "../lib/activity-format";
+import { memo, useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import {
+  type ActivityOutcomeChip,
+  extractStepOutcomeChips,
+  groupActivitySteps,
+  parseActivityPayload,
+  stripAnsi,
+} from "../lib/activity-format";
 import { useAnimatedPresence } from "../lib/motion";
+import {
+  getStoredThinkingVisibility,
+  subscribeThinkingVisibility,
+  type ThinkingVisibilityPreference,
+} from "../lib/theme";
 import {
   type ActivityRow,
   type ActivityStep,
   type ActivityStepStatus,
   type ArtifactRef,
+  formatActivitySummary,
   formatDurationMs,
 } from "../lib/timeline";
 import { useCopyFeedback } from "../lib/useCopyFeedback";
@@ -19,8 +31,8 @@ const JSON_COLLAPSE_PREVIEW_LINES = 8;
 const MAX_CACHED_SESSIONS = 20;
 
 interface SessionActivityExpansion {
-  rows: Set<string>;
-  steps: Set<string>;
+  rows: Map<string, boolean>;
+  steps: Map<string, boolean>;
   liveAfterSeq: number | null;
 }
 
@@ -33,7 +45,7 @@ function getSessionExpansion(sessionKey: string): SessionActivityExpansion {
     sessionActivityExpansionCache.set(sessionKey, entry);
     return entry;
   }
-  entry = { rows: new Set(), steps: new Set(), liveAfterSeq: null };
+  entry = { rows: new Map(), steps: new Map(), liveAfterSeq: null };
   sessionActivityExpansionCache.set(sessionKey, entry);
   if (sessionActivityExpansionCache.size > MAX_CACHED_SESSIONS) {
     const oldestKey = sessionActivityExpansionCache.keys().next().value;
@@ -61,31 +73,51 @@ function readCachedRowExpanded(
   if (!sessionKey) return defaultExpanded;
   const entry = getSessionExpansion(sessionKey);
   if (row.key === "activity:live") {
-    if (entry.rows.has("activity:live")) {
+    const cached = entry.rows.get("activity:live");
+    if (cached !== undefined) {
       if (entry.liveAfterSeq !== null && liveBaselineSeq > entry.liveAfterSeq) {
         entry.rows.delete("activity:live");
         entry.liveAfterSeq = null;
         return defaultExpanded;
       }
-      return true;
+      return cached;
     }
     return defaultExpanded;
   }
-  if (entry.rows.has(row.key)) {
-    return true;
+  const direct = entry.rows.get(row.key);
+  if (direct !== undefined) {
+    return direct;
   }
+  const liveCached = entry.rows.get("activity:live");
   if (
-    entry.rows.has("activity:live") &&
+    liveCached !== undefined &&
     entry.liveAfterSeq !== null &&
     Number.isFinite(row.startSeq) &&
     row.startSeq > entry.liveAfterSeq
   ) {
     entry.rows.delete("activity:live");
-    entry.rows.add(row.key);
+    entry.rows.set(row.key, liveCached);
     entry.liveAfterSeq = null;
-    return true;
+    return liveCached;
   }
   return defaultExpanded;
+}
+
+function buildInitialOpenStepIds(
+  sessionKey: string | undefined,
+  defaultOpenStepIds: readonly string[],
+): Set<string> {
+  const open = new Set<string>(defaultOpenStepIds);
+  if (!sessionKey) return open;
+  const overrides = getSessionExpansion(sessionKey).steps;
+  for (const [stepId, isOpen] of overrides) {
+    if (isOpen) {
+      open.add(stepId);
+    } else {
+      open.delete(stepId);
+    }
+  }
+  return open;
 }
 
 type TerminalAlertStatus = "error" | "denied" | "canceled";
@@ -123,6 +155,52 @@ function StepStatusBadge({ status }: { status: TerminalAlertStatus }) {
       className={`inline-flex shrink-0 items-center rounded-full border px-1.5 py-0.5 text-[11px] font-medium leading-none ${STATUS_BADGE_CLASSES[status]}`}
     >
       {status}
+    </span>
+  );
+}
+
+function StepOutcomeChips({ chips }: { chips: readonly ActivityOutcomeChip[] }) {
+  if (chips.length === 0) return null;
+  return (
+    <span className="inline-flex shrink-0 items-center gap-1">
+      {chips.map((chip) => {
+        if (chip.kind === "diff") {
+          return (
+            <span
+              key={`diff:${chip.label}`}
+              data-activity-outcome-chip="diff"
+              className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-1.5 py-0.5 font-mono text-[11px] font-medium leading-none tabular-nums"
+            >
+              {chip.added > 0 ? (
+                <span className="text-[var(--diff-add-text)]">+{chip.added}</span>
+              ) : null}
+              {chip.removed > 0 ? (
+                <span className="text-[var(--diff-remove-text)]">-{chip.removed}</span>
+              ) : null}
+            </span>
+          );
+        }
+        if (chip.kind === "exit_code") {
+          return (
+            <span
+              key={`exit:${chip.code}`}
+              data-activity-outcome-chip="exit_code"
+              className={`inline-flex shrink-0 items-center rounded-full border px-1.5 py-0.5 font-mono text-[11px] font-medium leading-none tabular-nums ${STATUS_BADGE_CLASSES.error}`}
+            >
+              {chip.label}
+            </span>
+          );
+        }
+        return (
+          <span
+            key={`matches:${chip.unit}:${chip.count}`}
+            data-activity-outcome-chip="matches"
+            className="inline-flex shrink-0 items-center rounded-full border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-1.5 py-0.5 font-mono text-[11px] font-medium leading-none tabular-nums text-[var(--text-secondary)]"
+          >
+            {chip.label}
+          </span>
+        );
+      })}
     </span>
   );
 }
@@ -442,6 +520,7 @@ export const ActivityStepItem = memo(function ActivityStepItem({
   const detailPresence = useAnimatedPresence(expandable && open);
   const duration = getStepDuration(step);
   const alertStatus = isTerminalAlertStatus(step.status) ? step.status : null;
+  const outcomeChips = useMemo(() => extractStepOutcomeChips(step), [step]);
 
   const metaParts: string[] = [];
   if (step.kind === "subagent" && step.detail?.tier) {
@@ -491,8 +570,9 @@ export const ActivityStepItem = memo(function ActivityStepItem({
           </span>
           <span className="truncate">{step.label}</span>
         </span>
-        {metaParts.length > 0 || alertStatus ? (
+        {outcomeChips.length > 0 || metaParts.length > 0 || alertStatus ? (
           <span className="flex shrink-0 items-center gap-1.5 text-xs text-[var(--text-muted)]">
+            <StepOutcomeChips chips={outcomeChips} />
             {metaParts.length > 0 ? <span>{metaParts.join(" · ")}</span> : null}
             {alertStatus ? <StepStatusBadge status={alertStatus} /> : null}
           </span>
@@ -533,6 +613,7 @@ export interface ActivityLineProps {
   onExpandedChange?: (rowKey: string, expanded: boolean) => void;
   openStepIds?: ReadonlySet<string>;
   onStepOpenChange?: (stepId: string, open: boolean) => void;
+  thinkingVisibility?: ThinkingVisibilityPreference;
 }
 
 export const ActivityLine = memo(function ActivityLine({
@@ -548,7 +629,15 @@ export const ActivityLine = memo(function ActivityLine({
   onExpandedChange,
   openStepIds: controlledOpenStepIds,
   onStepOpenChange,
+  thinkingVisibility: propThinkingVisibility,
 }: ActivityLineProps) {
+  const storedThinkingVisibility = useSyncExternalStore(
+    subscribeThinkingVisibility,
+    getStoredThinkingVisibility,
+    getStoredThinkingVisibility,
+  );
+  const thinkingVisibility = propThinkingVisibility ?? storedThinkingVisibility;
+
   const storeSessionKey = useAppStore((state) => {
     if (!state.homeBackendId) return undefined;
     const activeSessionId = state.backends[state.homeBackendId]?.activeSessionId;
@@ -556,16 +645,48 @@ export const ActivityLine = memo(function ActivityLine({
   });
   const sessionKey = propSessionKey ?? storeSessionKey;
 
+  const visibleSteps = useMemo(
+    () =>
+      thinkingVisibility === "off"
+        ? row.steps.filter((step) => step.kind !== "thinking")
+        : row.steps,
+    [row.steps, thinkingVisibility],
+  );
+  const isLiveRow = Boolean(row.live || row.active);
+
+  const liveThinkingSteps = useMemo(
+    () =>
+      thinkingVisibility === "open" && isLiveRow
+        ? visibleSteps.filter(
+            (step) => step.kind === "thinking" && Boolean(step.detail?.thinkingText),
+          )
+        : [],
+    [isLiveRow, thinkingVisibility, visibleSteps],
+  );
+
+  const settledThinkingStepIds = useMemo(
+    () =>
+      thinkingVisibility === "open" && !isLiveRow
+        ? visibleSteps
+            .filter((step) => step.kind === "thinking" && Boolean(step.detail?.thinkingText))
+            .map((step) => step.id)
+        : [],
+    [isLiveRow, thinkingVisibility, visibleSteps],
+  );
+  const settledThinkingKey = settledThinkingStepIds.join("|");
+
+  const effectiveDefaultExpanded = defaultExpanded || settledThinkingStepIds.length > 0;
+
   const [internalExpanded, setInternalExpanded] = useState(() =>
     readCachedRowExpanded(
       sessionKey,
       row,
       readCurrentLiveBaselineSeq(liveBaselineSeq),
-      defaultExpanded,
+      effectiveDefaultExpanded,
     ),
   );
   const [internalOpenStepIds, setInternalOpenStepIds] = useState<ReadonlySet<string>>(() =>
-    sessionKey ? new Set(getSessionExpansion(sessionKey).steps) : new Set(),
+    buildInitialOpenStepIds(sessionKey, settledThinkingStepIds),
   );
   const expanded = controlledExpanded ?? internalExpanded;
   const effectiveOpenStepIds = controlledOpenStepIds ?? internalOpenStepIds;
@@ -574,45 +695,48 @@ export const ActivityLine = memo(function ActivityLine({
   useEffect(() => {
     if (!sessionKey || controlledExpanded !== undefined) return;
     const entry = getSessionExpansion(sessionKey);
-    if (
-      internalExpanded &&
-      row.key !== "activity:live" &&
-      entry.rows.has("activity:live") &&
-      !entry.rows.has(row.key)
-    ) {
+    const liveCached = entry.rows.get("activity:live");
+    if (liveCached !== undefined && row.key !== "activity:live" && !entry.rows.has(row.key)) {
       entry.rows.delete("activity:live");
-      entry.rows.add(row.key);
+      entry.rows.set(row.key, liveCached);
       entry.liveAfterSeq = null;
     }
-  }, [controlledExpanded, internalExpanded, row.key, sessionKey]);
+  }, [controlledExpanded, row.key, sessionKey]);
 
   useEffect(() => {
-    if (!sessionKey) return;
     if (controlledExpanded === undefined) {
       setInternalExpanded(
         readCachedRowExpanded(
           sessionKey,
           row,
           readCurrentLiveBaselineSeq(liveBaselineSeq),
-          defaultExpanded,
+          effectiveDefaultExpanded,
         ),
       );
     }
     if (controlledOpenStepIds === undefined) {
-      setInternalOpenStepIds(new Set(getSessionExpansion(sessionKey).steps));
+      setInternalOpenStepIds(
+        buildInitialOpenStepIds(
+          sessionKey,
+          settledThinkingKey ? settledThinkingKey.split("|") : [],
+        ),
+      );
     }
-    // Re-sync only when switching sessions.
-  }, [sessionKey]);
+    // Re-sync only on session/row identity or thinking-visibility default changes.
+  }, [
+    controlledExpanded,
+    controlledOpenStepIds,
+    effectiveDefaultExpanded,
+    row.key,
+    sessionKey,
+    settledThinkingKey,
+  ]);
 
   const handleStepOpenChange = useCallback(
     (stepId: string, nextOpen: boolean) => {
       if (sessionKey) {
         const entry = getSessionExpansion(sessionKey);
-        if (nextOpen) {
-          entry.steps.add(stepId);
-        } else {
-          entry.steps.delete(stepId);
-        }
+        entry.steps.set(stepId, nextOpen);
       }
       if (controlledOpenStepIds === undefined) {
         setInternalOpenStepIds((prev) => {
@@ -631,8 +755,12 @@ export const ActivityLine = memo(function ActivityLine({
     [controlledOpenStepIds, onStepOpenChange, sessionKey],
   );
 
-  const groupedSteps = useMemo(() => groupActivitySteps(row.steps), [row.steps]);
+  const groupedSteps = useMemo(() => groupActivitySteps(visibleSteps), [visibleSteps]);
   const singleEntry = groupedSteps.length === 1 ? groupedSteps[0] : undefined;
+  const singleOutcomeChips = useMemo(
+    () => (singleEntry ? extractStepOutcomeChips(singleEntry.step) : []),
+    [singleEntry],
+  );
   const expandable = singleEntry
     ? hasStepDetail(singleEntry.step, onOpenArtifact, singleEntry.children)
     : groupedSteps.length > 0;
@@ -641,6 +769,17 @@ export const ActivityLine = memo(function ActivityLine({
   const singleAlertStatus =
     singleEntry && isTerminalAlertStatus(singleEntry.step.status) ? singleEntry.step.status : null;
 
+  const displayActive =
+    thinkingVisibility === "off"
+      ? visibleSteps.some((step) => step.status === "running")
+      : row.active;
+  const displaySummary = useMemo(() => {
+    if (thinkingVisibility === "off" && visibleSteps.length !== row.steps.length) {
+      return formatActivitySummary(visibleSteps, displayActive);
+    }
+    return row.summary;
+  }, [displayActive, row.steps.length, row.summary, thinkingVisibility, visibleSteps]);
+
   // Keep a single flattened step marked open so transitioning 1 -> 2+ steps preserves it expanded.
   useEffect(() => {
     if (isExpanded && singleEntry && !effectiveOpenStepIds.has(singleEntry.step.id)) {
@@ -648,36 +787,63 @@ export const ActivityLine = memo(function ActivityLine({
     }
   }, [effectiveOpenStepIds, handleStepOpenChange, isExpanded, singleEntry]);
 
+  if (visibleSteps.length === 0) {
+    return null;
+  }
+
+  const liveThinkingText =
+    liveThinkingSteps.length > 0
+      ? liveThinkingSteps
+          .map((step) => step.detail?.thinkingText ?? "")
+          .filter((text) => text.length > 0)
+          .join("\n\n")
+      : "";
+  const liveThinkingRunning = liveThinkingSteps.some((step) => step.status === "running");
+
   return (
     <div
       data-row-kind="activity"
       data-row-key={row.key}
       data-seq-end={Number.isFinite(row.endSeq) ? row.endSeq : undefined}
-      data-activity-active={row.active ? "true" : undefined}
-      data-step-count={row.steps.length}
+      data-activity-active={displayActive ? "true" : undefined}
+      data-step-count={visibleSteps.length}
+      data-thinking-visibility={thinkingVisibility}
       data-search-match={searchActive ? "active" : undefined}
       data-search-highlighted={searchHighlighted ? "true" : undefined}
       className="thread-row flex flex-col"
     >
+      {liveThinkingText.length > 0 ? (
+        <div
+          data-activity-live-thinking="true"
+          className="mb-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] px-3 py-2 text-xs text-[var(--text-secondary)]"
+        >
+          <div className="mb-1 flex items-center gap-1.5 text-[11px] font-medium text-[var(--text-muted)]">
+            {liveThinkingRunning ? (
+              <span
+                aria-hidden="true"
+                className="inline-block h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--accent)] animate-calm-pulse"
+              />
+            ) : null}
+            <span>Thinking</span>
+          </div>
+          <MarkdownContent text={liveThinkingText} className="activity-thinking-prose" />
+        </div>
+      ) : null}
+
       <button
         type="button"
         disabled={!expandable}
         aria-expanded={expandable ? isExpanded : undefined}
-        aria-label={`Activity: ${row.summary}`}
+        aria-label={`Activity: ${displaySummary}`}
         onClick={() => {
           const nextExpanded = !expanded;
           if (sessionKey) {
             const entry = getSessionExpansion(sessionKey);
-            if (nextExpanded) {
-              entry.rows.add(row.key);
-              if (row.key === "activity:live") {
-                entry.liveAfterSeq = readCurrentLiveBaselineSeq(liveBaselineSeq);
-              }
-            } else {
-              entry.rows.delete(row.key);
-              if (row.key === "activity:live") {
-                entry.liveAfterSeq = null;
-              }
+            entry.rows.set(row.key, nextExpanded);
+            if (row.key === "activity:live") {
+              entry.liveAfterSeq = nextExpanded
+                ? readCurrentLiveBaselineSeq(liveBaselineSeq)
+                : null;
             }
           }
           if (controlledExpanded === undefined) {
@@ -701,13 +867,14 @@ export const ActivityLine = memo(function ActivityLine({
             "·"
           )}
         </span>
-        {row.active ? (
+        {displayActive ? (
           <span
             aria-hidden="true"
             className="inline-block h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--accent)] animate-calm-pulse"
           />
         ) : null}
-        <span className="truncate">{row.summary}</span>
+        <span className="truncate">{displaySummary}</span>
+        {singleOutcomeChips.length > 0 ? <StepOutcomeChips chips={singleOutcomeChips} /> : null}
         {singleAlertStatus ? <StepStatusBadge status={singleAlertStatus} /> : null}
       </button>
 

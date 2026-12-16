@@ -6,10 +6,14 @@ import {
   getStoredDensity,
   getStoredTextSize,
   getStoredTheme,
+  getStoredThinkingVisibility,
   setDarkVariantPreference,
   setDensityPreference,
   setTextSizePreference,
   setThemePreference,
+  setThinkingVisibilityPreference,
+  subscribeThinkingVisibility,
+  THINKING_VISIBILITY_STORAGE_KEY,
   transitionThemeChange,
 } from "../lib/theme";
 
@@ -163,5 +167,38 @@ describe("theme preference", () => {
     );
     expect(ran).toBe(2);
     expect(vtCount).toBe(1);
+  });
+
+  test("persists thinking visibility preference (off / folded / open), ignores invalid values, and notifies subscribers", () => {
+    expect(getStoredThinkingVisibility()).toBe("folded");
+
+    let notifications = 0;
+    const unsubscribe = subscribeThinkingVisibility(() => {
+      notifications += 1;
+    });
+
+    setThinkingVisibilityPreference("open");
+    expect(getStoredThinkingVisibility()).toBe("open");
+    expect((g.localStorage as Storage).getItem(THINKING_VISIBILITY_STORAGE_KEY)).toBe("open");
+    expect(notifications).toBe(1);
+
+    setThinkingVisibilityPreference("off");
+    expect(getStoredThinkingVisibility()).toBe("off");
+    expect((g.localStorage as Storage).getItem(THINKING_VISIBILITY_STORAGE_KEY)).toBe("off");
+    expect(notifications).toBe(2);
+
+    // Returning to default "folded" clears the storage key.
+    setThinkingVisibilityPreference("folded");
+    expect(getStoredThinkingVisibility()).toBe("folded");
+    expect((g.localStorage as Storage).getItem(THINKING_VISIBILITY_STORAGE_KEY)).toBeNull();
+    expect(notifications).toBe(3);
+
+    // Junk values fall back to default "folded".
+    (g.localStorage as Storage).setItem(THINKING_VISIBILITY_STORAGE_KEY, "always");
+    expect(getStoredThinkingVisibility()).toBe("folded");
+
+    unsubscribe();
+    setThinkingVisibilityPreference("open");
+    expect(notifications).toBe(3);
   });
 });
