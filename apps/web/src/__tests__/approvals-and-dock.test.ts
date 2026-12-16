@@ -4,6 +4,10 @@ import {
   computeActionHash,
   type DurableEventEnvelope,
 } from "@unharness/protocol";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { CollapsedApprovalRow } from "../components/CollapsedApprovalRow";
+import { CollapsedQuestionRow } from "../components/QuestionCard";
 import {
   extractBoundArgsFields,
   formatExpiryCountdown,
@@ -250,5 +254,198 @@ describe("timeline approval/question rows and question reply_to delivery", () =>
     expect(capturedBody?.mode).toBeUndefined();
 
     useAppStore.getState().resetAll();
+  });
+
+  test("buildSettledTimeline preserves approvalId on ActivityStep.detail and links tool.completed outcome to ApprovalRow", async () => {
+    const appr = await makeApproval({
+      approval_id: "appr_linked_1",
+      tool_name: "deploy_release",
+      title: "Deploy release 2026.12.16 to staging",
+      risk: "high",
+      host_badge: "prod",
+      warnings: ["DESTRUCTIVE ACTION"],
+      args: {
+        environment: "staging",
+        config: { dryRun: false, retries: 2 },
+        targets: [{ region: "us-east-1" }],
+      },
+    });
+
+    const events: DurableEventEnvelope[] = [
+      {
+        event: "approval.requested",
+        data: { seq: 1, ts: "2026-12-16T10:00:01.000Z", ...appr },
+      },
+      {
+        event: "approval.resolved",
+        data: {
+          seq: 2,
+          ts: "2026-12-16T10:00:05.000Z",
+          session_id: "main",
+          approval_id: "appr_linked_1",
+          option_id: "allow",
+          status: "resolved",
+          resolved_by: "dev_phone",
+          resolved_at: "2026-12-16T10:00:05.000Z",
+        },
+      },
+      {
+        event: "artifact.created",
+        data: {
+          seq: 3,
+          ts: "2026-12-16T10:00:06.000Z",
+          session_id: "main",
+          artifact_id: "art_deploy_log",
+          title: "Deploy output",
+          kind: "text",
+          mime_type: "text/plain; charset=utf-8",
+          byte_size: 256,
+        },
+      },
+      {
+        event: "tool.started",
+        data: {
+          seq: 4,
+          ts: "2026-12-16T10:00:06.000Z",
+          session_id: "main",
+          tool_call_id: "tc_deploy_1",
+          name: "deploy_release",
+          label: "Deploy release",
+          args_preview: '{"environment":"staging"}',
+          approval_id: "appr_linked_1",
+        },
+      },
+      {
+        event: "tool.completed",
+        data: {
+          seq: 5,
+          ts: "2026-12-16T10:00:09.000Z",
+          session_id: "main",
+          tool_call_id: "tc_deploy_1",
+          status: "ok",
+          summary: "Deployed 2026.12.16 to staging",
+          approval_id: "appr_linked_1",
+          artifact_id: "art_deploy_log",
+        },
+      },
+    ];
+
+    const settled = buildSettledTimeline(events);
+    const approvalRow = settled.rows.find((row) => row.kind === "approval");
+    const activityRow = settled.rows.find((row) => row.kind === "activity");
+
+    expect(approvalRow?.kind).toBe("approval");
+    expect(activityRow?.kind).toBe("activity");
+
+    if (activityRow?.kind === "activity") {
+      expect(activityRow.steps[0]?.detail?.approvalId).toBe("appr_linked_1");
+    }
+
+    if (approvalRow?.kind === "approval") {
+      expect(approvalRow.toolOutcome).toEqual({
+        toolCallId: "tc_deploy_1",
+        status: "ok",
+        summary: "Deployed 2026.12.16 to staging",
+        artifactId: "art_deploy_log",
+      });
+
+      const collapsedHtml = renderToStaticMarkup(
+        createElement(CollapsedApprovalRow, {
+          row: approvalRow,
+          artifacts: settled.artifacts,
+          onOpenArtifact: () => {},
+        }),
+      );
+      expect(collapsedHtml).toContain('aria-expanded="false"');
+      expect(collapsedHtml).toContain("touch-target");
+      expect(collapsedHtml).not.toContain('data-testid="approval-expanded-detail"');
+
+      const expandedHtml = renderToStaticMarkup(
+        createElement(CollapsedApprovalRow, {
+          row: approvalRow,
+          artifacts: settled.artifacts,
+          onOpenArtifact: () => {},
+          defaultExpanded: true,
+        }),
+      );
+      expect(expandedHtml).toContain('aria-expanded="true"');
+      expect(expandedHtml).toContain('data-testid="approval-expanded-detail"');
+      expect(expandedHtml).toContain("Deploy release 2026.12.16 to staging");
+      expect(expandedHtml).toContain('data-testid="approval-expanded-tool-name"');
+      expect(expandedHtml).toContain("deploy_release");
+      expect(expandedHtml).toContain("host: prod");
+      expect(expandedHtml).toContain("HIGH RISK");
+      expect(expandedHtml).toContain("DESTRUCTIVE ACTION");
+      expect(expandedHtml).toContain("&quot;dryRun&quot;: false");
+      expect(expandedHtml).toContain("&quot;region&quot;: &quot;us-east-1&quot;");
+      expect(expandedHtml).toContain('data-testid="approval-resolution-option"');
+      expect(expandedHtml).toContain("Allow once");
+      expect(expandedHtml).toContain("by dev_phone");
+      expect(expandedHtml).toContain('dateTime="2026-12-16T10:00:05.000Z"');
+      expect(expandedHtml).toContain('data-testid="approval-tool-outcome"');
+      expect(expandedHtml).toContain("Deployed 2026.12.16 to staging");
+      expect(expandedHtml).toContain('data-testid="approval-tool-outcome-artifact"');
+      expect(expandedHtml).toContain("Open Deploy output");
+    }
+  });
+
+  test("CollapsedQuestionRow is collapsed by default and expands to show full prompt, options, and resolution status", () => {
+    const events: DurableEventEnvelope[] = [
+      {
+        event: "question.requested",
+        data: {
+          seq: 1,
+          ts: "2026-12-16T10:00:01.000Z",
+          session_id: "main",
+          question_id: "q_expand_1",
+          prompt: "Which deployment window should we reserve for the database migration?",
+          options: [
+            { id: "tonight", label: "Tonight 22:00 UTC" },
+            { id: "weekend", label: "Saturday 06:00 UTC" },
+          ],
+          allow_text: true,
+        },
+      },
+      {
+        event: "question.resolved",
+        data: {
+          seq: 2,
+          ts: "2026-12-16T10:00:10.000Z",
+          session_id: "main",
+          question_id: "q_expand_1",
+          status: "answered",
+          answer_message_id: "msg_ans_2",
+          resolved_by: "dev_web",
+        },
+      },
+    ];
+
+    const settled = buildSettledTimeline(events);
+    const questionRow = settled.rows[0];
+    expect(questionRow?.kind).toBe("question");
+
+    if (questionRow?.kind === "question") {
+      const collapsedHtml = renderToStaticMarkup(
+        createElement(CollapsedQuestionRow, { row: questionRow }),
+      );
+      expect(collapsedHtml).toContain('aria-expanded="false"');
+      expect(collapsedHtml).toContain("touch-target");
+      expect(collapsedHtml).not.toContain('data-testid="question-expanded-detail"');
+
+      const expandedHtml = renderToStaticMarkup(
+        createElement(CollapsedQuestionRow, { row: questionRow, defaultExpanded: true }),
+      );
+      expect(expandedHtml).toContain('aria-expanded="true"');
+      expect(expandedHtml).toContain('data-testid="question-expanded-detail"');
+      expect(expandedHtml).toContain('data-testid="question-expanded-prompt"');
+      expect(expandedHtml).toContain(
+        "Which deployment window should we reserve for the database migration?",
+      );
+      expect(expandedHtml).toContain("Tonight 22:00 UTC");
+      expect(expandedHtml).toContain("Saturday 06:00 UTC");
+      expect(expandedHtml).toContain('data-testid="question-resolution-status"');
+      expect(expandedHtml).toContain("Answered");
+      expect(expandedHtml).toContain("by dev_web");
+    }
   });
 });

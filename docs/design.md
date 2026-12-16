@@ -161,11 +161,13 @@ It holds, in this order:
    its own stop control.
 3. **Queued:** Follow-ups waiting for the current run, each cancelable until it starts.
 
-Resolving a card in the dock or in the thread collapses it in both, on every device. The dock never
-takes more than a third of the viewport: beyond three lines, a group collapses to a count that opens
-a sheet. A notification tap opens the app with its target's card already open. The app badge shows
-the Needs You count, and while a desktop tab is hidden, `document.title` and the favicon reflect
-pending Needs You and unread attention counts, clearing automatically once seen.
+Resolving a card in the dock or in the thread collapses it in both, on every device; resolved
+approval and question history rows stay collapsed in the thread by default and expand on tap to
+inspect the full prompt or bound payload, resolution metadata, and any linked tool outcome. The dock
+never takes more than a third of the viewport: beyond three lines, a group collapses to a count that
+opens a sheet. A notification tap opens the app with its target's card already open. The app badge
+shows the Needs You count, and while a desktop tab is hidden, `document.title` and the favicon
+reflect pending Needs You and unread attention counts, clearing automatically once seen.
 
 ## 5. Composer & Mid-Run Control
 
@@ -225,6 +227,12 @@ pending Needs You and unread attention counts, clearing automatically once seen.
   anti-accidental-tap protection.
 - **Batch approval** covers `allow_once` options only, never unreviewed `risk: "high"` cards, and
   only when backend policy allows.
+- **Resolved history rows:** Resolved approvals collapse into a quiet single-line disclosure in the
+  thread that expands on tap to show the full title, `tool_name`, host/risk/warning badges,
+  formatted bound `args`, resolution metadata (`status`, chosen option, `resolved_by`,
+  `resolved_at`), and the linked `tool.completed` outcome (with artifact open trigger when present).
+  Resolved questions likewise expand on tap to show the full prompt, offered options, and resolution
+  status.
 
 ## 7. Connection States
 

@@ -23,7 +23,6 @@ import {
   HOLD_TO_APPROVE_MS,
   isApproveOptionKind,
 } from "../lib/approvals";
-import type { ApprovalRow } from "../lib/timeline";
 import { generateUuidV7 } from "../lib/uuidv7";
 import { CloseIcon } from "./Icons";
 
@@ -579,51 +578,5 @@ export const ApprovalCard = memo(function ApprovalCard({
         })}
       </div>
     </article>
-  );
-});
-
-export const CollapsedApprovalRow = memo(function CollapsedApprovalRow({
-  row,
-}: {
-  row: ApprovalRow;
-}) {
-  const resolution = row.resolution;
-  const statusLabel =
-    resolution?.status === "resolved"
-      ? resolution.optionLabel
-        ? resolution.optionLabel
-        : "Resolved"
-      : resolution?.status === "expired"
-        ? "Expired"
-        : resolution?.status === "withdrawn"
-          ? "Withdrawn"
-          : "Resolved";
-
-  return (
-    <div
-      data-row-kind="approval"
-      data-row-key={row.key}
-      data-approval-id={row.approval.approval_id}
-      data-approval-status={resolution?.status ?? "resolved"}
-      data-seq-end={row.endSeq}
-      className="thread-row flex items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] px-3 py-2 text-xs text-[var(--text-secondary)]"
-    >
-      <div className="flex min-w-0 items-center gap-2">
-        <span className="truncate font-medium text-[var(--text-primary)]">
-          {row.approval.title || row.approval.tool_name}
-        </span>
-        {row.approval.host_badge ? (
-          <span className="shrink-0 font-mono text-[var(--text-muted)]">
-            {row.approval.host_badge}
-          </span>
-        ) : null}
-      </div>
-      <span
-        data-testid="approval-collapsed-status"
-        className="shrink-0 rounded-full bg-[var(--surface-subtle)] px-2 py-0.5 font-medium text-[var(--text-secondary)]"
-      >
-        {statusLabel}
-      </span>
-    </div>
   );
 });
