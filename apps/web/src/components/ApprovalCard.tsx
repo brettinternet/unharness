@@ -2,6 +2,7 @@ import {
   type ApprovalOption,
   type ApprovalRequest,
   type ApprovalResolveResultStatus,
+  generateUuidV7,
   verifyActionHash,
 } from "@unharness/protocol";
 import {
@@ -23,7 +24,6 @@ import {
   HOLD_TO_APPROVE_MS,
   isApproveOptionKind,
 } from "../lib/approvals";
-import { generateUuidV7 } from "../lib/uuidv7";
 import { CloseIcon } from "./Icons";
 
 export type HashVerificationState = "verifying" | "verified" | "mismatch";

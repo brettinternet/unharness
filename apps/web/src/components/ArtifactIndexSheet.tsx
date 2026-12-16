@@ -6,7 +6,7 @@ import {
   type SessionArtifactEntry,
   type SessionLinkEntry,
 } from "../lib/artifact-index";
-import { formatByteSize } from "../lib/artifacts";
+import { formatByteSize } from "../lib/format";
 import { attachNonPassiveTouchMoveGuard } from "../lib/sheet-touch";
 import type { ArtifactRef } from "../lib/timeline";
 import { CloseIcon } from "./Icons";

@@ -602,7 +602,6 @@ export const ActivityLine = memo(function ActivityLine({
       setInternalOpenStepIds(new Set(getSessionExpansion(sessionKey).steps));
     }
     // Re-sync only when switching sessions.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionKey]);
 
   const handleStepOpenChange = useCallback(

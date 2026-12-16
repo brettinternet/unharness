@@ -6,7 +6,6 @@ import {
   decodeArtifactText,
   deleteDraftEdit,
   fetchArtifactBody,
-  formatByteSize,
   getCachedArtifact,
   getDraftEdit,
   isInlinePreviewComplete,
@@ -14,6 +13,7 @@ import {
   setDraftEdit,
   shouldRenderDraftAsMarkdown,
 } from "../lib/artifacts";
+import { formatByteSize } from "../lib/format";
 import type { ArtifactRef } from "../lib/timeline";
 import { MarkdownContent } from "./MarkdownContent";
 

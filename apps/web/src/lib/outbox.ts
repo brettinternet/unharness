@@ -1,4 +1,10 @@
-import type { Attachment, BusyMode, ClientContext, SendMessageRequest } from "@unharness/protocol";
+import {
+  type Attachment,
+  type BusyMode,
+  type ClientContext,
+  generateUuidV7,
+  type SendMessageRequest,
+} from "@unharness/protocol";
 import { hasDurableMessageByKey } from "../state/reducer";
 import { useAppStore } from "../state/store";
 import { type FetchLike, sendSessionMessage, UspApiError } from "./api";
@@ -10,7 +16,6 @@ import {
   savePersistedDraft,
   savePersistedOutboxItem,
 } from "./storage";
-import { generateUuidV7 } from "./uuidv7";
 
 export interface OutboxDeliveryOptions {
   fetchFn?: FetchLike;

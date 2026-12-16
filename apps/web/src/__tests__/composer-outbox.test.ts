@@ -1,5 +1,9 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { IdempotencyKeySchema, SendMessageRequestSchema } from "@unharness/protocol";
+import {
+  generateUuidV7,
+  IdempotencyKeySchema,
+  SendMessageRequestSchema,
+} from "@unharness/protocol";
 import { IdempotencyStore, jsonResponse } from "@unharness/protocol/server";
 import type { FetchLike } from "../lib/api";
 import {
@@ -9,7 +13,6 @@ import {
   sendOrQueueMessage,
 } from "../lib/outbox";
 import { buildSettledTimeline } from "../lib/timeline";
-import { generateUuidV7 } from "../lib/uuidv7";
 import {
   applyDurableEventToThread,
   createEmptyThreadState,

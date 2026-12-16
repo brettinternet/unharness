@@ -1,6 +1,7 @@
 import {
   type ApprovalRequest,
   type ApprovalResolveResultStatus,
+  generateUuidV7,
   type QuestionRequest,
   verifyActionHash,
 } from "@unharness/protocol";
@@ -22,7 +23,6 @@ import {
   getBatchApprovableItems,
 } from "../lib/approvals";
 import { navigateAppRoute } from "../lib/router";
-import { generateUuidV7 } from "../lib/uuidv7";
 import { type BackendState, useAppStore } from "../state/store";
 import { CloseIcon } from "./Icons";
 

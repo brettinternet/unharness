@@ -38,7 +38,6 @@ import {
   decodeArtifactText,
   deleteDraftEdit,
   fetchArtifactBody,
-  formatByteSize,
   formatJsonArtifact,
   getCachedArtifact,
   getDraftEdit,
@@ -50,6 +49,7 @@ import {
   setDraftEdit,
   shouldRenderDraftAsMarkdown,
 } from "../lib/artifacts";
+import { formatByteSize } from "../lib/format";
 import { type ArtifactRef, buildSettledTimeline } from "../lib/timeline";
 
 afterEach(() => {

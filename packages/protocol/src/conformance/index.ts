@@ -1,8 +1,8 @@
+export { generateUuidV7 } from "../uuidv7";
 export { type ConformanceCliIo, runConformanceCli } from "./cli";
 export {
   extractBaseUrlFromPairingLink,
   extractPairingCode,
-  generateUuidV7,
   runConformanceSuite,
 } from "./runner";
 export {

@@ -1,5 +1,6 @@
 import { memo } from "react";
-import { type ComposerAttachment, formatByteSize } from "../lib/attachments";
+import type { ComposerAttachment } from "../lib/attachments";
+import { formatByteSize } from "../lib/format";
 
 export interface AttachmentChipsProps {
   attachments: readonly ComposerAttachment[];

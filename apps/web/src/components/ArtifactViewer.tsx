@@ -18,10 +18,10 @@ import {
   copyTextToClipboard,
   decodeArtifactText,
   fetchArtifactBody,
-  formatByteSize,
   getSafeImageMimeType,
   isBinaryArtifactMimeType,
 } from "../lib/artifacts";
+import { formatByteSize } from "../lib/format";
 import { createInteractiveDragHandlers } from "../lib/gestures";
 import type { ArtifactRef } from "../lib/timeline";
 import { useLightboxGestures } from "../lib/useLightboxGestures";

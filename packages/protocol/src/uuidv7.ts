@@ -7,7 +7,7 @@ function hexByte(value: number | undefined): string {
 
 /**
  * Generate an RFC 9562 UUIDv7 string suitable for USP `idempotency_key` (`z.uuidv7()`).
- * Uses `crypto.getRandomValues` and maintains sub-millisecond monotonicity within a tab.
+ * Uses `crypto.getRandomValues` and maintains sub-millisecond monotonicity within a process/tab.
  */
 export function generateUuidV7(): string {
   const bytes = new Uint8Array(16);
