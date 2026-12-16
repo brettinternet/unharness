@@ -1,6 +1,8 @@
 import type { QuestionRequest } from "@unharness/protocol";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { fetchSessionHistory } from "../lib/api";
+import { clearClearedThroughSeq, getClearedThroughSeq, setClearedThroughSeq } from "../lib/clear";
+import { createSwipeHandlers } from "../lib/gestures";
 import { searchTimelineRows, stepSearchIndex, type ThreadSearchMatch } from "../lib/search";
 import { countNeedsYouBySession, orderSessions } from "../lib/sessions";
 import { savePersistedBackend } from "../lib/storage";
@@ -24,6 +26,27 @@ const ArtifactViewer = lazy(() =>
 const SettingsView = lazy(() =>
   import("./SettingsView").then((m) => ({ default: m.SettingsView })),
 );
+
+const SIDEBAR_STORAGE_KEY = "unharness:sidebar-open";
+
+function readStoredSidebarOpen(): boolean | null {
+  try {
+    const raw = localStorage.getItem(SIDEBAR_STORAGE_KEY);
+    if (raw === "true") return true;
+    if (raw === "false") return false;
+  } catch {
+    // Ignore storage access errors.
+  }
+  return null;
+}
+
+function writeStoredSidebarOpen(open: boolean): void {
+  try {
+    localStorage.setItem(SIDEBAR_STORAGE_KEY, open ? "true" : "false");
+  } catch {
+    // Ignore storage access errors.
+  }
+}
 
 export interface ShellProps {
   backend: BackendState;
@@ -71,11 +94,23 @@ export function Shell({
   const sessionId = backend.activeSessionId;
   const sessionCount = Object.keys(backend.sessions).length;
   const hasMultipleSessions = sessionCount > 1;
-  const [sidebarOpen, setSidebarOpen] = useState(hasMultipleSessions);
+  const [sidebarOpen, setSidebarOpen] = useState<boolean>(
+    () => readStoredSidebarOpen() ?? hasMultipleSessions,
+  );
+  const [clearedThroughSeq, setClearedThroughSeqState] = useState<number>(() =>
+    getClearedThroughSeq(backend.backendId, sessionId),
+  );
 
-  // Sidebar opens itself the moment a second session appears; the user can still collapse it.
+  // Sync local `/clear` fold watermark when switching backend or session.
   useEffect(() => {
-    if (hasMultipleSessions) setSidebarOpen(true);
+    setClearedThroughSeqState(getClearedThroughSeq(backend.backendId, sessionId));
+  }, [backend.backendId, sessionId]);
+
+  // Sidebar opens itself the moment a second session appears unless the user saved an explicit choice.
+  useEffect(() => {
+    if (hasMultipleSessions && readStoredSidebarOpen() === null) {
+      setSidebarOpen(true);
+    }
   }, [hasMultipleSessions]);
 
   const needsYouBySession = useMemo(
@@ -334,25 +369,41 @@ export function Shell({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [drawerOpen, handleOpenSearch, openArtifact, paletteOpen, settingsOpen]);
 
-  // Keep layout pinned cleanly above the virtual keyboard on iOS Safari (`docs/architecture.md` §5.3).
+  // Keep layout pinned cleanly above the virtual keyboard on iOS Safari & standalone PWAs (`docs/architecture.md` §5.3).
   useEffect(() => {
     const vv = window.visualViewport;
     if (!vv) return;
+    let lastWidth = vv.width;
+    let maxHeight = Math.max(window.innerHeight, vv.height);
     const syncViewport = () => {
+      if (Math.abs(vv.width - lastWidth) > 20) {
+        lastWidth = vv.width;
+        maxHeight = Math.max(window.innerHeight, vv.height);
+      } else {
+        maxHeight = Math.max(maxHeight, window.innerHeight, vv.height);
+      }
       document.documentElement.style.setProperty("--app-viewport-height", `${vv.height}px`);
       document.documentElement.style.setProperty(
         "--app-viewport-offset-top",
         `${Math.max(0, vv.offsetTop)}px`,
       );
-      const isKeyboardOpen = window.innerHeight - vv.height > 120;
+      const activeTag = document.activeElement?.tagName;
+      const inputFocused = activeTag === "TEXTAREA" || activeTag === "INPUT";
+      const coarsePointer = window.matchMedia("(pointer: coarse)").matches;
+      const viewportShrank = window.innerHeight - vv.height > 120 || maxHeight - vv.height > 120;
+      const isKeyboardOpen = viewportShrank || (coarsePointer && inputFocused);
       document.documentElement.dataset.keyboardOpen = isKeyboardOpen ? "true" : "false";
     };
     syncViewport();
     vv.addEventListener("resize", syncViewport);
     vv.addEventListener("scroll", syncViewport);
+    document.addEventListener("focusin", syncViewport);
+    document.addEventListener("focusout", syncViewport);
     return () => {
       vv.removeEventListener("resize", syncViewport);
       vv.removeEventListener("scroll", syncViewport);
+      document.removeEventListener("focusin", syncViewport);
+      document.removeEventListener("focusout", syncViewport);
       document.documentElement.style.removeProperty("--app-viewport-height");
       document.documentElement.style.removeProperty("--app-viewport-offset-top");
       delete document.documentElement.dataset.keyboardOpen;
@@ -412,18 +463,68 @@ export function Shell({
     setExplicitReplyQuestionId((prev) => (prev === questionId ? null : prev));
   }, []);
 
+  const handleToggleDesktopSidebar = useCallback(() => {
+    setSidebarOpen((prev) => {
+      const next = !prev;
+      writeStoredSidebarOpen(next);
+      return next;
+    });
+  }, []);
+
   const handleNavButton = useCallback(() => {
     if (window.matchMedia("(min-width: 768px)").matches) {
-      setSidebarOpen((prev) => !prev);
+      handleToggleDesktopSidebar();
     } else {
       setDrawerOpen(true);
     }
-  }, []);
+  }, [handleToggleDesktopSidebar]);
+
+  const handleClearScreen = useCallback(() => {
+    const latestSeq = Math.max(
+      activeSession?.last_seq ?? 0,
+      activeThread?.lastSeq ?? 0,
+      activeThread?.events.at(-1)?.data.seq ?? 0,
+    );
+    if (latestSeq <= 0) return;
+    setClearedThroughSeq(backend.backendId, sessionId, latestSeq);
+    setClearedThroughSeqState(latestSeq);
+  }, [
+    activeSession?.last_seq,
+    activeThread?.events,
+    activeThread?.lastSeq,
+    backend.backendId,
+    sessionId,
+  ]);
+
+  const handleRevealCleared = useCallback(() => {
+    clearClearedThroughSeq(backend.backendId, sessionId);
+    setClearedThroughSeqState(0);
+  }, [backend.backendId, sessionId]);
+
+  const threadSwipeHandlers = useMemo(
+    () =>
+      createSwipeHandlers({
+        minStartX: 24,
+        minDistance: 64,
+        ignoreHorizontalTargets: true,
+        onSwipeRight: () => {
+          if (!window.matchMedia("(min-width: 768px)").matches) {
+            setDrawerOpen(true);
+          }
+        },
+        onSwipeDown: () => {
+          const input = document.getElementById("composer-input");
+          if (input instanceof HTMLTextAreaElement && document.activeElement === input) {
+            input.blur();
+          }
+        },
+      }),
+    [],
+  );
 
   const handleCloseSettings = useCallback(() => setSettingsOpen(false), []);
 
   const navProps = {
-    displayName: backend.displayName,
     hasMultipleSessions,
     status: backend.connectionState,
     ordered: orderedSessions,
@@ -456,7 +557,9 @@ export function Shell({
 
   return (
     <div className="app-shell flex overflow-hidden bg-[var(--surface-canvas)] text-[var(--text-primary)]">
-      {sidebarOpen ? <SessionSidebar {...navProps} /> : null}
+      {sidebarOpen ? (
+        <SessionSidebar {...navProps} onCollapseSidebar={handleToggleDesktopSidebar} />
+      ) : null}
 
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         <header className="shrink-0 border-b border-[var(--border-subtle)] bg-[var(--surface-header-glass)] backdrop-blur-md">
@@ -466,7 +569,9 @@ export function Shell({
               data-testid="nav-drawer-button"
               aria-label="Open menu"
               onClick={handleNavButton}
-              className="touch-target state-transition relative -ml-2 flex shrink-0 items-center justify-center rounded-xl px-2 text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
+              className={`touch-target state-transition relative -ml-2 flex shrink-0 items-center justify-center rounded-xl px-2 text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)] ${
+                sidebarOpen ? "md:hidden" : ""
+              }`}
             >
               <MenuIcon size={20} className="md:hidden" />
               <SidebarIcon size={20} className="hidden md:block" />
@@ -538,6 +643,7 @@ export function Shell({
             role="log"
             aria-label="Thread"
             aria-live="off"
+            {...threadSwipeHandlers}
             className="thread-scroll-container min-h-0 flex-1 overflow-y-auto overscroll-contain"
           >
             <div className="mx-auto flex min-h-full w-full max-w-[var(--column-max-width)] flex-col px-3 py-4 sm:px-4">
@@ -554,7 +660,9 @@ export function Shell({
                 canApprove={canApprove}
                 canSend={canSend}
                 replyTargetQuestionId={replyTarget?.question_id ?? null}
+                clearedThroughSeq={clearedThroughSeq}
                 scrollContainerRef={scrollContainerRef}
+                onRevealCleared={handleRevealCleared}
                 onOpenArtifact={handleOpenArtifact}
                 onBindQuestionToComposer={handleBindQuestionToComposer}
                 onJumpToLatestChange={handleJumpToLatestChange}
@@ -614,6 +722,7 @@ export function Shell({
           isRunActive={isRunActive}
           replyTarget={replyTarget}
           replyTargetSessionTitle={replyTargetSessionTitle}
+          onClearScreen={handleClearScreen}
           onDismissReplyTarget={handleDismissReplyTarget}
           onReplySent={handleReplySent}
           onUnauthorized={onUnauthorized}

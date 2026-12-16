@@ -9,6 +9,7 @@ import {
   getSafeImageMimeType,
   parseDiffLines,
 } from "../lib/artifacts";
+import { createSwipeHandlers } from "../lib/gestures";
 import type { ArtifactRef } from "../lib/timeline";
 import { DraftCard } from "./DraftCard";
 import { CloseIcon, CompressIcon, DownloadIcon, ExpandIcon } from "./Icons";
@@ -321,6 +322,26 @@ export const ArtifactViewer = memo(function ArtifactViewer({
     }
   }, [result]);
 
+  const lightboxSwipe = useMemo(
+    () =>
+      createSwipeHandlers({
+        minDistance: 64,
+        canStart: () => !zoomed,
+        onSwipeDown: onClose,
+      }),
+    [onClose, zoomed],
+  );
+
+  const sheetHeaderSwipe = useMemo(
+    () =>
+      createSwipeHandlers({
+        minDistance: 56,
+        canStart: () => !fullscreen && !window.matchMedia("(min-width: 768px)").matches,
+        onSwipeDown: onClose,
+      }),
+    [fullscreen, onClose],
+  );
+
   if (!artifact) {
     return null;
   }
@@ -341,6 +362,7 @@ export const ArtifactViewer = memo(function ArtifactViewer({
         data-testid="artifact-lightbox"
         data-artifact-viewer={artifact.artifactId}
         data-artifact-kind={artifact.kind}
+        {...lightboxSwipe}
         className="fixed inset-0 z-50 flex flex-col bg-black/92 text-white"
       >
         <div
@@ -467,56 +489,60 @@ export const ArtifactViewer = memo(function ArtifactViewer({
           paddingBottom: "env(safe-area-inset-bottom)",
         }}
       >
-        {/* Mobile drag-handle cue */}
-        <div
-          className={fullscreen ? "hidden" : "flex justify-center pt-2 md:hidden"}
-          aria-hidden="true"
-        >
-          <span className="h-1 w-9 rounded-full bg-[var(--border-strong)]" />
-        </div>
-
-        <header className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-4 py-2.5">
-          <div className="min-w-0 flex-1">
-            <h2 className="truncate text-base font-semibold leading-[var(--leading-ui)]">
-              {artifact.title}
-            </h2>
-            <div className="mt-0.5 flex items-center gap-2 text-xs text-[var(--text-muted)]">
-              <span>{kindLabel}</span>
-              {byteSize > 0 ? <span className="font-mono">{formatByteSize(byteSize)}</span> : null}
-            </div>
+        {/* Mobile drag-handle + header swipe-down to dismiss */}
+        <div {...sheetHeaderSwipe} className="shrink-0">
+          <div
+            className={fullscreen ? "hidden" : "flex justify-center pt-2 md:hidden"}
+            aria-hidden="true"
+          >
+            <span className="h-1 w-9 rounded-full bg-[var(--border-strong)]" />
           </div>
 
-          <div className="flex shrink-0 items-center gap-1">
-            {canCopy ? (
+          <header className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-4 py-2.5">
+            <div className="min-w-0 flex-1">
+              <h2 className="truncate text-base font-semibold leading-[var(--leading-ui)]">
+                {artifact.title}
+              </h2>
+              <div className="mt-0.5 flex items-center gap-2 text-xs text-[var(--text-muted)]">
+                <span>{kindLabel}</span>
+                {byteSize > 0 ? (
+                  <span className="font-mono">{formatByteSize(byteSize)}</span>
+                ) : null}
+              </div>
+            </div>
+
+            <div className="flex shrink-0 items-center gap-1">
+              {canCopy ? (
+                <button
+                  type="button"
+                  onClick={() => void handleCopy()}
+                  className="touch-target state-transition rounded-xl px-3 text-sm font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
+                >
+                  {copied ? "Copied" : "Copy"}
+                </button>
+              ) : null}
               <button
                 type="button"
-                onClick={() => void handleCopy()}
-                className="touch-target state-transition rounded-xl px-3 text-sm font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
+                aria-label={fullscreen ? "Exit full screen" : "View full screen"}
+                data-testid="artifact-fullscreen-toggle"
+                onClick={() => setFullscreen((f) => !f)}
+                className="touch-target state-transition flex items-center justify-center rounded-xl text-lg text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
               >
-                {copied ? "Copied" : "Copy"}
+                {fullscreen ? <CompressIcon /> : <ExpandIcon />}
               </button>
-            ) : null}
-            <button
-              type="button"
-              aria-label={fullscreen ? "Exit full screen" : "View full screen"}
-              data-testid="artifact-fullscreen-toggle"
-              onClick={() => setFullscreen((f) => !f)}
-              className="touch-target state-transition flex items-center justify-center rounded-xl text-lg text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
-            >
-              {fullscreen ? <CompressIcon /> : <ExpandIcon />}
-            </button>
-            <button
-              ref={closeButtonRef}
-              type="button"
-              aria-label="Close artifact viewer"
-              data-testid="artifact-viewer-close"
-              onClick={onClose}
-              className="touch-target state-transition flex items-center justify-center rounded-xl text-lg text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
-            >
-              <CloseIcon />
-            </button>
-          </div>
-        </header>
+              <button
+                ref={closeButtonRef}
+                type="button"
+                aria-label="Close artifact viewer"
+                data-testid="artifact-viewer-close"
+                onClick={onClose}
+                className="touch-target state-transition flex items-center justify-center rounded-xl text-lg text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
+              >
+                <CloseIcon />
+              </button>
+            </div>
+          </header>
+        </div>
 
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4">
           {artifact.kind === "draft" ? (

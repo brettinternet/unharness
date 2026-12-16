@@ -13,44 +13,60 @@ afterAll(async () => {
 });
 
 describe("E2E: multi-session switcher, pins, Cmd+K, mobile drawer, and single backend stream", () => {
-  test("hides switcher completely when backend lists only one session", async () => {
-    await withScenario(browser, { scenario: "fast-stream" }, async ({ page }) => {
-      await expect(page.locator('[data-region="session-sidebar"]').count()).resolves.toBe(0);
-      await page.keyboard.press("Meta+k");
-      await page.keyboard.press("Control+k");
-      await expect(page.locator('[data-testid="session-palette"]').count()).resolves.toBe(0);
+  test(
+    "hides switcher completely when backend lists only one session",
+    async () => {
+      await withScenario(browser, { scenario: "offline-resume" }, async ({ page }) => {
+        await expect(page.locator('[data-region="session-sidebar"]').count()).resolves.toBe(0);
+        await page.keyboard.press("Meta+k");
+        await page.keyboard.press("Control+k");
+        await expect(page.locator('[data-testid="session-palette"]').count()).resolves.toBe(0);
 
-      // Menu still opens the sidebar: zero session rows, no ⌘K, working Settings.
-      await page.locator('[data-testid="nav-drawer-button"]').click();
-      const sidebar = page.locator('[data-region="session-sidebar"]');
-      await sidebar.waitFor({ state: "visible", timeout: 5000 });
-      await expect(sidebar.locator('[data-testid="session-row"]').count()).resolves.toBe(0);
-      await expect(sidebar.locator('[data-testid="open-cmd-k"]').count()).resolves.toBe(0);
-      await sidebar.locator('[data-testid="open-settings-button"]').click();
-      const settings = page.locator('[data-region="settings"]');
-      await settings.waitFor({ state: "visible", timeout: 5000 });
+        // Menu opens the sidebar: zero session rows, no ⌘K, working Settings, and header toggle hides while open.
+        await page.locator('[data-testid="nav-drawer-button"]').click();
+        const sidebar = page.locator('[data-region="session-sidebar"]');
+        await sidebar.waitFor({ state: "visible", timeout: 5000 });
+        await expect(page.locator('[data-testid="nav-drawer-button"]').isVisible()).resolves.toBe(
+          false,
+        );
+        await expect(sidebar.locator('[data-testid="session-row"]').count()).resolves.toBe(0);
+        await expect(sidebar.locator('[data-testid="open-cmd-k"]').count()).resolves.toBe(0);
+        await sidebar.locator('[data-testid="open-settings-button"]').click();
+        const settings = page.locator('[data-region="settings"]');
+        await settings.waitFor({ state: "visible", timeout: 5000 });
 
-      // Theme override persists across reload.
-      await settings.locator('[data-theme-option="dark"]').click();
-      await page.waitForFunction(() => document.documentElement.dataset.theme === "dark");
-      await page.reload({ waitUntil: "domcontentloaded" });
-      await page.waitForFunction(() => document.documentElement.dataset.theme === "dark");
-      expect(await page.evaluate(() => localStorage.getItem("unharness:theme"))).toBe("dark");
+        // Theme override and desktop sidebar open state persist across reload.
+        await settings.locator('[data-theme-option="dark"]').click();
+        await page.waitForFunction(() => document.documentElement.dataset.theme === "dark");
+        await page.reload({ waitUntil: "domcontentloaded" });
+        await page.waitForFunction(() => document.documentElement.dataset.theme === "dark");
+        expect(await page.evaluate(() => localStorage.getItem("unharness:theme"))).toBe("dark");
+        await sidebar.waitFor({ state: "visible", timeout: 5000 });
 
-      // Unpair requires confirmation; Cancel stays paired; Esc closes Settings.
-      await page.locator('[data-testid="nav-drawer-button"]').click();
-      await page.locator('[data-testid="open-settings-button"]').click();
-      await page.locator('[data-testid="unpair-device-button"]').click();
-      const confirm = page.locator('[data-testid="unpair-confirm-dialog"]');
-      await confirm.waitFor({ state: "visible", timeout: 5000 });
-      await confirm.getByRole("button", { name: "Cancel" }).click();
-      await confirm.waitFor({ state: "detached", timeout: 5000 });
-      await expect(page.locator('[data-region="settings"]').count()).resolves.toBe(1);
-      await page.keyboard.press("Escape");
-      await page.locator('[data-region="settings"]').waitFor({ state: "detached", timeout: 5000 });
-      await expect(page.locator("header h1").count()).resolves.toBe(1);
-    });
-  });
+        // Unpair requires confirmation; Cancel stays paired; Esc closes Settings.
+        await sidebar.locator('[data-testid="open-settings-button"]').click();
+        await page.locator('[data-testid="unpair-device-button"]').click();
+        const confirm = page.locator('[data-testid="unpair-confirm-dialog"]');
+        await confirm.waitFor({ state: "visible", timeout: 5000 });
+        await confirm.getByRole("button", { name: "Cancel" }).click();
+        await confirm.waitFor({ state: "detached", timeout: 5000 });
+        await expect(page.locator('[data-region="settings"]').count()).resolves.toBe(1);
+        await page.keyboard.press("Escape");
+        await page
+          .locator('[data-region="settings"]')
+          .waitFor({ state: "detached", timeout: 5000 });
+        await expect(page.locator("header h1").count()).resolves.toBe(1);
+
+        // Collapsing via the inside-sidebar toggle hides the sidebar and restores the header button.
+        await sidebar.locator('[data-testid="sidebar-collapse-button"]').click();
+        await sidebar.waitFor({ state: "detached", timeout: 5000 });
+        await expect(page.locator('[data-testid="nav-drawer-button"]').isVisible()).resolves.toBe(
+          true,
+        );
+      });
+    },
+    { timeout: 15000 },
+  );
 
   test("renders desktop sidebar, pins first, stable order during runs, Cmd+K switching, live badges without per-session SSE fan-out, and mobile drawer", async () => {
     const sseRequests: string[] = [];
@@ -217,9 +233,9 @@ describe("E2E: multi-session switcher, pins, Cmd+K, mobile drawer, and single ba
         );
         expect(await rowIds()).toEqual(pinnedOrder);
 
-        // 6. Desktop menu button collapses and re-opens the sidebar.
+        // 6. Inside-sidebar button collapses the sidebar; header button re-opens it.
         const navBtn = page.locator('[data-testid="nav-drawer-button"]');
-        await navBtn.click();
+        await sidebar.locator('[data-testid="sidebar-collapse-button"]').click();
         await sidebar.waitFor({ state: "detached", timeout: 5000 });
         await navBtn.click();
         await sidebar.waitFor({ state: "visible", timeout: 5000 });

@@ -1,7 +1,8 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { createSwipeHandlers } from "../lib/gestures";
 import { filterSessions, type OrderedSessions, type SessionListItem } from "../lib/sessions";
 import type { ConnectionState } from "../state/reducer";
-import { CloseIcon, SettingsIcon } from "./Icons";
+import { CloseIcon, SettingsIcon, SidebarIcon } from "./Icons";
 
 interface SessionListProps {
   ordered: OrderedSessions;
@@ -154,11 +155,12 @@ function SessionGroups({ ordered, activeSessionId, onSelect, onTogglePin }: Sess
 }
 
 interface NavContentProps extends SessionListProps {
-  displayName: string;
   hasMultipleSessions: boolean;
   status: ConnectionState;
   onOpenPalette: () => void;
   onOpenSettings: () => void;
+  /** Present only in the desktop sidebar header. */
+  onCollapseSidebar?: () => void;
   /** Present only in the mobile drawer. */
   onClose?: () => void;
 }
@@ -170,7 +172,6 @@ export const CONNECTION_LABEL: Record<ConnectionState, string> = {
 };
 
 function NavContent({
-  displayName,
   hasMultipleSessions,
   status,
   ordered,
@@ -179,6 +180,7 @@ function NavContent({
   onTogglePin,
   onOpenPalette,
   onOpenSettings,
+  onCollapseSidebar,
   onClose,
 }: NavContentProps) {
   return (
@@ -186,7 +188,7 @@ function NavContent({
       <div className="flex h-12 shrink-0 items-center gap-2 border-b border-[var(--border-subtle)] px-3">
         <img src="/icons/icon.svg" alt="" className="h-6 w-6 rounded-md" />
         <span className="min-w-0 flex-1 truncate text-sm font-semibold text-[var(--text-primary)]">
-          {displayName}
+          Unharness
         </span>
         {hasMultipleSessions ? (
           <button
@@ -197,6 +199,17 @@ function NavContent({
             className="rounded-lg border border-[var(--border-subtle)] px-2 py-0.5 font-mono text-xs text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
           >
             ⌘K
+          </button>
+        ) : null}
+        {onCollapseSidebar ? (
+          <button
+            type="button"
+            data-testid="sidebar-collapse-button"
+            aria-label="Collapse sidebar"
+            onClick={onCollapseSidebar}
+            className="touch-target state-transition -mr-2 flex items-center justify-center rounded-xl text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
+          >
+            <SidebarIcon size={20} />
           </button>
         ) : null}
         {onClose ? (
@@ -257,7 +270,7 @@ export function SessionSidebar(props: SessionSidebarProps) {
   );
 }
 
-export interface SessionDrawerProps extends Omit<NavContentProps, "onClose"> {
+export interface SessionDrawerProps extends Omit<NavContentProps, "onClose" | "onCollapseSidebar"> {
   open: boolean;
   onClose: () => void;
 }
@@ -269,6 +282,15 @@ export function SessionDrawer({
   onOpenSettings,
   ...rest
 }: SessionDrawerProps) {
+  const swipeHandlers = useMemo(
+    () =>
+      createSwipeHandlers({
+        minDistance: 56,
+        onSwipeLeft: onClose,
+      }),
+    [onClose],
+  );
+
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (event: KeyboardEvent) => {
@@ -290,6 +312,7 @@ export function SessionDrawer({
       role="dialog"
       aria-modal="true"
       aria-label="Menu"
+      {...swipeHandlers}
       className="fixed inset-0 z-40 flex md:hidden"
     >
       <button

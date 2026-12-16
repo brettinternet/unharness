@@ -19,6 +19,7 @@ import {
   toProtocolAttachments,
   validateAttachmentsLimit,
 } from "../lib/attachments";
+import { createSwipeHandlers } from "../lib/gestures";
 import { sendOrQueueMessage } from "../lib/outbox";
 import { savePersistedDraft } from "../lib/storage";
 import { generateUuidV7 } from "../lib/uuidv7";
@@ -39,6 +40,10 @@ import { VoiceRecorder } from "./VoiceRecorder";
 const LONG_PRESS_MS = 450;
 const LONG_PRESS_MOVE_SLOP_PX = 12;
 const EMPTY_ATTACHMENTS: readonly ComposerAttachment[] = [];
+const CLEAR_COMMAND: CommandInfo = {
+  name: "clear",
+  description: "Clear screen (keeps history)",
+};
 
 export interface ComposerProps {
   backend: BackendState;
@@ -46,6 +51,7 @@ export interface ComposerProps {
   isRunActive: boolean;
   replyTarget?: QuestionRequest | null;
   replyTargetSessionTitle?: string;
+  onClearScreen?: () => void;
   onDismissReplyTarget?: () => void;
   onReplySent?: (questionId: string) => void;
   onUnauthorized?: () => void;
@@ -57,6 +63,7 @@ export function Composer({
   isRunActive,
   replyTarget = null,
   replyTargetSessionTitle,
+  onClearScreen,
   onDismissReplyTarget,
   onReplySent,
   onUnauthorized,
@@ -71,6 +78,7 @@ export function Composer({
   const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const longPressOriginRef = useRef<{ x: number; y: number } | null>(null);
   const longPressFiredRef = useRef(false);
+  const keepFocusOnSendRef = useRef(false);
   const stopBusyRef = useRef(false);
 
   const [stopBusy, setStopBusy] = useState(false);
@@ -99,9 +107,17 @@ export function Composer({
   const canFollowUp = canSend && backend.capabilities.follow_up === true;
   const canVoice = canSend && backend.capabilities.voice_stt === true;
 
-  // Match `/...` prefix (no whitespace yet) against backend's `commands[]`.
+  const allCommands = useMemo<CommandInfo[]>(() => {
+    if (!onClearScreen) return backend.commands;
+    if (backend.commands.some((cmd) => cmd.name.toLowerCase() === "clear")) {
+      return backend.commands;
+    }
+    return [...backend.commands, CLEAR_COMMAND];
+  }, [backend.commands, onClearScreen]);
+
+  // Match `/...` prefix (no whitespace yet) against backend + local commands.
   const matchingCommands = useMemo<CommandInfo[]>(() => {
-    if (backend.commands.length === 0 || paletteDismissed) {
+    if (allCommands.length === 0 || paletteDismissed) {
       return [];
     }
     if (!/^\/[^\s]*$/.test(draft)) {
@@ -109,10 +125,10 @@ export function Composer({
     }
     const prefix = draft.slice(1).toLowerCase();
     if (prefix.length === 0) {
-      return backend.commands;
+      return allCommands;
     }
-    return backend.commands.filter((cmd) => cmd.name.toLowerCase().startsWith(prefix));
-  }, [backend.commands, draft, paletteDismissed]);
+    return allCommands.filter((cmd) => cmd.name.toLowerCase().startsWith(prefix));
+  }, [allCommands, draft, paletteDismissed]);
 
   const paletteOpen = matchingCommands.length > 0;
   const activeCommandIdx = paletteOpen
@@ -309,7 +325,21 @@ export function Composer({
     (rawText: string, requestedMode?: BusyMode, includeAttachments = true) => {
       const text = rawText.trim();
       const outgoingAttachments = includeAttachments ? attachments : EMPTY_ATTACHMENTS;
-      if ((text.length === 0 && outgoingAttachments.length === 0) || !canSend) return;
+      if (text.length === 0 && outgoingAttachments.length === 0) return;
+
+      // Client-local `/clear` folds visible history without hitting the server or resetting LLM context.
+      if (text.toLowerCase() === "/clear" && outgoingAttachments.length === 0 && onClearScreen) {
+        setComposerDraft(backend.backendId, sessionId, "");
+        void savePersistedDraft(backend.backendId, sessionId, "");
+        setComposerError(backend.backendId, sessionId, null);
+        setDraftInput("text");
+        setPaletteDismissed(false);
+        setSelectedCommandIdx(0);
+        onClearScreen();
+        return;
+      }
+
+      if (!canSend) return;
 
       if (outgoingAttachments.length > 0) {
         const overLimit = validateAttachmentsLimit(outgoingAttachments, backend.maxAttachmentBytes);
@@ -376,6 +406,7 @@ export function Composer({
       canSteer,
       clearComposerAttachments,
       draftInput,
+      onClearScreen,
       onReplySent,
       onUnauthorized,
       replyTarget,
@@ -525,6 +556,7 @@ export function Composer({
   }
 
   function handleSendPointerDown(event: PointerEvent<HTMLButtonElement>) {
+    keepFocusOnSendRef.current = document.activeElement === textareaRef.current;
     if (!hasContent || !canSend || !canFollowUp) return;
     if (event.button !== 0 && event.pointerType === "mouse") return;
 
@@ -543,6 +575,9 @@ export function Composer({
         // Ignore vibrate errors.
       }
       sendText(draft, "follow_up");
+      if (keepFocusOnSendRef.current) {
+        textareaRef.current?.focus({ preventScroll: true });
+      }
     }, LONG_PRESS_MS);
   }
 
@@ -563,9 +598,24 @@ export function Composer({
     }
     cancelLongPress();
     if (hasContent) {
+      const shouldKeepFocus =
+        keepFocusOnSendRef.current || document.activeElement === textareaRef.current;
       sendText(draft, "steer");
+      if (shouldKeepFocus) {
+        textareaRef.current?.focus({ preventScroll: true });
+      }
     }
+    keepFocusOnSendRef.current = false;
   }
+
+  const composerSwipe = useMemo(
+    () =>
+      createSwipeHandlers({
+        minDistance: 36,
+        onSwipeDown: () => textareaRef.current?.blur(),
+      }),
+    [],
+  );
 
   const showStop = !hasContent && isRunActive && canStop;
   const showAction = hasContent || showStop;
@@ -594,9 +644,10 @@ export function Composer({
       ref={footerRef}
       data-region="composer"
       data-drop-active={dropActive ? "true" : undefined}
+      {...composerSwipe}
       className="composer-footer relative shrink-0 bg-[var(--surface-canvas)]"
     >
-      <div className="relative mx-auto w-full max-w-[var(--column-max-width)] px-3 pb-3 pt-1.5 sm:px-4">
+      <div className="composer-inner relative mx-auto w-full max-w-[var(--column-max-width)] px-3 pb-3 pt-1.5 sm:px-4">
         <input
           ref={fileInputRef}
           type="file"
@@ -706,7 +757,7 @@ export function Composer({
         <div
           data-testid="composer-card"
           data-expanded={expanded ? "true" : "false"}
-          className={`rounded-[1.625rem] bg-[var(--surface-composer)] px-2 py-1.5 [box-shadow:var(--shadow-composer)] ${
+          className={`state-transition rounded-[1.625rem] border border-[var(--border-strong)] bg-[var(--surface-composer)] px-2 py-1.5 [box-shadow:var(--shadow-composer)] focus-within:border-[var(--border-composer-focus)] ${
             dropActive ? "ring-2 ring-[var(--accent)]" : ""
           }`}
         >
@@ -765,7 +816,7 @@ export function Composer({
                       <PaperclipIcon size={20} />
                       Attach file or photo
                     </button>
-                    {backend.commands.length > 0 ? (
+                    {allCommands.length > 0 ? (
                       <button
                         type="button"
                         role="menuitem"
@@ -792,7 +843,7 @@ export function Composer({
               name="message"
               rows={1}
               aria-label="Message"
-              aria-autocomplete={backend.commands.length > 0 ? "list" : undefined}
+              aria-autocomplete={allCommands.length > 0 ? "list" : undefined}
               placeholder="Message"
               value={draft}
               onChange={(event) => updateDraft(event.target.value)}
@@ -841,6 +892,7 @@ export function Composer({
                       ? "Send (Enter) · Hold or Opt+Enter to queue"
                       : undefined
                   }
+                  onMouseDown={(event) => event.preventDefault()}
                   onClick={handleSendClick}
                   onPointerDown={handleSendPointerDown}
                   onPointerMove={handleSendPointerMove}

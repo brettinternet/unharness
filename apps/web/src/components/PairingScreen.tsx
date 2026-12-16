@@ -18,9 +18,12 @@ export function PairingScreen({ busy, error, onSubmitPairing }: PairingScreenPro
   return (
     <main className="app-shell flex flex-col items-center justify-center px-4">
       <div className="w-full max-w-[24rem]">
-        <h1 className="text-lg font-semibold tracking-tight text-[var(--text-primary)]">
-          Unharness
-        </h1>
+        <div className="flex items-center gap-2.5">
+          <img src="/icons/icon.svg" alt="" className="h-8 w-8 rounded-lg" />
+          <h1 className="text-lg font-semibold tracking-tight text-[var(--text-primary)]">
+            Unharness
+          </h1>
+        </div>
 
         <form onSubmit={handleSubmit} className="mt-4 flex flex-col gap-3">
           <input
