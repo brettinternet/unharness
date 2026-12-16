@@ -266,4 +266,111 @@ describe("E2E: failed-send recovery, DraftCard persistence, and desktop attentio
       },
     );
   }, 45000);
+
+  test("inline Unread divider updates while hidden, stays as a reading bookmark when read_seq advances, and clears on focus return when caught up or on send (UNH-60)", async () => {
+    await withScenario(
+      browser,
+      {
+        viewport: { width: 1024, height: 700 },
+        async beforeNavigate(_server, page) {
+          await page.addInitScript(() => {
+            let simulatedState: DocumentVisibilityState = "visible";
+            Object.defineProperty(document, "visibilityState", {
+              configurable: true,
+              get: () => simulatedState,
+            });
+            Object.defineProperty(document, "hidden", {
+              configurable: true,
+              get: () => simulatedState === "hidden",
+            });
+            (
+              window as unknown as { __setVisibility: (next: DocumentVisibilityState) => void }
+            ).__setVisibility = (next: DocumentVisibilityState) => {
+              simulatedState = next;
+              document.dispatchEvent(new Event("visibilitychange"));
+            };
+          });
+        },
+      },
+      async ({ page, server }) => {
+        const main = server.hub.getSession("main");
+        if (!main) throw new Error("main session missing");
+
+        // Wait until initial read_seq catches up to last_seq, then hide/show once to start clean.
+        await page.waitForFunction(() => true, { timeout: 5000 });
+        const deadline = Date.now() + 5000;
+        while (main.getSummary().read_seq < main.getSummary().last_seq && Date.now() < deadline) {
+          await new Promise((r) => setTimeout(r, 50));
+        }
+        expect(main.getSummary().read_seq).toBe(main.getSummary().last_seq);
+
+        // Hide tab and deliver a new unread message while hidden.
+        await page.evaluate(() => {
+          (
+            window as unknown as { __setVisibility: (next: DocumentVisibilityState) => void }
+          ).__setVisibility("hidden");
+        });
+        main.appendDurable("message.created", {
+          message_id: "msg_unread_lifecycle_1",
+          role: "assistant",
+          origin: "proactive",
+          parts: [{ type: "text", text: "First hidden unread update." }],
+        });
+
+        await page.locator('[data-testid="unread-divider"]').waitFor({ state: "visible" });
+        expect(await page.locator('[data-testid="unread-divider"]').count()).toBe(1);
+
+        // Return visibility: read_seq advances to last_seq, yet divider stays as a reading bookmark.
+        await page.evaluate(() => {
+          (
+            window as unknown as { __setVisibility: (next: DocumentVisibilityState) => void }
+          ).__setVisibility("visible");
+        });
+        const catchupDeadline = Date.now() + 5000;
+        while (
+          main.getSummary().read_seq < main.getSummary().last_seq &&
+          Date.now() < catchupDeadline
+        ) {
+          await new Promise((r) => setTimeout(r, 50));
+        }
+        expect(main.getSummary().read_seq).toBe(main.getSummary().last_seq);
+        expect(await page.locator('[data-testid="unread-divider"]').count()).toBe(1);
+
+        // Leaving and returning visibility while already caught up clears the stale divider.
+        await page.evaluate(() => {
+          (
+            window as unknown as { __setVisibility: (next: DocumentVisibilityState) => void }
+          ).__setVisibility("hidden");
+          (
+            window as unknown as { __setVisibility: (next: DocumentVisibilityState) => void }
+          ).__setVisibility("visible");
+        });
+        await page.locator('[data-testid="unread-divider"]').waitFor({ state: "detached" });
+
+        // Hide again, receive another unread message, return visible, then send a message -> clears divider.
+        await page.evaluate(() => {
+          (
+            window as unknown as { __setVisibility: (next: DocumentVisibilityState) => void }
+          ).__setVisibility("hidden");
+        });
+        main.appendDurable("message.created", {
+          message_id: "msg_unread_lifecycle_2",
+          role: "assistant",
+          origin: "proactive",
+          parts: [{ type: "text", text: "Second hidden unread update." }],
+        });
+        await page.locator('[data-testid="unread-divider"]').waitFor({ state: "visible" });
+
+        await page.evaluate(() => {
+          (
+            window as unknown as { __setVisibility: (next: DocumentVisibilityState) => void }
+          ).__setVisibility("visible");
+        });
+        const composer = page.locator("#composer-input");
+        await composer.fill("Got it, thanks!");
+        await composer.press("Enter");
+        await page.locator('[data-testid="unread-divider"]').waitFor({ state: "detached" });
+      },
+    );
+  }, 45000);
 });

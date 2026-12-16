@@ -18,6 +18,7 @@ import {
   buildSettledTimeline,
   formatActivitySummary,
 } from "../lib/timeline";
+import { reduceUnreadDividerAfterSeq } from "../lib/useThreadScrollWindow";
 import {
   applyDurableEventToThread,
   applyLiveDeltaBatchToThread,
@@ -999,5 +1000,131 @@ describe("timeline builder and activity line collapsing", () => {
     // All 4 settled rows (prose assistant, artifact-only assistant, user, system) expose an overflow button.
     const overflowBtnCount = html.match(/data-testid="message-overflow-button"/g)?.length ?? 0;
     expect(overflowBtnCount).toBe(4);
+  });
+});
+
+describe("unread divider lifecycle", () => {
+  test("lands on read_seq when unread rows exist and resets on session switch or send", () => {
+    const landed = reduceUnreadDividerAfterSeq(null, {
+      type: "session_land",
+      readSeq: 5,
+      lastSeq: 10,
+      hasUnreadRow: true,
+    });
+    expect(landed).toBe(5);
+
+    // Caught-up or non-visual-only landing does not create a divider.
+    expect(
+      reduceUnreadDividerAfterSeq(null, {
+        type: "session_land",
+        readSeq: 10,
+        lastSeq: 10,
+        hasUnreadRow: false,
+      }),
+    ).toBeNull();
+    expect(
+      reduceUnreadDividerAfterSeq(null, {
+        type: "session_land",
+        readSeq: 5,
+        lastSeq: 10,
+        hasUnreadRow: false,
+      }),
+    ).toBeNull();
+
+    // Sending a message in the active thread clears the inline Unread divider.
+    expect(reduceUnreadDividerAfterSeq(landed, { type: "message_sent" })).toBeNull();
+
+    // Switching sessions resets the divider.
+    expect(reduceUnreadDividerAfterSeq(landed, { type: "session_reset" })).toBeNull();
+  });
+
+  test("focus return clears a stale divider only when caught up and preserves unread bookmarks", () => {
+    // Still unread (read_seq < last_seq): keep existing bookmark.
+    expect(
+      reduceUnreadDividerAfterSeq(5, {
+        type: "focus_return",
+        readSeq: 7,
+        lastSeq: 10,
+      }),
+    ).toBe(5);
+
+    // Caught up (read_seq >= last_seq): clear stale divider.
+    expect(
+      reduceUnreadDividerAfterSeq(5, {
+        type: "focus_return",
+        readSeq: 10,
+        lastSeq: 10,
+      }),
+    ).toBeNull();
+    expect(
+      reduceUnreadDividerAfterSeq(null, {
+        type: "focus_return",
+        readSeq: 10,
+        lastSeq: 10,
+      }),
+    ).toBeNull();
+  });
+
+  test("updates to the new read_seq boundary when unread events arrive while unfocused, but stays put while focused", () => {
+    // Focused arrival does not introduce or move the divider.
+    expect(
+      reduceUnreadDividerAfterSeq(null, {
+        type: "events_arrived",
+        readSeq: 10,
+        prevLastSeq: 10,
+        nextLastSeq: 11,
+        isFocused: true,
+      }),
+    ).toBeNull();
+    expect(
+      reduceUnreadDividerAfterSeq(5, {
+        type: "events_arrived",
+        readSeq: 10,
+        prevLastSeq: 10,
+        nextLastSeq: 11,
+        isFocused: true,
+      }),
+    ).toBe(5);
+
+    // Unfocused arrival from caught-up state establishes a fresh divider at read_seq.
+    const fresh = reduceUnreadDividerAfterSeq(null, {
+      type: "events_arrived",
+      readSeq: 10,
+      prevLastSeq: 10,
+      nextLastSeq: 12,
+      isFocused: false,
+    });
+    expect(fresh).toBe(10);
+
+    // Unfocused arrival with a stale divider updates it to the new read_seq boundary.
+    expect(
+      reduceUnreadDividerAfterSeq(5, {
+        type: "events_arrived",
+        readSeq: 10,
+        prevLastSeq: 10,
+        nextLastSeq: 12,
+        isFocused: false,
+      }),
+    ).toBe(10);
+
+    // Returning focus while those events are still unread keeps the new boundary as a bookmark.
+    expect(
+      reduceUnreadDividerAfterSeq(fresh, {
+        type: "focus_return",
+        readSeq: 10,
+        lastSeq: 12,
+      }),
+    ).toBe(10);
+
+    // Non-advancing seq (e.g., read_seq catching up without new events) leaves the divider intact.
+    expect(
+      reduceUnreadDividerAfterSeq(fresh, {
+        type: "events_arrived",
+        readSeq: 12,
+        prevLastSeq: 12,
+        nextLastSeq: 12,
+        isFocused: false,
+      }),
+    ).toBe(10);
   });
 });
