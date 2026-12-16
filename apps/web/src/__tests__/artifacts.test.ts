@@ -38,6 +38,7 @@ import {
   getCachedArtifact,
   getDraftEdit,
   hydrateDraftEdits,
+  isBinaryArtifactMimeType,
   isInlinePreviewComplete,
   parseDiffLines,
   purgeArtifactCache,
@@ -936,5 +937,72 @@ describe("ArtifactViewer rich renderers (JSON tree, CSV/TSV table, enhanced diff
     expect(linksOnlyHtml).toContain(">example.com<");
     expect(linksOnlyHtml).toContain('data-testid="artifact-index-jump"');
     expect(linksOnlyHtml).toContain('aria-label="Jump to User Guide in thread"');
+  });
+
+  test("binary and non-text MIME types render a safe metadata + Download card instead of UTF-8 text", () => {
+    expect(isBinaryArtifactMimeType("application/pdf")).toBe(true);
+    expect(isBinaryArtifactMimeType("application/octet-stream")).toBe(true);
+    expect(isBinaryArtifactMimeType("application/zip")).toBe(true);
+    expect(isBinaryArtifactMimeType("audio/mpeg")).toBe(true);
+    expect(isBinaryArtifactMimeType("video/mp4")).toBe(true);
+    expect(isBinaryArtifactMimeType("text/plain; charset=utf-8")).toBe(false);
+    expect(isBinaryArtifactMimeType("text/csv")).toBe(false);
+    expect(isBinaryArtifactMimeType("application/json")).toBe(false);
+    expect(isBinaryArtifactMimeType("application/problem+json")).toBe(false);
+    expect(isBinaryArtifactMimeType("application/xml")).toBe(false);
+
+    const pdfArtifact: ArtifactRef = {
+      artifactId: "art_pdf",
+      title: "quarterly-report.pdf",
+      kind: "text",
+      mimeType: "application/pdf",
+      byteSize: 4096,
+    };
+    const pdfBytes = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x37, 0xff, 0xfe]);
+
+    const pdfMarkup = renderToStaticMarkup(
+      createElement(ArtifactBodyContent, {
+        backendId: "b1",
+        origin: "http://127.0.0.1:4174",
+        artifact: pdfArtifact,
+        bytes: pdfBytes,
+        mimeType: "application/pdf",
+        blobUrl: "blob:http://127.0.0.1:4174/test-pdf-blob",
+      }),
+    );
+
+    expect(pdfMarkup).toContain('data-artifact-binary="true"');
+    expect(pdfMarkup).toContain('data-artifact-mime="application/pdf"');
+    expect(pdfMarkup).toContain("quarterly-report.pdf");
+    expect(pdfMarkup).toContain("application/pdf");
+    expect(pdfMarkup).toContain('data-artifact-binary-download="true"');
+    expect(pdfMarkup).toContain('href="blob:http://127.0.0.1:4174/test-pdf-blob"');
+    expect(pdfMarkup).toContain('download="quarterly-report.pdf"');
+    expect(pdfMarkup).not.toContain("data-artifact-text");
+    expect(pdfMarkup).not.toContain("%PDF-1.7");
+    expect(pdfMarkup).not.toContain("<iframe");
+    expect(pdfMarkup).not.toContain("<script");
+
+    const binArtifact: ArtifactRef = {
+      artifactId: "art_bin",
+      title: "archive.bin",
+      kind: "text",
+      mimeType: "application/octet-stream",
+      byteSize: 16,
+    };
+    const binMarkup = renderToStaticMarkup(
+      createElement(ArtifactBodyContent, {
+        backendId: "b1",
+        origin: "http://127.0.0.1:4174",
+        artifact: binArtifact,
+        bytes: new Uint8Array([0x00, 0x01, 0x02, 0x03]),
+        mimeType: "application/octet-stream",
+        blobUrl: null,
+      }),
+    );
+    expect(binMarkup).toContain('data-artifact-binary="true"');
+    expect(binMarkup).toContain('data-artifact-binary-download="true"');
+    expect(binMarkup).toContain("application/octet-stream");
+    expect(binMarkup).not.toContain("data-artifact-text");
   });
 });

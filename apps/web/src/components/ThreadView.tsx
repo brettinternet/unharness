@@ -43,15 +43,19 @@ import {
 import { useCopyFeedback } from "../lib/useCopyFeedback";
 import type { OptimisticMessage, ThreadState } from "../state/reducer";
 import { useAppStore } from "../state/store";
-import { ActivityLine } from "./ActivityLine";
-import { CollapsedApprovalRow } from "./CollapsedApprovalRow";
 import { CheckIcon, CopyIcon, MarkdownIcon, QuoteIcon, ShareIcon } from "./Icons";
 import { InlineArtifactPreview, type OpenArtifactFn } from "./InlineArtifactPreview";
 import { MarkdownContent } from "./MarkdownContent";
 import { CollapsedQuestionRow, QuestionCard } from "./QuestionCard";
 
+const ActivityLine = lazy(() =>
+  import("./ActivityLine").then((m) => ({ default: m.ActivityLine })),
+);
 const ApprovalCard = lazy(() =>
   import("./ApprovalCard").then((m) => ({ default: m.ApprovalCard })),
+);
+const CollapsedApprovalRow = lazy(() =>
+  import("./CollapsedApprovalRow").then((m) => ({ default: m.CollapsedApprovalRow })),
 );
 const DraftCard = lazy(() => import("./DraftCard").then((m) => ({ default: m.DraftCard })));
 
@@ -725,21 +729,25 @@ const SettledRowList = memo(function SettledRowList({
             {row.kind === "marker" ? (
               <MarkerRowView row={row} />
             ) : row.kind === "activity" ? (
-              <ActivityLine
-                row={row}
-                artifacts={artifacts}
-                searchActive={isSearchActive}
-                searchHighlighted={isSearchHighlighted}
-                onOpenArtifact={onOpenArtifact}
-              />
+              <Suspense fallback={null}>
+                <ActivityLine
+                  row={row}
+                  artifacts={artifacts}
+                  searchActive={isSearchActive}
+                  searchHighlighted={isSearchHighlighted}
+                  onOpenArtifact={onOpenArtifact}
+                />
+              </Suspense>
             ) : row.kind === "approval" ? (
               isApprovalCollapsed ? (
                 <div className={justResolved ? "animate-resolved-settle" : undefined}>
-                  <CollapsedApprovalRow
-                    row={row}
-                    artifacts={artifacts}
-                    onOpenArtifact={onOpenArtifact}
-                  />
+                  <Suspense fallback={null}>
+                    <CollapsedApprovalRow
+                      row={row}
+                      artifacts={artifacts}
+                      onOpenArtifact={onOpenArtifact}
+                    />
+                  </Suspense>
                 </div>
               ) : (
                 <div
@@ -1837,11 +1845,13 @@ export const ThreadView = memo(function ThreadView({
       />
 
       {atLiveTail && liveTail.mergedActivity ? (
-        <ActivityLine
-          row={liveTail.mergedActivity}
-          artifacts={settledResult.artifacts}
-          onOpenArtifact={onOpenArtifact}
-        />
+        <Suspense fallback={null}>
+          <ActivityLine
+            row={liveTail.mergedActivity}
+            artifacts={settledResult.artifacts}
+            onOpenArtifact={onOpenArtifact}
+          />
+        </Suspense>
       ) : null}
 
       {atLiveTail
