@@ -4,6 +4,7 @@ import {
   DeclarativePushMessageSchema,
   type PushDoorbell,
   type PushDoorbellKind,
+  PushDoorbellSchema,
   type PushSubscriptionKeys,
   type PushSubscriptionRequest,
   type PushUrgency,
@@ -274,8 +275,8 @@ export function buildNavigateUrl(homeOrigin: string, sessionId: string, targetId
  * Build a W3C Declarative Push message (`web_push: 8030`) matching iOS WebKit requirements:
  * - top-level `web_push: 8030`, `mutable: true`, and integer `app_badge` from `doorbell.badge`
  * - `notification` with `mutable: true`, generic content-free `title`/`body`, full absolute
- *   `navigate: "<home origin>/s/<session_id>/<target_id>"`, `tag: "<session_id>"`, and
- *   `data` holding the doorbell (+ optional `sealed` preview).
+ *   `navigate: "<home origin>/s/<session_id>/<target_id>"`, `tag: doorbell.tag ?? doorbell.session_id`,
+ *   and `data` holding the doorbell (+ optional `sealed` preview).
  */
 export function buildDeclarativePushMessage(input: {
   homeOrigin: string;
@@ -296,7 +297,7 @@ export function buildDeclarativePushMessage(input: {
         input.doorbell.session_id,
         input.doorbell.target_id,
       ),
-      tag: input.doorbell.session_id,
+      tag: input.doorbell.tag ?? input.doorbell.session_id,
       data: input.doorbell,
     },
   };
@@ -486,6 +487,7 @@ export interface DispatchDoorbellInput {
   session_id: string;
   target_id: string;
   urgency: PushUrgency;
+  tag?: string;
   expires_at?: string;
   badge: number;
   preview?: SealedPreviewPlaintext;
@@ -535,15 +537,16 @@ export class PushDispatcher {
       return summary;
     }
 
-    const baseDoorbell: PushDoorbell = {
+    const baseDoorbell: PushDoorbell = PushDoorbellSchema.parse({
       kind: input.kind,
       backend_id: this.backendId,
       session_id: input.session_id,
       target_id: input.target_id,
       urgency: input.urgency,
       badge: input.badge,
+      ...(input.tag !== undefined ? { tag: input.tag } : {}),
       ...(input.expires_at !== undefined ? { expires_at: input.expires_at } : {}),
-    };
+    });
 
     const boundedPreview =
       input.preview !== undefined ? truncateSealedPreviewPlaintext(input.preview) : undefined;

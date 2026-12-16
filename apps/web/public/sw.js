@@ -428,7 +428,7 @@ self.addEventListener("push", (event) => {
       if (isDeclarative) {
         const proposed = event.notification;
         doorbell = proposed.data || null;
-        tag = proposed.tag || doorbell?.session_id || "unharness";
+        tag = proposed.tag || doorbell?.tag || doorbell?.session_id || "unharness";
         navigate = proposed.navigate || buildNavigateUrl(doorbell);
       } else {
         let payload = null;
@@ -440,7 +440,7 @@ self.addEventListener("push", (event) => {
 
         if (payload && payload.web_push === 8030 && payload.notification) {
           doorbell = payload.notification.data || null;
-          tag = payload.notification.tag || doorbell?.session_id || "unharness";
+          tag = payload.notification.tag || doorbell?.tag || doorbell?.session_id || "unharness";
           navigate = payload.notification.navigate || buildNavigateUrl(doorbell);
           badge =
             typeof payload.app_badge === "number"
@@ -450,7 +450,7 @@ self.addEventListener("push", (event) => {
                 : null;
         } else if (payload && typeof payload === "object") {
           doorbell = payload;
-          tag = doorbell.session_id || "unharness";
+          tag = doorbell.tag || doorbell.session_id || "unharness";
           navigate = buildNavigateUrl(doorbell);
           badge = typeof doorbell.badge === "number" ? doorbell.badge : null;
         }
@@ -476,6 +476,7 @@ self.addEventListener("push", (event) => {
       await self.registration.showNotification(content.title, {
         body: content.body,
         tag,
+        silent: doorbell?.urgency === "low",
         icon: "/icons/icon-192.png",
         badge: "/icons/icon-192.png",
         data,

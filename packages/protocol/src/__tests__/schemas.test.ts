@@ -10,7 +10,9 @@ import {
   PairResponseSchema,
   ProblemDetailsSchema,
   PushDoorbellSchema,
+  PushDoorbellTagSchema,
   PushSubscriptionRequestSchema,
+  PushUrgencySchema,
   parseBackendStreamEvent,
   parseEventId,
   parseSessionStreamEvent,
@@ -325,6 +327,26 @@ describe("USP request, response, and error schemas", () => {
         },
       }).success,
     ).toBe(false);
+
+    // Urgency supports low | normal | high
+    expect(PushUrgencySchema.safeParse("low").success).toBe(true);
+    expect(PushUrgencySchema.safeParse("normal").success).toBe(true);
+    expect(PushUrgencySchema.safeParse("high").success).toBe(true);
+    expect(PushUrgencySchema.safeParse("very-low").success).toBe(false);
+
+    // Optional bounded per-alert tag (1..128 safe chars)
+    expect(
+      PushDoorbellSchema.safeParse({
+        ...doorbell,
+        urgency: "low" as const,
+        tag: "alert:disk-pressure/vol_1.warn",
+      }).success,
+    ).toBe(true);
+    expect(PushDoorbellTagSchema.safeParse("a".repeat(128)).success).toBe(true);
+    expect(PushDoorbellTagSchema.safeParse("").success).toBe(false);
+    expect(PushDoorbellTagSchema.safeParse("a".repeat(129)).success).toBe(false);
+    expect(PushDoorbellTagSchema.safeParse("bad tag with spaces").success).toBe(false);
+    expect(PushDoorbellTagSchema.safeParse("<script>").success).toBe(false);
   });
 });
 

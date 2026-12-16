@@ -30,8 +30,21 @@ export type PushSubscriptionResponse = z.infer<typeof PushSubscriptionResponseSc
 export const PushDoorbellKindSchema = z.enum(["approval", "question", "message"]);
 export type PushDoorbellKind = z.infer<typeof PushDoorbellKindSchema>;
 
-export const PushUrgencySchema = z.enum(["normal", "high"]);
+export const PushUrgencySchema = z.enum(["low", "normal", "high"]);
 export type PushUrgency = z.infer<typeof PushUrgencySchema>;
+
+/** Optional bounded notification tag (1..128 safe chars) to avoid clobbering distinct alerts in the same session. */
+export const PushDoorbellTagSchema = z
+  .string()
+  .check(
+    z.minLength(1),
+    z.maxLength(128),
+    z.regex(
+      /^[A-Za-z0-9._:/-]+$/,
+      "Notification tag must be 1..128 characters using A-Z, a-z, 0-9, '.', '_', ':', '/', or '-'",
+    ),
+  );
+export type PushDoorbellTag = z.infer<typeof PushDoorbellTagSchema>;
 
 export const SealedPreviewSchema = z.looseObject({
   nonce: Base64Url12BytesSchema,
@@ -51,6 +64,7 @@ export const PushDoorbellSchema = z.looseObject({
   session_id: NonEmptyStringSchema,
   target_id: NonEmptyStringSchema,
   urgency: PushUrgencySchema,
+  tag: z.optional(PushDoorbellTagSchema),
   expires_at: z.optional(TimestampSchema),
   badge: NonNegativeIntSchema,
   sealed: z.optional(SealedPreviewSchema),

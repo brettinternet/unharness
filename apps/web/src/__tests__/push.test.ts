@@ -296,6 +296,104 @@ describe("Service Worker push doorbell & notificationclick handling (apps/web/pu
     expect(sw.shownNotifications[0]?.title).toBe("Send email to pat@example.com");
     expect(sw.shownNotifications[0]?.options.body).toBe("Subject: Thursday");
     expect(sw.shownNotifications[0]?.options.tag).toBe("main");
+    expect(sw.shownNotifications[0]?.options.silent).toBe(false);
+  });
+
+  test("declarative push wake: honors custom per-alert tag and sets silent: true for low urgency without calling setAppBadge", async () => {
+    const { cryptoKey, base64UrlKey } = await generateSealedPreviewKey();
+    const quietDoorbell: PushDoorbell = {
+      kind: "message",
+      backend_id: "acme-personal",
+      session_id: "main",
+      target_id: "msg_digest_42",
+      urgency: "low",
+      tag: "alert:disk-pressure",
+      badge: 1,
+    };
+    const sealed = await sealPreview(base64UrlKey, quietDoorbell, {
+      title: "Disk pressure summary",
+      body: "Root volume at 84%",
+    });
+    const declarative = buildDeclarativePushMessage({
+      homeOrigin: "https://agent.example.com",
+      displayName: "Personal Assistant",
+      doorbell: { ...quietDoorbell, sealed },
+    });
+
+    const sw = loadServiceWorkerHarness({
+      pushState: {
+        backendId: "acme-personal",
+        previewsEnabled: true,
+        previewKey: cryptoKey,
+        displayName: "Personal Assistant",
+      },
+    });
+
+    await sw.dispatch("push", {
+      notification: declarative.notification,
+      data: null,
+      appBadge: declarative.app_badge,
+    });
+
+    expect(sw.badgeCalls).toEqual([]);
+    expect(sw.shownNotifications).toHaveLength(1);
+    expect(sw.shownNotifications[0]?.title).toBe("Disk pressure summary");
+    expect(sw.shownNotifications[0]?.options.body).toBe("Root volume at 84%");
+    expect(sw.shownNotifications[0]?.options.tag).toBe("alert:disk-pressure");
+    expect(sw.shownNotifications[0]?.options.silent).toBe(true);
+  });
+
+  test("classic push wake: falls back to doorbell.tag then session_id, sets silent only on low urgency, and rejects tag/urgency AAD tamper", async () => {
+    const { cryptoKey, base64UrlKey } = await generateSealedPreviewKey();
+    const quietDoorbell: PushDoorbell = {
+      kind: "message",
+      backend_id: "acme-personal",
+      session_id: "main",
+      target_id: "msg_99",
+      urgency: "low",
+      tag: "digest:evening",
+      badge: 0,
+    };
+    const sealed = await sealPreview(base64UrlKey, quietDoorbell, {
+      title: "Evening digest",
+      body: "Nothing urgent",
+    });
+
+    const sw = loadServiceWorkerHarness({
+      pushState: {
+        backendId: "acme-personal",
+        previewsEnabled: true,
+        previewKey: cryptoKey,
+        displayName: "Personal Assistant",
+      },
+    });
+
+    // Raw doorbell payload (no declarative wrapper): uses doorbell.tag and sets silent: true
+    await sw.dispatch("push", {
+      notification: null,
+      data: { json: () => ({ ...quietDoorbell, sealed }) },
+    });
+    expect(sw.badgeCalls).toEqual([{ method: "clear" }]);
+    expect(sw.shownNotifications[0]?.title).toBe("Evening digest");
+    expect(sw.shownNotifications[0]?.options.tag).toBe("digest:evening");
+    expect(sw.shownNotifications[0]?.options.silent).toBe(true);
+
+    // Tampered tag or urgency fails AAD verification and falls back to generic prompt
+    await sw.dispatch("push", {
+      notification: null,
+      data: { json: () => ({ ...quietDoorbell, tag: "digest:tampered", sealed }) },
+    });
+    expect(sw.shownNotifications[1]?.title).toBe("New message · Personal Assistant");
+    expect(sw.shownNotifications[1]?.options.body).toBe("Open to read");
+    expect(sw.shownNotifications[1]?.options.tag).toBe("digest:tampered");
+    expect(sw.shownNotifications[1]?.options.silent).toBe(true);
+
+    await sw.dispatch("push", {
+      notification: null,
+      data: { json: () => ({ ...quietDoorbell, urgency: "normal", sealed }) },
+    });
+    expect(sw.shownNotifications[2]?.title).toBe("New message · Personal Assistant");
+    expect(sw.shownNotifications[2]?.options.silent).toBe(false);
   });
 
   test("classic push wake: updates app badge from app_badge and decrypts sealed preview offline", async () => {
