@@ -796,7 +796,7 @@ export function buildLiveTail(
       const chunk = thinkingChunks[idx];
       if (!chunk) continue;
       steps.push({
-        id: `thinking:draft:${draft.message_id}:${idx}`,
+        id: `thinking:${draft.message_id}:${idx}`,
         kind: "thinking",
         label: "Thinking",
         status: text.length > 0 ? "ok" : "running",

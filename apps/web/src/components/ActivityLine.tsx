@@ -1,4 +1,4 @@
-import { memo, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import { groupActivitySteps, parseActivityPayload, stripAnsi } from "../lib/activity-format";
 import { useAnimatedPresence } from "../lib/motion";
 import {
@@ -9,12 +9,84 @@ import {
   formatDurationMs,
 } from "../lib/timeline";
 import { useCopyFeedback } from "../lib/useCopyFeedback";
+import { useAppStore } from "../state/store";
 import { HighlightedCode } from "./HighlightedCode";
 import { CheckIcon, ChevronDownIcon, ChevronRightIcon, ChevronUpIcon, CopyIcon } from "./Icons";
 import { MarkdownContent } from "./MarkdownContent";
 
 const JSON_COLLAPSE_THRESHOLD = 12;
 const JSON_COLLAPSE_PREVIEW_LINES = 8;
+const MAX_CACHED_SESSIONS = 20;
+
+interface SessionActivityExpansion {
+  rows: Set<string>;
+  steps: Set<string>;
+  liveAfterSeq: number | null;
+}
+
+const sessionActivityExpansionCache = new Map<string, SessionActivityExpansion>();
+
+function getSessionExpansion(sessionKey: string): SessionActivityExpansion {
+  let entry = sessionActivityExpansionCache.get(sessionKey);
+  if (entry) {
+    sessionActivityExpansionCache.delete(sessionKey);
+    sessionActivityExpansionCache.set(sessionKey, entry);
+    return entry;
+  }
+  entry = { rows: new Set(), steps: new Set(), liveAfterSeq: null };
+  sessionActivityExpansionCache.set(sessionKey, entry);
+  if (sessionActivityExpansionCache.size > MAX_CACHED_SESSIONS) {
+    const oldestKey = sessionActivityExpansionCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      sessionActivityExpansionCache.delete(oldestKey);
+    }
+  }
+  return entry;
+}
+
+function readCurrentLiveBaselineSeq(override?: number): number {
+  if (override !== undefined) return override;
+  const state = useAppStore.getState();
+  const backend = state.homeBackendId ? state.backends[state.homeBackendId] : undefined;
+  if (!backend) return 0;
+  return backend.threads[backend.activeSessionId]?.lastSeq ?? 0;
+}
+
+function readCachedRowExpanded(
+  sessionKey: string | undefined,
+  row: ActivityRow,
+  liveBaselineSeq: number,
+  defaultExpanded: boolean,
+): boolean {
+  if (!sessionKey) return defaultExpanded;
+  const entry = getSessionExpansion(sessionKey);
+  if (row.key === "activity:live") {
+    if (entry.rows.has("activity:live")) {
+      if (entry.liveAfterSeq !== null && liveBaselineSeq > entry.liveAfterSeq) {
+        entry.rows.delete("activity:live");
+        entry.liveAfterSeq = null;
+        return defaultExpanded;
+      }
+      return true;
+    }
+    return defaultExpanded;
+  }
+  if (entry.rows.has(row.key)) {
+    return true;
+  }
+  if (
+    entry.rows.has("activity:live") &&
+    entry.liveAfterSeq !== null &&
+    Number.isFinite(row.startSeq) &&
+    row.startSeq > entry.liveAfterSeq
+  ) {
+    entry.rows.delete("activity:live");
+    entry.rows.add(row.key);
+    entry.liveAfterSeq = null;
+    return true;
+  }
+  return defaultExpanded;
+}
 
 type TerminalAlertStatus = "error" | "denied" | "canceled";
 
@@ -256,11 +328,15 @@ const ActivityStepDetail = memo(function ActivityStepDetail({
   childrenSteps,
   artifacts,
   onOpenArtifact,
+  openStepIds,
+  onStepOpenChange,
 }: {
   step: ActivityStep;
   childrenSteps: readonly ActivityStep[];
   artifacts?: Record<string, ArtifactRef>;
   onOpenArtifact?: (artifact: ArtifactRef) => void;
+  openStepIds?: ReadonlySet<string>;
+  onStepOpenChange?: (stepId: string, open: boolean) => void;
 }) {
   const detail = step.detail;
   if (!detail && childrenSteps.length === 0) return null;
@@ -308,6 +384,9 @@ const ActivityStepDetail = memo(function ActivityStepDetail({
               childrenSteps={[]}
               artifacts={artifacts}
               onOpenArtifact={onOpenArtifact}
+              open={openStepIds ? openStepIds.has(child.id) : undefined}
+              onOpenChange={onStepOpenChange}
+              openStepIds={openStepIds}
             />
           ))}
         </ul>
@@ -344,14 +423,21 @@ export const ActivityStepItem = memo(function ActivityStepItem({
   artifacts,
   onOpenArtifact,
   defaultOpen = false,
+  open: controlledOpen,
+  onOpenChange,
+  openStepIds,
 }: {
   step: ActivityStep;
   childrenSteps?: readonly ActivityStep[];
   artifacts?: Record<string, ArtifactRef>;
   onOpenArtifact?: (artifact: ArtifactRef) => void;
   defaultOpen?: boolean;
+  open?: boolean;
+  onOpenChange?: (stepId: string, open: boolean) => void;
+  openStepIds?: ReadonlySet<string>;
 }) {
-  const [open, setOpen] = useState(defaultOpen);
+  const [internalOpen, setInternalOpen] = useState(defaultOpen);
+  const open = controlledOpen ?? internalOpen;
   const expandable = hasStepDetail(step, onOpenArtifact, childrenSteps);
   const detailPresence = useAnimatedPresence(expandable && open);
   const duration = getStepDuration(step);
@@ -382,7 +468,12 @@ export const ActivityStepItem = memo(function ActivityStepItem({
         disabled={!expandable}
         aria-expanded={expandable ? open : undefined}
         onClick={() => {
-          if (expandable) setOpen((prev) => !prev);
+          if (!expandable) return;
+          const nextOpen = !open;
+          if (controlledOpen === undefined) {
+            setInternalOpen(nextOpen);
+          }
+          onOpenChange?.(step.id, nextOpen);
         }}
         className="touch-target state-transition flex w-full items-center justify-between gap-2 px-2.5 py-1.5 text-left text-sm text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)] disabled:hover:bg-transparent"
       >
@@ -419,6 +510,8 @@ export const ActivityStepItem = memo(function ActivityStepItem({
               childrenSteps={childrenSteps}
               artifacts={artifacts}
               onOpenArtifact={onOpenArtifact}
+              openStepIds={openStepIds}
+              onStepOpenChange={onOpenChange}
             />
           </div>
         </div>
@@ -429,22 +522,116 @@ export const ActivityStepItem = memo(function ActivityStepItem({
 
 export interface ActivityLineProps {
   row: ActivityRow;
+  sessionKey?: string;
+  liveBaselineSeq?: number;
   artifacts?: Record<string, ArtifactRef>;
   searchActive?: boolean;
   searchHighlighted?: boolean;
   onOpenArtifact?: (artifact: ArtifactRef) => void;
   defaultExpanded?: boolean;
+  expanded?: boolean;
+  onExpandedChange?: (rowKey: string, expanded: boolean) => void;
+  openStepIds?: ReadonlySet<string>;
+  onStepOpenChange?: (stepId: string, open: boolean) => void;
 }
 
 export const ActivityLine = memo(function ActivityLine({
   row,
+  sessionKey: propSessionKey,
+  liveBaselineSeq,
   artifacts,
   searchActive,
   searchHighlighted,
   onOpenArtifact,
   defaultExpanded = false,
+  expanded: controlledExpanded,
+  onExpandedChange,
+  openStepIds: controlledOpenStepIds,
+  onStepOpenChange,
 }: ActivityLineProps) {
-  const [expanded, setExpanded] = useState(defaultExpanded);
+  const storeSessionKey = useAppStore((state) => {
+    if (!state.homeBackendId) return undefined;
+    const activeSessionId = state.backends[state.homeBackendId]?.activeSessionId;
+    return activeSessionId ? `${state.homeBackendId}:${activeSessionId}` : undefined;
+  });
+  const sessionKey = propSessionKey ?? storeSessionKey;
+
+  const [internalExpanded, setInternalExpanded] = useState(() =>
+    readCachedRowExpanded(
+      sessionKey,
+      row,
+      readCurrentLiveBaselineSeq(liveBaselineSeq),
+      defaultExpanded,
+    ),
+  );
+  const [internalOpenStepIds, setInternalOpenStepIds] = useState<ReadonlySet<string>>(() =>
+    sessionKey ? new Set(getSessionExpansion(sessionKey).steps) : new Set(),
+  );
+  const expanded = controlledExpanded ?? internalExpanded;
+  const effectiveOpenStepIds = controlledOpenStepIds ?? internalOpenStepIds;
+
+  // Sync cached expansion when row.key promotes (activity:live -> activity:<seq>) or session changes.
+  useEffect(() => {
+    if (!sessionKey || controlledExpanded !== undefined) return;
+    const entry = getSessionExpansion(sessionKey);
+    if (
+      internalExpanded &&
+      row.key !== "activity:live" &&
+      entry.rows.has("activity:live") &&
+      !entry.rows.has(row.key)
+    ) {
+      entry.rows.delete("activity:live");
+      entry.rows.add(row.key);
+      entry.liveAfterSeq = null;
+    }
+  }, [controlledExpanded, internalExpanded, row.key, sessionKey]);
+
+  useEffect(() => {
+    if (!sessionKey) return;
+    if (controlledExpanded === undefined) {
+      setInternalExpanded(
+        readCachedRowExpanded(
+          sessionKey,
+          row,
+          readCurrentLiveBaselineSeq(liveBaselineSeq),
+          defaultExpanded,
+        ),
+      );
+    }
+    if (controlledOpenStepIds === undefined) {
+      setInternalOpenStepIds(new Set(getSessionExpansion(sessionKey).steps));
+    }
+    // Re-sync only when switching sessions.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sessionKey]);
+
+  const handleStepOpenChange = useCallback(
+    (stepId: string, nextOpen: boolean) => {
+      if (sessionKey) {
+        const entry = getSessionExpansion(sessionKey);
+        if (nextOpen) {
+          entry.steps.add(stepId);
+        } else {
+          entry.steps.delete(stepId);
+        }
+      }
+      if (controlledOpenStepIds === undefined) {
+        setInternalOpenStepIds((prev) => {
+          if (nextOpen ? prev.has(stepId) : !prev.has(stepId)) return prev;
+          const next = new Set(prev);
+          if (nextOpen) {
+            next.add(stepId);
+          } else {
+            next.delete(stepId);
+          }
+          return next;
+        });
+      }
+      onStepOpenChange?.(stepId, nextOpen);
+    },
+    [controlledOpenStepIds, onStepOpenChange, sessionKey],
+  );
+
   const groupedSteps = useMemo(() => groupActivitySteps(row.steps), [row.steps]);
   const singleEntry = groupedSteps.length === 1 ? groupedSteps[0] : undefined;
   const expandable = singleEntry
@@ -454,6 +641,13 @@ export const ActivityLine = memo(function ActivityLine({
   const stepsPresence = useAnimatedPresence(isExpanded);
   const singleAlertStatus =
     singleEntry && isTerminalAlertStatus(singleEntry.step.status) ? singleEntry.step.status : null;
+
+  // Keep a single flattened step marked open so transitioning 1 -> 2+ steps preserves it expanded.
+  useEffect(() => {
+    if (isExpanded && singleEntry && !effectiveOpenStepIds.has(singleEntry.step.id)) {
+      handleStepOpenChange(singleEntry.step.id, true);
+    }
+  }, [effectiveOpenStepIds, handleStepOpenChange, isExpanded, singleEntry]);
 
   return (
     <div
@@ -471,7 +665,30 @@ export const ActivityLine = memo(function ActivityLine({
         disabled={!expandable}
         aria-expanded={expandable ? isExpanded : undefined}
         aria-label={`Activity: ${row.summary}`}
-        onClick={() => setExpanded((prev) => !prev)}
+        onClick={() => {
+          const nextExpanded = !expanded;
+          if (sessionKey) {
+            const entry = getSessionExpansion(sessionKey);
+            if (nextExpanded) {
+              entry.rows.add(row.key);
+              if (row.key === "activity:live") {
+                entry.liveAfterSeq = readCurrentLiveBaselineSeq(liveBaselineSeq);
+              }
+            } else {
+              entry.rows.delete(row.key);
+              if (row.key === "activity:live") {
+                entry.liveAfterSeq = null;
+              }
+            }
+          }
+          if (controlledExpanded === undefined) {
+            setInternalExpanded(nextExpanded);
+          }
+          onExpandedChange?.(row.key, nextExpanded);
+          if (singleEntry) {
+            handleStepOpenChange(singleEntry.step.id, nextExpanded);
+          }
+        }}
         className="touch-target state-transition flex w-full items-center gap-2 rounded-xl px-1 text-left text-xs text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-secondary)] disabled:pointer-events-none"
       >
         <span aria-hidden="true" className="shrink-0">
@@ -508,6 +725,8 @@ export const ActivityLine = memo(function ActivityLine({
                   childrenSteps={singleEntry.children}
                   artifacts={artifacts}
                   onOpenArtifact={onOpenArtifact}
+                  openStepIds={effectiveOpenStepIds}
+                  onStepOpenChange={handleStepOpenChange}
                 />
               </div>
             ) : (
@@ -522,6 +741,9 @@ export const ActivityLine = memo(function ActivityLine({
                     childrenSteps={entry.children}
                     artifacts={artifacts}
                     onOpenArtifact={onOpenArtifact}
+                    open={effectiveOpenStepIds.has(entry.step.id)}
+                    onOpenChange={handleStepOpenChange}
+                    openStepIds={effectiveOpenStepIds}
                   />
                 ))}
               </ul>

@@ -706,4 +706,70 @@ describe("timeline builder and activity line collapsing", () => {
     expect(subagentExpandedHtml).toContain('data-subagent-steps="sub_alpha"');
     expect(subagentExpandedHtml).toContain("Web Search");
   });
+
+  test("preserves thinking step identity across live draft -> settled and keeps controlled ActivityLine steps open when growing from 1 to 2+ steps", () => {
+    const liveTail = buildLiveTail(
+      {
+        msg_think: {
+          message_id: "msg_think",
+          run_id: "run_1",
+          parts: [{ type: "thinking", text: "Evaluating options carefully." }],
+        },
+      },
+      {},
+      null,
+    );
+    expect(liveTail.mergedActivity).not.toBeNull();
+    const liveStep = liveTail.mergedActivity?.steps[0];
+    expect(liveStep?.id).toBe("thinking:msg_think:0");
+
+    const settled = buildSettledTimeline([
+      {
+        event: "tool.started",
+        data: {
+          seq: 10,
+          ts: "2026-12-16T10:00:00.000Z",
+          tool_call_id: "tc_1",
+          name: "search",
+          label: "Search",
+          args_preview: '{"q":"status"}',
+        },
+      },
+      {
+        event: "message.created",
+        data: {
+          seq: 11,
+          ts: "2026-12-16T10:00:01.000Z",
+          message_id: "msg_think",
+          role: "assistant",
+          origin: "user",
+          parts: [
+            { type: "thinking", text: "Evaluating options carefully." },
+            { type: "text", text: "Done." },
+          ],
+        },
+      },
+    ]);
+
+    const settledActivity = settled.rows.find((row) => row.kind === "activity");
+    expect(settledActivity?.kind).toBe("activity");
+    if (settledActivity?.kind !== "activity") return;
+
+    const settledThinkingStep = settledActivity.steps.find((s) => s.kind === "thinking");
+    expect(settledThinkingStep?.id).toBe(liveStep?.id);
+
+    // Controlled ActivityLine preserves the expanded thinking step when transitioning to multi-step.
+    const openStepIds = new Set<string>(liveStep ? [liveStep.id] : []);
+    const multiStepHtml = renderToStaticMarkup(
+      createElement(ActivityLine, {
+        row: settledActivity,
+        expanded: true,
+        openStepIds,
+      }),
+    );
+    expect(multiStepHtml).toContain('data-activity-steps="true"');
+    expect(multiStepHtml).toContain('data-activity-step-detail="thinking:msg_think:0"');
+    expect(multiStepHtml).toContain("Evaluating options carefully.");
+    expect(multiStepHtml).not.toContain('data-activity-step-detail="tool:tc_1"');
+  });
 });
