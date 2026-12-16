@@ -1,0 +1,894 @@
+import type { ApprovalRequest, QuestionRequest, SessionSummary } from "@unharness/protocol";
+import {
+  type RefObject,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import type { OptimisticMessage, ThreadState } from "../state/reducer";
+import { useAppStore } from "../state/store";
+import { advanceSessionReadCursor } from "./api";
+import type { LiveTailResult, TimelineRow } from "./timeline";
+
+/** Maximum settled timeline rows kept in the DOM at once (`docs/architecture.md` §4). */
+export const MAX_RENDERED_ROWS = 80;
+const WINDOW_STEP = 30;
+const HISTORY_PAGE_LIMIT = 100;
+const TOP_PAGING_THRESHOLD_PX = 240;
+const BOTTOM_PAGING_THRESHOLD_PX = 240;
+const PIN_THRESHOLD_PX = 40;
+const READ_CURSOR_DEBOUNCE_MS = 120;
+const SEARCH_HIGHLIGHT_MS = 1800;
+
+export interface ThreadSearchTarget {
+  rowKey: string;
+  seq: number;
+}
+
+interface ScrollAnchor {
+  rowKey: string;
+  topOffset: number;
+}
+
+function isDocumentFocused(doc: Document): boolean {
+  if (doc.visibilityState === "hidden") return false;
+  return typeof doc.hasFocus === "function" ? doc.hasFocus() : true;
+}
+
+function captureVisibleAnchor(container: HTMLElement): ScrollAnchor | null {
+  const containerRect = container.getBoundingClientRect();
+  const nodes = container.querySelectorAll<HTMLElement>("[data-row-key]");
+  for (const node of nodes) {
+    const rect = node.getBoundingClientRect();
+    if (rect.bottom > containerRect.top + 4) {
+      const rowKey = node.dataset.rowKey;
+      if (rowKey) {
+        return {
+          rowKey,
+          topOffset: rect.top - containerRect.top,
+        };
+      }
+    }
+  }
+  return null;
+}
+
+function escapeAttrValue(value: string): string {
+  return value.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+}
+
+export interface UseThreadScrollWindowOptions {
+  backendId: string;
+  origin: string;
+  sessionId: string;
+  session: SessionSummary | undefined;
+  thread: ThreadState | undefined;
+  allSettledRows: readonly TimelineRow[];
+  settledRows: readonly TimelineRow[];
+  hasFoldedHistory: boolean;
+  liveTail: LiveTailResult;
+  optimisticMessages: readonly OptimisticMessage[];
+  waitingRunStartedAt: string | null;
+  pendingApprovals?: Readonly<Record<string, ApprovalRequest>>;
+  openQuestions?: Readonly<Record<string, QuestionRequest>>;
+  searchTarget: ThreadSearchTarget | null;
+  scrollContainerRef: RefObject<HTMLElement | null>;
+  contentRef: RefObject<HTMLDivElement | null>;
+  scrollToBottomSeq: number;
+  onRevealCleared?: () => void;
+  onJumpToLatestChange?: (jump: (() => void) | null) => void;
+  onSessionReset?: () => void;
+}
+
+export interface UseThreadScrollWindowResult {
+  effectiveStart: number;
+  effectiveEnd: number;
+  atLiveTail: boolean;
+  visibleSettledRows: readonly TimelineRow[];
+  unreadDividerRowKey: string | null;
+  highlightedRowKey: string | null;
+  hasVisibleContent: boolean;
+}
+
+export function useThreadScrollWindow({
+  backendId,
+  origin,
+  sessionId,
+  session,
+  thread,
+  allSettledRows,
+  settledRows,
+  hasFoldedHistory,
+  liveTail,
+  optimisticMessages,
+  waitingRunStartedAt,
+  pendingApprovals,
+  openQuestions,
+  searchTarget,
+  scrollContainerRef,
+  contentRef,
+  scrollToBottomSeq,
+  onRevealCleared,
+  onJumpToLatestChange,
+  onSessionReset,
+}: UseThreadScrollWindowOptions): UseThreadScrollWindowResult {
+  const prependThreadHistory = useAppStore((s) => s.prependThreadHistory);
+
+  const [windowRange, setWindowRange] = useState<{ start: number; end: number } | null>(null);
+  const [unreadDividerAfterSeq, setUnreadDividerAfterSeq] = useState<number | null>(null);
+  const [showJumpToLatest, setShowJumpToLatest] = useState(false);
+  const [highlightedRowKey, setHighlightedRowKey] = useState<string | null>(null);
+
+  const landedSessionKeyRef = useRef<string | null>(null);
+  const pendingUnreadScrollRef = useRef(false);
+  const pinnedToBottomRef = useRef(true);
+  const programmaticTargetScrollTopRef = useRef<number | null>(null);
+  const lastScrollTopRef = useRef(0);
+  const lastClientHeightRef = useRef(0);
+  const containerResizeRafRef = useRef<number | null>(null);
+  const lastScrollToBottomSeqRef = useRef(scrollToBottomSeq);
+  const anchorRef = useRef<ScrollAnchor | null>(null);
+  const skipAnchorRestoreOnceRef = useRef(false);
+  const historyLoadingRef = useRef(false);
+  const lastSentReadSeqRef = useRef(0);
+  const readTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastSearchJumpSeqRef = useRef(0);
+  const pendingSearchJumpRef = useRef<ThreadSearchTarget | null>(null);
+  const openTargetHistoryKeyRef = useRef<string | null>(null);
+  const onSessionResetRef = useRef(onSessionReset);
+  onSessionResetRef.current = onSessionReset;
+
+  const sessionKey = `${backendId}:${sessionId}`;
+
+  // Track prepended history so windowRange shifts cleanly without jumping.
+  const prevHistoryMetaRef = useRef<{ sessionKey: string; firstSeq: number; rowCount: number }>({
+    sessionKey,
+    firstSeq: settledRows[0]?.startSeq ?? 0,
+    rowCount: settledRows.length,
+  });
+
+  // Reset per-session view state synchronously in useLayoutEffect (before landing effect) when switching sessions.
+  useLayoutEffect(() => {
+    landedSessionKeyRef.current = null;
+    pendingUnreadScrollRef.current = false;
+    pinnedToBottomRef.current = true;
+    if (containerResizeRafRef.current !== null) {
+      cancelAnimationFrame(containerResizeRafRef.current);
+      containerResizeRafRef.current = null;
+    }
+    anchorRef.current = null;
+    historyLoadingRef.current = false;
+    lastSentReadSeqRef.current = session?.read_seq ?? 0;
+    setWindowRange(null);
+    setUnreadDividerAfterSeq(null);
+    setShowJumpToLatest(false);
+    setHighlightedRowKey(null);
+    onSessionResetRef.current?.();
+    pendingSearchJumpRef.current = null;
+    lastSearchJumpSeqRef.current = 0;
+    if (highlightTimerRef.current !== null) {
+      clearTimeout(highlightTimerRef.current);
+      highlightTimerRef.current = null;
+    }
+    prevHistoryMetaRef.current = {
+      sessionKey,
+      firstSeq: 0,
+      rowCount: 0,
+    };
+  }, [sessionKey]);
+
+  // Keep lastSentReadSeqRef synced with authoritative server read_seq.
+  useEffect(() => {
+    if (session && session.read_seq > lastSentReadSeqRef.current) {
+      lastSentReadSeqRef.current = session.read_seq;
+    }
+  }, [session]);
+
+  // Adjust sliding window when older history events are prepended at the top.
+  useLayoutEffect(() => {
+    const prev = prevHistoryMetaRef.current;
+    const currentFirstSeq = settledRows[0]?.startSeq ?? 0;
+    const currentCount = settledRows.length;
+
+    if (
+      prev.sessionKey === sessionKey &&
+      prev.rowCount > 0 &&
+      currentCount > prev.rowCount &&
+      currentFirstSeq < prev.firstSeq
+    ) {
+      const addedRows = currentCount - prev.rowCount;
+      skipAnchorRestoreOnceRef.current = true;
+      setWindowRange((prevRange) => {
+        const prevStart = prevRange
+          ? prevRange.start
+          : Math.max(0, prev.rowCount - MAX_RENDERED_ROWS);
+        const nextStart = Math.max(0, prevStart + addedRows - WINDOW_STEP);
+        const nextEnd = Math.min(currentCount, nextStart + MAX_RENDERED_ROWS);
+        return { start: nextStart, end: nextEnd };
+      });
+    }
+
+    prevHistoryMetaRef.current = {
+      sessionKey,
+      firstSeq: currentFirstSeq,
+      rowCount: currentCount,
+    };
+  }, [sessionKey, settledRows]);
+
+  // Effective sliding window over settledRows.
+  const totalSettled = settledRows.length;
+  const effectiveStart = windowRange
+    ? Math.max(0, Math.min(windowRange.start, Math.max(0, totalSettled - 1)))
+    : Math.max(0, totalSettled - MAX_RENDERED_ROWS);
+  const effectiveEnd = windowRange
+    ? Math.min(totalSettled, Math.max(effectiveStart + 1, windowRange.end))
+    : totalSettled;
+  const atLiveTail = effectiveEnd >= totalSettled;
+
+  const visibleSettledRows = useMemo(
+    () => settledRows.slice(effectiveStart, effectiveEnd),
+    [settledRows, effectiveStart, effectiveEnd],
+  );
+
+  // Scroll to target message on deep link (`/s/<session_id>/<message_id>` or `#open=`),
+  // shifting the sliding window or paging older history on demand when needed.
+  const pendingOpenTarget = useAppStore((state) => state.pendingOpenTarget);
+  useEffect(() => {
+    if (!pendingOpenTarget || pendingOpenTarget.sessionId !== sessionId) return;
+    const { targetId } = pendingOpenTarget;
+    if (
+      (pendingApprovals && targetId in pendingApprovals) ||
+      (openQuestions && targetId in openQuestions)
+    ) {
+      return;
+    }
+
+    const container = scrollContainerRef.current;
+    if (container) {
+      const el = container.querySelector(`[data-message-id="${CSS.escape(targetId)}"]`);
+      if (el instanceof HTMLElement) {
+        pinnedToBottomRef.current = false;
+        el.scrollIntoView({ block: "center" });
+        el.setAttribute("data-open-target", "true");
+        openTargetHistoryKeyRef.current = null;
+        useAppStore.getState().setPendingOpenTarget(null);
+        return;
+      }
+    }
+
+    const targetIdx = settledRows.findIndex(
+      (row) => row.kind === "message" && row.messageId === targetId,
+    );
+    if (targetIdx !== -1) {
+      if (targetIdx < effectiveStart || targetIdx >= effectiveEnd) {
+        const start = Math.max(0, targetIdx - Math.floor(MAX_RENDERED_ROWS / 2));
+        const end = Math.min(totalSettled, start + MAX_RENDERED_ROWS);
+        setWindowRange({ start, end });
+      }
+      return;
+    }
+
+    if (hasFoldedHistory) {
+      onRevealCleared?.();
+      return;
+    }
+
+    if (!thread?.hasMoreHistory) {
+      return;
+    }
+
+    const loadKey = `${backendId}:${sessionId}:${targetId}`;
+    if (openTargetHistoryKeyRef.current === loadKey) {
+      return;
+    }
+    openTargetHistoryKeyRef.current = loadKey;
+
+    let cancelled = false;
+    void (async () => {
+      try {
+        for (let page = 0; page < 20; page += 1) {
+          if (cancelled) return;
+          const currentThread = useAppStore.getState().backends[backendId]?.threads[sessionId];
+          if (!currentThread?.hasMoreHistory) return;
+          const oldestSeq = currentThread.events[0]?.data.seq;
+          if (!oldestSeq || oldestSeq <= 1) return;
+
+          const { fetchSessionHistory } = await import("./session-actions");
+          const response = await fetchSessionHistory(origin, sessionId, {
+            beforeSeq: oldestSeq,
+            limit: HISTORY_PAGE_LIMIT,
+          });
+          if (cancelled) return;
+
+          prependThreadHistory(backendId, sessionId, response.events, response.has_more);
+
+          const foundInPage = response.events.some(
+            (ev) => ev.event === "message.created" && ev.data.message_id === targetId,
+          );
+          if (foundInPage || !response.has_more || response.events.length === 0) {
+            return;
+          }
+        }
+      } catch {
+        // Network/offline failure: leave current thread intact.
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    backendId,
+    effectiveEnd,
+    effectiveStart,
+    hasFoldedHistory,
+    onRevealCleared,
+    openQuestions,
+    origin,
+    pendingApprovals,
+    pendingOpenTarget,
+    prependThreadHistory,
+    scrollContainerRef,
+    sessionId,
+    settledRows,
+    thread?.hasMoreHistory,
+    totalSettled,
+  ]);
+
+  // Locate the first unread row key for the unread divider.
+  const unreadDividerRowKey = useMemo(() => {
+    if (unreadDividerAfterSeq === null) return null;
+    const firstUnread = visibleSettledRows.find((r) => r.endSeq > unreadDividerAfterSeq);
+    return firstUnread?.key ?? null;
+  }, [visibleSettledRows, unreadDividerAfterSeq]);
+
+  const hasVisibleContent =
+    hasFoldedHistory ||
+    visibleSettledRows.length > 0 ||
+    (atLiveTail &&
+      (liveTail.mergedActivity !== null ||
+        liveTail.draftRows.length > 0 ||
+        optimisticMessages.length > 0 ||
+        waitingRunStartedAt !== null));
+
+  // Evaluate which durable rows are scrolled into view and advance the read cursor.
+  const evaluateReadCursor = useCallback(() => {
+    const container = scrollContainerRef.current;
+    if (!container || !session) return;
+    if (typeof document !== "undefined" && !isDocumentFocused(document)) return;
+    if (session.read_seq >= session.last_seq) return;
+
+    const containerRect = container.getBoundingClientRect();
+    const nodes = container.querySelectorAll<HTMLElement>("[data-seq-end]");
+    let maxSeenSeq = 0;
+
+    for (const node of nodes) {
+      const seqAttr = node.dataset.seqEnd;
+      if (!seqAttr) continue;
+      const seq = Number.parseInt(seqAttr, 10);
+      if (!Number.isFinite(seq)) continue;
+      const rect = node.getBoundingClientRect();
+      // A row is viewed once its bottom has scrolled into (or above) the viewport.
+      if (rect.bottom <= containerRect.bottom + 24) {
+        if (seq > maxSeenSeq) maxSeenSeq = seq;
+      }
+    }
+
+    // If scrolled all the way to the bottom at the live tail, cover trailing non-visual events up to last_seq.
+    const distFromBottom = container.scrollHeight - container.scrollTop - container.clientHeight;
+    if (atLiveTail && distFromBottom <= 8) {
+      maxSeenSeq = Math.max(maxSeenSeq, session.last_seq);
+    }
+
+    const floorSeq = Math.max(session.read_seq, lastSentReadSeqRef.current);
+    if (maxSeenSeq <= floorSeq) return;
+
+    const targetSeq = Math.min(maxSeenSeq, session.last_seq);
+    lastSentReadSeqRef.current = targetSeq;
+
+    void advanceSessionReadCursor(origin, sessionId, targetSeq).catch(() => {
+      if (lastSentReadSeqRef.current === targetSeq) {
+        lastSentReadSeqRef.current = session.read_seq;
+      }
+    });
+  }, [atLiveTail, origin, scrollContainerRef, session, sessionId]);
+
+  const scheduleReadCursorCheck = useCallback(() => {
+    if (readTimerRef.current !== null) {
+      clearTimeout(readTimerRef.current);
+    }
+    readTimerRef.current = setTimeout(() => {
+      readTimerRef.current = null;
+      evaluateReadCursor();
+    }, READ_CURSOR_DEBOUNCE_MS);
+  }, [evaluateReadCursor]);
+
+  const pinContainerToBottom = useCallback((container: HTMLElement) => {
+    container.scrollTop = container.scrollHeight;
+    programmaticTargetScrollTopRef.current = container.scrollTop;
+    lastScrollTopRef.current = container.scrollTop;
+    lastClientHeightRef.current = container.clientHeight;
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (readTimerRef.current !== null) {
+        clearTimeout(readTimerRef.current);
+        readTimerRef.current = null;
+      }
+      if (highlightTimerRef.current !== null) {
+        clearTimeout(highlightTimerRef.current);
+        highlightTimerRef.current = null;
+      }
+      if (containerResizeRafRef.current !== null) {
+        cancelAnimationFrame(containerResizeRafRef.current);
+        containerResizeRafRef.current = null;
+      }
+    };
+  }, []);
+
+  // Scroll to active search match, shifting the sliding window first if needed, and briefly highlight.
+  useLayoutEffect(() => {
+    if (!searchTarget) {
+      pendingSearchJumpRef.current = null;
+      setHighlightedRowKey(null);
+      if (highlightTimerRef.current !== null) {
+        clearTimeout(highlightTimerRef.current);
+        highlightTimerRef.current = null;
+      }
+      return;
+    }
+
+    if (searchTarget.seq !== lastSearchJumpSeqRef.current) {
+      lastSearchJumpSeqRef.current = searchTarget.seq;
+      pendingSearchJumpRef.current = searchTarget;
+    }
+
+    const pending = pendingSearchJumpRef.current;
+    if (!pending) return;
+
+    const targetIdx = settledRows.findIndex((row) => row.key === pending.rowKey);
+    if (targetIdx === -1) {
+      if (hasFoldedHistory && allSettledRows.some((row) => row.key === pending.rowKey)) {
+        onRevealCleared?.();
+      }
+      return;
+    }
+
+    if (targetIdx < effectiveStart || targetIdx >= effectiveEnd) {
+      const half = Math.floor(MAX_RENDERED_ROWS / 2);
+      let nextStart = Math.max(0, targetIdx - half);
+      const nextEnd = Math.min(totalSettled, nextStart + MAX_RENDERED_ROWS);
+      if (nextEnd - nextStart < MAX_RENDERED_ROWS) {
+        nextStart = Math.max(0, nextEnd - MAX_RENDERED_ROWS);
+      }
+      skipAnchorRestoreOnceRef.current = true;
+      anchorRef.current = null;
+      if (nextEnd >= totalSettled) {
+        setWindowRange(null);
+      } else {
+        setWindowRange({ start: nextStart, end: nextEnd });
+      }
+      return;
+    }
+
+    const container = scrollContainerRef.current;
+    if (!container) return;
+    const el = container.querySelector<HTMLElement>(
+      `[data-row-key="${escapeAttrValue(pending.rowKey)}"]`,
+    );
+    if (!el) return;
+
+    pendingSearchJumpRef.current = null;
+    const containerRect = container.getBoundingClientRect();
+    const elRect = el.getBoundingClientRect();
+    const targetScrollTop = Math.max(
+      0,
+      container.scrollTop +
+        (elRect.top - containerRect.top) -
+        Math.max(0, (container.clientHeight - elRect.height) / 2),
+    );
+    container.scrollTop = targetScrollTop;
+    programmaticTargetScrollTopRef.current = container.scrollTop;
+    lastScrollTopRef.current = container.scrollTop;
+
+    const distFromBottom = container.scrollHeight - container.scrollTop - container.clientHeight;
+    const isAtBottom = atLiveTail && distFromBottom <= PIN_THRESHOLD_PX;
+    pinnedToBottomRef.current = isAtBottom;
+    setShowJumpToLatest(!isAtBottom);
+
+    setHighlightedRowKey(pending.rowKey);
+    if (highlightTimerRef.current !== null) {
+      clearTimeout(highlightTimerRef.current);
+    }
+    highlightTimerRef.current = setTimeout(() => {
+      highlightTimerRef.current = null;
+      setHighlightedRowKey((prev) => (prev === pending.rowKey ? null : prev));
+    }, SEARCH_HIGHLIGHT_MS);
+  }, [
+    allSettledRows,
+    atLiveTail,
+    effectiveEnd,
+    effectiveStart,
+    hasFoldedHistory,
+    onRevealCleared,
+    scrollContainerRef,
+    searchTarget,
+    settledRows,
+    totalSettled,
+  ]);
+
+  // Initial landing: land on first unread under a divider, or pin to bottom when caught up.
+  useLayoutEffect(() => {
+    if (landedSessionKeyRef.current === sessionKey) return;
+    if (!hasVisibleContent) return;
+    // Wait for session summary if thread arrived first without summary, unless no summary exists.
+    if (!session) return;
+
+    landedSessionKeyRef.current = sessionKey;
+    const container = scrollContainerRef.current;
+
+    const hasUnread = session.read_seq < session.last_seq;
+    if (hasUnread) {
+      const firstUnreadIdx = settledRows.findIndex((r) => r.endSeq > session.read_seq);
+      if (firstUnreadIdx !== -1) {
+        setUnreadDividerAfterSeq(session.read_seq);
+        pinnedToBottomRef.current = false;
+        pendingUnreadScrollRef.current = true;
+
+        if (firstUnreadIdx < Math.max(0, totalSettled - MAX_RENDERED_ROWS)) {
+          const start = Math.max(0, firstUnreadIdx - 5);
+          setWindowRange({
+            start,
+            end: Math.min(totalSettled, start + MAX_RENDERED_ROWS),
+          });
+        }
+        return;
+      }
+    }
+
+    // Caught up: pin to bottom.
+    pinnedToBottomRef.current = true;
+    setShowJumpToLatest(false);
+    if (container) {
+      pinContainerToBottom(container);
+    }
+    scheduleReadCursorCheck();
+  }, [
+    hasVisibleContent,
+    pinContainerToBottom,
+    scheduleReadCursorCheck,
+    scrollContainerRef,
+    session,
+    sessionKey,
+    settledRows,
+    totalSettled,
+  ]);
+
+  // Position viewport on the unread divider once it renders.
+  useLayoutEffect(() => {
+    if (!pendingUnreadScrollRef.current) return;
+    const container = scrollContainerRef.current;
+    if (!container) return;
+
+    const divider = container.querySelector<HTMLElement>('[data-testid="unread-divider"]');
+    if (!divider) return;
+
+    pendingUnreadScrollRef.current = false;
+    const containerRect = container.getBoundingClientRect();
+    const dividerRect = divider.getBoundingClientRect();
+    const nextScrollTop = Math.max(
+      0,
+      container.scrollTop + (dividerRect.top - containerRect.top) - 16,
+    );
+    container.scrollTop = nextScrollTop;
+    programmaticTargetScrollTopRef.current = container.scrollTop;
+    lastScrollTopRef.current = container.scrollTop;
+
+    const distFromBottom = container.scrollHeight - container.scrollTop - container.clientHeight;
+    const isAtBottom = atLiveTail && distFromBottom <= PIN_THRESHOLD_PX;
+    pinnedToBottomRef.current = isAtBottom;
+    setShowJumpToLatest(!isAtBottom);
+
+    scheduleReadCursorCheck();
+  }, [atLiveTail, scheduleReadCursorCheck, scrollContainerRef, unreadDividerRowKey]);
+
+  // Restore exact anchor row position after window shifts or history prepends (zero scroll jump).
+  useLayoutEffect(() => {
+    if (skipAnchorRestoreOnceRef.current) {
+      skipAnchorRestoreOnceRef.current = false;
+      return;
+    }
+    const anchor = anchorRef.current;
+    const container = scrollContainerRef.current;
+    if (!anchor || !container) return;
+    anchorRef.current = null;
+
+    const target = container.querySelector<HTMLElement>(
+      `[data-row-key="${escapeAttrValue(anchor.rowKey)}"]`,
+    );
+    if (!target) return;
+
+    const containerRect = container.getBoundingClientRect();
+    const targetRect = target.getBoundingClientRect();
+    const currentOffset = targetRect.top - containerRect.top;
+    const delta = currentOffset - anchor.topOffset;
+    if (Math.abs(delta) > 0.5) {
+      container.scrollTop += delta;
+      programmaticTargetScrollTopRef.current = container.scrollTop;
+      lastScrollTopRef.current = container.scrollTop;
+    }
+  });
+
+  const scheduleContainerResizeRepin = useCallback(
+    (container: HTMLElement) => {
+      if (containerResizeRafRef.current !== null) {
+        cancelAnimationFrame(containerResizeRafRef.current);
+      }
+      containerResizeRafRef.current = requestAnimationFrame(() => {
+        containerResizeRafRef.current = null;
+        if (!pinnedToBottomRef.current || !atLiveTail) return;
+        pinContainerToBottom(container);
+      });
+    },
+    [atLiveTail, pinContainerToBottom],
+  );
+
+  // Always follow newly sent messages to the bottom (even if scrolled up or viewing earlier history).
+  const prevSessionKeyForSendRef = useRef(sessionKey);
+  useLayoutEffect(() => {
+    if (prevSessionKeyForSendRef.current !== sessionKey) {
+      prevSessionKeyForSendRef.current = sessionKey;
+      lastScrollToBottomSeqRef.current = scrollToBottomSeq;
+      return;
+    }
+    if (scrollToBottomSeq === lastScrollToBottomSeqRef.current) return;
+    lastScrollToBottomSeqRef.current = scrollToBottomSeq;
+
+    setWindowRange(null);
+    pinnedToBottomRef.current = true;
+    setShowJumpToLatest(false);
+
+    const container = scrollContainerRef.current;
+    if (!container) return;
+    pinContainerToBottom(container);
+    scheduleContainerResizeRepin(container);
+  }, [
+    pinContainerToBottom,
+    scheduleContainerResizeRepin,
+    scrollContainerRef,
+    scrollToBottomSeq,
+    sessionKey,
+  ]);
+
+  // Auto-pin to bottom when new durable events, live deltas, or optimistic bubbles arrive while pinned.
+  const liveTextSignature = liveTail.draftRows.map((d) => d.text.length).join(":");
+  const liveActivitySummary = liveTail.mergedActivity?.summary ?? "";
+  const optimisticSignature = optimisticMessages.map((m) => m.idempotencyKey).join(":");
+
+  useLayoutEffect(() => {
+    if (!pinnedToBottomRef.current || !atLiveTail) return;
+    if (landedSessionKeyRef.current !== sessionKey) return;
+    const container = scrollContainerRef.current;
+    if (!container) return;
+
+    pinContainerToBottom(container);
+  }, [
+    atLiveTail,
+    liveActivitySummary,
+    liveTextSignature,
+    optimisticSignature,
+    pinContainerToBottom,
+    scrollContainerRef,
+    sessionKey,
+    settledRows.length,
+    waitingRunStartedAt,
+  ]);
+
+  // Keep pinned to bottom when inner content height changes (streaming wraps, content-visibility
+  // settling) or the scroll container itself resizes (mobile keyboard open/close, composer resize).
+  useEffect(() => {
+    const contentEl = contentRef.current;
+    const container = scrollContainerRef.current;
+    if (!container) return;
+
+    lastClientHeightRef.current = container.clientHeight;
+    const repin = (viewportChanged: boolean) => {
+      const heightChanged = container.clientHeight !== lastClientHeightRef.current;
+      lastClientHeightRef.current = container.clientHeight;
+      if (!pinnedToBottomRef.current || !atLiveTail || landedSessionKeyRef.current !== sessionKey) {
+        return;
+      }
+      if (viewportChanged) {
+        // Defer to rAF so Shell's visualViewport listener updates --app-viewport-height first.
+        scheduleContainerResizeRepin(container);
+        if (!heightChanged) return;
+      }
+      pinContainerToBottom(container);
+    };
+
+    const observer =
+      typeof ResizeObserver === "undefined"
+        ? null
+        : new ResizeObserver((entries) => repin(entries.some((e) => e.target === container)));
+    if (contentEl) observer?.observe(contentEl);
+    observer?.observe(container);
+    const onVvResize = () => repin(true);
+    const vv = window.visualViewport;
+    vv?.addEventListener("resize", onVvResize);
+    return () => {
+      observer?.disconnect();
+      vv?.removeEventListener("resize", onVvResize);
+    };
+  }, [
+    atLiveTail,
+    contentRef,
+    hasVisibleContent,
+    pinContainerToBottom,
+    scheduleContainerResizeRepin,
+    scrollContainerRef,
+    sessionKey,
+  ]);
+
+  // Advance read cursor when new durable events arrive while pinned at the bottom.
+  useEffect(() => {
+    if (pinnedToBottomRef.current && atLiveTail && landedSessionKeyRef.current === sessionKey) {
+      scheduleReadCursorCheck();
+    }
+  }, [atLiveTail, scheduleReadCursorCheck, sessionKey, thread?.lastSeq]);
+
+  // Load older history from GET /usp/v1/sessions/:id/history when scrolling near top.
+  const loadOlderHistory = useCallback(async () => {
+    if (historyLoadingRef.current || !thread || !thread.hasMoreHistory) return;
+    const oldestSeq = thread.events[0]?.data.seq;
+    if (!oldestSeq || oldestSeq <= 1) return;
+
+    historyLoadingRef.current = true;
+    try {
+      const { fetchSessionHistory } = await import("./session-actions");
+      const response = await fetchSessionHistory(origin, sessionId, {
+        beforeSeq: oldestSeq,
+        limit: HISTORY_PAGE_LIMIT,
+      });
+      const container = scrollContainerRef.current;
+      if (container) {
+        anchorRef.current = captureVisibleAnchor(container);
+      }
+      prependThreadHistory(backendId, sessionId, response.events, response.has_more);
+    } catch {
+      // Network/offline failure: keep current thread intact and retry on next scroll.
+    } finally {
+      historyLoadingRef.current = false;
+    }
+  }, [backendId, origin, prependThreadHistory, scrollContainerRef, sessionId, thread]);
+
+  // Scroll & visibility listeners for pinning, upward/downward windowing, history paging, and read cursor.
+  useEffect(() => {
+    const container = scrollContainerRef.current;
+    if (!container) return;
+
+    const handleScroll = () => {
+      const currentTop = container.scrollTop;
+      // Viewport resize (keyboard / composer height change) while pinned must never unpin or reveal Jump-to-Latest.
+      if (
+        containerResizeRafRef.current !== null ||
+        container.clientHeight !== lastClientHeightRef.current
+      ) {
+        lastClientHeightRef.current = container.clientHeight;
+        if (pinnedToBottomRef.current && atLiveTail) {
+          pinContainerToBottom(container);
+          return;
+        }
+      }
+      if (
+        programmaticTargetScrollTopRef.current !== null &&
+        Math.abs(currentTop - programmaticTargetScrollTopRef.current) <= 2
+      ) {
+        programmaticTargetScrollTopRef.current = null;
+        lastScrollTopRef.current = currentTop;
+        return;
+      }
+      programmaticTargetScrollTopRef.current = null;
+
+      const distFromBottom = container.scrollHeight - currentTop - container.clientHeight;
+      const scrolledUp = currentTop < lastScrollTopRef.current - 2;
+      lastScrollTopRef.current = currentTop;
+
+      if (scrolledUp && distFromBottom > PIN_THRESHOLD_PX) {
+        pinnedToBottomRef.current = false;
+        setShowJumpToLatest(true);
+      } else if (atLiveTail && distFromBottom <= PIN_THRESHOLD_PX) {
+        pinnedToBottomRef.current = true;
+        setShowJumpToLatest(false);
+      } else if (!atLiveTail) {
+        pinnedToBottomRef.current = false;
+        setShowJumpToLatest(true);
+      }
+
+      // Upward window shift or server history paging near top.
+      if (currentTop < TOP_PAGING_THRESHOLD_PX) {
+        if (effectiveStart > 0) {
+          anchorRef.current = captureVisibleAnchor(container);
+          const nextStart = Math.max(0, effectiveStart - WINDOW_STEP);
+          const nextEnd = Math.min(totalSettled, nextStart + MAX_RENDERED_ROWS);
+          setWindowRange({ start: nextStart, end: nextEnd });
+        } else if (!hasFoldedHistory && thread?.hasMoreHistory && !historyLoadingRef.current) {
+          void loadOlderHistory();
+        }
+      }
+
+      // Downward window shift near bottom when browsing earlier history.
+      if (!atLiveTail && distFromBottom < BOTTOM_PAGING_THRESHOLD_PX) {
+        anchorRef.current = captureVisibleAnchor(container);
+        const nextEnd = Math.min(totalSettled, effectiveEnd + WINDOW_STEP);
+        if (nextEnd >= totalSettled) {
+          setWindowRange(null);
+        } else {
+          const nextStart = Math.max(0, nextEnd - MAX_RENDERED_ROWS);
+          setWindowRange({ start: nextStart, end: nextEnd });
+        }
+      }
+
+      scheduleReadCursorCheck();
+    };
+
+    const handleFocusOrVisibility = () => {
+      if (isDocumentFocused(document)) {
+        scheduleReadCursorCheck();
+      }
+    };
+
+    container.addEventListener("scroll", handleScroll, { passive: true });
+    document.addEventListener("visibilitychange", handleFocusOrVisibility);
+    window.addEventListener("focus", handleFocusOrVisibility);
+    return () => {
+      container.removeEventListener("scroll", handleScroll);
+      document.removeEventListener("visibilitychange", handleFocusOrVisibility);
+      window.removeEventListener("focus", handleFocusOrVisibility);
+    };
+  }, [
+    atLiveTail,
+    effectiveEnd,
+    effectiveStart,
+    hasFoldedHistory,
+    loadOlderHistory,
+    pinContainerToBottom,
+    scheduleReadCursorCheck,
+    scrollContainerRef,
+    thread?.hasMoreHistory,
+    totalSettled,
+  ]);
+
+  const handleJumpToLatest = useCallback(() => {
+    setWindowRange(null);
+    pinnedToBottomRef.current = true;
+    setShowJumpToLatest(false);
+
+    requestAnimationFrame(() => {
+      const container = scrollContainerRef.current;
+      if (!container) return;
+      pinContainerToBottom(container);
+      scheduleReadCursorCheck();
+    });
+  }, [pinContainerToBottom, scheduleReadCursorCheck, scrollContainerRef]);
+
+  useEffect(() => {
+    onJumpToLatestChange?.(showJumpToLatest ? handleJumpToLatest : null);
+  }, [handleJumpToLatest, onJumpToLatestChange, showJumpToLatest]);
+
+  useEffect(() => () => onJumpToLatestChange?.(null), [onJumpToLatestChange]);
+
+  return {
+    effectiveStart,
+    effectiveEnd,
+    atLiveTail,
+    visibleSettledRows,
+    unreadDividerRowKey,
+    highlightedRowKey,
+    hasVisibleContent,
+  };
+}

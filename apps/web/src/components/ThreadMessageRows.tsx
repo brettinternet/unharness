@@ -1,0 +1,630 @@
+import {
+  lazy,
+  memo,
+  type MouseEvent as ReactMouseEvent,
+  Suspense,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
+import {
+  copyCleanMessageToClipboard,
+  formatFullTimestamp,
+  formatMessageTime,
+} from "../lib/thread-ergonomics";
+import type { ArtifactRef, MessageRow } from "../lib/timeline";
+import { useCopyFeedback } from "../lib/useCopyFeedback";
+import type { CardActionHandlers } from "./CardArtifactView";
+import { CheckIcon, CopyIcon, MoreHorizontalIcon, QuoteIcon } from "./Icons";
+import { InlineArtifactPreview, type OpenArtifactFn } from "./InlineArtifactPreview";
+import { MarkdownContent } from "./MarkdownContent";
+
+const DraftCard = lazy(() => import("./DraftCard").then((m) => ({ default: m.DraftCard })));
+const MessageOverflowPopover = lazy(() =>
+  import("./MessageOverflowMenu").then((m) => ({ default: m.MessageOverflowPopover })),
+);
+const CompactMobileActionBar = lazy(() =>
+  import("./MessageOverflowMenu").then((m) => ({ default: m.CompactMobileActionBar })),
+);
+
+const COPIED_FEEDBACK_MS = 1600;
+
+function formatOriginLabel(row: MessageRow): string | null {
+  if (row.origin === "schedule") {
+    return row.channel ? `Scheduled · ${row.channel}` : "Scheduled";
+  }
+  if (row.origin === "proactive") {
+    return row.channel ? `Proactive · ${row.channel}` : "Proactive";
+  }
+  if (row.channel) {
+    return row.channel;
+  }
+  return null;
+}
+
+function shouldToggleTapActions(event: ReactMouseEvent<HTMLElement>): boolean {
+  const target = event.target as HTMLElement | null;
+  if (target?.closest('a, button, input, textarea, summary, [role="menu"], [role="menuitem"]')) {
+    return false;
+  }
+  const sel = typeof window !== "undefined" ? window.getSelection() : null;
+  if (sel && !sel.isCollapsed && sel.toString().trim().length > 0) {
+    return false;
+  }
+  return true;
+}
+
+function MessageArtifacts({
+  refs,
+  backendId,
+  origin,
+  onOpenArtifact,
+  onReviseDraft,
+  cardActions,
+  align,
+}: {
+  refs: ArtifactRef[];
+  backendId: string;
+  origin: string;
+  onOpenArtifact?: OpenArtifactFn;
+  onReviseDraft?: (artifact: ArtifactRef) => void;
+  cardActions?: CardActionHandlers;
+  align?: "end";
+}) {
+  if (refs.length === 0) return null;
+  const mediaRefs = refs.filter((ref) => ref.kind === "image" || ref.kind === "svg");
+  const open: OpenArtifactFn = (art, options) => {
+    const isMedia = art.kind === "image" || art.kind === "svg";
+    onOpenArtifact?.(art, {
+      ...options,
+      gallery: options?.gallery ?? (isMedia && mediaRefs.length > 1 ? mediaRefs : undefined),
+    });
+  };
+  return (
+    <div className={`mt-1 flex flex-col gap-2 ${align === "end" ? "items-end" : ""}`}>
+      {refs
+        .filter((ref) => ref.kind !== "draft")
+        .map((ref) => (
+          <InlineArtifactPreview
+            key={ref.artifactId}
+            backendId={backendId}
+            origin={origin}
+            artifact={ref}
+            onOpen={open}
+            cardActions={cardActions}
+          />
+        ))}
+      {refs
+        .filter((ref) => ref.kind === "draft")
+        .map((ref) => (
+          <Suspense key={ref.artifactId} fallback={null}>
+            <DraftCard
+              backendId={backendId}
+              origin={origin}
+              artifact={ref}
+              onRevise={onReviseDraft}
+            />
+          </Suspense>
+        ))}
+    </div>
+  );
+}
+
+function MessageOverflowTrigger({
+  mode,
+  align,
+  text,
+  onCopyPlain,
+  onCopyMarkdown,
+  onRemove,
+  deleting = false,
+  copied = false,
+  triggerClassName = "",
+  onOpenChange,
+}: {
+  mode: "assistant" | "compact";
+  align: "start" | "end";
+  text: string;
+  onCopyPlain?: () => void;
+  onCopyMarkdown?: () => void;
+  onRemove?: () => void;
+  deleting?: boolean;
+  copied?: boolean;
+  triggerClassName?: string;
+  onOpenChange?: (open: boolean) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [openUpward, setOpenUpward] = useState(false);
+  const wrapRef = useRef<HTMLDivElement | null>(null);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+
+  const setMenuOpen = useCallback(
+    (next: boolean) => {
+      setOpen(next);
+      onOpenChange?.(next);
+    },
+    [onOpenChange],
+  );
+
+  const handleClose = useCallback(() => setMenuOpen(false), [setMenuOpen]);
+  const handleEscapeClose = useCallback(() => {
+    setMenuOpen(false);
+    triggerRef.current?.focus();
+  }, [setMenuOpen]);
+
+  return (
+    <div ref={wrapRef} className="relative">
+      <button
+        ref={triggerRef}
+        type="button"
+        data-testid="message-overflow-button"
+        data-menu-open={open ? "true" : undefined}
+        aria-label="More message actions"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        title="More"
+        onClick={() => {
+          if (!open && triggerRef.current && typeof window !== "undefined") {
+            const rect = triggerRef.current.getBoundingClientRect();
+            setOpenUpward(window.innerHeight - rect.bottom < 180);
+          }
+          setMenuOpen(!open);
+        }}
+        className={`state-transition flex items-center justify-center hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)] ${triggerClassName}`}
+      >
+        {copied ? <CheckIcon size={14} /> : <MoreHorizontalIcon size={14} />}
+      </button>
+      {open ? (
+        <Suspense fallback={null}>
+          <MessageOverflowPopover
+            mode={mode}
+            align={align}
+            openUpward={openUpward}
+            text={text}
+            onCopyPlain={onCopyPlain}
+            onCopyMarkdown={onCopyMarkdown}
+            onRemove={onRemove}
+            deleting={deleting}
+            onClose={handleClose}
+            onEscapeClose={handleEscapeClose}
+            wrapRef={wrapRef}
+          />
+        </Suspense>
+      ) : null}
+    </div>
+  );
+}
+
+function MessageActions({
+  text,
+  timestamp,
+  onQuote,
+  onRemove,
+  deleting = false,
+}: {
+  text: string;
+  timestamp?: string;
+  onQuote?: () => void;
+  onRemove?: () => void;
+  deleting?: boolean;
+}) {
+  const { copied: copiedMarkdown, copy: copyMarkdown } = useCopyFeedback(text);
+  const [copiedClean, setCopiedClean] = useState(false);
+  const cleanTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const hasText = text.length > 0;
+  const hasOverflow = hasText || onRemove !== undefined;
+
+  useEffect(() => () => clearTimeout(cleanTimerRef.current), []);
+
+  const handleCopyClean = useCallback(() => {
+    void copyCleanMessageToClipboard(text).then((ok) => {
+      if (!ok) return;
+      setCopiedClean(true);
+      clearTimeout(cleanTimerRef.current);
+      cleanTimerRef.current = setTimeout(() => setCopiedClean(false), COPIED_FEEDBACK_MS);
+    });
+  }, [text]);
+
+  const time = formatMessageTime(timestamp);
+  const fullTime = formatFullTimestamp(timestamp);
+  const btnCls =
+    "touch-target state-transition flex items-center justify-center rounded-xl hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]";
+
+  if (!hasText && !hasOverflow && !time) {
+    return null;
+  }
+
+  return (
+    <div
+      data-testid="message-actions"
+      className="flex items-center gap-0.5 text-xs text-[var(--text-muted)]"
+    >
+      {hasText ? (
+        <button
+          type="button"
+          data-testid="copy-message-button"
+          aria-label="Copy message"
+          title="Copy text"
+          onClick={handleCopyClean}
+          className={`${btnCls} -ml-2.5`}
+        >
+          {copiedClean ? <CheckIcon size={14} /> : <CopyIcon size={14} />}
+        </button>
+      ) : null}
+      {hasText && onQuote ? (
+        <button
+          type="button"
+          data-testid="quote-message-button"
+          aria-label="Quote message"
+          title="Quote in reply"
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={onQuote}
+          className={btnCls}
+        >
+          <QuoteIcon size={14} />
+        </button>
+      ) : null}
+      {hasOverflow ? (
+        <MessageOverflowTrigger
+          mode="assistant"
+          align="start"
+          text={text}
+          onCopyMarkdown={copyMarkdown}
+          onRemove={onRemove}
+          deleting={deleting}
+          copied={copiedMarkdown}
+          triggerClassName={`touch-target rounded-xl ${hasText ? "" : "-ml-2.5"}`}
+        />
+      ) : null}
+      {time ? (
+        <time dateTime={timestamp} title={fullTime ?? undefined} className="ml-1">
+          <span aria-hidden={fullTime ? "true" : undefined}>{time}</span>
+          {fullTime ? <span className="sr-only">{fullTime}</span> : null}
+        </time>
+      ) : null}
+    </div>
+  );
+}
+
+interface CompactMessageRowProps {
+  row: MessageRow;
+  variant: "handled" | "user" | "system";
+  searchActive?: boolean;
+  searchHighlighted?: boolean;
+  canRemove: boolean;
+  deleting: boolean;
+  copiedPlain: boolean;
+  onCopyPlain: () => void;
+  onDelete: () => void;
+  backendId?: string;
+  origin?: string;
+  onOpenArtifact?: OpenArtifactFn;
+  cardActions?: CardActionHandlers;
+}
+
+/**
+ * Shared parameterized layout for compact message rows: handled slash commands,
+ * user bubbles, and system rows.
+ */
+function CompactMessageRow({
+  row,
+  variant,
+  searchActive,
+  searchHighlighted,
+  canRemove,
+  deleting,
+  copiedPlain,
+  onCopyPlain,
+  onDelete,
+  backendId,
+  origin,
+  onOpenArtifact,
+  cardActions,
+}: CompactMessageRowProps) {
+  const rowRef = useRef<HTMLDivElement | null>(null);
+  const [mobileActionsOpen, setMobileActionsOpen] = useState(false);
+  const [desktopMenuOpen, setDesktopMenuOpen] = useState(false);
+
+  useEffect(() => {
+    if (!mobileActionsOpen) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (rowRef.current && !rowRef.current.contains(event.target as Node)) {
+        setMobileActionsOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setMobileActionsOpen(false);
+      }
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [mobileActionsOpen]);
+
+  const handleToggleMobileActions = useCallback((event: ReactMouseEvent<HTMLElement>) => {
+    if (!shouldToggleTapActions(event)) return;
+    setMobileActionsOpen((open) => !open);
+  }, []);
+
+  const handleRemove = useCallback(() => {
+    setMobileActionsOpen(false);
+    onDelete();
+  }, [onDelete]);
+
+  const isUserBubble = variant === "user";
+  const isCanceled = isUserBubble && row.queueStatus === "canceled";
+  const seqEnd = Number.isFinite(row.endSeq) ? row.endSeq : undefined;
+  const fullTimestamp = formatFullTimestamp(row.timestamp);
+  const shortTimestamp = formatMessageTime(row.timestamp);
+  const hasCompactOverflow = row.text.length > 0 || canRemove;
+  const dispositionLabel = isUserBubble
+    ? isCanceled
+      ? "canceled"
+      : row.disposition === "steered" || row.disposition === "queued"
+        ? row.disposition
+        : null
+    : null;
+
+  const bodyClassName = isUserBubble
+    ? `max-w-[85%] whitespace-pre-wrap break-words rounded-[1.25rem] rounded-br-[0.375rem] bg-[var(--surface-user-bubble)] px-3.5 py-2 text-base leading-[var(--leading-prose)] ${
+        isCanceled
+          ? "text-[var(--text-muted)] line-through opacity-75"
+          : "text-[var(--text-primary)]"
+      }`
+    : variant === "handled"
+      ? "min-w-0 flex-1 whitespace-pre-wrap break-words rounded-xl bg-[var(--surface-subtle)] px-3 py-1 font-mono text-xs text-[var(--text-muted)]"
+      : "min-w-0 flex-1 break-words rounded-xl bg-[var(--surface-elevated)] px-3 py-1.5 text-xs leading-[var(--leading-ui)] text-[var(--text-secondary)]";
+
+  return (
+    <div
+      ref={rowRef}
+      data-row-kind="message"
+      data-role={variant === "system" ? "system" : "user"}
+      data-disposition={
+        variant === "handled" ? "handled" : isUserBubble ? row.disposition : undefined
+      }
+      data-queue-status={isUserBubble ? row.queueStatus : undefined}
+      data-compact-system={isUserBubble ? undefined : "true"}
+      data-row-key={row.key}
+      data-message-id={row.messageId}
+      data-seq-end={seqEnd}
+      data-search-match={searchActive ? "active" : undefined}
+      data-search-highlighted={searchHighlighted ? "true" : undefined}
+      className={
+        isUserBubble
+          ? "thread-row group/msg flex flex-col items-end gap-1"
+          : "thread-row group/msg flex flex-col gap-1"
+      }
+    >
+      {isUserBubble && row.channel ? (
+        <span className="text-xs text-[var(--text-muted)]">{row.channel}</span>
+      ) : null}
+      <div
+        className={
+          isUserBubble
+            ? "flex max-w-full flex-row-reverse items-center justify-start gap-1"
+            : "flex items-start gap-1.5"
+        }
+      >
+        {/* biome-ignore lint/a11y/noStaticElementInteractions: mobile tap-to-reveal action bar while preserving text selection */}
+        {/* biome-ignore lint/a11y/useKeyWithClickEvents: desktop keyboard users use the focus-within overflow trigger */}
+        <div
+          title={fullTimestamp ?? undefined}
+          onClick={handleToggleMobileActions}
+          className={bodyClassName}
+        >
+          {variant === "system" ? (
+            <MarkdownContent
+              text={row.text}
+              className="text-xs leading-[var(--leading-ui)] text-[var(--text-secondary)]"
+            />
+          ) : (
+            row.text
+          )}
+        </div>
+        {hasCompactOverflow ? (
+          <div className="hidden shrink-0 md:flex">
+            <MessageOverflowTrigger
+              mode="compact"
+              align="end"
+              text={row.text}
+              onCopyPlain={onCopyPlain}
+              onRemove={canRemove ? handleRemove : undefined}
+              deleting={deleting}
+              copied={copiedPlain}
+              onOpenChange={setDesktopMenuOpen}
+              triggerClassName={`${
+                isUserBubble ? "h-8 w-8 rounded-xl" : "h-7 w-7 rounded-lg"
+              } text-[var(--text-muted)] transition-opacity ${
+                desktopMenuOpen
+                  ? "opacity-100"
+                  : "opacity-0 group-hover/msg:opacity-100 group-focus-within/msg:opacity-100 focus-visible:opacity-100"
+              }`}
+            />
+          </div>
+        ) : null}
+      </div>
+      {isUserBubble ? (
+        <>
+          {row.timestamp && fullTimestamp ? (
+            <time dateTime={row.timestamp} title={fullTimestamp} className="sr-only">
+              {fullTimestamp}
+            </time>
+          ) : null}
+          {backendId && origin ? (
+            <MessageArtifacts
+              refs={row.artifactRefs}
+              backendId={backendId}
+              origin={origin}
+              onOpenArtifact={onOpenArtifact}
+              cardActions={cardActions}
+              align="end"
+            />
+          ) : null}
+          {dispositionLabel ? (
+            <span data-testid="message-disposition" className="text-xs text-[var(--text-muted)]">
+              {dispositionLabel}
+            </span>
+          ) : null}
+        </>
+      ) : null}
+      {mobileActionsOpen && (row.text.length > 0 || canRemove || shortTimestamp) ? (
+        <Suspense fallback={null}>
+          <CompactMobileActionBar
+            testId={isUserBubble ? "user-message-actions" : "system-message-actions"}
+            align={isUserBubble ? "end" : "start"}
+            timestamp={row.timestamp}
+            shortTime={shortTimestamp}
+            fullTime={fullTimestamp}
+            hasText={row.text.length > 0}
+            copied={copiedPlain}
+            onCopy={onCopyPlain}
+            onRemove={canRemove ? handleRemove : undefined}
+            deleting={deleting}
+          />
+        </Suspense>
+      ) : null}
+    </div>
+  );
+}
+
+export const MessageRowView = memo(function MessageRowView({
+  row,
+  backendId,
+  origin,
+  searchActive,
+  searchHighlighted,
+  onOpenArtifact,
+  onReviseDraft,
+  cardActions,
+  onQuote,
+  onDeleteMessage,
+}: {
+  row: MessageRow;
+  backendId: string;
+  origin: string;
+  searchActive?: boolean;
+  searchHighlighted?: boolean;
+  onOpenArtifact?: OpenArtifactFn;
+  onReviseDraft?: (artifact: ArtifactRef) => void;
+  cardActions?: CardActionHandlers;
+  onQuote?: (text: string) => void;
+  onDeleteMessage?: (messageId: string) => Promise<void> | void;
+}) {
+  const articleRef = useRef<HTMLElement | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const { copied: copiedPlain, copy: copyPlain } = useCopyFeedback(row.text);
+
+  const handleDelete = useCallback(() => {
+    if (!onDeleteMessage || deleting) return;
+    setDeleting(true);
+    void Promise.resolve(onDeleteMessage(row.messageId)).finally(() => {
+      setDeleting(false);
+    });
+  }, [deleting, onDeleteMessage, row.messageId]);
+
+  if (row.role === "user" || row.role === "system") {
+    const variant =
+      row.role === "system" ? "system" : row.disposition === "handled" ? "handled" : "user";
+    const isActivelyQueued =
+      variant === "user" &&
+      row.disposition === "queued" &&
+      row.queueStatus !== "started" &&
+      row.queueStatus !== "canceled";
+
+    return (
+      <CompactMessageRow
+        row={row}
+        variant={variant}
+        searchActive={searchActive}
+        searchHighlighted={searchHighlighted}
+        canRemove={onDeleteMessage !== undefined && !isActivelyQueued}
+        deleting={deleting}
+        copiedPlain={copiedPlain}
+        onCopyPlain={copyPlain}
+        onDelete={handleDelete}
+        backendId={variant === "user" ? backendId : undefined}
+        origin={variant === "user" ? origin : undefined}
+        onOpenArtifact={variant === "user" ? onOpenArtifact : undefined}
+        cardActions={variant === "user" ? cardActions : undefined}
+      />
+    );
+  }
+
+  const seqEnd = Number.isFinite(row.endSeq) ? row.endSeq : undefined;
+  const searchMatchAttr = searchActive ? "active" : undefined;
+  const searchHighlightAttr = searchHighlighted ? "true" : undefined;
+  const originLabel = formatOriginLabel(row);
+
+  const handleQuoteMessage = onQuote
+    ? () => {
+        const sel = typeof window !== "undefined" ? window.getSelection() : null;
+        if (sel && !sel.isCollapsed && articleRef.current) {
+          const selected = sel.toString().trim();
+          if (
+            selected.length > 0 &&
+            sel.anchorNode &&
+            sel.focusNode &&
+            articleRef.current.contains(sel.anchorNode) &&
+            articleRef.current.contains(sel.focusNode)
+          ) {
+            sel.removeAllRanges();
+            onQuote(selected);
+            return;
+          }
+        }
+        onQuote(row.text);
+      }
+    : undefined;
+
+  return (
+    <article
+      ref={articleRef}
+      data-row-kind="message"
+      data-role="assistant"
+      data-row-key={row.key}
+      data-message-id={row.messageId}
+      data-seq-end={seqEnd}
+      data-live={row.live ? "true" : undefined}
+      data-search-match={searchMatchAttr}
+      data-search-highlighted={searchHighlightAttr}
+      className={row.live ? "flex flex-col gap-1" : "thread-row flex flex-col gap-1"}
+    >
+      {originLabel ? (
+        <span data-origin-label="true" className="text-xs font-medium text-[var(--text-muted)]">
+          {originLabel}
+        </span>
+      ) : null}
+      {row.text.length > 0 ? (
+        <div data-assistant-prose="true">
+          <MarkdownContent
+            text={row.text}
+            className="text-base leading-[var(--leading-prose)] text-[var(--text-primary)]"
+          />
+        </div>
+      ) : null}
+      <MessageArtifacts
+        refs={row.artifactRefs}
+        backendId={backendId}
+        origin={origin}
+        onOpenArtifact={onOpenArtifact}
+        onReviseDraft={onReviseDraft}
+        cardActions={cardActions}
+      />
+      {!row.live && (row.text.length > 0 || row.artifactRefs.length > 0) ? (
+        <MessageActions
+          text={row.text}
+          timestamp={row.timestamp}
+          onQuote={row.text.length > 0 ? handleQuoteMessage : undefined}
+          onRemove={onDeleteMessage ? handleDelete : undefined}
+          deleting={deleting}
+        />
+      ) : null}
+    </article>
+  );
+});
