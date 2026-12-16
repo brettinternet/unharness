@@ -461,8 +461,9 @@ export function useShellGestures(
         ignoreHorizontalTargets: true,
         canStart: () => !blockedRef.current && !window.matchMedia("(min-width: 768px)").matches,
         getMaxDistance: () => drawerDragHandleRef.current?.getDrawerWidth() ?? 288,
-        onDragStart: () => {
-          drawerDragHandleRef.current?.beginOpenDrag();
+        getInitialOffset: () => drawerDragHandleRef.current?.getLiveOpenOffset() ?? 0,
+        onDragStart: (offsetPx, progress) => {
+          drawerDragHandleRef.current?.beginOpenDrag(offsetPx, progress);
         },
         onDragMove: (offsetPx, progress) => {
           drawerDragHandleRef.current?.updateOpenDrag(offsetPx, progress);

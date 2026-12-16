@@ -9,15 +9,16 @@ import {
   useState,
 } from "react";
 import { flushSync } from "react-dom";
-import { createInteractiveDragHandlers } from "../lib/gestures";
+import { createInteractiveDragHandlers, readElementTransformOffset } from "../lib/gestures";
 import { useAnimatedPresence } from "../lib/motion";
 import { NavContent, type NavContentProps } from "./SessionSwitcher";
 
 export interface DrawerDragHandle {
-  beginOpenDrag: () => void;
+  beginOpenDrag: (initialOffsetPx?: number, initialProgress?: number) => void;
   updateOpenDrag: (offsetPx: number, progress: number) => void;
   endOpenDrag: (committed: boolean) => void;
   getDrawerWidth: () => number;
+  getLiveOpenOffset: () => number;
 }
 
 const DEFAULT_DRAWER_WIDTH_PX = 288;
@@ -85,14 +86,26 @@ export function SessionDrawer({
     applyDragStyles(Math.min(0, -width + offsetPx), progress);
   }, [applyDragStyles, getDrawerWidth, mounted]);
 
+  const getLiveOpenOffset = useCallback(() => {
+    const panel = panelRef.current;
+    if (!panel) return 0;
+    const width = getDrawerWidth();
+    const tx = readElementTransformOffset(panel, "x");
+    return Math.max(0, Math.min(width, width + tx));
+  }, [getDrawerWidth]);
+
   useImperativeHandle(
     dragHandleRef,
     () => ({
-      beginOpenDrag() {
-        pendingOpenDragRef.current = { offsetPx: 0, progress: 0 };
+      beginOpenDrag(initialOffsetPx = 0, initialProgress = 0) {
+        pendingOpenDragRef.current = { offsetPx: initialOffsetPx, progress: initialProgress };
         flushSync(() => {
           setOpenDragging(true);
         });
+        if (panelRef.current) {
+          const width = getDrawerWidth();
+          applyDragStyles(Math.min(0, -width + initialOffsetPx), initialProgress);
+        }
       },
       updateOpenDrag(offsetPx: number, progress: number) {
         pendingOpenDragRef.current = { offsetPx, progress };
@@ -105,8 +118,9 @@ export function SessionDrawer({
         setOpenDragging(false);
       },
       getDrawerWidth,
+      getLiveOpenOffset,
     }),
-    [applyDragStyles, clearDragStyles, getDrawerWidth],
+    [applyDragStyles, clearDragStyles, getDrawerWidth, getLiveOpenOffset],
   );
 
   const swipeHandlers = useMemo(
@@ -115,9 +129,10 @@ export function SessionDrawer({
         axis: "x",
         direction: "negative",
         getMaxDistance: getDrawerWidth,
+        getInitialOffset: () => -readElementTransformOffset(panelRef.current, "x"),
         minFlickDistance: 56,
-        onDragStart: () => {
-          applyDragStyles(0, 1);
+        onDragStart: (offsetPx, progress) => {
+          applyDragStyles(-offsetPx, 1 - progress);
         },
         onDragMove: (offsetPx, progress) => {
           applyDragStyles(-offsetPx, 1 - progress);

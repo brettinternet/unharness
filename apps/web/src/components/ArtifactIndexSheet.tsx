@@ -9,6 +9,7 @@ import {
 import { formatByteSize } from "../lib/format";
 import { attachNonPassiveTouchMoveGuard } from "../lib/sheet-touch";
 import type { ArtifactRef } from "../lib/timeline";
+import { isCoarsePointerDevice } from "../lib/touch-feedback";
 import { CloseIcon } from "./Icons";
 import type { OpenArtifactFn } from "./InlineArtifactPreview";
 
@@ -88,11 +89,7 @@ export const ArtifactIndexSheet = memo(function ArtifactIndexSheet({
     if (!open) return;
     setQuery("");
     setTab(entries.length > 0 ? "artifacts" : "links");
-    const isCoarsePointer =
-      typeof window !== "undefined" &&
-      typeof window.matchMedia === "function" &&
-      window.matchMedia("(pointer: coarse)").matches;
-    if (!isCoarsePointer) {
+    if (!isCoarsePointerDevice()) {
       queueMicrotask(() => inputRef.current?.focus());
     }
     const onKeyDown = (event: KeyboardEvent) => {
@@ -128,6 +125,7 @@ export const ArtifactIndexSheet = memo(function ArtifactIndexSheet({
       <button
         ref={setBackdropRef}
         type="button"
+        data-no-touch-press="true"
         data-testid="artifact-index-backdrop"
         aria-label={`Close ${dialogLabel.toLowerCase()}`}
         onClick={onClose}

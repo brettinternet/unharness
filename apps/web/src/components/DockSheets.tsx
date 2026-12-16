@@ -119,9 +119,10 @@ export default function DockSheets({ approvalSheet, overflowSheet }: DockSheetsP
         direction: "positive",
         minFlickDistance: 64,
         canStart: (event) => event.currentTarget.scrollTop <= 0,
+        getElement: () => approvalPopupRef.current,
         getMaxDistance: () => approvalPopupRef.current?.getBoundingClientRect().height || 360,
-        onDragStart: () => {
-          applySheetDrag(approvalPopupRef.current, approvalBackdropRef.current, 0, 0);
+        onDragStart: (offsetPx, progress) => {
+          applySheetDrag(approvalPopupRef.current, approvalBackdropRef.current, offsetPx, progress);
         },
         onDragMove: (offsetPx, progress) => {
           applySheetDrag(approvalPopupRef.current, approvalBackdropRef.current, offsetPx, progress);
@@ -141,9 +142,10 @@ export default function DockSheets({ approvalSheet, overflowSheet }: DockSheetsP
         minFlickDistance: 64,
         canStart: (event) =>
           !window.matchMedia("(min-width: 768px)").matches && event.currentTarget.scrollTop <= 0,
+        getElement: () => overflowPopupRef.current,
         getMaxDistance: () => overflowPopupRef.current?.getBoundingClientRect().height || 420,
-        onDragStart: () => {
-          applySheetDrag(overflowPopupRef.current, overflowBackdropRef.current, 0, 0);
+        onDragStart: (offsetPx, progress) => {
+          applySheetDrag(overflowPopupRef.current, overflowBackdropRef.current, offsetPx, progress);
         },
         onDragMove: (offsetPx, progress) => {
           applySheetDrag(overflowPopupRef.current, overflowBackdropRef.current, offsetPx, progress);

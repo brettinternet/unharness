@@ -1,7 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useFocusTrap } from "../lib/a11y";
 import { filterSessions, type OrderedSessions, type SessionListItem } from "../lib/sessions";
+import { isCoarsePointerDevice } from "../lib/touch-feedback";
 import { LayersIcon, SearchIcon, SettingsIcon } from "./Icons";
+
+/**
+ * Returns `true` when opening the command palette should immediately focus the search input.
+ * Desktop keyboards autofocus immediately; touch / coarse-pointer devices keep the soft keyboard
+ * closed until Search is tapped so recent sessions and quick actions remain visible above the fold.
+ */
+export function shouldAutofocusPaletteInput(): boolean {
+  return !isCoarsePointerDevice();
+}
 
 export interface SessionPaletteProps {
   open: boolean;
@@ -50,8 +60,12 @@ export function SessionPalette({
   const [selectedIndex, setSelectedIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const dialogRef = useRef<HTMLDivElement | null>(null);
+  const autofocusInput = open && shouldAutofocusPaletteInput();
 
-  useFocusTrap(dialogRef, { active: open });
+  useFocusTrap(dialogRef, {
+    active: open,
+    initialFocus: autofocusInput ? "first" : "container",
+  });
 
   const entries = useMemo<PaletteEntry[]>(() => {
     const q = query.trim().toLowerCase();
@@ -127,7 +141,9 @@ export function SessionPalette({
     } else {
       setSelectedIndex(0);
     }
-    queueMicrotask(() => inputRef.current?.focus());
+    if (shouldAutofocusPaletteInput()) {
+      queueMicrotask(() => inputRef.current?.focus());
+    }
   }, [open, hasMultipleSessions, ordered.all, activeSessionId]);
 
   useEffect(() => {
@@ -153,17 +169,46 @@ export function SessionPalette({
       role="dialog"
       aria-modal="true"
       aria-label={hasMultipleSessions ? "Switch session or action" : "Command palette"}
+      onKeyDown={(event) => {
+        if (event.key === "Escape") {
+          event.preventDefault();
+          event.stopPropagation();
+          onClose();
+          return;
+        }
+        if (event.key === "ArrowDown") {
+          event.preventDefault();
+          setSelectedIndex((prev) => (entries.length === 0 ? 0 : (prev + 1) % entries.length));
+          return;
+        }
+        if (event.key === "ArrowUp") {
+          event.preventDefault();
+          setSelectedIndex((prev) =>
+            entries.length === 0 ? 0 : (prev - 1 + entries.length) % entries.length,
+          );
+          return;
+        }
+        if (
+          event.key === "Enter" &&
+          (event.target === inputRef.current || event.target === dialogRef.current)
+        ) {
+          event.preventDefault();
+          commitSelection(selectedIndex);
+        }
+      }}
       className="fixed inset-0 z-50 flex items-start justify-center px-4 pt-[15vh]"
     >
       <button
         type="button"
+        data-no-touch-press="true"
         aria-label="Close command palette"
         onClick={onClose}
         className="fixed inset-0 bg-black/40"
       />
       <div
         ref={dialogRef}
-        className="relative z-10 w-full max-w-md overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] shadow-2xl"
+        tabIndex={-1}
+        className="relative z-10 w-full max-w-md overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] shadow-2xl outline-none"
       >
         <input
           ref={inputRef}
@@ -177,30 +222,6 @@ export function SessionPalette({
           onChange={(event) => {
             setQuery(event.target.value);
             setSelectedIndex(0);
-          }}
-          onKeyDown={(event) => {
-            if (event.key === "Escape") {
-              event.preventDefault();
-              event.stopPropagation();
-              onClose();
-              return;
-            }
-            if (event.key === "ArrowDown") {
-              event.preventDefault();
-              setSelectedIndex((prev) => (entries.length === 0 ? 0 : (prev + 1) % entries.length));
-              return;
-            }
-            if (event.key === "ArrowUp") {
-              event.preventDefault();
-              setSelectedIndex((prev) =>
-                entries.length === 0 ? 0 : (prev - 1 + entries.length) % entries.length,
-              );
-              return;
-            }
-            if (event.key === "Enter") {
-              event.preventDefault();
-              commitSelection(selectedIndex);
-            }
           }}
           placeholder={hasMultipleSessions ? "Switch session or jump to…" : "Jump to…"}
           className="w-full border-b border-[var(--border-subtle)] bg-transparent px-4 py-3 text-base text-[var(--text-primary)] outline-none placeholder:text-[var(--text-muted)]"

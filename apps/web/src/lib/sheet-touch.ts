@@ -1,17 +1,51 @@
 import type { TouchEvent as ReactTouchEvent } from "react";
-import { createInteractiveDragHandlers, type InteractiveDragOptions } from "./gestures";
+import {
+  createInteractiveDragHandlers,
+  type InteractiveDragOptions,
+  readElementTransformOffset,
+} from "./gestures";
 
 /**
  * Non-passive touchmove guards and isolated drag handlers for lazily loaded mobile bottom sheets.
  * Kept in a separate module so sheet-only helpers stay out of the initial JS bundle.
  */
 
+export interface IsolatedSheetDragOptions extends InteractiveDragOptions {
+  /**
+   * Optional sheet element getter used to read the live `DOMMatrixReadOnly` transform offset
+   * on drag start when `getInitialOffset` is not explicitly provided.
+   */
+  getElement?: () => Element | null;
+}
+
+/**
+ * Read a bottom sheet's live visual translation offset in px along `axis` in the given drag
+ * direction using `DOMMatrixReadOnly`.
+ */
+export function readSheetTransformOffset(
+  element: Element | null | undefined,
+  axis: "x" | "y" = "y",
+  direction: "positive" | "negative" = "positive",
+): number {
+  const sign = direction === "positive" ? 1 : -1;
+  return readElementTransformOffset(element, axis) * sign;
+}
+
 /**
  * Wrap `createInteractiveDragHandlers` so touch events stop propagating to ancestor swipe handlers
- * (such as the shell's edge-drawer drag handler when a sheet renders via a React Portal).
+ * (such as the shell's edge-drawer drag handler when a sheet renders via a React Portal) and
+ * pick up mid-transition from the sheet's live `DOMMatrixReadOnly` transform offset.
  */
-export function createIsolatedSheetDragHandlers(options: InteractiveDragOptions) {
-  const base = createInteractiveDragHandlers(options);
+export function createIsolatedSheetDragHandlers(options: IsolatedSheetDragOptions) {
+  const getInitialOffset =
+    options.getInitialOffset ??
+    (options.getElement
+      ? () => readSheetTransformOffset(options.getElement?.(), options.axis, options.direction)
+      : undefined);
+  const base = createInteractiveDragHandlers({
+    ...options,
+    getInitialOffset,
+  });
   return {
     onTouchStart(event: ReactTouchEvent<HTMLElement>) {
       event.stopPropagation();
