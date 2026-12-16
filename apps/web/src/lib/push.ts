@@ -219,10 +219,24 @@ export async function enablePushNotifications(input: {
   const reg = await getActiveRegistration();
   let sub = await reg.pushManager.getSubscription();
   if (!sub) {
-    sub = await reg.pushManager.subscribe({
-      userVisibleOnly: true,
-      applicationServerKey: base64UrlToUint8Array(input.vapidPublicKey),
-    });
+    try {
+      sub = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: base64UrlToUint8Array(input.vapidPublicKey),
+      });
+    } catch (err) {
+      const name =
+        typeof err === "object" && err !== null && "name" in err
+          ? String((err as { name: unknown }).name)
+          : "";
+      const message = err instanceof Error ? err.message : String(err ?? "");
+      if (name === "AbortError" && /push service/i.test(message)) {
+        throw new Error(
+          "Browser push service is unavailable or disabled (common in Ungoogled Chromium or Brave with push services off).",
+        );
+      }
+      throw err;
+    }
   }
 
   const wantPreviews = input.previewsEnabled === true;
