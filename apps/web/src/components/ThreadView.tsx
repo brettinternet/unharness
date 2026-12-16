@@ -13,12 +13,25 @@ import {
 import { advanceSessionReadCursor, fetchSessionHistory } from "../lib/api";
 import { buildDraftRevisePrompt } from "../lib/artifacts";
 import { editFailedOptimisticMessage, retryFailedOptimisticMessage } from "../lib/outbox";
+import { applySearchHighlights, clearSearchHighlights } from "../lib/search-highlight";
 import { savePersistedDraft } from "../lib/storage";
+import {
+  canNativeShare,
+  copyCleanMessageToClipboard,
+  formatDayDividerLabel,
+  formatElapsedSeconds,
+  formatFullTimestamp,
+  formatMessageTime,
+  getLocalDayKey,
+  getWaitingRunStartedAt,
+  shareMessageText,
+} from "../lib/thread-ergonomics";
 import {
   type ActivityRow,
   type ArtifactRef,
   buildLiveTail,
   buildSettledTimeline,
+  getRowTimestamp,
   type MarkerRow,
   type MessageRow,
   type SettledTimelineResult,
@@ -30,7 +43,7 @@ import { useAppStore } from "../state/store";
 import { ActivityLine } from "./ActivityLine";
 import { ApprovalCard, CollapsedApprovalRow } from "./ApprovalCard";
 import { DraftCard } from "./DraftCard";
-import { CheckIcon, CopyIcon } from "./Icons";
+import { CheckIcon, CopyIcon, MarkdownIcon, QuoteIcon, ShareIcon } from "./Icons";
 import { InlineArtifactPreview, type OpenArtifactFn } from "./InlineArtifactPreview";
 import { MarkdownContent } from "./MarkdownContent";
 import { CollapsedQuestionRow, QuestionCard } from "./QuestionCard";
@@ -63,6 +76,7 @@ export interface ThreadViewProps {
   session: SessionSummary | undefined;
   thread: ThreadState | undefined;
   settledResult?: SettledTimelineResult;
+  searchQuery?: string;
   searchTarget?: ThreadSearchTarget | null;
   pendingApprovals?: Readonly<Record<string, ApprovalRequest>>;
   openQuestions?: Readonly<Record<string, QuestionRequest>>;
@@ -73,6 +87,7 @@ export interface ThreadViewProps {
   scrollContainerRef: RefObject<HTMLElement | null>;
   onRevealCleared?: () => void;
   onOpenArtifact?: OpenArtifactFn;
+  onQuote?: (text: string) => void;
   onBindQuestionToComposer?: (question: QuestionRequest) => void;
   /** Reports the jump-to-latest action while it applies, null otherwise (Shell renders the floating button). */
   onJumpToLatestChange?: (jump: (() => void) | null) => void;
@@ -176,6 +191,7 @@ const MessageRowView = memo(function MessageRowView({
   searchHighlighted,
   onOpenArtifact,
   onReviseDraft,
+  onQuote,
 }: {
   row: MessageRow;
   backendId: string;
@@ -184,10 +200,13 @@ const MessageRowView = memo(function MessageRowView({
   searchHighlighted?: boolean;
   onOpenArtifact?: OpenArtifactFn;
   onReviseDraft?: (artifact: ArtifactRef) => void;
+  onQuote?: (text: string) => void;
 }) {
+  const articleRef = useRef<HTMLElement | null>(null);
   const seqEnd = Number.isFinite(row.endSeq) ? row.endSeq : undefined;
   const searchMatchAttr = searchActive ? "active" : undefined;
   const searchHighlightAttr = searchHighlighted ? "true" : undefined;
+  const fullTimestamp = formatFullTimestamp(row.timestamp);
 
   // A handled slash command renders as a compact system row, not a conversation bubble (`docs/design.md` §5).
   if (row.role === "user" && row.disposition === "handled") {
@@ -202,6 +221,7 @@ const MessageRowView = memo(function MessageRowView({
         data-seq-end={seqEnd}
         data-search-match={searchMatchAttr}
         data-search-highlighted={searchHighlightAttr}
+        title={fullTimestamp ?? undefined}
         className="thread-row whitespace-pre-wrap break-words rounded-xl bg-[var(--surface-subtle)] px-3 py-1 font-mono text-xs text-[var(--text-muted)]"
       >
         {row.text}
@@ -235,6 +255,7 @@ const MessageRowView = memo(function MessageRowView({
           <span className="text-xs text-[var(--text-muted)]">{channelLabel}</span>
         ) : null}
         <div
+          title={fullTimestamp ?? undefined}
           className={`max-w-[85%] whitespace-pre-wrap break-words rounded-[1.25rem] rounded-br-[0.375rem] bg-[var(--surface-user-bubble)] px-3.5 py-2 text-base leading-[var(--leading-prose)] ${
             isCanceled
               ? "text-[var(--text-muted)] line-through opacity-75"
@@ -243,6 +264,11 @@ const MessageRowView = memo(function MessageRowView({
         >
           {row.text}
         </div>
+        {row.timestamp && fullTimestamp ? (
+          <time dateTime={row.timestamp} title={fullTimestamp} className="sr-only">
+            {fullTimestamp}
+          </time>
+        ) : null}
         <MessageArtifacts
           refs={row.artifactRefs}
           backendId={backendId}
@@ -270,6 +296,7 @@ const MessageRowView = memo(function MessageRowView({
         data-seq-end={seqEnd}
         data-search-match={searchMatchAttr}
         data-search-highlighted={searchHighlightAttr}
+        title={fullTimestamp ?? undefined}
         className="thread-row whitespace-pre-wrap break-words rounded-xl bg-[var(--surface-elevated)] px-3 py-1.5 text-xs text-[var(--text-secondary)]"
       >
         {row.text}
@@ -279,8 +306,30 @@ const MessageRowView = memo(function MessageRowView({
 
   const originLabel = formatOriginLabel(row);
 
+  const handleQuoteMessage = onQuote
+    ? () => {
+        const sel = typeof window !== "undefined" ? window.getSelection() : null;
+        if (sel && !sel.isCollapsed && articleRef.current) {
+          const selected = sel.toString().trim();
+          if (
+            selected.length > 0 &&
+            sel.anchorNode &&
+            sel.focusNode &&
+            articleRef.current.contains(sel.anchorNode) &&
+            articleRef.current.contains(sel.focusNode)
+          ) {
+            sel.removeAllRanges();
+            onQuote(selected);
+            return;
+          }
+        }
+        onQuote(row.text);
+      }
+    : undefined;
+
   return (
     <article
+      ref={articleRef}
       data-row-kind="message"
       data-role="assistant"
       data-row-key={row.key}
@@ -297,10 +346,12 @@ const MessageRowView = memo(function MessageRowView({
         </span>
       ) : null}
       {row.text.length > 0 ? (
-        <MarkdownContent
-          text={row.text}
-          className="text-base leading-[var(--leading-prose)] text-[var(--text-primary)]"
-        />
+        <div data-assistant-prose="true">
+          <MarkdownContent
+            text={row.text}
+            className="text-base leading-[var(--leading-prose)] text-[var(--text-primary)]"
+          />
+        </div>
       ) : null}
       <MessageArtifacts
         refs={row.artifactRefs}
@@ -310,38 +361,139 @@ const MessageRowView = memo(function MessageRowView({
         onReviseDraft={onReviseDraft}
       />
       {!row.live && row.text.length > 0 ? (
-        <MessageActions text={row.text} timestamp={row.timestamp} />
+        <MessageActions text={row.text} timestamp={row.timestamp} onQuote={handleQuoteMessage} />
       ) : null}
     </article>
   );
 });
 
-const timeFormatter = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
+const COPIED_FEEDBACK_MS = 1600;
 
-function formatMessageTime(timestamp: string | undefined): string | null {
-  if (!timestamp) return null;
-  const ms = Date.parse(timestamp);
-  return Number.isNaN(ms) ? null : timeFormatter.format(ms);
-}
+function MessageActions({
+  text,
+  timestamp,
+  onQuote,
+}: {
+  text: string;
+  timestamp?: string;
+  onQuote?: () => void;
+}) {
+  const { copied: copiedMarkdown, copy: copyMarkdown } = useCopyFeedback(text);
+  const [copiedClean, setCopiedClean] = useState(false);
+  const cleanTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const shareSupported = canNativeShare();
 
-function MessageActions({ text, timestamp }: { text: string; timestamp?: string }) {
-  const { copied, copy } = useCopyFeedback(text);
+  useEffect(() => () => clearTimeout(cleanTimerRef.current), []);
+
+  const handleCopyClean = useCallback(() => {
+    void copyCleanMessageToClipboard(text).then((ok) => {
+      if (!ok) return;
+      setCopiedClean(true);
+      clearTimeout(cleanTimerRef.current);
+      cleanTimerRef.current = setTimeout(() => setCopiedClean(false), COPIED_FEEDBACK_MS);
+    });
+  }, [text]);
+
+  const handleShare = useCallback(() => {
+    void shareMessageText(text);
+  }, [text]);
+
   const time = formatMessageTime(timestamp);
+  const fullTime = formatFullTimestamp(timestamp);
+  const btnCls =
+    "touch-target state-transition flex items-center justify-center rounded-xl hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]";
+
   return (
     <div
       data-testid="message-actions"
-      className="flex items-center gap-1 text-xs text-[var(--text-muted)]"
+      className="flex items-center gap-0.5 text-xs text-[var(--text-muted)]"
     >
       <button
         type="button"
         data-testid="copy-message-button"
         aria-label="Copy message"
-        onClick={copy}
-        className="touch-target state-transition -ml-2.5 flex items-center justify-center rounded-xl hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
+        title="Copy text"
+        onClick={handleCopyClean}
+        className={`${btnCls} -ml-2.5`}
       >
-        {copied ? <CheckIcon size={14} /> : <CopyIcon size={14} />}
+        {copiedClean ? <CheckIcon size={14} /> : <CopyIcon size={14} />}
       </button>
-      {time ? <time dateTime={timestamp}>{time}</time> : null}
+      <button
+        type="button"
+        data-testid="copy-markdown-button"
+        aria-label="Copy as Markdown"
+        title="Copy as Markdown"
+        onClick={copyMarkdown}
+        className={btnCls}
+      >
+        {copiedMarkdown ? <CheckIcon size={14} /> : <MarkdownIcon size={14} />}
+      </button>
+      {onQuote ? (
+        <button
+          type="button"
+          data-testid="quote-message-button"
+          aria-label="Quote message"
+          title="Quote in reply"
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={onQuote}
+          className={btnCls}
+        >
+          <QuoteIcon size={14} />
+        </button>
+      ) : null}
+      {shareSupported ? (
+        <button
+          type="button"
+          data-testid="share-message-button"
+          aria-label="Share message"
+          title="Share"
+          onClick={handleShare}
+          className={btnCls}
+        >
+          <ShareIcon size={14} />
+        </button>
+      ) : null}
+      {time ? (
+        <time dateTime={timestamp} title={fullTime ?? undefined} className="ml-1">
+          <span aria-hidden={fullTime ? "true" : undefined}>{time}</span>
+          {fullTime ? <span className="sr-only">{fullTime}</span> : null}
+        </time>
+      ) : null}
+    </div>
+  );
+}
+
+function WaitingIndicator({ startedAt }: { startedAt: string }) {
+  const fallbackStartRef = useRef<number>(Date.now());
+  const parsedStart = Date.parse(startedAt);
+  const startMs = Number.isFinite(parsedStart) ? parsedStart : fallbackStartRef.current;
+
+  const [elapsedSeconds, setElapsedSeconds] = useState<number>(() =>
+    Math.max(0, Math.floor((Date.now() - startMs) / 1000)),
+  );
+
+  useEffect(() => {
+    const compute = () => Math.max(0, Math.floor((Date.now() - startMs) / 1000));
+    setElapsedSeconds(compute());
+    const timer = setInterval(() => {
+      setElapsedSeconds(compute());
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [startMs]);
+
+  return (
+    <div
+      role="status"
+      aria-live="off"
+      data-testid="ttft-waiting-indicator"
+      data-elapsed-seconds={elapsedSeconds}
+      className="flex items-center gap-2 px-1 py-1 text-xs text-[var(--text-muted)]"
+    >
+      <span
+        aria-hidden="true"
+        className="inline-block h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--accent)] animate-calm-pulse"
+      />
+      <span className="tabular-nums">Waiting · {formatElapsedSeconds(elapsedSeconds)}</span>
     </div>
   );
 }
@@ -477,6 +629,7 @@ const SettledRowList = memo(function SettledRowList({
   replyTargetQuestionId,
   onOpenArtifact,
   onReviseDraft,
+  onQuote,
   onBindQuestionToComposer,
   onUnauthorized,
 }: {
@@ -494,16 +647,38 @@ const SettledRowList = memo(function SettledRowList({
   replyTargetQuestionId: string | null;
   onOpenArtifact?: OpenArtifactFn;
   onReviseDraft?: (artifact: ArtifactRef) => void;
+  onQuote?: (text: string) => void;
   onBindQuestionToComposer?: (question: QuestionRequest) => void;
   onUnauthorized?: () => void;
 }) {
+  let prevDayKey: string | null = null;
+
   return (
     <>
       {rows.map((row) => {
         const isSearchActive = activeSearchRowKey === row.key;
         const isSearchHighlighted = highlightedRowKey === row.key;
+        const rowTs = getRowTimestamp(row);
+        const dayKey = getLocalDayKey(rowTs);
+        let dayDividerLabel: string | null = null;
+        if (dayKey !== null && dayKey !== prevDayKey) {
+          dayDividerLabel = formatDayDividerLabel(rowTs);
+          prevDayKey = dayKey;
+        }
+
         return (
           <Fragment key={row.key}>
+            {dayDividerLabel && dayKey ? (
+              <div
+                data-testid="day-divider"
+                data-day-key={dayKey}
+                className="thread-row my-2 flex items-center justify-center gap-3 text-xs text-[var(--text-muted)]"
+              >
+                <span className="h-px flex-1 bg-[var(--border-subtle)]" />
+                <span>{dayDividerLabel}</span>
+                <span className="h-px flex-1 bg-[var(--border-subtle)]" />
+              </div>
+            ) : null}
             {unreadDividerRowKey === row.key ? (
               <div
                 data-testid="unread-divider"
@@ -585,6 +760,7 @@ const SettledRowList = memo(function SettledRowList({
                 searchHighlighted={isSearchHighlighted}
                 onOpenArtifact={onOpenArtifact}
                 onReviseDraft={onReviseDraft}
+                onQuote={onQuote}
               />
             )}
           </Fragment>
@@ -623,6 +799,7 @@ export const ThreadView = memo(function ThreadView({
   session,
   thread,
   settledResult: providedSettledResult,
+  searchQuery = "",
   searchTarget = null,
   pendingApprovals,
   openQuestions,
@@ -633,6 +810,7 @@ export const ThreadView = memo(function ThreadView({
   scrollContainerRef,
   onRevealCleared,
   onOpenArtifact,
+  onQuote,
   onBindQuestionToComposer,
   onJumpToLatestChange,
   onUnauthorized,
@@ -644,6 +822,11 @@ export const ThreadView = memo(function ThreadView({
   const [unreadDividerAfterSeq, setUnreadDividerAfterSeq] = useState<number | null>(null);
   const [showJumpToLatest, setShowJumpToLatest] = useState(false);
   const [highlightedRowKey, setHighlightedRowKey] = useState<string | null>(null);
+  const [selectionQuote, setSelectionQuote] = useState<{
+    text: string;
+    top: number;
+    left: number;
+  } | null>(null);
 
   const recordedColdStartRef = useRef(false);
   const contentRef = useRef<HTMLDivElement | null>(null);
@@ -727,6 +910,7 @@ export const ThreadView = memo(function ThreadView({
     setUnreadDividerAfterSeq(null);
     setShowJumpToLatest(false);
     setHighlightedRowKey(null);
+    setSelectionQuote(null);
     pendingSearchJumpRef.current = null;
     lastSearchJumpSeqRef.current = 0;
     if (highlightTimerRef.current !== null) {
@@ -845,13 +1029,27 @@ export const ThreadView = memo(function ThreadView({
     );
   }, [settledResult.rows, thread?.optimisticMessages]);
 
+  const waitingRunStartedAt = useMemo(
+    () =>
+      getWaitingRunStartedAt({
+        thread,
+        sessionId,
+        settledResult,
+        liveTail,
+        pendingApprovals,
+        openQuestions,
+      }),
+    [liveTail, openQuestions, pendingApprovals, sessionId, settledResult, thread],
+  );
+
   const hasVisibleContent =
     hasFoldedHistory ||
     visibleSettledRows.length > 0 ||
     (atLiveTail &&
       (liveTail.mergedActivity !== null ||
         liveTail.draftRows.length > 0 ||
-        optimisticMessages.length > 0));
+        optimisticMessages.length > 0 ||
+        waitingRunStartedAt !== null));
 
   // Evaluate which durable rows are scrolled into view and advance the read cursor.
   const evaluateReadCursor = useCallback(() => {
@@ -1180,7 +1378,86 @@ export const ThreadView = memo(function ThreadView({
     scrollContainerRef,
     sessionKey,
     settledRows.length,
+    waitingRunStartedAt,
   ]);
+
+  // Highlight matched search substrings across visible rows via the CSS Custom Highlight API
+  // without mutating memoized Markdown DOM or altering scroll geometry.
+  useEffect(() => {
+    applySearchHighlights(contentRef.current, searchQuery, searchTarget?.rowKey ?? null);
+    return () => clearSearchHighlights();
+  }, [effectiveEnd, effectiveStart, searchQuery, searchTarget?.rowKey, settledRows]);
+
+  // Floating selection Quote pill when selecting prose inside an assistant message.
+  useEffect(() => {
+    if (!onQuote) {
+      setSelectionQuote(null);
+      return;
+    }
+
+    const syncSelectionQuote = () => {
+      const contentEl = contentRef.current;
+      const sel = typeof window !== "undefined" ? window.getSelection() : null;
+      if (!contentEl || !sel || sel.isCollapsed || sel.rangeCount === 0) {
+        setSelectionQuote(null);
+        return;
+      }
+
+      const selectedText = sel.toString().trim();
+      if (selectedText.length === 0) {
+        setSelectionQuote(null);
+        return;
+      }
+
+      const toElement = (node: Node | null): Element | null =>
+        node
+          ? node.nodeType === Node.ELEMENT_NODE
+            ? (node as Element)
+            : node.parentElement
+          : null;
+
+      const anchorProse = toElement(sel.anchorNode)?.closest('[data-assistant-prose="true"]');
+      const focusProse = toElement(sel.focusNode)?.closest('[data-assistant-prose="true"]');
+      if (!anchorProse || anchorProse !== focusProse || !contentEl.contains(anchorProse)) {
+        setSelectionQuote(null);
+        return;
+      }
+
+      const range = sel.getRangeAt(0);
+      const rect = range.getBoundingClientRect();
+      if (rect.width === 0 && rect.height === 0) {
+        setSelectionQuote(null);
+        return;
+      }
+
+      const contentRect = contentEl.getBoundingClientRect();
+      const rawTop = rect.top - contentRect.top - 48;
+      const top = rawTop >= 0 ? rawTop : rect.bottom - contentRect.top + 8;
+      const rawLeft = rect.left - contentRect.left + rect.width / 2;
+      const minLeft = 48;
+      const maxLeft = Math.max(minLeft, contentRect.width - 48);
+      const left = Math.min(Math.max(minLeft, rawLeft), maxLeft);
+
+      setSelectionQuote({ text: selectedText, top, left });
+    };
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setSelectionQuote(null);
+      }
+    };
+
+    document.addEventListener("selectionchange", syncSelectionQuote);
+    document.addEventListener("pointerup", syncSelectionQuote);
+    document.addEventListener("keyup", syncSelectionQuote);
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("selectionchange", syncSelectionQuote);
+      document.removeEventListener("pointerup", syncSelectionQuote);
+      document.removeEventListener("keyup", syncSelectionQuote);
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [onQuote]);
 
   // Keep pinned to bottom when inner content height changes (streaming wraps, content-visibility
   // settling) or the scroll container itself resizes (mobile keyboard open/close).
@@ -1431,6 +1708,7 @@ export const ThreadView = memo(function ThreadView({
         replyTargetQuestionId={replyTargetQuestionId}
         onOpenArtifact={onOpenArtifact}
         onReviseDraft={canSend ? handleReviseDraft : undefined}
+        onQuote={onQuote}
         onBindQuestionToComposer={onBindQuestionToComposer}
         onUnauthorized={onUnauthorized}
       />
@@ -1466,6 +1744,31 @@ export const ThreadView = memo(function ThreadView({
             />
           ))
         : null}
+
+      {atLiveTail && waitingRunStartedAt !== null ? (
+        <WaitingIndicator startedAt={waitingRunStartedAt} />
+      ) : null}
+
+      {selectionQuote && onQuote ? (
+        <button
+          type="button"
+          data-testid="selection-quote-button"
+          aria-label="Quote selection"
+          onPointerDown={(event) => event.preventDefault()}
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={() => {
+            const quoted = selectionQuote.text;
+            setSelectionQuote(null);
+            window.getSelection()?.removeAllRanges();
+            onQuote(quoted);
+          }}
+          style={{ top: `${selectionQuote.top}px`, left: `${selectionQuote.left}px` }}
+          className="touch-target state-transition absolute z-20 inline-flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-[var(--border-strong)] bg-[var(--surface-composer)] px-3.5 text-xs font-medium text-[var(--text-primary)] [box-shadow:var(--shadow-float)] hover:bg-[var(--surface-subtle)]"
+        >
+          <QuoteIcon size={14} />
+          <span>Quote</span>
+        </button>
+      ) : null}
     </div>
   );
 });

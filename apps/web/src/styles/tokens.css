@@ -93,6 +93,10 @@
   --callout-caution-border: #e11d48;
   --callout-caution-title: #be123c;
 
+  /* In-thread search substring highlights (CSS Custom Highlight API) */
+  --search-match-bg: rgba(37, 99, 235, 0.18);
+  --search-active-bg: rgba(37, 99, 235, 0.38);
+
   /* Layout & touch targets */
   --touch-target-min: 2.75rem;
   --column-max-width: 46rem;
@@ -164,6 +168,9 @@
     --callout-caution-border: #f43f5e;
     --callout-caution-title: #fda4af;
 
+    --search-match-bg: rgba(59, 130, 246, 0.28);
+    --search-active-bg: rgba(59, 130, 246, 0.5);
+
     --action-primary-bg: #f3f5f8;
     --action-primary-fg: #0e1015;
     --shadow-composer: 0 1px 3px rgba(0, 0, 0, 0.45), 0 6px 20px rgba(0, 0, 0, 0.42);
@@ -234,6 +241,9 @@
   --callout-caution-bg: rgba(244, 63, 94, 0.12);
   --callout-caution-border: #f43f5e;
   --callout-caution-title: #fda4af;
+
+  --search-match-bg: rgba(59, 130, 246, 0.28);
+  --search-active-bg: rgba(59, 130, 246, 0.5);
 
   --action-primary-bg: #f3f5f8;
   --action-primary-fg: #0e1015;
@@ -364,4 +374,14 @@
 
 .math-inline math {
   font-size: 1em;
+}
+
+::highlight(unharness-search-match) {
+  background-color: var(--search-match-bg);
+  color: inherit;
+}
+
+::highlight(unharness-search-active) {
+  background-color: var(--search-active-bg);
+  color: inherit;
 }

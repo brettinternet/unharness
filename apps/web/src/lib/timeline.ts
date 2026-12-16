@@ -82,6 +82,7 @@ export interface MarkerRow {
   endSeq: number;
   markerKind: "context_reset" | "context_compacted";
   label: string;
+  timestamp?: string;
 }
 
 export interface ApprovalRow {
@@ -89,6 +90,7 @@ export interface ApprovalRow {
   key: string;
   startSeq: number;
   endSeq: number;
+  timestamp?: string;
   approval: ApprovalRequest;
   resolution?: {
     status: ApprovalResolutionEventStatus;
@@ -105,6 +107,7 @@ export interface QuestionRow {
   key: string;
   startSeq: number;
   endSeq: number;
+  timestamp?: string;
   question: QuestionRequest;
   resolution?: {
     status: QuestionResolutionStatus;
@@ -114,6 +117,19 @@ export interface QuestionRow {
 }
 
 export type TimelineRow = ActivityRow | MessageRow | MarkerRow | ApprovalRow | QuestionRow;
+
+/** Return the representative ISO timestamp for a timeline row, if available. */
+export function getRowTimestamp(row: TimelineRow): string | undefined {
+  switch (row.kind) {
+    case "message":
+    case "marker":
+    case "approval":
+    case "question":
+      return row.timestamp;
+    case "activity":
+      return row.steps[0]?.startedAt ?? row.steps[0]?.completedAt;
+  }
+}
 
 function isKnownDurableEnvelope(env: DurableEventEnvelope): env is KnownDurableEventEnvelope {
   return env.event in DURABLE_EVENT_SCHEMAS;
@@ -563,6 +579,7 @@ export function buildSettledTimeline(
           markerKind: env.data.kind,
           label:
             env.data.label && env.data.label.trim().length > 0 ? env.data.label : "New context",
+          timestamp: env.data.ts,
         });
         break;
       }
@@ -575,6 +592,7 @@ export function buildSettledTimeline(
           key: `approval:${env.data.approval_id}:${env.data.seq}`,
           startSeq: env.data.seq,
           endSeq: env.data.seq,
+          timestamp: env.data.ts,
           approval: env.data,
         };
         if (existingIdx !== undefined) {
@@ -620,6 +638,7 @@ export function buildSettledTimeline(
           key: `question:${env.data.question_id}:${env.data.seq}`,
           startSeq: env.data.seq,
           endSeq: env.data.seq,
+          timestamp: env.data.ts,
           question: env.data,
         };
         if (existingIdx !== undefined) {
