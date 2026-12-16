@@ -7,7 +7,7 @@ labels: [ios]
 milestone: m5-expansion
 blocked_by: [UNH-14]
 created: 2026-12-14T21:36:42Z
-updated: 2026-12-14T22:50:16Z
+updated: 2026-12-16T23:43:45Z
 ---
 
 Only if PWA iOS limitations justify native maintenance after daily dogfooding, or the push spike rules the PWA out: build a minimal SwiftUI iOS/iPadOS/macOS client (`apps/ios`) consuming the exact same USP contract, with an APNs doorbell whose sealed preview is opened in a Notification Service Extension, Lock Screen / Dynamic Island Live Activities, hardware post-quantum Face ID confirmation on high-risk approvals (iOS 26+ CryptoKit `SecureEnclave.MLDSA65` behind `.biometryCurrentSet`, replacing WebAuthn passkeys omitted from the PWA), on-device Speech dictation, and iOS Share Extension. A self-built app sends doorbells with a personal Apple Developer `.p8` key and no relay; public distribution needs a stateless doorbell relay that sees only content-free metadata and sealed ciphertext.
@@ -24,3 +24,7 @@ Only if PWA iOS limitations justify native maintenance after daily dogfooding, o
 - [ ] Every checked acceptance criterion has --evidence naming the verification command and its result
 - [ ] No test was deleted, skipped, or weakened
 - [ ] User-visible behavior or protocol changes are reflected in README.md or docs/ in the same change
+
+## Notes
+
+Platform-scoped card actions & URL routing: when building the native Apple client (and optionally mobile web/PWA), support filtering desktop-only CardAction links on iOS/iPadOS (for example terminal/workspace focus links such as /focus/herdr) via an optional client-evaluated platform hint on CardAction rather than dropping them server-side, since one card renders across both macOS and mobile. On macOS, open CardAction open_url links via NSWorkspace so user URL routers (e.g. Tell.app) handle custom desktop focus, Slack deep links, and browser profile routing in one click without browser-tab hops.
