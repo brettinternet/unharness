@@ -2,7 +2,12 @@ import { afterEach, describe, expect, it } from "bun:test";
 import { IdempotencyKeySchema, SendMessageRequestSchema } from "@unharness/protocol";
 import { IdempotencyStore, jsonResponse } from "@unharness/protocol/server";
 import type { FetchLike } from "../lib/api";
-import { flushOutboxForBackend, sendOrQueueMessage } from "../lib/outbox";
+import {
+  editFailedOptimisticMessage,
+  flushOutboxForBackend,
+  retryFailedOptimisticMessage,
+  sendOrQueueMessage,
+} from "../lib/outbox";
 import { buildSettledTimeline } from "../lib/timeline";
 import { generateUuidV7 } from "../lib/uuidv7";
 import {
@@ -306,5 +311,145 @@ describe("offline outbox retry and idempotent deduplication", () => {
     } finally {
       server.stop(true);
     }
+  });
+
+  it("retries a failed optimistic message reusing the exact idempotency_key and attachments", async () => {
+    const baseUrl = "http://127.0.0.1:4174";
+    useAppStore.getState().upsertHomeBackendFromInfo(baseUrl, {
+      protocol: "usp/1",
+      backend_id: "retry-backend",
+      display_name: "Retry Test",
+      default_busy_mode: "steer",
+      scopes: ["read", "send", "approve"],
+      commands: [],
+      capabilities: {
+        create_session: false,
+        steer: true,
+        follow_up: true,
+        stop: true,
+        approvals: false,
+        batch_approvals: false,
+        questions: false,
+        artifacts: false,
+        voice_stt: false,
+        push: false,
+      },
+    });
+
+    const receivedRequests: Array<{ idempotency_key: string; text?: string; names: string[] }> = [];
+    let attempt = 0;
+    const mockFetch: FetchLike = async (_input, init) => {
+      attempt += 1;
+      const body = JSON.parse(String(init?.body ?? "{}")) as {
+        idempotency_key: string;
+        text?: string;
+        attachments?: Array<{ name: string }>;
+      };
+      receivedRequests.push({
+        idempotency_key: body.idempotency_key,
+        text: body.text,
+        names: (body.attachments ?? []).map((a) => a.name),
+      });
+      if (attempt === 1) {
+        return jsonResponse(
+          {
+            type: "https://unharness.dev/problems/bad_request",
+            title: "Bad Request",
+            status: 400,
+            code: "bad_request",
+            detail: "Temporary rejection",
+          },
+          400,
+        );
+      }
+      return jsonResponse({ message_id: "msg_retry_1", disposition: "started" }, 202);
+    };
+
+    const { idempotencyKey, promise } = sendOrQueueMessage({
+      backendId: "retry-backend",
+      origin: baseUrl,
+      sessionId: "main",
+      text: "Send with attachment",
+      attachments: [{ name: "spec.txt", mime_type: "text/plain", data: "aGVsbG8=" }],
+      fetchFn: mockFetch,
+    });
+    await promise;
+
+    const failed =
+      useAppStore.getState().backends["retry-backend"]?.threads.main?.optimisticMessages[0];
+    expect(failed?.status).toBe("failed");
+    expect(failed?.attachments).toHaveLength(1);
+
+    await retryFailedOptimisticMessage({
+      backendId: "retry-backend",
+      origin: baseUrl,
+      sessionId: "main",
+      idempotencyKey,
+      fetchFn: mockFetch,
+    });
+
+    expect(receivedRequests).toHaveLength(2);
+    expect(receivedRequests[0]?.idempotency_key).toBe(idempotencyKey);
+    expect(receivedRequests[1]?.idempotency_key).toBe(idempotencyKey);
+    expect(receivedRequests[1]?.names).toEqual(["spec.txt"]);
+
+    const retried =
+      useAppStore.getState().backends["retry-backend"]?.threads.main?.optimisticMessages[0];
+    expect(retried?.status).toBe("sent");
+    expect(retried?.messageId).toBe("msg_retry_1");
+  });
+
+  it("restores text and attachments to the composer when editing a failed optimistic message", async () => {
+    const baseUrl = "http://127.0.0.1:4174";
+    useAppStore.getState().upsertHomeBackendFromInfo(baseUrl, {
+      protocol: "usp/1",
+      backend_id: "edit-backend",
+      display_name: "Edit Test",
+      default_busy_mode: "steer",
+      scopes: ["read", "send", "approve"],
+      commands: [],
+      capabilities: {
+        create_session: false,
+        steer: true,
+        follow_up: true,
+        stop: true,
+        approvals: false,
+        batch_approvals: false,
+        questions: false,
+        artifacts: false,
+        voice_stt: false,
+        push: false,
+      },
+    });
+
+    const rejectFetch: FetchLike = async () =>
+      jsonResponse(
+        {
+          type: "https://unharness.dev/problems/bad_request",
+          title: "Bad Request",
+          status: 400,
+          code: "bad_request",
+          detail: "Rejected",
+        },
+        400,
+      );
+
+    const { idempotencyKey, promise } = sendOrQueueMessage({
+      backendId: "edit-backend",
+      origin: baseUrl,
+      sessionId: "main",
+      text: "Original message",
+      attachments: [{ name: "notes.txt", mime_type: "text/plain", data: "aGVsbG8=" }],
+      fetchFn: rejectFetch,
+    });
+    await promise;
+
+    const restored = editFailedOptimisticMessage("edit-backend", "main", idempotencyKey);
+    expect(restored).toBe(true);
+
+    const backend = useAppStore.getState().backends["edit-backend"];
+    expect(backend?.threads.main?.optimisticMessages).toHaveLength(0);
+    expect(backend?.composerDrafts.main).toBe("Original message");
+    expect(backend?.composerAttachments.main?.map((a) => a.name)).toEqual(["notes.txt"]);
   });
 });

@@ -11,6 +11,9 @@ import {
   useState,
 } from "react";
 import { advanceSessionReadCursor, fetchSessionHistory } from "../lib/api";
+import { buildDraftRevisePrompt } from "../lib/artifacts";
+import { editFailedOptimisticMessage, retryFailedOptimisticMessage } from "../lib/outbox";
+import { savePersistedDraft } from "../lib/storage";
 import {
   type ActivityRow,
   type ArtifactRef,
@@ -109,17 +112,30 @@ const MarkerRowView = memo(function MarkerRowView({ row }: { row: MarkerRow }) {
   );
 });
 
+function focusComposerAtEnd(): void {
+  const input = document.getElementById("composer-input");
+  if (input instanceof HTMLTextAreaElement) {
+    input.focus();
+    requestAnimationFrame(() => {
+      const len = input.value.length;
+      input.setSelectionRange(len, len);
+    });
+  }
+}
+
 function MessageArtifacts({
   refs,
   backendId,
   origin,
   onOpenArtifact,
+  onReviseDraft,
   align,
 }: {
   refs: ArtifactRef[];
   backendId: string;
   origin: string;
   onOpenArtifact?: OpenArtifactFn;
+  onReviseDraft?: (artifact: ArtifactRef) => void;
   align?: "end";
 }) {
   if (refs.length === 0) return null;
@@ -140,7 +156,13 @@ function MessageArtifacts({
       {refs
         .filter((ref) => ref.kind === "draft")
         .map((ref) => (
-          <DraftCard key={ref.artifactId} backendId={backendId} origin={origin} artifact={ref} />
+          <DraftCard
+            key={ref.artifactId}
+            backendId={backendId}
+            origin={origin}
+            artifact={ref}
+            onRevise={onReviseDraft}
+          />
         ))}
     </div>
   );
@@ -153,6 +175,7 @@ const MessageRowView = memo(function MessageRowView({
   searchActive,
   searchHighlighted,
   onOpenArtifact,
+  onReviseDraft,
 }: {
   row: MessageRow;
   backendId: string;
@@ -160,6 +183,7 @@ const MessageRowView = memo(function MessageRowView({
   searchActive?: boolean;
   searchHighlighted?: boolean;
   onOpenArtifact?: OpenArtifactFn;
+  onReviseDraft?: (artifact: ArtifactRef) => void;
 }) {
   const seqEnd = Number.isFinite(row.endSeq) ? row.endSeq : undefined;
   const searchMatchAttr = searchActive ? "active" : undefined;
@@ -283,6 +307,7 @@ const MessageRowView = memo(function MessageRowView({
         backendId={backendId}
         origin={origin}
         onOpenArtifact={onOpenArtifact}
+        onReviseDraft={onReviseDraft}
       />
       {!row.live && row.text.length > 0 ? (
         <MessageActions text={row.text} timestamp={row.timestamp} />
@@ -323,9 +348,13 @@ function MessageActions({ text, timestamp }: { text: string; timestamp?: string 
 
 const OptimisticMessageRowView = memo(function OptimisticMessageRowView({
   item,
+  onRetry,
+  onEdit,
   onDismiss,
 }: {
   item: OptimisticMessage;
+  onRetry: (idempotencyKey: string) => void;
+  onEdit: (idempotencyKey: string) => void;
   onDismiss: (idempotencyKey: string) => void;
 }) {
   if (item.disposition === "handled") {
@@ -390,7 +419,7 @@ const OptimisticMessageRowView = memo(function OptimisticMessageRowView({
         ) : null}
       </div>
       {label ? (
-        <div className="flex items-center gap-2 text-xs">
+        <div className="flex flex-wrap items-center justify-end gap-x-2.5 gap-y-1 text-xs">
           <span
             data-testid="message-disposition"
             className={
@@ -400,13 +429,32 @@ const OptimisticMessageRowView = memo(function OptimisticMessageRowView({
             {label}
           </span>
           {item.status === "failed" ? (
-            <button
-              type="button"
-              onClick={() => onDismiss(item.idempotencyKey)}
-              className="text-[var(--text-secondary)] underline hover:text-[var(--text-primary)]"
-            >
-              Dismiss
-            </button>
+            <div className="flex items-center gap-2.5">
+              <button
+                type="button"
+                data-testid="optimistic-retry"
+                onClick={() => onRetry(item.idempotencyKey)}
+                className="font-medium text-[var(--accent)] underline hover:opacity-80"
+              >
+                Retry
+              </button>
+              <button
+                type="button"
+                data-testid="optimistic-edit"
+                onClick={() => onEdit(item.idempotencyKey)}
+                className="text-[var(--text-secondary)] underline hover:text-[var(--text-primary)]"
+              >
+                Edit in composer
+              </button>
+              <button
+                type="button"
+                data-testid="optimistic-dismiss"
+                onClick={() => onDismiss(item.idempotencyKey)}
+                className="text-[var(--text-secondary)] underline hover:text-[var(--text-primary)]"
+              >
+                Dismiss
+              </button>
+            </div>
           ) : null}
         </div>
       ) : null}
@@ -428,6 +476,7 @@ const SettledRowList = memo(function SettledRowList({
   canSend,
   replyTargetQuestionId,
   onOpenArtifact,
+  onReviseDraft,
   onBindQuestionToComposer,
   onUnauthorized,
 }: {
@@ -444,6 +493,7 @@ const SettledRowList = memo(function SettledRowList({
   canSend: boolean;
   replyTargetQuestionId: string | null;
   onOpenArtifact?: OpenArtifactFn;
+  onReviseDraft?: (artifact: ArtifactRef) => void;
   onBindQuestionToComposer?: (question: QuestionRequest) => void;
   onUnauthorized?: () => void;
 }) {
@@ -534,6 +584,7 @@ const SettledRowList = memo(function SettledRowList({
                 searchActive={isSearchActive}
                 searchHighlighted={isSearchHighlighted}
                 onOpenArtifact={onOpenArtifact}
+                onReviseDraft={onReviseDraft}
               />
             )}
           </Fragment>
@@ -1061,11 +1112,51 @@ export const ThreadView = memo(function ThreadView({
     }
   });
 
+  const handleRetryOptimistic = useCallback(
+    (idempotencyKey: string) => {
+      void retryFailedOptimisticMessage({
+        backendId,
+        origin,
+        sessionId,
+        idempotencyKey,
+        onUnauthorized,
+      });
+    },
+    [backendId, onUnauthorized, origin, sessionId],
+  );
+
+  const handleEditOptimistic = useCallback(
+    (idempotencyKey: string) => {
+      if (editFailedOptimisticMessage(backendId, sessionId, idempotencyKey)) {
+        focusComposerAtEnd();
+      }
+    },
+    [backendId, sessionId],
+  );
+
   const handleDismissOptimistic = useCallback(
     (idempotencyKey: string) => {
       removeOptimisticMessage(backendId, sessionId, idempotencyKey);
     },
     [backendId, removeOptimisticMessage, sessionId],
+  );
+
+  const handleReviseDraft = useCallback(
+    (artifact: ArtifactRef) => {
+      const prompt = buildDraftRevisePrompt(artifact);
+      const store = useAppStore.getState();
+      const existing = store.backends[backendId]?.composerDrafts[sessionId] ?? "";
+      const nextDraft =
+        existing.trim().length > 0 && !existing.startsWith(prompt)
+          ? `${prompt}${existing}`
+          : existing.startsWith(prompt)
+            ? existing
+            : prompt;
+      store.setComposerDraft(backendId, sessionId, nextDraft);
+      void savePersistedDraft(backendId, sessionId, nextDraft);
+      focusComposerAtEnd();
+    },
+    [backendId, sessionId],
   );
 
   // Auto-pin to bottom when new durable events, live deltas, or optimistic bubbles arrive while pinned.
@@ -1339,6 +1430,7 @@ export const ThreadView = memo(function ThreadView({
         canSend={canSend}
         replyTargetQuestionId={replyTargetQuestionId}
         onOpenArtifact={onOpenArtifact}
+        onReviseDraft={canSend ? handleReviseDraft : undefined}
         onBindQuestionToComposer={onBindQuestionToComposer}
         onUnauthorized={onUnauthorized}
       />
@@ -1368,6 +1460,8 @@ export const ThreadView = memo(function ThreadView({
             <OptimisticMessageRowView
               key={item.idempotencyKey}
               item={item}
+              onRetry={handleRetryOptimistic}
+              onEdit={handleEditOptimistic}
               onDismiss={handleDismissOptimistic}
             />
           ))

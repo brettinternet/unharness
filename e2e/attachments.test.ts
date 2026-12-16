@@ -259,4 +259,81 @@ describe("E2E: composer attachments (picker, camera, paste, drop, 413, offline o
       },
     );
   }, 45000);
+
+  test("full-window drag-and-drop over the thread shows drop-target overlay, attaches files, and enforces max_attachment_bytes", async () => {
+    await withScenario(
+      browser,
+      {
+        serverOptions: {
+          maxAttachmentBytes: 1024,
+          stepDelayMs: 5,
+        },
+        viewport: { width: 1024, height: 700 },
+      },
+      async ({ page }) => {
+        // Dragging a file over the thread viewport reveals the full-shell drop overlay
+        await page.evaluate(() => {
+          const thread = document.querySelector<HTMLElement>('[data-region="thread"]');
+          if (!thread) throw new Error("Missing thread region");
+          const dt = new DataTransfer();
+          dt.items.add(new File(["hello"], "thread-drop.txt", { type: "text/plain" }));
+          thread.dispatchEvent(
+            new DragEvent("dragenter", { dataTransfer: dt, bubbles: true, cancelable: true }),
+          );
+        });
+
+        await page
+          .locator('[data-testid="shell-drop-overlay"]')
+          .waitFor({ state: "visible", timeout: 10000 });
+
+        // Dropping on the thread attaches the file to the composer and hides the overlay
+        await page.evaluate(() => {
+          const thread = document.querySelector<HTMLElement>('[data-region="thread"]');
+          if (!thread) throw new Error("Missing thread region");
+          const dt = new DataTransfer();
+          dt.items.add(new File(["hello"], "thread-drop.txt", { type: "text/plain" }));
+          thread.dispatchEvent(
+            new DragEvent("drop", { dataTransfer: dt, bubbles: true, cancelable: true }),
+          );
+        });
+
+        await page
+          .locator('[data-testid="shell-drop-overlay"]')
+          .waitFor({ state: "detached", timeout: 10000 });
+        await page.waitForFunction(
+          () => document.querySelectorAll('[data-testid="attachment-chip"]').length === 1,
+          { timeout: 10000 },
+        );
+        expect(
+          await page
+            .locator('[data-testid="attachment-chip"]')
+            .first()
+            .getAttribute("data-attachment-name"),
+        ).toBe("thread-drop.txt");
+
+        // Dropping an oversized file over the thread refuses it with an error and does not attach
+        await page.evaluate(() => {
+          const thread = document.querySelector<HTMLElement>('[data-region="thread"]');
+          if (!thread) throw new Error("Missing thread region");
+          const dt = new DataTransfer();
+          dt.items.add(
+            new File([new Uint8Array(2048)], "oversized-drop.bin", {
+              type: "application/octet-stream",
+            }),
+          );
+          thread.dispatchEvent(
+            new DragEvent("drop", { dataTransfer: dt, bubbles: true, cancelable: true }),
+          );
+        });
+
+        await page
+          .locator('[data-testid="attachment-error"]')
+          .waitFor({ state: "visible", timeout: 10000 });
+        const errorText = await page.locator('[data-testid="attachment-error"]').textContent();
+        expect(errorText).toContain("oversized-drop.bin");
+        expect(errorText).toContain("exceeds");
+        expect(await page.locator('[data-testid="attachment-chip"]').count()).toBe(1);
+      },
+    );
+  }, 45000);
 });

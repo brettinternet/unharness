@@ -90,7 +90,8 @@ briefing`) so unsolicited content is never mistaken for a reply. Messages that a
   opaque-origin sandboxed iframe. Nothing ever auto-opens a drawer or modal on session reopen.
 - **Draft cards:** Outbound drafts (messages, emails, PR replies) render as cards with a hand-off
   first: the system share sheet, or a prefilled `mailto:` / `sms:` link when the draft names a
-  channel. Copy and inline edit sit beside it.
+  channel. Copy, inline edit (persisted locally in IndexedDB across reloads with Reset to original),
+  and Ask agent to revise (pre-filling the composer with a reference to the draft) sit beside it.
 - **Older history pages in on scroll** with no jump in position.
 - **In-thread search:** `Cmd+F` on desktop or the header search button on desktop and mobile opens a
   compact privacy-local search bar directly under the header. Queries match user and assistant
@@ -120,7 +121,8 @@ It holds, in this order:
 Resolving a card in the dock or in the thread collapses it in both, on every device. The dock never
 takes more than a third of the viewport: beyond three lines, a group collapses to a count that opens
 a sheet. A notification tap opens the app with its target's card already open. The app badge shows
-the Needs You count.
+the Needs You count, and while a desktop tab is hidden, `document.title` and the favicon reflect
+pending Needs You and unread attention counts, clearing automatically once seen.
 
 ## 5. Composer & Mid-Run Control
 
@@ -151,15 +153,18 @@ the Needs You count.
   folds visible history locally for privacy (keeping LLM context and server history intact) with a
   quiet `Show earlier messages` control at the top to restore it anytime.
 - **Same-frame optimistic feedback:** User messages appear immediately with a client-generated
-  `idempotency_key` and reconcile when echoed on the SSE stream.
+  `idempotency_key` and reconcile when echoed on the SSE stream. If a send fails with a client
+  error, the bubble offers Retry (reusing the same `idempotency_key`), Edit in composer (restoring
+  text and attachments), and Dismiss.
 - **Nothing typed is lost:** Unsent text persists per session across reloads, and messages sent
   offline wait in an IndexedDB outbox and retry with the same `idempotency_key` when the network
   returns.
 - **Attachments:** Images and files attach from the system picker, mobile camera, clipboard paste,
-  or drag-and-drop, render as removable chips (with local thumbnails for images) above the input,
-  and travel through the offline outbox as inline `attachments`. Files over `max_attachment_bytes`
-  are refused before sending, and a `413 payload_too_large` response restores the message and its
-  attachments to the composer.
+  or full-window drag-and-drop anywhere over the app shell or thread (with a clear drop-target
+  overlay), render as removable chips (with local thumbnails for images) above the input, and travel
+  through the offline outbox as inline `attachments`. Files over `max_attachment_bytes` are refused
+  before sending, and a `413 payload_too_large` response restores the message and its attachments to
+  the composer.
 
 ## 6. Approval Cards
 

@@ -14,11 +14,12 @@ import type {
 } from "@unharness/protocol";
 
 const DB_NAME = "unharness-client";
-const DB_VERSION = 5;
+const DB_VERSION = 6;
 const BACKENDS_STORE = "backends";
 const BACKEND_CACHE_STORE = "backendCache";
 const THREADS_STORE = "threads";
 const DRAFTS_STORE = "drafts";
+const DRAFT_EDITS_STORE = "draftEdits";
 const OUTBOX_STORE = "outbox";
 const PUSH_STATE_STORE = "pushState";
 const FAILED_VOICE_STORE = "failedVoice";
@@ -76,6 +77,13 @@ export interface PersistedDraftRecord {
   text: string;
 }
 
+export interface PersistedDraftEditRecord {
+  backendId: string;
+  artifactId: string;
+  text: string;
+  updatedAt: string;
+}
+
 export interface PersistedFailedVoiceRecord {
   backendId: string;
   sessionId: string;
@@ -114,6 +122,7 @@ export interface ColdStartSnapshot {
   cache: PersistedBackendCacheRecord | null;
   activeThread: PersistedThreadRecord | null;
   drafts: Record<string, string>;
+  draftEdits: Record<string, string>;
   outbox: PersistedOutboxRecord[];
 }
 
@@ -194,6 +203,12 @@ function openDb(): Promise<IDBDatabase | null> {
       if (!db.objectStoreNames.contains(DRAFTS_STORE)) {
         const store = db.createObjectStore(DRAFTS_STORE, {
           keyPath: ["backendId", "sessionId"],
+        });
+        store.createIndex("by_backend", "backendId", { unique: false });
+      }
+      if (!db.objectStoreNames.contains(DRAFT_EDITS_STORE)) {
+        const store = db.createObjectStore(DRAFT_EDITS_STORE, {
+          keyPath: ["backendId", "artifactId"],
         });
         store.createIndex("by_backend", "backendId", { unique: false });
       }
@@ -281,7 +296,14 @@ export async function loadColdStartSnapshot(origin: string): Promise<ColdStartSn
   try {
     return await new Promise<ColdStartSnapshot | null>((resolve, reject) => {
       const tx = db.transaction(
-        [BACKENDS_STORE, BACKEND_CACHE_STORE, THREADS_STORE, DRAFTS_STORE, OUTBOX_STORE],
+        [
+          BACKENDS_STORE,
+          BACKEND_CACHE_STORE,
+          THREADS_STORE,
+          DRAFTS_STORE,
+          DRAFT_EDITS_STORE,
+          OUTBOX_STORE,
+        ],
         "readonly",
       );
 
@@ -289,6 +311,7 @@ export async function loadColdStartSnapshot(origin: string): Promise<ColdStartSn
       let cache: PersistedBackendCacheRecord | null = null;
       let activeThread: PersistedThreadRecord | null = null;
       const drafts: Record<string, string> = {};
+      const draftEdits: Record<string, string> = {};
       let outbox: PersistedOutboxRecord[] = [];
 
       const backendsReq = tx.objectStore(BACKENDS_STORE).getAll() as IDBRequest<
@@ -330,6 +353,16 @@ export async function loadColdStartSnapshot(origin: string): Promise<ColdStartSn
           }
         };
 
+        const draftEditsReq = tx
+          .objectStore(DRAFT_EDITS_STORE)
+          .index("by_backend")
+          .getAll(match.backendId) as IDBRequest<PersistedDraftEditRecord[]>;
+        draftEditsReq.onsuccess = () => {
+          for (const row of draftEditsReq.result ?? []) {
+            draftEdits[row.artifactId] = row.text;
+          }
+        };
+
         const outboxReq = tx
           .objectStore(OUTBOX_STORE)
           .index("by_backend")
@@ -352,6 +385,7 @@ export async function loadColdStartSnapshot(origin: string): Promise<ColdStartSn
           cache,
           activeThread,
           drafts: mergedDrafts,
+          draftEdits,
           outbox,
         });
       };
@@ -661,6 +695,78 @@ export async function deletePersistedFailedVoice(
   }
 }
 
+const draftEditWriteGenerations = new Map<string, number>();
+
+function draftEditKey(backendId: string, artifactId: string): string {
+  return `${backendId}\0${artifactId}`;
+}
+
+function nextDraftEditGeneration(backendId: string, artifactId: string): number {
+  const key = draftEditKey(backendId, artifactId);
+  const next = (draftEditWriteGenerations.get(key) ?? 0) + 1;
+  draftEditWriteGenerations.set(key, next);
+  return next;
+}
+
+export async function loadPersistedDraftEdit(
+  backendId: string,
+  artifactId: string,
+): Promise<string | null> {
+  const db = await openDb();
+  if (!db) return null;
+  try {
+    const row = await runReadTx<PersistedDraftEditRecord | undefined>(
+      db,
+      [DRAFT_EDITS_STORE],
+      (tx) => tx.objectStore(DRAFT_EDITS_STORE).get([backendId, artifactId]),
+    );
+    return typeof row?.text === "string" ? row.text : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function savePersistedDraftEdit(
+  backendId: string,
+  artifactId: string,
+  text: string,
+): Promise<void> {
+  const key = draftEditKey(backendId, artifactId);
+  const generation = nextDraftEditGeneration(backendId, artifactId);
+  const db = await openDb();
+  if (!db) return;
+  if (draftEditWriteGenerations.get(key) !== generation) return;
+  try {
+    const row: PersistedDraftEditRecord = {
+      backendId,
+      artifactId,
+      text,
+      updatedAt: new Date().toISOString(),
+    };
+    await runWriteTx(db, [DRAFT_EDITS_STORE], (tx) => {
+      tx.objectStore(DRAFT_EDITS_STORE).put(row);
+    });
+  } catch {
+    // Non-fatal in restricted or quota-exhausted storage contexts.
+  }
+}
+
+export async function deletePersistedDraftEdit(
+  backendId: string,
+  artifactId: string,
+): Promise<void> {
+  nextDraftEditGeneration(backendId, artifactId);
+  const db = await openDb();
+  if (!db) return;
+  try {
+    await runWriteTx(db, [DRAFT_EDITS_STORE], (tx) => {
+      tx.objectStore(DRAFT_EDITS_STORE).delete([backendId, artifactId]);
+    });
+  } catch {
+    // Non-fatal.
+  }
+}
+
 /**
  * Purge all persisted local data for a backend (IndexedDB records, storage keys, push subscription).
  * Called when unpairing a backend per `docs/security.md` §6.
@@ -676,6 +782,7 @@ export async function purgeBackendStorage(backendId: string): Promise<void> {
           BACKEND_CACHE_STORE,
           THREADS_STORE,
           DRAFTS_STORE,
+          DRAFT_EDITS_STORE,
           OUTBOX_STORE,
           PUSH_STATE_STORE,
           FAILED_VOICE_STORE,
@@ -686,6 +793,7 @@ export async function purgeBackendStorage(backendId: string): Promise<void> {
           tx.objectStore(PUSH_STATE_STORE).delete(backendId);
           deleteByBackendIndex(tx.objectStore(THREADS_STORE), backendId);
           deleteByBackendIndex(tx.objectStore(DRAFTS_STORE), backendId);
+          deleteByBackendIndex(tx.objectStore(DRAFT_EDITS_STORE), backendId);
           deleteByBackendIndex(tx.objectStore(OUTBOX_STORE), backendId);
           deleteByBackendIndex(tx.objectStore(FAILED_VOICE_STORE), backendId);
         },
