@@ -97,7 +97,7 @@ export function ThreadSearchBar({
                 }
               }
             }}
-            className="min-h-10 min-w-0 flex-1 bg-transparent py-1.5 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
+            className="min-h-10 min-w-0 flex-1 bg-transparent py-1.5 text-base text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
           />
           {hasQuery ? (
             <span

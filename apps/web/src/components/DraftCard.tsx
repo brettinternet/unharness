@@ -181,7 +181,7 @@ export const DraftCard = memo(function DraftCard({ backendId, origin, artifact }
             value={text}
             onChange={(event) => handleTextChange(event.target.value)}
             rows={Math.min(12, Math.max(4, text.split("\n").length + 1))}
-            className="w-full resize-y rounded-xl border border-[var(--border-strong)] bg-[var(--surface-canvas)] p-2.5 text-sm leading-[var(--leading-prose)] text-[var(--text-primary)]"
+            className="w-full resize-y rounded-xl border border-[var(--border-strong)] bg-[var(--surface-canvas)] p-2.5 text-base leading-[var(--leading-prose)] text-[var(--text-primary)]"
           />
         ) : (
           <div
