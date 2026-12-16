@@ -226,8 +226,21 @@ reflect pending Needs You and unread attention counts, clearing automatically on
   offset with no jump.
 - **Always unlocked:** Typing while a run is active never locks the input.
 - **Keys:** `Enter` sends, and steers while a run is active. `Shift+Enter` inserts a newline.
-  `Opt+Enter` queues a follow-up instead. `Cmd+.` stops the run. `Esc` only closes overlays, so
-  dismissing `Cmd+K` can never kill a long deep-worker run.
+  `Opt+Enter` queues a follow-up instead. `↑` / `↓` at the first/last line recalls prior prompts
+  sent in the active session while preserving the active draft, and `Ctrl+R` opens an incremental
+  client-local search over recent sent prompts (bounded per-session storage, cleared on unpair).
+  `Cmd+.` stops the run. `Esc` only closes overlays, so dismissing `Cmd+K` can never kill a long
+  deep-worker run.
+- **Long-paste folding:** Pasting more than 20 lines collapses into an inline placeholder
+  (`[Pasted text #1 · 240 lines]`) persisted per session across reloads, expands in full on send,
+  and recovers on native undo if deleted. A compact chip above the textarea (`Pasted #1 · 240 lines`)
+  supports one-tap/click in-place `Expand` (undoable via `Cmd/Ctrl+Z`) and `×` removal, and desktop
+  double-click on the inline placeholder unfolds in place.
+- **Layered quote blocks:** Markdown blockquotes inserted from the selection Quote pill or message
+  Quote action render behind the transparent `<textarea>` as distinct tinted blocks with per-quote
+  `×` remove controls, stack cleanly in a single reply, and support two-step `Backspace` directly
+  below a quote (arm on first press, remove the whole quote on second press) without breaking native
+  undo, IME, or voice dictation.
 - **One action button:** A circular Send `↑` button sits at the far right (to the right of the mic)
   when the composer has text or attachments, swapping to a circular Stop `■` button when the
   composer is empty during an active run. Stop never sits next to Send, so a mis-tap cannot kill a
@@ -344,16 +357,17 @@ ordinary state, not an error screen.
 
 ## 11. Keyboard
 
-| Key             | Action                                                      |
-| --------------- | ----------------------------------------------------------- |
-| `Enter`         | Send; steer while a run is active                           |
-| `Shift+Enter`   | Newline                                                     |
-| `Opt+Enter`     | Queue a follow-up                                           |
-| `Cmd+.`         | Stop the run                                                |
-| `/`             | Focus composer and list commands                            |
-| `Cmd+F`         | Search in thread                                            |
-| `Cmd+K`         | Command palette (sessions & quick actions)                  |
-| `Cmd+Shift+Y`   | Focus the Needs You dock                                    |
-| `↑` / `↓`       | Move through Needs You items when the dock has focus        |
-| `j` / `k` / `v` | Next/previous diff file and toggle Viewed in ArtifactViewer |
-| `Esc`           | Close an overlay; never stops a run                         |
+| Key             | Action                                                               |
+| --------------- | -------------------------------------------------------------------- |
+| `Enter`         | Send; steer while a run is active                                    |
+| `Shift+Enter`   | Newline                                                              |
+| `Opt+Enter`     | Queue a follow-up                                                    |
+| `↑` / `↓`       | Recall sent prompts in composer; move through Needs You when focused |
+| `Ctrl+R`        | Incremental search over recent sent prompts                          |
+| `Cmd+.`         | Stop the run                                                         |
+| `/`             | Focus composer and list commands                                     |
+| `Cmd+F`         | Search in thread                                                     |
+| `Cmd+K`         | Command palette (sessions & quick actions)                           |
+| `Cmd+Shift+Y`   | Focus the Needs You dock                                             |
+| `j` / `k` / `v` | Next/previous diff file and toggle Viewed in ArtifactViewer          |
+| `Esc`           | Close an overlay; never stops a run                                  |

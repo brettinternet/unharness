@@ -805,10 +805,18 @@ export async function purgeBackendStorage(backendId: string): Promise<void> {
 
   try {
     if (typeof localStorage !== "undefined") {
-      for (const key of Object.keys(localStorage)) {
-        if (key.startsWith(`unharness:${backendId}:`) || key === `unharness:${backendId}`) {
-          localStorage.removeItem(key);
+      const keysToRemove: string[] = [];
+      for (let i = 0; i < localStorage.length; i += 1) {
+        const key = localStorage.key(i);
+        if (
+          key &&
+          (key.startsWith(`unharness:${backendId}:`) || key === `unharness:${backendId}`)
+        ) {
+          keysToRemove.push(key);
         }
+      }
+      for (const key of keysToRemove) {
+        localStorage.removeItem(key);
       }
     }
   } catch {

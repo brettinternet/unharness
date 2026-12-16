@@ -77,6 +77,8 @@ const SHORTCUTS: [string, string][] = [
   ["Send", "Enter"],
   ["New line", "Shift+Enter"],
   ["Queue follow-up", "Opt+Enter"],
+  ["Recall sent prompts", "↑ / ↓"],
+  ["Search sent prompts", "Ctrl+R"],
   ["Stop run", "Cmd+."],
   ["Focus composer & commands", "/"],
   ["Search thread", "Cmd+F"],
