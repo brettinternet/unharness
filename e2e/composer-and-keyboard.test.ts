@@ -377,4 +377,202 @@ describe("E2E: modern composer, + menu, and mobile keyboard pinning", () => {
       },
     );
   }, 30000);
+
+  test("long-paste folding with in-place expand/undo/persistence, sent-message history + Ctrl+R, and layered quote blocks with two-step Backspace", async () => {
+    await withScenario(
+      browser,
+      {
+        viewport: { width: 1100, height: 760 },
+        beforeNavigate(server) {
+          const main = server.hub.getSession("main");
+          main?.appendDurable("message.created", {
+            message_id: "msg_quote_asst_1",
+            role: "assistant",
+            origin: "user",
+            parts: [{ type: "text", text: "First quoted passage from assistant." }],
+          });
+          main?.appendDurable("message.created", {
+            message_id: "msg_quote_asst_2",
+            role: "assistant",
+            origin: "user",
+            parts: [{ type: "text", text: "Second quoted passage from assistant." }],
+          });
+        },
+      },
+      async ({ page }) => {
+        const input = page.locator("#composer-input");
+        const undoShortcut = process.platform === "darwin" ? "Meta+z" : "Control+z";
+
+        // 1. Long-paste folding (>20 lines) -> inline placeholder + chip, persists across reload,
+        //    in-place Expand + undo, desktop double-click unfold + undo, × removal, and full expand on send.
+        const longText = Array.from({ length: 25 }, (_, i) => `Pasted line ${i + 1}`).join("\n");
+        await input.click();
+        await page.evaluate((text) => {
+          const el = document.querySelector<HTMLTextAreaElement>("#composer-input");
+          if (!el) throw new Error("Missing #composer-input");
+          const dt = new DataTransfer();
+          dt.setData("text/plain", text);
+          el.dispatchEvent(
+            new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }),
+          );
+        }, longText);
+
+        expect(await input.inputValue()).toBe("[Pasted text #1 · 25 lines]");
+        const chip1 = page.locator('[data-testid="folded-paste-chip"][data-paste-id="1"]');
+        await chip1.waitFor({ state: "visible", timeout: 5000 });
+        expect(await chip1.textContent()).toContain("Pasted #1 · 25 lines");
+
+        // Reload page: folded placeholder and chip both persist.
+        await page.reload({ waitUntil: "domcontentloaded" });
+        await input.waitFor({ state: "visible", timeout: 10000 });
+        expect(await input.inputValue()).toBe("[Pasted text #1 · 25 lines]");
+        await chip1.waitFor({ state: "visible", timeout: 5000 });
+
+        // Click Expand on chip -> unfolds in-place, chip hides, Cmd/Ctrl+Z restores folded state.
+        await chip1.locator('[data-testid="folded-paste-expand"]').click();
+        expect(await input.inputValue()).toBe(longText);
+        await chip1.waitFor({ state: "detached", timeout: 5000 });
+        await page.keyboard.press(undoShortcut);
+        expect(await input.inputValue()).toBe("[Pasted text #1 · 25 lines]");
+        await chip1.waitFor({ state: "visible", timeout: 5000 });
+
+        // Desktop double-click on inline placeholder unfolds in-place and is undoable.
+        await input.dblclick();
+        expect(await input.inputValue()).toBe(longText);
+        await page.keyboard.press(undoShortcut);
+        expect(await input.inputValue()).toBe("[Pasted text #1 · 25 lines]");
+
+        // Manual deletion of placeholder recovers cleanly on native undo (chip reappears).
+        await page.keyboard.press(process.platform === "darwin" ? "Meta+a" : "Control+a");
+        await page.keyboard.press("Backspace");
+        expect(await input.inputValue()).toBe("");
+        await chip1.waitFor({ state: "detached", timeout: 5000 });
+        await page.keyboard.press(undoShortcut);
+        expect(await input.inputValue()).toBe("[Pasted text #1 · 25 lines]");
+        await chip1.waitFor({ state: "visible", timeout: 5000 });
+
+        // Paste a second >20-line block and remove it via × on its chip.
+        await page.evaluate(() => {
+          const el = document.querySelector<HTMLTextAreaElement>("#composer-input");
+          if (el) el.setSelectionRange(el.value.length, el.value.length);
+        });
+        await page.keyboard.type(" ");
+        const secondLongText = Array.from({ length: 22 }, (_, i) => `Second block ${i + 1}`).join(
+          "\n",
+        );
+        await page.evaluate((text) => {
+          const el = document.querySelector<HTMLTextAreaElement>("#composer-input");
+          if (!el) throw new Error("Missing #composer-input");
+          const dt = new DataTransfer();
+          dt.setData("text/plain", text);
+          el.dispatchEvent(
+            new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }),
+          );
+        }, secondLongText);
+
+        const chip2 = page.locator('[data-testid="folded-paste-chip"][data-paste-id="2"]');
+        await chip2.waitFor({ state: "visible", timeout: 5000 });
+        await chip2.locator('[data-testid="folded-paste-remove"]').click();
+        await chip2.waitFor({ state: "detached", timeout: 5000 });
+        expect(await input.inputValue()).toContain("[Pasted text #1 · 25 lines]");
+        expect(await input.inputValue()).not.toContain("[Pasted text #2 · 22 lines]");
+
+        // Sending expands #1 transparently on the wire (intercepted at /messages POST).
+        let postedBody = "";
+        await page.route("**/messages", async (route) => {
+          const req = route.request();
+          if (req.method() === "POST" && !postedBody) {
+            const payload = req.postDataJSON() as { text?: string };
+            postedBody = payload.text ?? "";
+          }
+          await route.continue();
+        });
+        await page.keyboard.press("Enter");
+        await page.waitForFunction(
+          () => document.querySelectorAll('[data-testid="folded-paste-chip"]').length === 0,
+        );
+        const startWait = Date.now();
+        while (!postedBody && Date.now() - startWait < 5000) {
+          await new Promise((r) => setTimeout(r, 25));
+        }
+        expect(postedBody).toBe(longText);
+        await page.unroute("**/messages");
+
+        // 2. Sent-message history: ArrowUp/ArrowDown preserves unsent draft; Ctrl+R searches locally.
+        await input.click();
+        await input.fill("alpha steering prompt");
+        await page.keyboard.press("Enter");
+        await input.fill("beta steering prompt");
+        await page.keyboard.press("Enter");
+
+        await input.fill("unsent draft text");
+        await page.keyboard.press("ArrowUp");
+        expect(await input.inputValue()).toBe("beta steering prompt");
+        await page.keyboard.press("ArrowUp");
+        expect(await input.inputValue()).toBe("alpha steering prompt");
+        await page.keyboard.press("ArrowDown");
+        expect(await input.inputValue()).toBe("beta steering prompt");
+        await page.keyboard.press("ArrowDown");
+        expect(await input.inputValue()).toBe("unsent draft text");
+
+        // Ctrl+R incremental search filters and selects a match.
+        await page.keyboard.press("Control+r");
+        const historySearchInput = page.locator('[data-testid="history-search-input"]');
+        await historySearchInput.waitFor({ state: "visible", timeout: 5000 });
+        await historySearchInput.fill("alpha");
+        await page.keyboard.press("Enter");
+        await historySearchInput.waitFor({ state: "detached", timeout: 5000 });
+        expect(await input.inputValue()).toBe("alpha steering prompt");
+        await input.fill("");
+
+        // 3. Layered quote blocks: stack two quotes (including selection Quote pill),
+        //    two-step Backspace removes quote 2, × removes quote 1, undo restores.
+        const msg1 = page.locator('[data-message-id="msg_quote_asst_1"]');
+        await msg1.scrollIntoViewIfNeeded();
+        await page.evaluate(() => {
+          const prose = document.querySelector(
+            '[data-message-id="msg_quote_asst_1"] [data-assistant-prose="true"] p',
+          );
+          if (!prose?.firstChild) throw new Error("Missing assistant prose node");
+          const range = document.createRange();
+          range.selectNodeContents(prose.firstChild);
+          const sel = window.getSelection();
+          sel?.removeAllRanges();
+          sel?.addRange(range);
+          document.dispatchEvent(new Event("selectionchange"));
+        });
+        const selectionQuoteBtn = page.locator('[data-testid="selection-quote-button"]');
+        await selectionQuoteBtn.waitFor({ state: "visible", timeout: 5000 });
+        await selectionQuoteBtn.click();
+
+        const msg2QuoteBtn = page.locator(
+          '[data-message-id="msg_quote_asst_2"] [data-testid="quote-message-button"]',
+        );
+        await msg2QuoteBtn.scrollIntoViewIfNeeded();
+        await msg2QuoteBtn.click();
+
+        const quoteBlocks = page.locator('[data-testid="composer-quote-block"]');
+        await quoteBlocks.nth(1).waitFor({ state: "visible", timeout: 5000 });
+        expect(await quoteBlocks.count()).toBe(2);
+        expect(await page.locator('[data-testid="composer-quote-remove"]').count()).toBe(2);
+
+        // First Backspace arms quote 2 without deleting; second Backspace deletes quote 2 cleanly.
+        await page.keyboard.press("Backspace");
+        expect(await quoteBlocks.nth(1).getAttribute("data-quote-armed")).toBe("true");
+        expect(await quoteBlocks.count()).toBe(2);
+
+        await page.keyboard.press("Backspace");
+        expect(await quoteBlocks.count()).toBe(1);
+        expect(await input.inputValue()).toBe("> First quoted passage from assistant.\n\n");
+
+        // Per-quote × remove button deletes quote 1; native undo restores it.
+        await page.locator('[data-testid="composer-quote-remove"]').first().click();
+        expect(await input.inputValue()).toBe("");
+        expect(await quoteBlocks.count()).toBe(0);
+
+        await page.keyboard.press(undoShortcut);
+        expect(await input.inputValue()).toBe("> First quoted passage from assistant.\n\n");
+      },
+    );
+  }, 30000);
 });
