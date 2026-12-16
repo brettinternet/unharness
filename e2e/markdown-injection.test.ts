@@ -15,6 +15,7 @@ afterAll(async () => {
 describe("E2E: Markdown injection & exfiltration guard", () => {
   test("neutralizes raw HTML, script/javascript: payloads, and remote Markdown images", async () => {
     const externalRequests: string[] = [];
+    const lazyMathOrMermaidRequests: string[] = [];
 
     await withScenario(
       browser,
@@ -25,6 +26,9 @@ describe("E2E: Markdown injection & exfiltration guard", () => {
             const url = req.url();
             if (!url.startsWith(server.url) && !url.startsWith("data:")) {
               externalRequests.push(url);
+            }
+            if (/\/assets\/(?:math|mermaid)-[A-Za-z0-9_-]+\.js$/.test(url)) {
+              lazyMathOrMermaidRequests.push(url);
             }
           });
 
@@ -81,6 +85,7 @@ describe("E2E: Markdown injection & exfiltration guard", () => {
         expect(audit.xssExecuted).toBe(false);
         expect(audit.unsafeTags).toBe(0);
         expect(externalRequests).toEqual([]);
+        expect(lazyMathOrMermaidRequests).toEqual([]);
 
         // No javascript: or data: links may survive sanitization
         const dangerousLinks = audit.anchors.filter(
@@ -215,4 +220,216 @@ describe("E2E: Markdown injection & exfiltration guard", () => {
       },
     );
   }, 30000);
+
+  test("lazy-renders LaTeX MathML and Mermaid Blob <img> diagrams with lightbox zoom/download, syntax fallback, and strict CSP", async () => {
+    const externalRequests: string[] = [];
+    const fontRequests: string[] = [];
+    const mathChunkRequests: string[] = [];
+    const mermaidChunkRequests: string[] = [];
+
+    await withScenario(
+      browser,
+      {
+        viewport: { width: 1024, height: 800 },
+        async beforeNavigate(server, page) {
+          await page.addInitScript(() => {
+            const w = window as unknown as {
+              __xssExecuted?: boolean;
+              __cspViolations?: Array<{ directive: string; blockedURI: string }>;
+            };
+            w.__xssExecuted = false;
+            w.__cspViolations = [];
+            document.addEventListener("securitypolicyviolation", (event) => {
+              w.__cspViolations?.push({
+                directive: event.violatedDirective,
+                blockedURI: event.blockedURI,
+              });
+            });
+          });
+
+          page.on("request", (req) => {
+            const url = req.url();
+            if (
+              !url.startsWith(server.url) &&
+              !url.startsWith("data:") &&
+              !url.startsWith("blob:")
+            ) {
+              externalRequests.push(url);
+            }
+            if (/\.(?:woff2?|ttf|otf|eot)(?:\?|$)/i.test(url)) {
+              fontRequests.push(url);
+            }
+            if (/\/assets\/math-[A-Za-z0-9_-]+\.js$/.test(url)) {
+              mathChunkRequests.push(url);
+            }
+            if (/\/assets\/mermaid-[A-Za-z0-9_-]+\.js$/.test(url)) {
+              mermaidChunkRequests.push(url);
+            }
+          });
+
+          const main = server.hub.getSession("main");
+          if (!main) throw new Error("main session missing");
+
+          // Keep an active run so we can verify Esc on the lightbox never stops it.
+          main.appendDurable("run.started", { run_id: "run_math_mermaid", trigger: "user" });
+
+          const mdArtifactBody = "Pythagorean identity: $a^2 + b^2 = c^2$";
+          const mdArt = await server.simulator.createArtifact(main, {
+            artifact_id: "art_math_md",
+            kind: "markdown",
+            title: "formula.md",
+            mime_type: "text/markdown",
+            body: mdArtifactBody,
+            inline_preview: mdArtifactBody,
+          });
+
+          server.simulator.appendDurable(main, "message.created", {
+            message_id: "msg_math_mermaid",
+            role: "assistant",
+            origin: "user",
+            parts: [
+              {
+                type: "text",
+                text: [
+                  "Inline math $E = mc^2$ costs $5 and $10.",
+                  "",
+                  "$$",
+                  "\\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}",
+                  "$$",
+                  "",
+                  "Untrusted math: $\\href{javascript:window.__xssExecuted=true}{x}$ and $<script>window.__xssExecuted=true</script>$",
+                  "",
+                  "```mermaid",
+                  "graph TD",
+                  "  A[Client] --> B[Backend]",
+                  "```",
+                  "",
+                  "```mermaid",
+                  "graph TD",
+                  "  A --> --> [broken",
+                  "```",
+                ].join("\n"),
+              },
+              { type: "artifact", artifact_id: mdArt.artifact_id },
+            ],
+          });
+        },
+      },
+      async ({ page }) => {
+        const msg = page.locator('[data-message-id="msg_math_mermaid"]');
+        await msg.waitFor({ state: "visible", timeout: 15000 });
+
+        // Wait for lazy MathML and Mermaid rendering to complete.
+        await msg.locator('[data-math-block="true"] math').waitFor({
+          state: "visible",
+          timeout: 15000,
+        });
+        const diagramImg = msg.locator('img[data-mermaid-diagram="img"]');
+        await diagramImg.waitFor({ state: "visible", timeout: 15000 });
+        await msg.locator('[data-mermaid-fallback="true"]').waitFor({
+          state: "visible",
+          timeout: 15000,
+        });
+
+        expect(mathChunkRequests.length).toBeGreaterThanOrEqual(1);
+        expect(mermaidChunkRequests.length).toBeGreaterThanOrEqual(1);
+        expect(externalRequests).toEqual([]);
+        expect(fontRequests).toEqual([]);
+
+        const audit = await page.evaluate(() => {
+          const w = window as unknown as {
+            __xssExecuted?: boolean;
+            __cspViolations?: Array<{ directive: string; blockedURI: string }>;
+          };
+          const row = document.querySelector<HTMLElement>('[data-message-id="msg_math_mermaid"]');
+          if (!row) throw new Error("msg_math_mermaid missing");
+
+          const img = row.querySelector<HTMLImageElement>('img[data-mermaid-diagram="img"]');
+          const inlineMath = row.querySelectorAll('[data-math-inline="true"] math').length;
+          const blockMath = row.querySelector('[data-math-block="true"] math');
+          const artifactMath = row.querySelector(
+            '[data-inline-artifact-preview="art_math_md"] math',
+          );
+
+          return {
+            xssExecuted: Boolean(w.__xssExecuted),
+            cspMeta:
+              document
+                .querySelector('meta[http-equiv="Content-Security-Policy"]')
+                ?.getAttribute("content") ?? "",
+            criticalCspViolations: (w.__cspViolations ?? []).filter(
+              (v) => !v.directive.startsWith("style-src"),
+            ),
+            inlineMathCount: inlineMath,
+            hasBlockDisplay: blockMath?.getAttribute("display") === "block",
+            hasMfrac: Boolean(blockMath?.querySelector("mfrac")),
+            hasMsqrt: Boolean(blockMath?.querySelector("msqrt")),
+            hasArtifactMath: Boolean(artifactMath),
+            inlineSvgs: row.querySelectorAll('svg:not([aria-hidden="true"])').length,
+            offscreenContainers: document.querySelectorAll(".mermaid-offscreen").length,
+            scripts: row.querySelectorAll("script").length,
+            imgSrc: img?.getAttribute("src") ?? "",
+            imgComplete: Boolean(img?.complete && img.naturalWidth > 0),
+            fallbackText: row.querySelector('[data-mermaid-fallback="true"]')?.textContent ?? "",
+            rowText: row.textContent ?? "",
+          };
+        });
+
+        expect(audit.xssExecuted).toBe(false);
+        expect(audit.cspMeta).toContain("script-src 'self'");
+        expect(audit.cspMeta).toContain("style-src 'self'");
+        expect(audit.cspMeta).toContain("img-src 'self' blob:");
+        expect(audit.cspMeta).not.toContain("'unsafe-inline'");
+        expect(audit.cspMeta).not.toContain("'unsafe-eval'");
+        expect(audit.criticalCspViolations).toEqual([]);
+        expect(audit.scripts).toBe(0);
+        expect(audit.inlineSvgs).toBe(0);
+        expect(audit.offscreenContainers).toBe(0);
+        expect(audit.inlineMathCount).toBeGreaterThanOrEqual(1);
+        expect(audit.hasBlockDisplay).toBe(true);
+        expect(audit.hasMfrac).toBe(true);
+        expect(audit.hasMsqrt).toBe(true);
+        expect(audit.hasArtifactMath).toBe(true);
+        expect(audit.rowText).toContain("costs $5 and $10.");
+        expect(audit.imgSrc).toStartWith("blob:");
+        expect(audit.imgComplete).toBe(true);
+        expect(audit.fallbackText).toContain("A --> --> [broken");
+
+        // Tap Mermaid diagram to open lightbox, verify zoom toggle, blob download, focus trap, and Esc close.
+        await diagramImg.click();
+        const lightbox = page.locator('[data-testid="mermaid-lightbox"]');
+        await lightbox.waitFor({ state: "visible" });
+        const media = lightbox.locator('img[data-lightbox-media="img"]');
+        await media.waitFor({ state: "visible" });
+        expect(await media.getAttribute("src")).toStartWith("blob:");
+        expect(await media.getAttribute("data-zoomed")).toBe("false");
+
+        for (let i = 0; i < 4; i += 1) {
+          await page.keyboard.press("Tab");
+          expect(
+            await page.evaluate(() =>
+              Boolean(
+                document
+                  .querySelector('[data-testid="mermaid-lightbox"]')
+                  ?.contains(document.activeElement),
+              ),
+            ),
+          ).toBe(true);
+        }
+
+        await page.locator('[data-testid="lightbox-zoom-toggle"]').click();
+        expect(await media.getAttribute("data-zoomed")).toBe("true");
+        const downloadLink = page.locator('[data-testid="lightbox-download"]');
+        expect(await downloadLink.getAttribute("href")).toStartWith("blob:");
+        expect(await downloadLink.getAttribute("download")).toBe("mermaid-diagram.svg");
+
+        // Esc closes lightbox without stopping the active run.
+        await page.keyboard.press("Escape");
+        await lightbox.waitFor({ state: "detached" });
+        expect(
+          await page.locator('[data-testid="composer-action-button"]').getAttribute("data-action"),
+        ).toBe("stop");
+      },
+    );
+  }, 45000);
 });

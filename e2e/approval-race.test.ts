@@ -421,14 +421,14 @@ describe("E2E: Needs You dock, content-bound approvals, and question quick repli
           await replyBar.waitFor({ state: "detached", timeout: 5000 });
 
           const composerInput = deviceA.locator("#composer-input");
-          await composerInput.fill("Unrelated note while question stays open");
+          await composerInput.fill("Unrelated note while prompt stays open");
           await composerInput.press("Enter");
 
           // Wait for unrelated message to land in thread; question MUST still be open in dock!
           await deviceA.waitForFunction(
             () =>
               (document.querySelector('[data-testid="thread-items"]')?.textContent ?? "").includes(
-                "Unrelated note while question stays open",
+                "Unrelated note while prompt stays open",
               ),
             { timeout: 10000 },
           );

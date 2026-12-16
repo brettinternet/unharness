@@ -95,9 +95,31 @@ function unharnessPwaPlugin(config: ReturnType<typeof readWebServerConfig>): Plu
         "/icons/apple-touch-icon.png",
       ]);
 
-      for (const fileName of Object.keys(bundle)) {
+      // Precache only entry chunks, their static imports, and non-JS assets (e.g. CSS).
+      // Lazy async chunks (syntax highlighter, MathML, Mermaid) are cached on demand by sw.js.
+      const staticChunks = new Set<string>();
+      const collectStaticImports = (fileName: string) => {
+        if (staticChunks.has(fileName)) return;
+        const item = bundle[fileName];
+        if (item?.type !== "chunk") return;
+        staticChunks.add(fileName);
+        for (const dep of item.imports) {
+          collectStaticImports(dep);
+        }
+      };
+
+      for (const [fileName, item] of Object.entries(bundle)) {
         if (fileName.endsWith(".map")) continue;
-        precache.add(`/${fileName}`);
+        if (item.type === "chunk") {
+          if (item.isEntry) {
+            collectStaticImports(fileName);
+          }
+        } else {
+          precache.add(`/${fileName}`);
+        }
+      }
+      for (const chunkFile of staticChunks) {
+        precache.add(`/${chunkFile}`);
       }
 
       const sortedUrls = Array.from(precache).sort();
