@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { jsonResponse, problemResponse } from "@unharness/protocol/server";
-import { type FetchLike, transcribeAudio, UspApiError } from "../lib/api";
+import { type FetchLike, UspApiError } from "../lib/api";
 import { sendOrQueueMessage } from "../lib/outbox";
 import {
   acquireVoiceWakeLock,
@@ -11,6 +11,7 @@ import {
   SPEECH_AUDIO_CONSTRAINTS,
   selectSupportedAudioMimeType,
   startVoiceRecording,
+  transcribeAudio,
   voiceRecordingFilename,
   type WakeLockDocumentLike,
   type WakeLockNavigatorLike,

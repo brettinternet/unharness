@@ -6,7 +6,6 @@ import {
   useRef,
   useState,
 } from "react";
-import { transcribeAudio } from "../lib/api";
 import {
   deletePersistedFailedVoice,
   loadPersistedFailedVoice,
@@ -18,6 +17,7 @@ import {
   formatRecordingDuration,
   type RecordedAudio,
   startVoiceRecording,
+  transcribeAudio,
   type VoiceRecordingSession,
   type VoiceWakeLockHandle,
   voiceRecordingFilename,

@@ -1,16 +1,19 @@
-import { assertSecureUspUrl, UspTransportError } from "@unharness/protocol";
+import {
+  assertSecureUspUrl,
+  type PairResponse,
+  PairResponseSchema,
+  UspTransportError,
+} from "@unharness/protocol";
+import { buildHomeEndpoint, type FetchLike, readProblem, UspApiError } from "./api";
+import { extractPairingCodeFromHash } from "./pairing-boot";
 
-export interface LocationLike {
-  readonly href: string;
-  readonly origin: string;
-  readonly pathname: string;
-  readonly search: string;
-  readonly hash: string;
-}
-
-export interface HistoryLike {
-  replaceState(data: unknown, unused: string, url?: string | URL | null): void;
-}
+export {
+  checkHomeOriginTransport,
+  consumePairingFragment,
+  extractPairingCodeFromHash,
+  type HistoryLike,
+  type LocationLike,
+} from "./pairing-boot";
 
 export type ParsedPairingInput =
   | { ok: true; code: string }
@@ -20,59 +23,70 @@ export type ParsedPairingInput =
       message: string;
     };
 
-/**
- * Extract the pairing code from a URL fragment (`#pair=<code>`).
- * Returns `null` when absent or empty.
- */
-export function extractPairingCodeFromHash(hash: string): string | null {
-  const raw = hash.startsWith("#") ? hash.slice(1) : hash;
-  if (raw.trim() === "") {
-    return null;
-  }
-  const params = new URLSearchParams(raw);
-  const code = params.get("pair")?.trim();
-  return code && code.length > 0 ? code : null;
-}
-
-/**
- * Read `#pair=<code>` from `location.hash` and immediately strip it from browser history
- * via `history.replaceState` so the single-use secret never lingers in the URL bar or history.
- */
-export function consumePairingFragment(
-  location: LocationLike,
-  history: HistoryLike,
-): string | null {
-  const code = extractPairingCodeFromHash(location.hash);
-  if (code === null) {
-    return null;
-  }
-
-  const raw = location.hash.startsWith("#") ? location.hash.slice(1) : location.hash;
-  const params = new URLSearchParams(raw);
-  params.delete("pair");
-  const remaining = params.toString();
-  const nextUrl = `${location.pathname}${location.search}${remaining.length > 0 ? `#${remaining}` : ""}`;
-  history.replaceState(null, "", nextUrl);
-  return code;
-}
-
-/**
- * Validate that the home backend origin satisfies USP transport security:
- * HTTPS required for all non-loopback hosts; plaintext HTTP allowed only on
- * `127.0.0.1`, `[::1]`, or `localhost`.
- */
-export function checkHomeOriginTransport(
+export async function pairHomeBackend(
   origin: string,
-): { ok: true; url: URL } | { ok: false; message: string } {
-  try {
-    const url = assertSecureUspUrl(origin);
-    return { ok: true, url };
-  } catch (err) {
-    if (err instanceof UspTransportError) {
-      return { ok: false, message: err.message };
-    }
-    return { ok: false, message: "Invalid backend origin" };
+  input: { code: string; deviceName: string },
+  fetchFn: FetchLike = fetch,
+): Promise<PairResponse> {
+  const url = buildHomeEndpoint(origin, "/pair");
+  const response = await fetchFn(url, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "application/json",
+    },
+    body: JSON.stringify({
+      code: input.code,
+      device_name: input.deviceName,
+      credential: "cookie",
+    }),
+  });
+
+  if (!response.ok) {
+    const problem = await readProblem(response);
+    throw new UspApiError(
+      response.status,
+      problem?.code ?? "pairing_invalid",
+      problem?.detail ?? problem?.title ?? "Pairing link expired or invalid",
+      problem,
+    );
   }
+
+  const json: unknown = await response.json();
+  const parsed = PairResponseSchema.safeParse(json);
+  if (!parsed.success) {
+    throw new UspApiError(502, "invalid_response", "Invalid /usp/v1/pair payload from backend");
+  }
+  return parsed.data;
+}
+
+export async function unpairHomeBackend(
+  origin: string,
+  fetchFn: FetchLike = fetch,
+): Promise<"revoked" | "already_unauthenticated"> {
+  const url = buildHomeEndpoint(origin, "/devices/current");
+  const response = await fetchFn(url, {
+    method: "DELETE",
+    credentials: "same-origin",
+    headers: { Accept: "application/json" },
+  });
+
+  if (response.status === 401) {
+    return "already_unauthenticated";
+  }
+
+  if (!response.ok) {
+    const problem = await readProblem(response);
+    throw new UspApiError(
+      response.status,
+      problem?.code ?? "revoke_failed",
+      problem?.detail ?? problem?.title ?? `Unpair failed (HTTP ${response.status})`,
+      problem,
+    );
+  }
+
+  return "revoked";
 }
 
 /**

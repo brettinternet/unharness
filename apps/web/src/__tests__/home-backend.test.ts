@@ -6,7 +6,8 @@ import {
   jsonResponse,
   problemResponse,
 } from "@unharness/protocol/server";
-import { fetchHomeInfo, pairHomeBackend, unpairHomeBackend } from "../lib/api";
+import { fetchHomeInfo } from "../lib/api";
+import { pairHomeBackend, unpairHomeBackend } from "../lib/pairing";
 import { DEFAULT_SESSION_ID, useAppStore } from "../state/store";
 
 describe("home backend cookie pairing, revocation, and backend-keyed state", () => {

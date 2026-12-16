@@ -1,15 +1,10 @@
 import { lazy, Suspense, useCallback, useEffect, useRef } from "react";
 import { Shell } from "./components/Shell";
-import { fetchHomeInfo, pairHomeBackend, UspApiError, unpairHomeBackend } from "./lib/api";
-import { hydrateDraftEdits } from "./lib/artifacts";
+import { fetchHomeInfo, UspApiError } from "./lib/api";
+import { hydrateDraftEdits } from "./lib/artifact-helpers";
+import { consumeOpenTargetFragment, type OpenTarget } from "./lib/open-target";
 import { flushOutboxForBackend } from "./lib/outbox";
-import {
-  checkHomeOriginTransport,
-  consumePairingFragment,
-  detectDeviceName,
-  parsePairingInput,
-} from "./lib/pairing";
-import { consumeOpenTargetFragment, type OpenTarget } from "./lib/push";
+import { checkHomeOriginTransport, consumePairingFragment } from "./lib/pairing-boot";
 import { type AppRoute, getRouteSessionId, navigateAppRoute, parseAppRoute } from "./lib/router";
 import { consumeColdStartSnapshot, purgeBackendStorage, savePersistedBackend } from "./lib/storage";
 import { BackendStreamManager } from "./lib/stream-manager";
@@ -51,6 +46,7 @@ export function App() {
     store.setPairError(null);
 
     try {
+      const { detectDeviceName, pairHomeBackend } = await import("./lib/pairing");
       const pairRes = await pairHomeBackend(origin, {
         code,
         deviceName: detectDeviceName(),
@@ -304,13 +300,14 @@ export function App() {
   }, [phase, homeBackendId, homeBackendOrigin]);
 
   const handleManualPair = useCallback(
-    (rawInput: string) => {
+    async (rawInput: string) => {
+      const { parsePairingInput } = await import("./lib/pairing");
       const parsed = parsePairingInput(rawInput, window.location.origin);
       if (!parsed.ok) {
         useAppStore.getState().setPairError(parsed.message);
         return;
       }
-      void exchangePairingCode(parsed.code);
+      await exchangePairingCode(parsed.code);
     },
     [exchangePairingCode],
   );
@@ -339,6 +336,7 @@ export function App() {
     try {
       streamManagerRef.current?.close();
       streamManagerRef.current = null;
+      const { unpairHomeBackend } = await import("./lib/pairing");
       await unpairHomeBackend(window.location.origin);
       await purgeBackendStorage(homeBackendId);
       useAppStore.getState().purgeBackend(homeBackendId);

@@ -8,7 +8,7 @@ import {
 import { hasDurableMessageByKey } from "../state/reducer";
 import { useAppStore } from "../state/store";
 import { type FetchLike, sendSessionMessage, UspApiError } from "./api";
-import { restoreComposerAttachments } from "./attachments";
+import { restoreComposerAttachments } from "./attachment-helpers";
 import {
   deletePersistedOutboxItem,
   loadPersistedOutbox,

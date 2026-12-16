@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { copyTextToClipboard } from "./artifacts";
+import { copyTextToClipboard } from "./artifact-helpers";
 
 const COPIED_MS = 1600;
 

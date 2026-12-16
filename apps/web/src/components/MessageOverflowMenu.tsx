@@ -1,5 +1,5 @@
 import { Fragment, type ReactNode, type RefObject, useEffect } from "react";
-import { canNativeShare, shareMessageText } from "../lib/thread-ergonomics";
+import { canNativeShare, shareMessageText } from "../lib/markdown-export";
 import { CheckIcon, CopyIcon, MarkdownIcon, ShareIcon, TrashIcon } from "./Icons";
 
 export interface MessageOverflowPopoverProps {
