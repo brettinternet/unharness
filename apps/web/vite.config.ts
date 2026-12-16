@@ -123,10 +123,17 @@ function unharnessPwaPlugin(config: ReturnType<typeof readWebServerConfig>): Plu
       }
 
       const sortedUrls = Array.from(precache).sort();
-      const versionHash = createHash("sha256")
-        .update(sortedUrls.join("\n"))
-        .digest("hex")
-        .slice(0, 12);
+      const hasher = createHash("sha256");
+      for (const url of sortedUrls) {
+        hasher.update(url).update("\0");
+        const relativePath = url === "/" ? "index.html" : url.replace(/^\/+/, "");
+        const assetPath = resolve(outDir, relativePath);
+        if (existsSync(assetPath)) {
+          hasher.update(readFileSync(assetPath));
+        }
+        hasher.update("\0");
+      }
+      const versionHash = hasher.digest("hex").slice(0, 12);
 
       const originalSw = readFileSync(swPath, "utf8");
       const updatedSw = originalSw
