@@ -591,4 +591,34 @@ describe("Inline emphasis with code spans, nested asterisks, and <details> discl
     expect(html).not.toMatch(/<script\b/i);
     expect(html).not.toContain("alert(1)");
   });
+
+  test("marks wide top-level code blocks and tables for desktop breakout while keeping narrow and nested blocks contained", () => {
+    const wideCode = [
+      "```ts",
+      "const veryLongConfigurationLineThatExceedsTheStandardProseColumnWidthEasily = true;",
+      "```",
+    ].join("\n");
+    expect(renderMd(wideCode)).toContain('data-breakout="true"');
+
+    const narrowCode = ["```ts", "const x = 1;", "```"].join("\n");
+    expect(renderMd(narrowCode)).not.toContain('data-breakout="true"');
+
+    const wideTable = [
+      "| Service | Region | Latency P50 | Latency P99 | Error Rate | Status |",
+      "| --- | --- | ---: | ---: | ---: | --- |",
+      "| gateway | us-west-2 | 12ms | 44ms | 0.01% | healthy |",
+    ].join("\n");
+    expect(renderMd(wideTable)).toContain('data-breakout="true"');
+
+    const narrowTable = ["| Key | Value |", "| --- | --- |", "| a | 1 |"].join("\n");
+    expect(renderMd(narrowTable)).not.toContain('data-breakout="true"');
+
+    const nestedWideCode = [
+      "> [!NOTE]",
+      "> ```ts",
+      "> const veryLongConfigurationLineInsideACalloutShouldStayContainedWithinCallout = true;",
+      "> ```",
+    ].join("\n");
+    expect(renderMd(nestedWideCode)).not.toContain('data-breakout="true"');
+  });
 });

@@ -19,14 +19,20 @@ import {
   filterSessionLinks,
 } from "../lib/artifact-index";
 import {
+  buildSplitDiffRows,
   clampLightboxPan,
+  computeDiffHash,
   computePinchTransform,
   countJsonNodes,
   detectDelimitedFormat,
   formatJsonPath,
+  groupDiffLinesByFile,
+  loadViewedDiffFiles,
   parseDelimitedText,
   parseEnhancedDiff,
   parseJsonForTree,
+  resolveDiffLayout,
+  saveViewedDiffFiles,
   serializeJsonNodeValue,
   sortTableRows,
 } from "../lib/artifact-viewers";
@@ -584,6 +590,46 @@ describe("ArtifactViewer rich renderers (JSON tree, CSV/TSV table, enhanced diff
     expect(markup).toContain('data-diff-old-line="11"');
     expect(markup).toContain('data-diff-new-line="11"');
     expect(markup).toContain('data-diff-word-change="true"');
+    expect(markup).toContain('data-testid="diff-viewed-summary"');
+    expect(markup).toContain("0/2 viewed");
+    expect(markup).toContain('data-testid="diff-layout-toggle"');
+    expect(markup).toContain('data-testid="diff-file-viewed-0"');
+    expect(markup).toContain('data-testid="diff-file-viewed-1"');
+
+    // Split rows pair contiguous remove/add runs and keep context/meta rows aligned.
+    const sections = groupDiffLinesByFile(parsed);
+    expect(sections).toHaveLength(2);
+    const splitRows = buildSplitDiffRows(sections[0]?.lines ?? []);
+    const pairedChange = splitRows.find(
+      (r) => r.kind === "pair" && r.left?.kind === "remove" && r.right?.kind === "add",
+    );
+    expect(pairedChange).toBeDefined();
+    expect(resolveDiffLayout("auto", 800)).toBe("split");
+    expect(resolveDiffLayout("auto", 500)).toBe("unified");
+    expect(resolveDiffLayout("unified", 1000)).toBe("unified");
+    expect(resolveDiffLayout("split", 400)).toBe("split");
+
+    // Viewed state persists locally by diff hash.
+    const g = globalThis as unknown as Record<string, unknown>;
+    const prevStorage = g.localStorage;
+    const store = new Map<string, string>();
+    g.localStorage = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => void store.set(k, v),
+      removeItem: (k: string) => void store.delete(k),
+    };
+    try {
+      const hash = computeDiffHash(multiFileDiff, "art_diff_1");
+      expect(computeDiffHash(multiFileDiff, "art_diff_1")).toBe(hash);
+      expect(computeDiffHash(`${multiFileDiff}\n+extra`, "art_diff_1")).not.toBe(hash);
+      expect(loadViewedDiffFiles(hash).size).toBe(0);
+      saveViewedDiffFiles(hash, new Set(["0:src/a.ts"]));
+      expect(Array.from(loadViewedDiffFiles(hash))).toEqual(["0:src/a.ts"]);
+      saveViewedDiffFiles(hash, new Set());
+      expect(loadViewedDiffFiles(hash).size).toBe(0);
+    } finally {
+      g.localStorage = prevStorage;
+    }
   });
 
   test("lightbox pinch-zoom and pan math clamps scale and offsets cleanly", () => {

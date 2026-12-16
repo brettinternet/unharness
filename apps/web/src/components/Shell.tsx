@@ -571,9 +571,9 @@ export function Shell({
             aria-label="Thread"
             aria-live="off"
             {...threadSwipeHandlers}
-            className="thread-scroll-container min-h-0 flex-1 overflow-y-auto overscroll-contain"
+            className="thread-scroll-container min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain"
           >
-            <div className="mx-auto flex min-h-full w-full max-w-[var(--column-max-width)] flex-col px-3 py-4 sm:px-4">
+            <div className="mx-auto flex min-h-full w-full max-w-[var(--column-max-width)] flex-col px-3 py-[var(--thread-pad-y)] sm:px-4">
               <ThreadView
                 backendId={backend.backendId}
                 origin={backend.origin}

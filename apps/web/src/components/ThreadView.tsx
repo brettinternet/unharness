@@ -613,7 +613,7 @@ export const ThreadView = memo(function ThreadView({
       data-window-start={effectiveStart}
       data-window-end={effectiveEnd}
       data-has-more-history={thread?.hasMoreHistory ? "true" : "false"}
-      className="relative flex flex-col gap-5"
+      className="relative flex flex-col gap-[var(--thread-row-gap)]"
     >
       {hasFoldedHistory ? (
         <div className="flex justify-center">

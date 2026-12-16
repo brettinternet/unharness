@@ -84,7 +84,10 @@ Mobile                               Desktop (>1 session + artifact open)
   it for fast follow-up steering. Markdown supports nested ordered/unordered lists, GFM task lists
   (`- [ ]` / `- [x]`), GitHub-style callouts (`> [!NOTE]`, `> [!TIP]`, `> [!WARNING]`), and
   column-aligned tables with Copy CSV/TSV actions and a horizontal-scroll affordance on narrow
-  screens, while strictly enforcing zero raw HTML and zero remote requests. Fenced code blocks (and
+  screens, while strictly enforcing zero raw HTML and zero remote requests. On wide desktop
+  viewports, wide fenced code blocks and Markdown tables break out cleanly past the centered
+  `46rem` prose column (centered on it, bounded to the thread container so no horizontal overflow
+  occurs), while mobile layout stays unchanged. Fenced code blocks (and
   `json` artifacts) syntax-highlight via a lazy-loaded chunk using light/dark CSS tokens, with a
   language + word-wrap + copy header bar and automatic collapse (with an explicit expand control) on
   snippets longer than 40 lines so long outputs do not bury mobile threads. Inline (`$...$`) and
@@ -140,8 +143,10 @@ briefing`) so unsolicited content is never mistaken for a reply. Messages that a
   multi-media messages. Textual artifacts (`diff`, `markdown`, `json`, `text`) with a bounded
   `inline_preview` render compact preview cards with Open and full-screen expand controls; opening
   in `ArtifactViewer` provides a collapsible JSON tree (with node counts, copy path/value, and raw
-  toggle), sortable CSV/TSV table rendering for `text/csv` and TSV artifacts, and unified diffs with
-  line numbers, intra-line word highlights, and multi-file jump navigation. Binary and non-text
+  toggle), sortable CSV/TSV table rendering for `text/csv` and TSV artifacts, and enhanced diffs
+  with line numbers, intra-line word highlights, multi-file jump navigation, per-file `Viewed`
+  folding persisted locally by diff hash with an `X/Y viewed` summary, `Auto` / `Unified` / `Split`
+  layout switching on wide screens, and `j`/`k`/`v` keyboard navigation. Binary and non-text
   artifacts (`application/pdf`, `application/octet-stream`, `application/zip`, `audio/*`, `video/*`,
   etc.) never fall through to UTF-8 text decoding and instead render a safe metadata and Blob
   Download card. Declarative `card` artifacts (`application/vnd.unharness.card+json`) render
@@ -319,7 +324,10 @@ ordinary state, not an error screen.
 - **Motion only for state change** (drawer/sheet/Settings transitions, jump-to-latest pill,
   activity line expand, card collapse on resolve), compositor-only (`transform`/`opacity`) at most
   150 ms, and none under `prefers-reduced-motion`. Light and dark follow the system by default, with
-  an optional explicit Light or Dark override in Settings.
+  an optional explicit Light or Dark override (using a reduced-motion-safe circular
+  `document.startViewTransition` reveal from the tap point), an optional Warm dark reading surface
+  variant, and rem/token-backed Text size (`Small` / `Default` / `Large`) and Density (`Comfortable`
+  / `Compact`) controls in Settings → Appearance.
 - **App icon:** Layered Glass Panes icon rendered locally across vector favicon, 180 px
   `apple-touch-icon`, standard 192/512 px, and maskable 512 px PWA assets.
 - **Accessible by default:** 44 pt minimum touch targets, a visually hidden `Skip to composer`
@@ -329,15 +337,16 @@ ordinary state, not an error screen.
 
 ## 11. Keyboard
 
-| Key           | Action                                               |
-| ------------- | ---------------------------------------------------- |
-| `Enter`       | Send; steer while a run is active                    |
-| `Shift+Enter` | Newline                                              |
-| `Opt+Enter`   | Queue a follow-up                                    |
-| `Cmd+.`       | Stop the run                                         |
-| `/`           | Focus composer and list commands                     |
-| `Cmd+F`       | Search in thread                                     |
-| `Cmd+K`       | Command palette (sessions & quick actions)           |
-| `Cmd+Shift+Y` | Focus the Needs You dock                             |
-| `↑` / `↓`     | Move through Needs You items when the dock has focus |
-| `Esc`         | Close an overlay; never stops a run                  |
+| Key             | Action                                                      |
+| --------------- | ----------------------------------------------------------- |
+| `Enter`         | Send; steer while a run is active                           |
+| `Shift+Enter`   | Newline                                                     |
+| `Opt+Enter`     | Queue a follow-up                                           |
+| `Cmd+.`         | Stop the run                                                |
+| `/`             | Focus composer and list commands                            |
+| `Cmd+F`         | Search in thread                                            |
+| `Cmd+K`         | Command palette (sessions & quick actions)                  |
+| `Cmd+Shift+Y`   | Focus the Needs You dock                                    |
+| `↑` / `↓`       | Move through Needs You items when the dock has focus        |
+| `j` / `k` / `v` | Next/previous diff file and toggle Viewed in ArtifactViewer |
+| `Esc`           | Close an overlay; never stops a run                         |
