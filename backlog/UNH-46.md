@@ -1,11 +1,11 @@
 ---
 id: UNH-46
 title: Filter raw tool-output dumps from default Artifacts index and add session Links tab
-status: todo
+status: done
 priority: high
 blocked_by: [UNH-42, UNH-44, UNH-45]
 created: 2026-12-16T03:56:18Z
-updated: 2026-12-16T03:56:18Z
+updated: 2026-12-16T04:29:34Z
 ---
 
 Make the session index sheet genuinely useful for referencing artifacts and shared links without raw JSON clutter or header bloat:
@@ -21,14 +21,22 @@ Scope: `apps/web/src/lib/artifact-index.ts`, `apps/web/src/components/ArtifactIn
 
 ## Acceptance criteria
 
-- [ ] Raw tool-output overflow artifacts referenced only by activity/tool steps (e.g. `web_search output` JSON) are excluded from the default Artifacts index while remaining openable from their expanded activity step.
-- [ ] `buildSessionLinkIndex` extracts and deduplicates safe `http:`/`https:` links from settled messages newest-first with label, host, stripped `displayHost`, and `rowKey`.
-- [ ] `ArtifactIndexSheet` displays Artifacts and Links tabs (with filter, direct external open, and `Jump` to message row) behind the existing single `LayersIcon` header trigger.
-- [ ] Unit tests in `apps/web/src/__tests__/artifacts.test.ts` cover tool-output exclusion, link extraction/dedup/filtering, and sheet behavior, and `docs/design.md` is updated.
+- [x] Raw tool-output overflow artifacts referenced only by activity/tool steps (e.g. `web_search output` JSON) are excluded from the default Artifacts index while remaining openable from their expanded activity step.
+  Evidence: bun test apps/web/src/__tests__/artifacts.test.ts (21 pass, 0 fail): excludes activity-only tool-output artifacts from buildSessionArtifactIndex while keeping them openable via ActivityLine.
+- [x] `buildSessionLinkIndex` extracts and deduplicates safe `http:`/`https:` links from settled messages newest-first with label, host, stripped `displayHost`, and `rowKey`.
+  Evidence: bun test apps/web/src/__tests__/artifacts.test.ts (21 pass, 0 fail): buildSessionLinkIndex extracts safe http/https links from settled message Markdown, strips www. via formatDisplayHost, deduplicates by href keeping newest occurrence, and orders newest-first.
+- [x] `ArtifactIndexSheet` displays Artifacts and Links tabs (with filter, direct external open, and `Jump` to message row) behind the existing single `LayersIcon` header trigger.
+  Evidence: bun test apps/web/src/__tests__/artifacts.test.ts (21 pass) & task ci (36/36 e2e pass, initial JS bundle 147.53 KB gzip < 150 KB): ArtifactIndexSheet renders segmented Artifacts/Links tabs with per-tab filtering, safe external links, displayHost pill, and Jump behind the single LayersIcon trigger.
+- [x] Unit tests in `apps/web/src/__tests__/artifacts.test.ts` cover tool-output exclusion, link extraction/dedup/filtering, and sheet behavior, and `docs/design.md` is updated.
+  Evidence: bun test apps/web/src/__tests__/artifacts.test.ts (21 pass, 0 fail) & docs/design.md §2 updated and formatted cleanly in commit 015988c.
 
 ## Definition of done
 
-- [ ] task ci passes on the final commit
-- [ ] Every checked acceptance criterion has --evidence naming the verification command and its result
-- [ ] No test was deleted, skipped, or weakened
-- [ ] User-visible behavior or protocol changes are reflected in README.md or docs/ in the same change
+- [x] task ci passes on the final commit
+  Evidence: task ci passed on final commit 015988c (check:web-bundle 147.53 KB gzip, protocol 69/69, web 124/124, reference-server 17/17, e2e 36/36).
+- [x] Every checked acceptance criterion has --evidence naming the verification command and its result
+  Evidence: All 4 acceptance criteria checked with concrete verification commands and pass counts.
+- [x] No test was deleted, skipped, or weakened
+  Evidence: git diff confirms 3 new tests added in apps/web/src/__tests__/artifacts.test.ts and 0 tests deleted, skipped, or weakened.
+- [x] User-visible behavior or protocol changes are reflected in README.md or docs/ in the same change
+  Evidence: Updated docs/design.md §2 in commit 015988c to document the unified Artifacts & Links index and tool-output exclusion.
