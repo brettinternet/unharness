@@ -35,6 +35,18 @@ export function getFocusableElements(container: HTMLElement): HTMLElement[] {
   return candidates.filter((el) => el.tabIndex >= 0 && isFocusableVisible(el));
 }
 
+/** Choose the element to focus when a focus trap activates. */
+export function resolveInitialFocusTarget(
+  container: HTMLElement,
+  initialFocus: "first" | "container" = "first",
+): HTMLElement {
+  if (initialFocus === "container") {
+    return container;
+  }
+  const focusables = getFocusableElements(container);
+  return focusables[0] ?? container;
+}
+
 /**
  * Constrain `Tab` / `Shift+Tab` navigation inside `container`.
  * Returns `true` when the keydown event was intercepted.
@@ -86,6 +98,11 @@ export interface UseFocusTrapOptions {
   fallbackFocusSelector?: string;
   /** Optional key that changes when the container element swaps while staying active. */
   focusKey?: string;
+  /**
+   * Element to focus when the trap activates (default: `"first"` focusable descendant).
+   * Pass `"container"` on touch devices to avoid auto-focusing text inputs and raising the soft keyboard.
+   */
+  initialFocus?: "first" | "container";
 }
 
 /**
@@ -94,7 +111,13 @@ export interface UseFocusTrapOptions {
  */
 export function useFocusTrap(
   containerRef: RefObject<HTMLElement | null>,
-  { active, paused = false, fallbackFocusSelector, focusKey }: UseFocusTrapOptions,
+  {
+    active,
+    paused = false,
+    fallbackFocusSelector,
+    focusKey,
+    initialFocus = "first",
+  }: UseFocusTrapOptions,
 ): void {
   const previousFocusRef = useRef<HTMLElement | null>(null);
   const wasActiveRef = useRef(false);
@@ -146,9 +169,7 @@ export function useFocusTrap(
 
     const current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     if (!current || !container.contains(current)) {
-      const focusables = getFocusableElements(container);
-      const target = focusables[0] ?? container;
-      target.focus();
+      resolveInitialFocusTarget(container, initialFocus).focus();
     }
 
     const onKeyDown = (event: KeyboardEvent) => {
@@ -161,7 +182,7 @@ export function useFocusTrap(
     return () => {
       document.removeEventListener("keydown", onKeyDown, true);
     };
-  }, [active, containerRef, focusKey, paused]);
+  }, [active, containerRef, focusKey, initialFocus, paused]);
 }
 
 /** Focus the first navigable Needs You item in the dock for ArrowUp/ArrowDown traversal. */

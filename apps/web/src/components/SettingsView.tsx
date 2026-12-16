@@ -8,7 +8,11 @@ import {
   useState,
 } from "react";
 import { useFocusTrap } from "../lib/a11y";
-import { createInteractiveDragHandlers, getEdgeSwipeGuardPx } from "../lib/gestures";
+import {
+  createInteractiveDragHandlers,
+  getEdgeSwipeGuardPx,
+  readElementTransformOffset,
+} from "../lib/gestures";
 import {
   disablePushNotifications,
   enablePushNotifications,
@@ -309,11 +313,12 @@ export function SettingsView({
         canStart: () => !confirmOpen && !window.matchMedia("(min-width: 768px)").matches,
         getMaxDistance: () =>
           settingsDialogRef.current?.getBoundingClientRect().width || window.innerWidth || 390,
-        onDragStart: () => {
+        getInitialOffset: () => readElementTransformOffset(settingsDialogRef.current, "x"),
+        onDragStart: (offsetPx) => {
           const el = settingsDialogRef.current;
           if (el) {
             el.dataset.dragging = "true";
-            el.style.transform = "translate3d(0, 0, 0)";
+            el.style.transform = `translate3d(${offsetPx}px, 0, 0)`;
           }
         },
         onDragMove: (offsetPx) => {

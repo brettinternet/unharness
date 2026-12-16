@@ -1,15 +1,20 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import type { TouchEvent as ReactTouchEvent } from "react";
+import { SessionPalette, shouldAutofocusPaletteInput } from "../components/SessionPalette";
+import { resolveInitialFocusTarget } from "../lib/a11y";
 import {
   attachStandaloneEdgeSwipeGuard,
   createInteractiveDragHandlers,
   getEdgeSwipeGuardPx,
+  readElementTransformOffset,
 } from "../lib/gestures";
 import {
   attachNonPassiveTouchMoveGuard,
   attachScrollableSheetDragGuard,
   createIsolatedSheetDragHandlers,
+  readSheetTransformOffset,
 } from "../lib/sheet-touch";
+import { installTouchFeedback, TOUCH_PRESS_SLOP_PX } from "../lib/touch-feedback";
 
 function touchEvent(x: number, y: number, target?: unknown): ReactTouchEvent<HTMLElement> {
   const point = { clientX: x, clientY: y };
@@ -22,6 +27,8 @@ function touchEvent(x: number, y: number, target?: unknown): ReactTouchEvent<HTM
 }
 
 const originalWindow = globalThis.window;
+const originalDocument = globalThis.document;
+const originalDOMMatrixReadOnly = globalThis.DOMMatrixReadOnly;
 
 afterEach(() => {
   if (originalWindow === undefined) {
@@ -29,6 +36,18 @@ afterEach(() => {
     delete globalThis.window;
   } else {
     globalThis.window = originalWindow;
+  }
+  if (originalDocument === undefined) {
+    // @ts-expect-error test cleanup
+    delete globalThis.document;
+  } else {
+    globalThis.document = originalDocument;
+  }
+  if (originalDOMMatrixReadOnly === undefined) {
+    // @ts-expect-error test cleanup
+    delete globalThis.DOMMatrixReadOnly;
+  } else {
+    globalThis.DOMMatrixReadOnly = originalDOMMatrixReadOnly;
   }
 });
 
@@ -283,5 +302,362 @@ describe("mobile sheet non-passive touchmove guards", () => {
 
     detach();
     expect(el.getListeners("touchstart")).toHaveLength(0);
+  });
+});
+
+describe("mid-flight DOMMatrixReadOnly transform offset pickup", () => {
+  class FakeDOMMatrixReadOnly {
+    m41 = 0;
+    m42 = 0;
+    constructor(transform: string) {
+      const m = transform.match(/matrix\(([^)]+)\)/);
+      if (m?.[1]) {
+        const parts = m[1].split(",").map((s) => Number(s.trim()));
+        this.m41 = parts[4] ?? 0;
+        this.m42 = parts[5] ?? 0;
+      }
+    }
+  }
+
+  it("readElementTransformOffset reads live x/y translation via DOMMatrixReadOnly", () => {
+    globalThis.DOMMatrixReadOnly = FakeDOMMatrixReadOnly as unknown as typeof DOMMatrixReadOnly;
+    const transforms = new Map<unknown, string>();
+    globalThis.window = {
+      getComputedStyle: (el: unknown) => ({ transform: transforms.get(el) ?? "none" }),
+    } as unknown as Window & typeof globalThis;
+
+    const drawerEl = {} as Element;
+    const sheetEl = {} as Element;
+    transforms.set(drawerEl, "matrix(1, 0, 0, 1, -120, 0)");
+    transforms.set(sheetEl, "matrix(1, 0, 0, 1, 0, 140)");
+
+    expect(readElementTransformOffset(drawerEl, "x")).toBe(-120);
+    expect(readElementTransformOffset(sheetEl, "y")).toBe(140);
+    expect(readSheetTransformOffset(sheetEl, "y", "positive")).toBe(140);
+    expect(readElementTransformOffset({} as Element, "x")).toBe(0);
+    expect(readElementTransformOffset(null, "y")).toBe(0);
+  });
+
+  it("picks up an animating drawer or Settings view mid-transition with no jump", () => {
+    const starts: Array<[number, number]> = [];
+    const moves: Array<[number, number]> = [];
+    const ends: Array<[boolean, number]> = [];
+
+    // Drawer mid-transition at 120px toward closed (out of 280px).
+    const handlers = createInteractiveDragHandlers({
+      axis: "x",
+      direction: "negative",
+      getMaxDistance: () => 280,
+      getInitialOffset: () => 120,
+      velocityThreshold: 10,
+      onDragStart: (offset, progress) => {
+        starts.push([offset, progress]);
+      },
+      onDragMove: (offset, progress) => {
+        moves.push([offset, progress]);
+      },
+      onDragEnd: (committed, offset) => {
+        ends.push([committed, offset]);
+      },
+    });
+
+    // Grab mid-flight and drag 20px further left -> continues from 120px to 140px with no snap to 0.
+    handlers.onTouchStart(touchEvent(200, 180));
+    handlers.onTouchMove(touchEvent(180, 180));
+    handlers.onTouchEnd(touchEvent(180, 180));
+
+    expect(starts).toEqual([[120, 120 / 280]]);
+    expect(moves).toEqual([[140, 140 / 280]]);
+    expect(ends).toEqual([[true, 140]]);
+
+    // Grab mid-flight (120px) and pull 80px BACK toward open -> offset drops to 40px and snaps open.
+    handlers.onTouchStart(touchEvent(120, 180));
+    handlers.onTouchMove(touchEvent(200, 180));
+    handlers.onTouchEnd(touchEvent(200, 180));
+
+    expect(moves.at(-1)?.[0]).toBe(40);
+    expect(ends.at(-1)).toEqual([false, 40]);
+  });
+
+  it("createIsolatedSheetDragHandlers reads live DOMMatrixReadOnly y-offset from getElement", () => {
+    globalThis.DOMMatrixReadOnly = FakeDOMMatrixReadOnly as unknown as typeof DOMMatrixReadOnly;
+    const sheetEl = {} as Element;
+    globalThis.window = {
+      getComputedStyle: () => ({ transform: "matrix(1, 0, 0, 1, 0, 110)" }),
+    } as unknown as Window & typeof globalThis;
+
+    const starts: number[] = [];
+    const moves: number[] = [];
+    const handlers = createIsolatedSheetDragHandlers({
+      axis: "y",
+      direction: "positive",
+      getElement: () => sheetEl,
+      getMaxDistance: () => 400,
+      onDragStart: (offset) => starts.push(offset),
+      onDragMove: (offset) => moves.push(offset),
+      onDragEnd: () => {},
+    });
+
+    const mk = (x: number, y: number) => ({
+      ...touchEvent(x, y),
+      stopPropagation: () => {},
+    });
+
+    handlers.onTouchStart(mk(100, 200));
+    handlers.onTouchMove(mk(100, 230));
+    handlers.onTouchEnd(mk(100, 230));
+
+    expect(starts).toEqual([110]);
+    expect(moves).toEqual([140]);
+  });
+});
+
+describe("instant touch press feedback and hybrid sticky-hover cleanup", () => {
+  type EventHandler = (event: unknown) => void;
+
+  function createFakeTouchDom() {
+    const docListeners = new Map<string, EventHandler[]>();
+    const winListeners = new Map<string, EventHandler[]>();
+    const rootEl = { dataset: {} as Record<string, string> };
+
+    const doc = {
+      documentElement: rootEl,
+      addEventListener(type: string, listener: EventHandler) {
+        const list = docListeners.get(type) ?? [];
+        list.push(listener);
+        docListeners.set(type, list);
+      },
+      removeEventListener(type: string, listener: EventHandler) {
+        const list = docListeners.get(type) ?? [];
+        docListeners.set(
+          type,
+          list.filter((fn) => fn !== listener),
+        );
+      },
+      dispatch(type: string, event: Record<string, unknown> = {}) {
+        for (const fn of docListeners.get(type) ?? []) {
+          fn(event);
+        }
+      },
+    };
+
+    const win = {
+      addEventListener(type: string, listener: EventHandler) {
+        const list = winListeners.get(type) ?? [];
+        list.push(listener);
+        winListeners.set(type, list);
+      },
+      removeEventListener(type: string, listener: EventHandler) {
+        const list = winListeners.get(type) ?? [];
+        winListeners.set(
+          type,
+          list.filter((fn) => fn !== listener),
+        );
+      },
+      dispatch(type: string) {
+        for (const fn of winListeners.get(type) ?? []) {
+          fn({});
+        }
+      },
+    };
+
+    const makeControl = (opts?: { excluded?: boolean; disabled?: boolean }) => {
+      const el = {
+        dataset: {} as Record<string, string>,
+        disabled: opts?.disabled ?? false,
+        getAttribute: (name: string) =>
+          name === "aria-disabled" && opts?.disabled ? "true" : null,
+        matches: () => Boolean(opts?.excluded),
+        closest: () => el,
+      };
+      return el;
+    };
+
+    return { doc, win, rootEl, makeControl };
+  }
+
+  it("applies data-touch-press on touch pointerdown and cancels on >=8px drag, scroll, or pointercancel", () => {
+    const { doc, win, rootEl, makeControl } = createFakeTouchDom();
+    const cleanup = installTouchFeedback(doc as unknown as Document, win as unknown as Window);
+    const button = makeControl();
+
+    // Immediate feedback on pointerdown.
+    doc.dispatch("pointerdown", {
+      pointerType: "touch",
+      pointerId: 1,
+      isPrimary: true,
+      clientX: 100,
+      clientY: 200,
+      target: button,
+    });
+    expect(button.dataset.touchPress).toBe("true");
+    expect(rootEl.dataset.inputModality).toBe("touch");
+
+    // Sub-slop movement (< 8px) keeps press active.
+    doc.dispatch("pointermove", {
+      pointerType: "touch",
+      pointerId: 1,
+      clientX: 105,
+      clientY: 205,
+    });
+    expect(button.dataset.touchPress).toBe("true");
+
+    // Movement >= 8px cancels press immediately.
+    doc.dispatch("pointermove", {
+      pointerType: "touch",
+      pointerId: 1,
+      clientX: 100 + TOUCH_PRESS_SLOP_PX,
+      clientY: 200,
+    });
+    expect(button.dataset.touchPress).toBeUndefined();
+
+    // Scroll cancels press immediately.
+    doc.dispatch("pointerdown", {
+      pointerType: "touch",
+      pointerId: 2,
+      isPrimary: true,
+      clientX: 50,
+      clientY: 50,
+      target: button,
+    });
+    expect(button.dataset.touchPress).toBe("true");
+    doc.dispatch("scroll");
+    expect(button.dataset.touchPress).toBeUndefined();
+
+    // pointercancel cancels press immediately.
+    doc.dispatch("pointerdown", {
+      pointerType: "touch",
+      pointerId: 3,
+      isPrimary: true,
+      clientX: 50,
+      clientY: 50,
+      target: button,
+    });
+    expect(button.dataset.touchPress).toBe("true");
+    doc.dispatch("pointercancel", { pointerType: "touch", pointerId: 3 });
+    expect(button.dataset.touchPress).toBeUndefined();
+
+    // Disabled and excluded backdrop controls never receive data-touch-press.
+    const disabledBtn = makeControl({ disabled: true });
+    const backdropBtn = makeControl({ excluded: true });
+    doc.dispatch("pointerdown", {
+      pointerType: "touch",
+      pointerId: 4,
+      isPrimary: true,
+      clientX: 10,
+      clientY: 10,
+      target: disabledBtn,
+    });
+    doc.dispatch("pointerdown", {
+      pointerType: "touch",
+      pointerId: 5,
+      isPrimary: true,
+      clientX: 10,
+      clientY: 10,
+      target: backdropBtn,
+    });
+    expect(disabledBtn.dataset.touchPress).toBeUndefined();
+    expect(backdropBtn.dataset.touchPress).toBeUndefined();
+
+    cleanup();
+  });
+
+  it("clears hybrid touch hover suppression once a mouse or pen pointer moves again", () => {
+    const { doc, win, rootEl, makeControl } = createFakeTouchDom();
+    const cleanup = installTouchFeedback(doc as unknown as Document, win as unknown as Window);
+    const button = makeControl();
+
+    // Touch tap enables touch input modality (suppresses sticky hover on (hover: hover) laptops).
+    doc.dispatch("pointerdown", {
+      pointerType: "touch",
+      pointerId: 1,
+      isPrimary: true,
+      clientX: 40,
+      clientY: 40,
+      target: button,
+    });
+    doc.dispatch("pointerup", { pointerType: "touch", pointerId: 1 });
+    expect(button.dataset.touchPress).toBeUndefined();
+    expect(rootEl.dataset.inputModality).toBe("touch");
+
+    // Mouse move restores normal hover on hybrid laptops.
+    doc.dispatch("pointermove", { pointerType: "mouse", pointerId: 2, clientX: 60, clientY: 60 });
+    expect(rootEl.dataset.inputModality).toBeUndefined();
+
+    // Mouse pointerdown never sets data-touch-press.
+    doc.dispatch("pointerdown", {
+      pointerType: "mouse",
+      pointerId: 2,
+      isPrimary: true,
+      clientX: 60,
+      clientY: 60,
+      target: button,
+    });
+    expect(button.dataset.touchPress).toBeUndefined();
+
+    // Pen move also clears touch modality after another touch tap.
+    doc.dispatch("pointerdown", {
+      pointerType: "touch",
+      pointerId: 3,
+      isPrimary: true,
+      clientX: 40,
+      clientY: 40,
+      target: button,
+    });
+    expect(rootEl.dataset.inputModality).toBe("touch");
+    doc.dispatch("pointermove", { pointerType: "pen", pointerId: 4, clientX: 45, clientY: 45 });
+    expect(rootEl.dataset.inputModality).toBeUndefined();
+
+    cleanup();
+  });
+});
+
+describe("touch command palette focus behavior", () => {
+  it("skips search input autofocus on coarse-pointer or touch-modality devices and preserves autofocus on desktop", () => {
+    // Coarse pointer (phone/tablet) -> do not autofocus search input.
+    globalThis.document = {
+      documentElement: { dataset: {} },
+    } as unknown as Document;
+    globalThis.window = {
+      matchMedia: (query: string) => ({ matches: query === "(pointer: coarse)" }),
+    } as unknown as Window & typeof globalThis;
+    expect(shouldAutofocusPaletteInput()).toBe(false);
+
+    // Hybrid laptop in touch modality -> do not autofocus search input.
+    globalThis.document = {
+      documentElement: { dataset: { inputModality: "touch" } },
+    } as unknown as Document;
+    globalThis.window = {
+      matchMedia: (query: string) => ({ matches: query === "(pointer: fine)" }),
+    } as unknown as Window & typeof globalThis;
+    expect(shouldAutofocusPaletteInput()).toBe(false);
+
+    // Desktop keyboard / fine pointer -> immediate autofocus.
+    globalThis.document = {
+      documentElement: { dataset: {} },
+    } as unknown as Document;
+    globalThis.window = {
+      matchMedia: (query: string) => ({ matches: query === "(pointer: fine)" }),
+    } as unknown as Window & typeof globalThis;
+    expect(shouldAutofocusPaletteInput()).toBe(true);
+    expect(typeof SessionPalette).toBe("function");
+  });
+
+  it("resolveInitialFocusTarget focuses the dialog container on touch and the search input on desktop", () => {
+    const searchInput = {
+      id: "palette-input",
+      hidden: false,
+      tabIndex: 0,
+      closest: () => null,
+      getClientRects: () => [{}],
+    } as unknown as HTMLElement;
+    const dialogContainer = {
+      id: "palette-dialog",
+      tabIndex: -1,
+      querySelectorAll: () => [searchInput],
+    } as unknown as HTMLElement;
+
+    expect(resolveInitialFocusTarget(dialogContainer, "container")).toBe(dialogContainer);
+    expect(resolveInitialFocusTarget(dialogContainer, "first")).toBe(searchInput);
   });
 });

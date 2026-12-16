@@ -53,7 +53,9 @@ Mobile                               Desktop (>1 session + artifact open)
   more than one, pinned sessions first (client-local), then recency, and a small inline dot for
   work in progress without reordering rows. `Cmd+K` opens the command palette in both
   single-session and multi-session modes (switching sessions when there is more than one, and
-  jumping to Session artifacts & links, Search thread, or Settings).
+  jumping to Session artifacts & links, Search thread, or Settings); on touch devices it opens
+  without auto-focusing the search input so recent sessions and quick actions remain visible above
+  the fold until Search is tapped, while desktop keyboards autofocus immediately.
   A compact session Artifacts & Links index (accessible from the header, drawer/sidebar, or
   `Cmd+K`) lists user-facing artifacts/drafts and deduplicated safe `http:`/`https:` links from
   settled messages behind segmented `Artifacts` / `Links` tabs when both exist (or directly when
@@ -212,11 +214,16 @@ reflect pending Needs You and unread attention counts, clearing automatically on
   stay fluid; swiping down on the composer or thread dismisses the virtual keyboard. When the soft
   keyboard opens on mobile, the viewport resizes via `visualViewport`, drops redundant bottom
   safe-area padding, and preserves thread scroll pinning.
-- **Touch gestures (mobile):** Swipe right across the shell (including from the left edge in
-  standalone PWA mode, or clear of the 16 px browser-tab edge guard so iOS Safari back-swipe stays
-  unaffected) tracks the left drawer 1:1 with the finger and opens it; swipe left tracks and closes
-  it; swipe right in Settings tracks and goes back; swipe down dismisses the keyboard, full-screen
-  lightbox (when not zoomed), and mobile bottom sheets with live drag feedback.
+- **Touch gestures & press feedback (mobile & hybrid):** Interactive controls show immediate touch
+  press feedback on `pointerdown` (canceling cleanly on scroll, `>= 8 px` drag, or cancel) and
+  suppress synthetic sticky hover on hybrid `(hover: hover)` touchscreen laptops until a mouse or
+  pen pointer moves again. Swipe right across the shell (including from the left edge in standalone
+  PWA mode, or clear of the 16 px browser-tab edge guard so iOS Safari back-swipe stays unaffected)
+  tracks the left drawer 1:1 with the finger and opens it; swipe left tracks and closes it; swipe
+  right in Settings tracks and goes back; swipe down dismisses the keyboard, full-screen lightbox
+  (when not zoomed), and mobile bottom sheets with live drag feedback—and grabbing an animating
+  drawer, Settings view, or bottom sheet mid-transition picks up from its live visual transform
+  offset with no jump.
 - **Always unlocked:** Typing while a run is active never locks the input.
 - **Keys:** `Enter` sends, and steers while a run is active. `Shift+Enter` inserts a newline.
   `Opt+Enter` queues a follow-up instead. `Cmd+.` stops the run. `Esc` only closes overlays, so

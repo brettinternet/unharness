@@ -8,7 +8,7 @@ import {
   getSafeImageMimeType,
 } from "../lib/artifacts";
 import { formatByteSize } from "../lib/format";
-import { createInteractiveDragHandlers } from "../lib/gestures";
+import { createInteractiveDragHandlers, readElementTransformOffset } from "../lib/gestures";
 import type { ArtifactRef } from "../lib/timeline";
 import { useLightboxGestures } from "../lib/useLightboxGestures";
 import {
@@ -338,16 +338,17 @@ export const ArtifactViewer = memo(function ArtifactViewer({
       minFlickDistance: 56,
       canStart: () => !fullscreen && !window.matchMedia("(min-width: 768px)").matches,
       getMaxDistance: () => viewerContainerRef.current?.getBoundingClientRect().height || 420,
-      onDragStart: () => {
+      getInitialOffset: () => readElementTransformOffset(viewerContainerRef.current, "y"),
+      onDragStart: (offsetPx, progress) => {
         const panel = viewerContainerRef.current;
         const backdrop = backdropRef.current;
         if (panel) {
           panel.dataset.dragging = "true";
-          panel.style.transform = "translate3d(0, 0, 0)";
+          panel.style.transform = `translate3d(0, ${offsetPx}px, 0)`;
         }
         if (backdrop) {
           backdrop.dataset.dragging = "true";
-          backdrop.style.opacity = "1";
+          backdrop.style.opacity = String(1 - progress);
         }
       },
       onDragMove: (offsetPx, progress) => {

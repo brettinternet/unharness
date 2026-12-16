@@ -41,7 +41,13 @@ export interface InteractiveDragOptions {
   minFlickDistance?: number;
   /** Minimum release velocity in px/ms to commit a fast flick (default: 0.35). */
   velocityThreshold?: number;
-  onDragStart?: () => void;
+  /**
+   * Optional live visual offset in px along the drag direction (0..maxDistance),
+   * e.g. read via `readElementTransformOffset` on drag start so grabbing an animating
+   * drawer, Settings view, or bottom sheet mid-transition picks up without jumping.
+   */
+  getInitialOffset?: () => number;
+  onDragStart?: (offsetPx: number, progress: number) => void;
   onDragMove: (offsetPx: number, progress: number) => void;
   onDragEnd: (committed: boolean, offsetPx: number, progress: number) => void;
 }
@@ -56,6 +62,7 @@ interface DragState {
   startX: number;
   startY: number;
   startTime: number;
+  initialOffset: number;
   lastPrimary: number;
   lastTime: number;
   velocity: number;
@@ -91,6 +98,34 @@ export function getEdgeSwipeGuardPx(): number {
 function resolveMinStartX(minStartX: number | (() => number) | undefined): number | undefined {
   if (minStartX === undefined) return undefined;
   return typeof minStartX === "function" ? minStartX() : minStartX;
+}
+
+/**
+ * Read an element's live computed CSS transform translation in px along `axis`
+ * via `DOMMatrixReadOnly`, so grabbing an animating drawer, Settings view, or sheet
+ * mid-transition picks up from its current visual position without jumping.
+ */
+export function readElementTransformOffset(
+  element: Element | null | undefined,
+  axis: "x" | "y",
+): number {
+  if (!element || typeof window === "undefined" || typeof window.getComputedStyle !== "function") {
+    return 0;
+  }
+  const transform = window.getComputedStyle(element).transform;
+  if (!transform || transform === "none") {
+    return 0;
+  }
+  if (typeof DOMMatrixReadOnly !== "function") {
+    return 0;
+  }
+  try {
+    const matrix = new DOMMatrixReadOnly(transform);
+    const value = axis === "x" ? matrix.m41 : matrix.m42;
+    return Number.isFinite(value) ? value : 0;
+  } catch {
+    return 0;
+  }
 }
 
 /**
@@ -220,12 +255,17 @@ export function createInteractiveDragHandlers(options: InteractiveDragOptions) {
       }
 
       const maxDistance = Math.max(1, options.getMaxDistance());
+      const rawInitial = options.getInitialOffset ? options.getInitialOffset() : 0;
+      const initialOffset = Number.isFinite(rawInitial)
+        ? Math.max(0, Math.min(maxDistance, rawInitial))
+        : 0;
       const now = nowMs();
       state = {
         startX: touch.clientX,
         startY: touch.clientY,
         startTime: now,
-        lastPrimary: 0,
+        initialOffset,
+        lastPrimary: initialOffset,
         lastTime: now,
         velocity: 0,
         maxDistance,
@@ -253,16 +293,20 @@ export function createInteractiveDragHandlers(options: InteractiveDragOptions) {
       if (state.phase === "pending") {
         const travel = Math.hypot(primary, cross);
         if (travel < lockDistance) return;
-        if (primary > 0 && primary >= cross * axisRatio) {
+        const directionalOk =
+          state.initialOffset > 0
+            ? Math.abs(primary) >= cross * axisRatio
+            : primary > 0 && primary >= cross * axisRatio;
+        if (directionalOk) {
           state.phase = "active";
-          options.onDragStart?.();
+          options.onDragStart?.(state.initialOffset, state.initialOffset / state.maxDistance);
         } else {
           state.phase = "rejected";
           return;
         }
       }
 
-      const clamped = Math.max(0, Math.min(state.maxDistance, primary));
+      const clamped = Math.max(0, Math.min(state.maxDistance, state.initialOffset + primary));
       const now = nowMs();
       const dt = now - state.lastTime;
       if (dt >= 8) {
@@ -289,13 +333,15 @@ export function createInteractiveDragHandlers(options: InteractiveDragOptions) {
 
       const primary = getPrimaryDelta(touch.clientX, touch.clientY, current);
       const cross = getCrossDelta(touch.clientX, touch.clientY, current);
-      const clamped = Math.max(0, Math.min(current.maxDistance, primary));
+      const clamped = Math.max(0, Math.min(current.maxDistance, current.initialOffset + primary));
       const progress = clamped / current.maxDistance;
 
       if (current.phase === "active") {
         const committed =
-          progress >= commitRatio ||
-          (clamped >= lockDistance * 2 && current.velocity >= velocityThreshold);
+          current.velocity <= -velocityThreshold
+            ? false
+            : progress >= commitRatio ||
+              (clamped >= lockDistance * 2 && current.velocity >= velocityThreshold);
         options.onDragEnd(committed, clamped, progress);
         return;
       }

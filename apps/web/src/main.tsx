@@ -5,10 +5,12 @@ import { SCRIPT_START_MARK } from "./components/ThreadView";
 import { preloadColdStartSnapshot } from "./lib/storage";
 import { registerAppShellServiceWorker } from "./lib/sw";
 import { applyAppearancePreferences } from "./lib/theme";
+import { installTouchFeedback } from "./lib/touch-feedback";
 import "./styles/tokens.css";
 
 // Apply stored appearance overrides before first render (no inline script: strict CSP).
 applyAppearancePreferences();
+installTouchFeedback();
 
 try {
   performance.mark(SCRIPT_START_MARK);
