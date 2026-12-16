@@ -147,3 +147,22 @@ export const PinIcon = (p: IconProps) => (
     <path d="M9 4h6l-1 6 3.5 3.5V15h-11v-1.5L10 10zM12 15v5" />
   </Svg>
 );
+export const QuoteIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M10 11H6a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1v6c0 2.5-1.5 4.2-4 5" />
+    <path d="M19 11h-4a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1v6c0 2.5-1.5 4.2-4 5" />
+  </Svg>
+);
+export const ShareIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M12 15V4M8 8l4-4 4 4" />
+    <path d="M5 12v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6" />
+  </Svg>
+);
+export const MarkdownIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <rect x="3" y="5" width="18" height="14" rx="2.5" />
+    <path d="M6.5 15V9l2.5 3 2.5-3v6" />
+    <path d="M15.5 9v6m0 0-2-2m2 2 2-2" />
+  </Svg>
+);

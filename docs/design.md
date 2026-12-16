@@ -58,24 +58,31 @@ Mobile                               Desktop (>1 session + artifact open)
 ## 3. Thread
 
 - **Prose first:** Assistant responses take visual priority and run full-width without a bubble,
-  with quiet copy/timestamp actions underneath. Markdown supports nested ordered/unordered lists,
-  GFM task lists (`- [ ]` / `- [x]`), GitHub-style callouts (`> [!NOTE]`, `> [!TIP]`,
-  `> [!WARNING]`), and column-aligned tables with Copy CSV/TSV actions and a horizontal-scroll
-  affordance on narrow screens, while strictly enforcing zero raw HTML and zero remote requests.
-  Fenced code blocks (and `json` artifacts) syntax-highlight via a lazy-loaded chunk using
-  light/dark CSS tokens, with a language + word-wrap + copy header bar and automatic collapse
-  (with an explicit expand control) on snippets longer than 40 lines so long outputs do not bury
-  mobile threads. Inline (`$...$`) and block (`$$...$$`) LaTeX math renders via a lazy-loaded
-  native MathML generator (zero bundled or remote font files, zero raw HTML) only when math
-  delimiters appear, falling back to source text on syntax error. Fenced `mermaid` blocks
-  lazy-load Mermaid offscreen, convert the sanitized SVG to a Blob URL, and display strictly
-  through `<img src="blob:...">` (never inline `<svg>`) with tap-to-lightbox zoom and download,
-  and graceful source fallback on syntax error. User messages are compact, right-aligned bubbles.
+  with quiet clean-copy (plain + rich text), raw Markdown copy, quote-reply, native Share (when
+  supported by the platform), and timestamp actions underneath. Selecting assistant prose also
+  surfaces a quiet Quote pill that inserts a Markdown blockquote into the composer and focuses it
+  for fast follow-up steering. Markdown supports nested ordered/unordered lists, GFM task lists
+  (`- [ ]` / `- [x]`), GitHub-style callouts (`> [!NOTE]`, `> [!TIP]`, `> [!WARNING]`), and
+  column-aligned tables with Copy CSV/TSV actions and a horizontal-scroll affordance on narrow
+  screens, while strictly enforcing zero raw HTML and zero remote requests. Fenced code blocks (and
+  `json` artifacts) syntax-highlight via a lazy-loaded chunk using light/dark CSS tokens, with a
+  language + word-wrap + copy header bar and automatic collapse (with an explicit expand control) on
+  snippets longer than 40 lines so long outputs do not bury mobile threads. Inline (`$...$`) and
+  block (`$$...$$`) LaTeX math renders via a lazy-loaded native MathML generator (zero bundled or
+  remote font files, zero raw HTML) only when math delimiters appear, falling back to source text on
+  syntax error. Fenced `mermaid` blocks lazy-load Mermaid offscreen, convert the sanitized SVG to a
+  Blob URL, and display strictly through `<img src="blob:...">` (never inline `<svg>`) with
+  tap-to-lightbox zoom and download, and graceful source fallback on syntax error. User messages are
+  compact, right-aligned bubbles.
+- **Day dividers & full timestamps:** Quiet centered day dividers (`Today`, `Yesterday`, or a
+  formatted local date) separate multi-day history, and messages expose full local date-and-time
+  timestamps on hover and to assistive tech.
 - **One activity line per stretch of work:** Consecutive thinking, tool calls, and subagent steps
   collapse into a single quiet line that names what it touched and how long it took
   (`Calendar, Mail · 42s · 6 steps`). Expanding it lists the steps; each step expands to its detail.
-  While a run is active the line shows the current step. A thread of ten tool calls reads as prose
-  with one line between paragraphs, not ten pills.
+  While a run is active the line shows the current step, and before the first activity step or token
+  delta arrives a calm pulsing waiting indicator shows elapsed seconds. A thread of ten tool calls
+  reads as prose with one line between paragraphs, not ten pills.
 - **Lands on the first unread:** Opening a thread with unread events positions it at the first one,
   under a divider, with a floating circular `↓` button above the composer whenever scrolled away
   from the latest message. A morning briefing is read from its top, not found by scrolling up from
@@ -101,9 +108,11 @@ briefing`) so unsolicited content is never mistaken for a reply. Messages that a
 - **In-thread search:** `Cmd+F` on desktop or the header search button on desktop and mobile opens a
   compact privacy-local search bar directly under the header. Queries match user and assistant
   messages, artifact titles, and activity summaries case-insensitively with a match count and
-  previous/next stepping (`Shift+Enter` / `Enter`). Jumping to a match scrolls the target row into
-  view—loading older paginated history on demand when needed—and highlights it briefly without
-  breaking pin-to-end when dismissed. `Esc` closes search without stopping an active run.
+  previous/next stepping (`Shift+Enter` / `Enter`). Matched substrings highlight across visible rows
+  via the CSS Custom Highlight API without mutating memoized Markdown DOM. Jumping to a match
+  scrolls the target row into view—loading older paginated history on demand when needed—and
+  highlights it briefly without breaking pin-to-end when dismissed. `Esc` closes search without
+  stopping an active run.
 
 ## 4. Dock
 

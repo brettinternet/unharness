@@ -12,7 +12,8 @@ import { clearClearedThroughSeq, getClearedThroughSeq, setClearedThroughSeq } fr
 import { createSwipeHandlers } from "../lib/gestures";
 import { searchTimelineRows, stepSearchIndex, type ThreadSearchMatch } from "../lib/search";
 import { countNeedsYouBySession, orderSessions } from "../lib/sessions";
-import { savePersistedBackend } from "../lib/storage";
+import { savePersistedBackend, savePersistedDraft } from "../lib/storage";
+import { insertQuoteIntoDraft } from "../lib/thread-ergonomics";
 import { type ArtifactRef, buildSettledTimeline } from "../lib/timeline";
 import { type BackendState, toPersistedBackendRecord, useAppStore } from "../state/store";
 import { Composer } from "./Composer";
@@ -664,6 +665,30 @@ export function Shell({
     setClearedThroughSeqState(0);
   }, [backend.backendId, sessionId]);
 
+  const handleQuoteText = useCallback(
+    (rawText: string) => {
+      const latestDraft =
+        useAppStore.getState().backends[backend.backendId]?.composerDrafts[sessionId] ?? "";
+      const nextDraft = insertQuoteIntoDraft(latestDraft, rawText);
+      if (nextDraft === latestDraft) return;
+      useAppStore.getState().setComposerDraft(backend.backendId, sessionId, nextDraft);
+      void savePersistedDraft(backend.backendId, sessionId, nextDraft);
+      const input = document.getElementById("composer-input");
+      if (input instanceof HTMLTextAreaElement) {
+        input.focus();
+      }
+      requestAnimationFrame(() => {
+        const currentInput = document.getElementById("composer-input");
+        if (currentInput instanceof HTMLTextAreaElement) {
+          currentInput.focus();
+          const len = currentInput.value.length;
+          currentInput.setSelectionRange(len, len);
+        }
+      });
+    },
+    [backend.backendId, sessionId],
+  );
+
   const threadSwipeHandlers = useMemo(
     () =>
       createSwipeHandlers({
@@ -836,6 +861,7 @@ export function Shell({
                 session={activeSession}
                 thread={activeThread}
                 settledResult={settledResult}
+                searchQuery={searchOpen ? searchQuery : ""}
                 searchTarget={activeSearchTarget}
                 pendingApprovals={backend.pendingApprovals}
                 openQuestions={backend.openQuestions}
@@ -846,6 +872,7 @@ export function Shell({
                 scrollContainerRef={scrollContainerRef}
                 onRevealCleared={handleRevealCleared}
                 onOpenArtifact={handleOpenArtifact}
+                onQuote={canSend ? handleQuoteText : undefined}
                 onBindQuestionToComposer={handleBindQuestionToComposer}
                 onJumpToLatestChange={handleJumpToLatestChange}
                 onUnauthorized={onUnauthorized}
