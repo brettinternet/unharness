@@ -1,11 +1,11 @@
 ---
 id: UNH-52
 title: Make resolved approval and question rows expandable in thread timeline
-status: todo
+status: done
 priority: high
 labels: [pwa, ux]
 created: 2026-12-16T16:13:57Z
-updated: 2026-12-16T16:13:57Z
+updated: 2026-12-16T16:25:05Z
 ---
 
 Resolved approvals and questions currently collapse to static, single-line truncated rows (`CollapsedApprovalRow` and `CollapsedQuestionRow`) that cannot be expanded to review what was approved or asked.
@@ -24,14 +24,22 @@ Resolved approvals and questions currently collapse to static, single-line trunc
 
 ## Acceptance criteria
 
-- [ ] CollapsedApprovalRow is deduplicated and expands/collapses on tap to show full title, tool_name, host/risk/warning badges, formatted bound args, and resolution metadata (option, resolved_by, resolved_at)
-- [ ] Expanded resolved approval rows surface the matching tool.completed status/summary (and artifact trigger when present) when approval_id links them
-- [ ] CollapsedQuestionRow expands/collapses to reveal full prompt text, options, and resolution status
-- [ ] Focused web unit tests cover collapsed-by-default rendering, expanding resolved approval args/metadata/linked tool outcome, and expanding resolved questions
+- [x] CollapsedApprovalRow is deduplicated and expands/collapses on tap to show full title, tool_name, host/risk/warning badges, formatted bound args, and resolution metadata (option, resolved_by, resolved_at)
+  Evidence: Consolidated CollapsedApprovalRow into apps/web/src/components/CollapsedApprovalRow.tsx (removed duplicates in ThreadView.tsx and ApprovalCard.tsx); verified by bun test apps/web/src/__tests__/approvals-and-dock.test.ts (7 pass, 0 fail) and task ci (pass).
+- [x] Expanded resolved approval rows surface the matching tool.completed status/summary (and artifact trigger when present) when approval_id links them
+  Evidence: Preserved approvalId on ActivityStep.detail and linked tool.completed outcome (status, summary, artifactId) onto ApprovalRow.toolOutcome in apps/web/src/lib/timeline.ts; verified by bun test apps/web/src/__tests__/approvals-and-dock.test.ts (7 pass, 0 fail) and task ci (pass).
+- [x] CollapsedQuestionRow expands/collapses to reveal full prompt text, options, and resolution status
+  Evidence: Updated CollapsedQuestionRow in apps/web/src/components/QuestionCard.tsx with chevron + collapse-grid disclosure showing full prompt, options, and resolution status; verified by bun test apps/web/src/__tests__/approvals-and-dock.test.ts (7 pass, 0 fail) and task ci (pass).
+- [x] Focused web unit tests cover collapsed-by-default rendering, expanding resolved approval args/metadata/linked tool outcome, and expanding resolved questions
+  Evidence: Added focused unit tests in apps/web/src/__tests__/approvals-and-dock.test.ts covering collapsed-by-default rendering, expanded approval args/metadata/linked tool outcome + artifact trigger, and expanded resolved questions; bun test apps/web/src/__tests__/approvals-and-dock.test.ts (7 pass, 0 fail) and task ci (132 web tests pass, 36 e2e tests pass).
 
 ## Definition of done
 
-- [ ] task ci passes on the final commit
-- [ ] Every checked acceptance criterion has --evidence naming the verification command and its result
-- [ ] No test was deleted, skipped, or weakened
-- [ ] User-visible behavior or protocol changes are reflected in README.md or docs/ in the same change
+- [x] task ci passes on the final commit
+  Evidence: task ci passed on commit 9e03a14 (71 protocol + 132 web + 17 reference-server unit tests, Vite build, and 36/36 Playwright E2E tests passed).
+- [x] Every checked acceptance criterion has --evidence naming the verification command and its result
+  Evidence: All 4 acceptance criteria checked with concrete --evidence naming verification commands and results.
+- [x] No test was deleted, skipped, or weakened
+  Evidence: Verified via git diff: zero existing tests deleted, skipped, or weakened; added 2 new focused tests in apps/web/src/__tests__/approvals-and-dock.test.ts.
+- [x] User-visible behavior or protocol changes are reflected in README.md or docs/ in the same change
+  Evidence: Updated docs/design.md (§4 Dock and §6 Approval Cards) in commit 9e03a14 to document expandable resolved approval and question history rows.
