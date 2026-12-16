@@ -1,4 +1,5 @@
-import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useFocusTrap } from "../lib/a11y";
 import { createSwipeHandlers } from "../lib/gestures";
 import {
   disablePushNotifications,
@@ -29,11 +30,12 @@ const THEME_OPTIONS: { value: ThemePreference; label: string }[] = [
 const SHORTCUTS: [string, string][] = [
   ["Send", "Enter"],
   ["New line", "Shift+Enter"],
-  ["Send as steer", "Opt+Enter"],
+  ["Queue follow-up", "Opt+Enter"],
   ["Stop run", "Cmd+."],
   ["Commands", "/"],
   ["Search thread", "Cmd+F"],
   ["Switch session", "Cmd+K"],
+  ["Focus Needs You", "Cmd+Shift+Y"],
 ];
 
 const rowButton =
@@ -221,6 +223,18 @@ export function SettingsView({
 }: SettingsViewProps) {
   const [theme, setTheme] = useState<ThemePreference>(getStoredTheme);
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const settingsDialogRef = useRef<HTMLDivElement | null>(null);
+  const confirmDialogRef = useRef<HTMLDivElement | null>(null);
+
+  useFocusTrap(settingsDialogRef, {
+    active: true,
+    paused: confirmOpen,
+    fallbackFocusSelector: '[data-testid="nav-drawer-button"]',
+  });
+
+  useFocusTrap(confirmDialogRef, {
+    active: confirmOpen,
+  });
 
   // `Esc` closes the topmost layer only; it never touches an active run.
   useEffect(() => {
@@ -252,6 +266,8 @@ export function SettingsView({
 
   return (
     <div
+      ref={settingsDialogRef}
+      tabIndex={-1}
       data-region="settings"
       role="dialog"
       aria-modal="true"
@@ -377,6 +393,8 @@ export function SettingsView({
 
       {confirmOpen ? (
         <div
+          ref={confirmDialogRef}
+          tabIndex={-1}
           data-testid="unpair-confirm-dialog"
           role="alertdialog"
           aria-modal="true"

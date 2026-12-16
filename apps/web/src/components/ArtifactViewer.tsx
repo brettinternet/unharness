@@ -1,4 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useFocusTrap } from "../lib/a11y";
 import {
   type ArtifactFetchResult,
   copyTextToClipboard,
@@ -216,6 +217,12 @@ export const ArtifactViewer = memo(function ArtifactViewer({
 
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
+  const viewerContainerRef = useRef<HTMLElement | null>(null);
+
+  useFocusTrap(viewerContainerRef, {
+    active: artifact !== null,
+    focusKey: `${artifact?.artifactId ?? ""}:${fullscreen ? "full" : "sheet"}`,
+  });
 
   // Close on Esc without stopping any active run (`docs/design.md` §11).
   useEffect(() => {
@@ -356,6 +363,10 @@ export const ArtifactViewer = memo(function ArtifactViewer({
       "touch-target state-transition flex items-center justify-center rounded-xl px-3 text-sm font-medium text-white/80 hover:bg-white/10 hover:text-white";
     return (
       <div
+        ref={(node) => {
+          viewerContainerRef.current = node;
+        }}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-label={artifact.title}
@@ -476,7 +487,12 @@ export const ArtifactViewer = memo(function ArtifactViewer({
 
       {/* Mobile bottom sheet (< md) / Desktop side drawer (>= md) */}
       <aside
+        ref={(node) => {
+          viewerContainerRef.current = node;
+        }}
+        tabIndex={-1}
         role="dialog"
+        aria-modal="true"
         aria-label={artifact.title}
         data-testid="artifact-viewer"
         data-artifact-viewer={artifact.artifactId}

@@ -312,7 +312,7 @@ function MessageActions({ text, timestamp }: { text: string; timestamp?: string 
         data-testid="copy-message-button"
         aria-label="Copy message"
         onClick={copy}
-        className="state-transition flex h-7 w-7 items-center justify-center rounded-lg hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
+        className="touch-target state-transition -ml-2.5 flex items-center justify-center rounded-xl hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
       >
         {copied ? <CheckIcon size={14} /> : <CopyIcon size={14} />}
       </button>

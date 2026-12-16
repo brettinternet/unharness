@@ -197,4 +197,143 @@ describe("E2E: modern composer, + menu, and mobile keyboard pinning", () => {
       },
     );
   });
+
+  test("skip-to-composer link, Needs You dock focus shortcut, 44pt MessageActions, Settings shortcuts copy, and modal focus trapping", async () => {
+    await withScenario(
+      browser,
+      {
+        scenario: "approval-race",
+        viewport: { width: 1024, height: 800 },
+        beforeNavigate(server) {
+          const main = server.hub.getSession("main");
+          main?.appendDurable("message.created", {
+            message_id: "msg_a11y_assistant",
+            role: "assistant",
+            origin: "user",
+            parts: [{ type: "text", text: "Ready for your review." }],
+          });
+        },
+      },
+      async ({ page }) => {
+        // 1. Visually hidden Skip to composer landmark link focuses #composer-input on activation.
+        const skipLink = page.locator('[data-testid="skip-to-composer"]');
+        expect(await skipLink.count()).toBe(1);
+        await skipLink.focus();
+        await page.keyboard.press("Enter");
+        expect(await page.evaluate(() => document.activeElement?.id)).toBe("composer-input");
+
+        // 2. Direct shortcut (Ctrl+Shift+Y / Cmd+Shift+Y) focuses Needs You dock for ArrowUp/ArrowDown traversal.
+        await page
+          .locator('[data-region="dock"] [data-dock-nav-item="true"]')
+          .first()
+          .waitFor({ state: "visible", timeout: 10000 });
+        await page.keyboard.press("Control+Shift+Y");
+        const firstDockId = await page.evaluate(() =>
+          document.activeElement?.getAttribute("data-approval-id"),
+        );
+        expect(firstDockId).toBeTruthy();
+        await page.keyboard.press("ArrowDown");
+        const secondDockId = await page.evaluate(() =>
+          document.activeElement?.getAttribute("data-approval-id"),
+        );
+        expect(secondDockId).toBeTruthy();
+        expect(secondDockId).not.toBe(firstDockId);
+        await page.keyboard.press("ArrowUp");
+        expect(
+          await page.evaluate(() => document.activeElement?.getAttribute("data-approval-id")),
+        ).toBe(firstDockId);
+
+        // 3. MessageActions copy control meets 44pt minimum touch target.
+        const copyBtn = page.locator('[data-testid="copy-message-button"]').first();
+        await copyBtn.waitFor({ state: "visible", timeout: 10000 });
+        const copyBox = await copyBtn.boundingBox();
+        expect(copyBox?.width ?? 0).toBeGreaterThanOrEqual(44);
+        expect(copyBox?.height ?? 0).toBeGreaterThanOrEqual(44);
+
+        // 4. SettingsView shortcut copy, Tab focus trap, nested Unpair confirm dialog trap, and focus restoration.
+        await page.locator('[data-testid="nav-drawer-button"]').click();
+        const openSettingsBtn = page.locator('[data-testid="open-settings-button"]');
+        await openSettingsBtn.waitFor({ state: "visible", timeout: 5000 });
+        await openSettingsBtn.click();
+
+        const settings = page.locator('[data-region="settings"]');
+        await settings.waitFor({ state: "visible", timeout: 5000 });
+        const settingsText = (await settings.textContent()) ?? "";
+        expect(settingsText).toContain("Queue follow-up");
+        expect(settingsText).not.toContain("Send as steer");
+        expect(settingsText).toContain("Cmd+Shift+Y");
+
+        // Tab and Shift+Tab stay trapped inside SettingsView.
+        expect(
+          await page.evaluate(() =>
+            Boolean(
+              document.querySelector('[data-region="settings"]')?.contains(document.activeElement),
+            ),
+          ),
+        ).toBe(true);
+        await page.keyboard.press("Shift+Tab");
+        expect(
+          await page.evaluate(() =>
+            Boolean(
+              document.querySelector('[data-region="settings"]')?.contains(document.activeElement),
+            ),
+          ),
+        ).toBe(true);
+        for (let i = 0; i < 4; i += 1) {
+          await page.keyboard.press("Tab");
+          expect(
+            await page.evaluate(() =>
+              Boolean(
+                document
+                  .querySelector('[data-region="settings"]')
+                  ?.contains(document.activeElement),
+              ),
+            ),
+          ).toBe(true);
+        }
+
+        // Open nested Unpair confirm dialog: Tab traps strictly within dialog, Esc restores focus to trigger.
+        const unpairBtn = page.locator('[data-testid="unpair-device-button"]');
+        await unpairBtn.click();
+        const confirmDialog = page.locator('[data-testid="unpair-confirm-dialog"]');
+        await confirmDialog.waitFor({ state: "visible", timeout: 5000 });
+
+        for (let i = 0; i < 4; i += 1) {
+          await page.keyboard.press("Tab");
+          expect(
+            await page.evaluate(() =>
+              Boolean(
+                document
+                  .querySelector('[data-testid="unpair-confirm-dialog"]')
+                  ?.contains(document.activeElement),
+              ),
+            ),
+          ).toBe(true);
+        }
+        await page.keyboard.press("Shift+Tab");
+        expect(
+          await page.evaluate(() =>
+            Boolean(
+              document
+                .querySelector('[data-testid="unpair-confirm-dialog"]')
+                ?.contains(document.activeElement),
+            ),
+          ),
+        ).toBe(true);
+
+        await page.keyboard.press("Escape");
+        await confirmDialog.waitFor({ state: "detached", timeout: 5000 });
+        expect(await page.evaluate(() => document.activeElement?.getAttribute("data-testid"))).toBe(
+          "unpair-device-button",
+        );
+
+        // Esc closes SettingsView and restores focus to open-settings-button.
+        await page.keyboard.press("Escape");
+        await settings.waitFor({ state: "detached", timeout: 5000 });
+        expect(await page.evaluate(() => document.activeElement?.getAttribute("data-testid"))).toBe(
+          "open-settings-button",
+        );
+      },
+    );
+  }, 30000);
 });
