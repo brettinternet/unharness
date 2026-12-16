@@ -6,11 +6,12 @@ priority: low
 labels: [bridge]
 milestone: m5-expansion
 blocked_by: [UNH-14, UNH-6]
+related: [UNH-65, UNH-66, UNH-69]
 created: 2026-12-14T21:36:42Z
-updated: 2026-12-14T23:19:36Z
+updated: 2026-12-16T22:35:40Z
 ---
 
-Build an optional standalone CLI and daemon adapter (`packages/bridge`: `unharness-bridge pi|claude|codex` or a Herdr daemon) that exposes coding-agent sessions over the same USP contract using the ACP mapping in `docs/protocol.md` §10 (stable ACP v1; adopt v2 when ratified). The bridge serves as the home backend for people without a personal assistant, and joins a personal assistant as a secondary backend once the client supports those.
+Build an optional standalone CLI and daemon adapter (`packages/bridge`: `unharness-bridge pi|claude|codex` or a Herdr daemon) that exposes coding-agent sessions over the same USP contract using the ACP mapping in `docs/protocol.md` §10 (stable ACP v1; adopt v2 when ratified). The bridge serves as the home backend for people without a personal assistant, and joins a personal assistant as a secondary backend once the client supports those. Where supported by the underlying agent, emit structured tool outcome summaries (diff line deltas, exit codes, match counts) and provider rate-limit wait deadlines so ActivityLine outcome chips (UNH-65), multi-session Priority/Peek views (UNH-66), and rate-limit wait states (UNH-69) work through standard USP fields with zero bridge-specific client code.
 
 ## Acceptance criteria
 

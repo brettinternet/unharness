@@ -6,11 +6,12 @@ priority: low
 labels: [pwa, security]
 milestone: m5-expansion
 blocked_by: [UNH-14]
+related: [UNH-66]
 created: 2026-12-14T22:50:07Z
-updated: 2026-12-14T22:50:14Z
+updated: 2026-12-16T22:35:40Z
 ---
 
-Let the client add backends beyond its home backend from a `#pair=` link: cross-origin, HTTPS only, with a bearer token stored in IndexedDB and exact-origin CORS on the backend. Sessions and Needs You items from secondary backends merge into the switcher and the dock, labeled by backend and filterable. Secondary backends never register push; their attention reaches a closed phone through the home backend's agent or on next open. Client state is already keyed by backend ID, so this needs no migration.
+Let the client add backends beyond its home backend from a `#pair=` link: cross-origin, HTTPS only, with a bearer token stored in IndexedDB and exact-origin CORS on the backend. Sessions and Needs You items from secondary backends merge into the switcher and the dock, labeled by backend and filterable (and feed cleanly into optional Priority grouping and Peek tiles in UNH-66). Secondary backends never register push; their attention reaches a closed phone through the home backend's agent or on next open. Client state is already keyed by backend ID, so this needs no migration.
 
 ## Acceptance criteria
 
