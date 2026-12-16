@@ -33,13 +33,47 @@ const MermaidBlock = lazy(() =>
 
 const CODE_COLLAPSE_THRESHOLD = 40;
 const CODE_COLLAPSE_PREVIEW_LINES = 20;
+const WIDE_CODE_LINE_CHARS = 68;
+const WIDE_TABLE_COLUMN_COUNT = 5;
+const WIDE_TABLE_TOTAL_CHARS = 68;
 
-function CodeBlock({ lang, code }: { lang: string; code: string }) {
+function isTableWideByContent(headers: InlineNode[][], rows: InlineNode[][][]): boolean {
+  if (headers.length >= WIDE_TABLE_COLUMN_COUNT) return true;
+  const colWidths = headers.map((h) => extractPlainText(h).trim().length);
+  const sampleLimit = Math.min(rows.length, 25);
+  for (let r = 0; r < sampleLimit; r += 1) {
+    const row = rows[r];
+    if (!row) continue;
+    for (let c = 0; c < colWidths.length; c += 1) {
+      const cell = row[c];
+      if (!cell) continue;
+      const len = extractPlainText(cell).trim().length;
+      if (len > (colWidths[c] ?? 0)) colWidths[c] = len;
+    }
+  }
+  const totalChars =
+    colWidths.reduce((sum, w) => sum + w, 0) + Math.max(0, colWidths.length - 1) * 3;
+  return totalChars > WIDE_TABLE_TOTAL_CHARS;
+}
+
+function CodeBlock({
+  lang,
+  code,
+  allowBreakout = false,
+}: {
+  lang: string;
+  code: string;
+  allowBreakout?: boolean;
+}) {
   const { copied, copy } = useCopyFeedback(code);
   const [wrapped, setWrapped] = useState(false);
   const [expanded, setExpanded] = useState(false);
 
   const lines = useMemo(() => code.split("\n"), [code]);
+  const isWide = useMemo(
+    () => allowBreakout && lines.some((line) => line.length > WIDE_CODE_LINE_CHARS),
+    [allowBreakout, lines],
+  );
   const lineCount = lines.length;
   const isTall = lineCount > CODE_COLLAPSE_THRESHOLD;
   const isCollapsed = isTall && !expanded;
@@ -51,7 +85,8 @@ function CodeBlock({ lang, code }: { lang: string; code: string }) {
   return (
     <div
       data-code-lang={lang || undefined}
-      className="my-2 overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-code)]"
+      data-breakout={isWide ? "true" : undefined}
+      className="md-breakout my-2 overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-code)]"
     >
       <div className="flex items-center justify-between gap-2 bg-[var(--surface-code-header)] py-1 pr-1.5 pl-3 text-xs text-[var(--text-muted)]">
         <span className="truncate font-mono">{lang || "code"}</span>
@@ -174,25 +209,41 @@ function TableBlock({
   headers,
   rows,
   keyPrefix,
+  allowBreakout = false,
 }: {
   alignments: TableAlignment[];
   headers: InlineNode[][];
   rows: InlineNode[][][];
   keyPrefix: string;
+  allowBreakout?: boolean;
 }) {
   const csvText = useMemo(() => formatTableAsDelimited(headers, rows, ","), [headers, rows]);
   const tsvText = useMemo(() => formatTableAsDelimited(headers, rows, "\t"), [headers, rows]);
   const { copied: copiedCsv, copy: copyCsv } = useCopyFeedback(csvText);
   const { copied: copiedTsv, copy: copyTsv } = useCopyFeedback(tsvText);
 
+  const wideByContent = useMemo(
+    () => allowBreakout && isTableWideByContent(headers, rows),
+    [allowBreakout, headers, rows],
+  );
+  const [measuredWide, setMeasuredWide] = useState(false);
+
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const [canScrollRight, setCanScrollRight] = useState(false);
+
+  useEffect(() => {
+    setMeasuredWide(false);
+  }, [csvText]);
 
   const updateScrollCue = useCallback(() => {
     const el = scrollRef.current;
     if (!el) return;
+    const overflows = el.scrollWidth - el.clientWidth > 2;
+    if (allowBreakout && overflows) {
+      setMeasuredWide(true);
+    }
     setCanScrollRight(el.scrollWidth - el.clientWidth - el.scrollLeft > 1);
-  }, []);
+  }, [allowBreakout]);
 
   useEffect(() => {
     updateScrollCue();
@@ -203,8 +254,13 @@ function TableBlock({
     return () => observer.disconnect();
   }, [updateScrollCue]);
 
+  const isWide = allowBreakout && (wideByContent || measuredWide);
+
   return (
-    <div className="my-2 overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-canvas)]">
+    <div
+      data-breakout={isWide ? "true" : undefined}
+      className="md-breakout my-2 overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-canvas)]"
+    >
       <div className="flex items-center justify-end gap-1 border-b border-[var(--border-subtle)] bg-[var(--surface-code-header)] px-1.5 py-1 text-xs text-[var(--text-muted)]">
         <button
           type="button"
@@ -425,7 +481,7 @@ function renderBlock(block: MarkdownBlock, keyPrefix: string, nested = false): R
       }
     }
     case "code":
-      return <CodeBlock lang={block.lang} code={block.code} />;
+      return <CodeBlock lang={block.lang} code={block.code} allowBreakout={!nested} />;
     case "mermaid":
       return (
         <Suspense
@@ -462,7 +518,7 @@ function renderBlock(block: MarkdownBlock, keyPrefix: string, nested = false): R
         <blockquote className="my-2 border-l-[3px] border-[var(--border-strong)] pl-3.5 text-[var(--text-secondary)]">
           {block.blocks.map((inner, idx) => (
             <Fragment key={`${keyPrefix}-bq-${idx}`}>
-              {renderBlock(inner, `${keyPrefix}-bq-${idx}`)}
+              {renderBlock(inner, `${keyPrefix}-bq-${idx}`, true)}
             </Fragment>
           ))}
         </blockquote>
@@ -480,7 +536,7 @@ function renderBlock(block: MarkdownBlock, keyPrefix: string, nested = false): R
           </div>
           {block.blocks.map((inner, idx) => (
             <Fragment key={`${keyPrefix}-co-${idx}`}>
-              {renderBlock(inner, `${keyPrefix}-co-${idx}`)}
+              {renderBlock(inner, `${keyPrefix}-co-${idx}`, true)}
             </Fragment>
           ))}
         </aside>
@@ -499,7 +555,7 @@ function renderBlock(block: MarkdownBlock, keyPrefix: string, nested = false): R
             <div className="border-t border-[var(--border-subtle)] px-3 py-2 text-sm">
               {block.blocks.map((inner, idx) => (
                 <Fragment key={`${keyPrefix}-det-${idx}`}>
-                  {renderBlock(inner, `${keyPrefix}-det-${idx}`)}
+                  {renderBlock(inner, `${keyPrefix}-det-${idx}`, true)}
                 </Fragment>
               ))}
             </div>
@@ -583,11 +639,12 @@ function renderBlock(block: MarkdownBlock, keyPrefix: string, nested = false): R
           headers={block.headers}
           rows={block.rows}
           keyPrefix={keyPrefix}
+          allowBreakout={!nested}
         />
       );
     case "paragraph":
       return (
-        <p className="my-2 whitespace-pre-wrap break-words first:mt-0 last:mb-0">
+        <p className="my-[var(--prose-block-gap)] whitespace-pre-wrap break-words first:mt-0 last:mb-0">
           {renderInlineNodes(block.inlines, keyPrefix)}
         </p>
       );

@@ -1,12 +1,32 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { applyTheme, getStoredTheme, setThemePreference } from "../lib/theme";
+import {
+  applyAppearancePreferences,
+  applyTheme,
+  getStoredDarkVariant,
+  getStoredDensity,
+  getStoredTextSize,
+  getStoredTheme,
+  setDarkVariantPreference,
+  setDensityPreference,
+  setTextSizePreference,
+  setThemePreference,
+  transitionThemeChange,
+} from "../lib/theme";
 
 const g = globalThis as unknown as Record<string, unknown>;
-const saved = { localStorage: g.localStorage, document: g.document };
+const saved = {
+  localStorage: g.localStorage,
+  document: g.document,
+  window: g.window,
+};
 
 interface FakeDoc {
-  documentElement: { dataset: Record<string, string> };
+  documentElement: {
+    dataset: Record<string, string>;
+    animate?: (...args: unknown[]) => unknown;
+  };
   metas: { media: string; content: string }[];
+  startViewTransition?: (cb: () => void) => { ready: Promise<void>; finished: Promise<void> };
 }
 
 beforeEach(() => {
@@ -25,11 +45,17 @@ beforeEach(() => {
     querySelectorAll: () => metas,
     metas,
   };
+  g.window = {
+    innerWidth: 1200,
+    innerHeight: 800,
+    matchMedia: () => ({ matches: false }),
+  };
 });
 
 afterEach(() => {
   g.localStorage = saved.localStorage;
   g.document = saved.document;
+  g.window = saved.window;
 });
 
 describe("theme preference", () => {
@@ -55,5 +81,87 @@ describe("theme preference", () => {
     expect(metas.map((m) => m.content)).toEqual(["#0e1015", "#0e1015"]);
     applyTheme("system");
     expect(metas.map((m) => m.content)).toEqual(["#ffffff", "#0e1015"]);
+  });
+
+  test("persists warm-dark variant, text size, and density and applies all on boot", () => {
+    const doc = g.document as FakeDoc;
+    const root = doc.documentElement;
+
+    setThemePreference("dark");
+    setDarkVariantPreference("warm");
+    setTextSizePreference("large");
+    setDensityPreference("compact");
+
+    expect(getStoredDarkVariant()).toBe("warm");
+    expect(getStoredTextSize()).toBe("large");
+    expect(getStoredDensity()).toBe("compact");
+    expect(root.dataset.darkVariant).toBe("warm");
+    expect(root.dataset.textSize).toBe("large");
+    expect(root.dataset.density).toBe("compact");
+    expect(doc.metas.map((m) => m.content)).toEqual(["#151311", "#151311"]);
+
+    // Reset DOM attributes and re-hydrate via applyAppearancePreferences()
+    root.dataset = {};
+    applyAppearancePreferences();
+    expect(root.dataset.theme).toBe("dark");
+    expect(root.dataset.darkVariant).toBe("warm");
+    expect(root.dataset.textSize).toBe("large");
+    expect(root.dataset.density).toBe("compact");
+
+    // Returning to defaults clears dataset overrides
+    setDarkVariantPreference("default");
+    setTextSizePreference("default");
+    setDensityPreference("comfortable");
+    expect(root.dataset.darkVariant).toBeUndefined();
+    expect(root.dataset.textSize).toBeUndefined();
+    expect(root.dataset.density).toBeUndefined();
+  });
+
+  test("transitionThemeChange uses circular startViewTransition and skips under prefers-reduced-motion", async () => {
+    const doc = g.document as FakeDoc;
+    const animateCalls: unknown[][] = [];
+    let vtCount = 0;
+
+    doc.documentElement.animate = (...args: unknown[]) => {
+      animateCalls.push(args);
+      return {};
+    };
+    doc.startViewTransition = (cb: () => void) => {
+      vtCount += 1;
+      cb();
+      return { ready: Promise.resolve(), finished: Promise.resolve() };
+    };
+
+    let ran = 0;
+    transitionThemeChange(
+      () => {
+        ran += 1;
+      },
+      { x: 100, y: 200 },
+    );
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(ran).toBe(1);
+    expect(vtCount).toBe(1);
+    expect(animateCalls).toHaveLength(1);
+    const firstKeyframes = animateCalls[0]?.[0] as { clipPath?: string[] } | undefined;
+    expect(String(firstKeyframes?.clipPath?.[0] ?? "")).toContain("circle(0px at 100px 200px)");
+    expect(doc.documentElement.dataset.themeTransitioning).toBeUndefined();
+
+    // Under prefers-reduced-motion, skip startViewTransition and apply immediately.
+    g.window = {
+      innerWidth: 1200,
+      innerHeight: 800,
+      matchMedia: (q: string) => ({ matches: q.includes("prefers-reduced-motion") }),
+    };
+    transitionThemeChange(
+      () => {
+        ran += 1;
+      },
+      { x: 100, y: 200 },
+    );
+    expect(ran).toBe(2);
+    expect(vtCount).toBe(1);
   });
 });

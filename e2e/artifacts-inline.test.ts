@@ -309,13 +309,80 @@ describe("E2E: inline rich artifact previews and full-screen viewer", () => {
         await viewer.locator('[data-testid="artifact-viewer-close"]').click();
         await viewer.waitFor({ state: "detached" });
 
-        // 3. Multi-file diff with line numbers, intra-line word highlights, and file jump nav
+        // 3. Multi-file diff with line numbers, intra-line word highlights, file jump nav,
+        //    per-file Viewed folding persisted by diff hash, Auto/Unified/Split layout, and j/k/v nav
         await msg.locator('button[data-artifact-ref="art_rich_diff"]').click();
         await viewer.locator('[data-testid="diff-file-nav"]').waitFor({ state: "visible" });
         expect(await viewer.locator("[data-diff-file-jump]").count()).toBe(2);
         expect(await viewer.locator('[data-diff-old-line="1"]').count()).toBeGreaterThan(0);
         expect(await viewer.locator('[data-diff-word-change="true"]').count()).toBeGreaterThan(0);
+        expect(await viewer.locator('[data-testid="diff-viewed-summary"]').textContent()).toBe(
+          "0/2 viewed",
+        );
+
+        // j/k/v keyboard navigation inside ArtifactViewer
+        await page.keyboard.press("j");
+        expect(
+          await viewer
+            .locator('section[data-diff-file-index="0"]')
+            .getAttribute("data-diff-file-active"),
+        ).toBe("true");
+        await page.keyboard.press("v");
+        expect(await viewer.locator('[data-testid="diff-viewed-summary"]').textContent()).toBe(
+          "1/2 viewed",
+        );
+        expect(
+          await viewer
+            .locator('section[data-diff-file-index="0"]')
+            .getAttribute("data-diff-file-folded"),
+        ).toBe("true");
+        await page.keyboard.press("j");
+        expect(
+          await viewer
+            .locator('section[data-diff-file-index="1"]')
+            .getAttribute("data-diff-file-active"),
+        ).toBe("true");
+        await page.keyboard.press("k");
+        expect(
+          await viewer
+            .locator('section[data-diff-file-index="0"]')
+            .getAttribute("data-diff-file-active"),
+        ).toBe("true");
+
+        // Auto / Unified / Split layout switching on wide screen (fullscreen)
+        await viewer.locator('[data-testid="artifact-fullscreen-toggle"]').click();
+        await viewer
+          .locator('[data-artifact-diff="true"][data-diff-layout="split"]')
+          .waitFor({ state: "visible" });
+        expect(await viewer.locator('[data-diff-split-row="true"]').count()).toBeGreaterThan(0);
+        await viewer.locator('[data-diff-layout-option="unified"]').click();
+        expect(
+          await viewer.locator('[data-artifact-diff="true"]').getAttribute("data-diff-layout"),
+        ).toBe("unified");
+        await viewer.locator('[data-diff-layout-option="split"]').click();
+        expect(
+          await viewer.locator('[data-artifact-diff="true"]').getAttribute("data-diff-layout"),
+        ).toBe("split");
+        await viewer.locator('[data-diff-layout-option="auto"]').click();
         await viewer.locator('[data-diff-file-jump="1"]').click();
+        await viewer.locator('[data-testid="artifact-viewer-close"]').click();
+        await viewer.waitFor({ state: "detached" });
+
+        // Reopen diff artifact -> Viewed folding state persists by diff hash
+        await msg.locator('button[data-artifact-ref="art_rich_diff"]').click();
+        await viewer.locator('[data-testid="diff-viewed-summary"]').waitFor({ state: "visible" });
+        expect(await viewer.locator('[data-testid="diff-viewed-summary"]').textContent()).toBe(
+          "1/2 viewed",
+        );
+        expect(
+          await viewer
+            .locator('section[data-diff-file-index="0"]')
+            .getAttribute("data-diff-file-folded"),
+        ).toBe("true");
+        await viewer.locator('[data-testid="diff-file-viewed-0"]').uncheck();
+        expect(await viewer.locator('[data-testid="diff-viewed-summary"]').textContent()).toBe(
+          "0/2 viewed",
+        );
         await viewer.locator('[data-testid="artifact-viewer-close"]').click();
         await viewer.waitFor({ state: "detached" });
 

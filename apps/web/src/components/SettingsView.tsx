@@ -1,4 +1,12 @@
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type MouseEvent as ReactMouseEvent,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useFocusTrap } from "../lib/a11y";
 import { createInteractiveDragHandlers, getEdgeSwipeGuardPx } from "../lib/gestures";
 import {
@@ -8,7 +16,21 @@ import {
   type PushUiState,
   setPushPreviewsEnabled,
 } from "../lib/push";
-import { getStoredTheme, setThemePreference, type ThemePreference } from "../lib/theme";
+import {
+  type DarkVariant,
+  type DensityPreference,
+  getStoredDarkVariant,
+  getStoredDensity,
+  getStoredTextSize,
+  getStoredTheme,
+  setDarkVariantPreference,
+  setDensityPreference,
+  setTextSizePreference,
+  setThemePreference,
+  type TextSizePreference,
+  type ThemePreference,
+  transitionThemeChange,
+} from "../lib/theme";
 import type { BackendState } from "../state/store";
 import { ChevronLeftIcon, CloseIcon } from "./Icons";
 import { CONNECTION_LABEL } from "./SessionSwitcher";
@@ -27,6 +49,25 @@ const THEME_OPTIONS: { value: ThemePreference; label: string }[] = [
   { value: "light", label: "Light" },
   { value: "dark", label: "Dark" },
 ];
+
+const TEXT_SIZE_OPTIONS: { value: TextSizePreference; label: string }[] = [
+  { value: "small", label: "Small" },
+  { value: "default", label: "Default" },
+  { value: "large", label: "Large" },
+];
+
+const DENSITY_OPTIONS: { value: DensityPreference; label: string }[] = [
+  { value: "comfortable", label: "Comfortable" },
+  { value: "compact", label: "Compact" },
+];
+
+function getTapOrigin(event: ReactMouseEvent<HTMLButtonElement>): { x: number; y: number } {
+  if (event.clientX !== 0 || event.clientY !== 0) {
+    return { x: event.clientX, y: event.clientY };
+  }
+  const rect = event.currentTarget.getBoundingClientRect();
+  return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+}
 
 const SHORTCUTS: [string, string][] = [
   ["Send", "Enter"],
@@ -224,6 +265,9 @@ export function SettingsView({
   onClose,
 }: SettingsViewProps) {
   const [theme, setTheme] = useState<ThemePreference>(getStoredTheme);
+  const [darkVariant, setDarkVariant] = useState<DarkVariant>(getStoredDarkVariant);
+  const [textSize, setTextSize] = useState<TextSizePreference>(getStoredTextSize);
+  const [density, setDensity] = useState<DensityPreference>(getStoredDensity);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const settingsDialogRef = useRef<HTMLDivElement | null>(null);
   const confirmDialogRef = useRef<HTMLDivElement | null>(null);
@@ -335,7 +379,7 @@ export function SettingsView({
             <div className="p-2">
               <div
                 role="radiogroup"
-                aria-label="Appearance"
+                aria-label="Theme"
                 data-testid="theme-selector"
                 className="grid grid-cols-3 gap-1 rounded-xl bg-[var(--surface-subtle)] p-1"
               >
@@ -349,11 +393,104 @@ export function SettingsView({
                       role="radio"
                       aria-checked={selected}
                       data-theme-option={option.value}
-                      onClick={() => {
-                        setTheme(option.value);
-                        setThemePreference(option.value);
+                      onClick={(event) => {
+                        if (option.value === theme) return;
+                        transitionThemeChange(() => {
+                          setTheme(option.value);
+                          setThemePreference(option.value);
+                        }, getTapOrigin(event));
                       }}
                       className={`touch-target state-transition rounded-lg text-sm font-medium ${
+                        selected
+                          ? "bg-[var(--surface-canvas)] text-[var(--text-primary)] shadow-sm"
+                          : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                      }`}
+                    >
+                      {option.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="flex min-h-11 items-center justify-between gap-4 px-4 py-2 text-sm">
+              <span className="text-[var(--text-secondary)]">Warm dark</span>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={darkVariant === "warm"}
+                data-testid="warm-dark-toggle"
+                onClick={(event) => {
+                  const next: DarkVariant = darkVariant === "warm" ? "default" : "warm";
+                  transitionThemeChange(() => {
+                    setDarkVariant(next);
+                    setDarkVariantPreference(next);
+                  }, getTapOrigin(event));
+                }}
+                className={rowButton}
+              >
+                {darkVariant === "warm" ? "On" : "Off"}
+              </button>
+            </div>
+
+            <div className="flex min-h-11 items-center justify-between gap-4 px-4 py-2 text-sm">
+              <span className="shrink-0 text-[var(--text-secondary)]">Text size</span>
+              <div
+                role="radiogroup"
+                aria-label="Text size"
+                data-testid="text-size-selector"
+                className="grid grid-cols-3 gap-0.5 rounded-xl bg-[var(--surface-subtle)] p-0.5"
+              >
+                {TEXT_SIZE_OPTIONS.map((option) => {
+                  const selected = textSize === option.value;
+                  return (
+                    // biome-ignore lint/a11y/useSemanticElements: segmented control styled as buttons
+                    <button
+                      key={option.value}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      data-text-size-option={option.value}
+                      onClick={() => {
+                        setTextSize(option.value);
+                        setTextSizePreference(option.value);
+                      }}
+                      className={`state-transition min-h-9 rounded-lg px-2.5 text-xs font-medium ${
+                        selected
+                          ? "bg-[var(--surface-canvas)] text-[var(--text-primary)] shadow-sm"
+                          : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                      }`}
+                    >
+                      {option.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="flex min-h-11 items-center justify-between gap-4 px-4 py-2 text-sm">
+              <span className="shrink-0 text-[var(--text-secondary)]">Density</span>
+              <div
+                role="radiogroup"
+                aria-label="Density"
+                data-testid="density-selector"
+                className="grid grid-cols-2 gap-0.5 rounded-xl bg-[var(--surface-subtle)] p-0.5"
+              >
+                {DENSITY_OPTIONS.map((option) => {
+                  const selected = density === option.value;
+                  return (
+                    // biome-ignore lint/a11y/useSemanticElements: segmented control styled as buttons
+                    <button
+                      key={option.value}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      data-density-option={option.value}
+                      onClick={() => {
+                        setDensity(option.value);
+                        setDensityPreference(option.value);
+                      }}
+                      className={`state-transition min-h-9 rounded-lg px-2.5 text-xs font-medium ${
                         selected
                           ? "bg-[var(--surface-canvas)] text-[var(--text-primary)] shadow-sm"
                           : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"

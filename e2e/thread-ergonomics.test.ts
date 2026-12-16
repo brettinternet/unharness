@@ -511,4 +511,169 @@ describe("E2E: thread reading and steering ergonomics (UNH-36)", () => {
       },
     );
   }, 30000);
+
+  test("breaks out wide code blocks and tables on desktop without overflow, preserves mobile layout, and persists Appearance controls (UNH-63)", async () => {
+    await withScenario(
+      browser,
+      {
+        viewport: { width: 1400, height: 800 },
+        beforeNavigate: async (server) => {
+          const session = server.hub.getSession("main");
+          if (!session) throw new Error("Missing main session");
+
+          session.appendDurable("message.created", {
+            message_id: "msg_breakout",
+            role: "assistant",
+            origin: "user",
+            parts: [
+              {
+                type: "text",
+                text: [
+                  "Normal prose paragraph that stays centered inside the forty-six rem reading column.",
+                  "",
+                  "```ts",
+                  "export const veryWideConfigurationRecordForBreakoutVerification = { endpoint: 'https://api.example.test/v1/sessions', retries: 5 };",
+                  "```",
+                  "",
+                  "| Service | Region | Latency P50 | Latency P99 | Error Rate | Status |",
+                  "| --- | --- | ---: | ---: | ---: | --- |",
+                  "| gateway | us-west-2 | 12ms | 44ms | 0.01% | healthy |",
+                ].join("\n"),
+              },
+            ],
+          });
+        },
+      },
+      async ({ page }) => {
+        const msg = page.locator('[data-message-id="msg_breakout"]');
+        await msg.waitFor({ state: "visible", timeout: 10000 });
+
+        // Desktop: wide code block and wide table expand past the 46rem prose column without overflow
+        const desktopMetrics = await page.evaluate(() => {
+          const thread = document.querySelector<HTMLElement>('[data-region="thread"]');
+          const prose = document.querySelector<HTMLElement>(
+            '[data-message-id="msg_breakout"] [data-assistant-prose="true"] > div > p',
+          );
+          const code = document.querySelector<HTMLElement>(
+            '[data-message-id="msg_breakout"] [data-code-lang="ts"][data-breakout="true"]',
+          );
+          const table = document.querySelector<HTMLElement>(
+            '[data-message-id="msg_breakout"] [data-breakout="true"]:has(table)',
+          );
+          if (!thread || !prose || !code || !table) {
+            throw new Error("Missing breakout elements");
+          }
+          const proseRect = prose.getBoundingClientRect();
+          const codeRect = code.getBoundingClientRect();
+          const tableRect = table.getBoundingClientRect();
+          return {
+            docOverflow: document.documentElement.scrollWidth - window.innerWidth,
+            threadOverflow: thread.scrollWidth - thread.clientWidth,
+            proseWidth: proseRect.width,
+            codeWidth: codeRect.width,
+            tableWidth: tableRect.width,
+            codeCenterDelta: Math.abs(
+              codeRect.left + codeRect.width / 2 - (proseRect.left + proseRect.width / 2),
+            ),
+            tableCenterDelta: Math.abs(
+              tableRect.left + tableRect.width / 2 - (proseRect.left + proseRect.width / 2),
+            ),
+          };
+        });
+
+        expect(desktopMetrics.docOverflow).toBeLessThanOrEqual(1);
+        expect(desktopMetrics.threadOverflow).toBeLessThanOrEqual(1);
+        expect(desktopMetrics.codeWidth).toBeGreaterThan(desktopMetrics.proseWidth + 60);
+        expect(desktopMetrics.tableWidth).toBeGreaterThan(desktopMetrics.proseWidth + 60);
+        expect(desktopMetrics.codeCenterDelta).toBeLessThanOrEqual(2);
+        expect(desktopMetrics.tableCenterDelta).toBeLessThanOrEqual(2);
+
+        // Mobile: layout stays unchanged inside the column with zero page overflow
+        await page.setViewportSize({ width: 390, height: 844 });
+        const mobileMetrics = await page.evaluate(() => {
+          const prose = document.querySelector<HTMLElement>(
+            '[data-message-id="msg_breakout"] [data-assistant-prose="true"] > div > p',
+          );
+          const code = document.querySelector<HTMLElement>(
+            '[data-message-id="msg_breakout"] [data-code-lang="ts"][data-breakout="true"]',
+          );
+          const table = document.querySelector<HTMLElement>(
+            '[data-message-id="msg_breakout"] [data-breakout="true"]:has(table)',
+          );
+          if (!prose || !code || !table) throw new Error("Missing mobile elements");
+          return {
+            docOverflow: document.documentElement.scrollWidth - window.innerWidth,
+            proseWidth: prose.getBoundingClientRect().width,
+            codeWidth: code.getBoundingClientRect().width,
+            tableWidth: table.getBoundingClientRect().width,
+          };
+        });
+        expect(mobileMetrics.docOverflow).toBeLessThanOrEqual(1);
+        expect(mobileMetrics.codeWidth).toBeLessThanOrEqual(mobileMetrics.proseWidth + 2);
+        expect(mobileMetrics.tableWidth).toBeLessThanOrEqual(mobileMetrics.proseWidth + 2);
+
+        // Restore desktop and verify Settings -> Appearance controls & persistence
+        await page.setViewportSize({ width: 1280, height: 800 });
+        await page.goto(new URL("/settings", page.url()).toString(), {
+          waitUntil: "domcontentloaded",
+        });
+        await page
+          .locator('[data-region="settings"]')
+          .waitFor({ state: "visible", timeout: 10000 });
+
+        await page.locator('[data-theme-option="dark"]').click();
+        await page.locator('[data-testid="warm-dark-toggle"]').click();
+        await page.locator('[data-text-size-option="large"]').click();
+        await page.locator('[data-density-option="compact"]').click();
+
+        const attrsAfterClick = await page.evaluate(() => ({
+          theme: document.documentElement.dataset.theme,
+          darkVariant: document.documentElement.dataset.darkVariant,
+          textSize: document.documentElement.dataset.textSize,
+          density: document.documentElement.dataset.density,
+          bg: getComputedStyle(document.documentElement)
+            .getPropertyValue("--surface-canvas")
+            .trim(),
+          textBase: getComputedStyle(document.documentElement)
+            .getPropertyValue("--text-base")
+            .trim(),
+        }));
+        expect(attrsAfterClick).toEqual({
+          theme: "dark",
+          darkVariant: "warm",
+          textSize: "large",
+          density: "compact",
+          bg: "#151311",
+          textBase: "1.125rem",
+        });
+
+        // Reload and confirm persistence before first paint
+        await page.reload({ waitUntil: "domcontentloaded" });
+        await page
+          .locator('[data-region="settings"]')
+          .waitFor({ state: "visible", timeout: 10000 });
+        const attrsAfterReload = await page.evaluate(() => ({
+          theme: document.documentElement.dataset.theme,
+          darkVariant: document.documentElement.dataset.darkVariant,
+          textSize: document.documentElement.dataset.textSize,
+          density: document.documentElement.dataset.density,
+        }));
+        expect(attrsAfterReload).toEqual({
+          theme: "dark",
+          darkVariant: "warm",
+          textSize: "large",
+          density: "compact",
+        });
+        expect(
+          await page.locator('[data-testid="warm-dark-toggle"]').getAttribute("aria-checked"),
+        ).toBe("true");
+        expect(
+          await page.locator('[data-text-size-option="large"]').getAttribute("aria-checked"),
+        ).toBe("true");
+        expect(
+          await page.locator('[data-density-option="compact"]').getAttribute("aria-checked"),
+        ).toBe("true");
+      },
+    );
+  }, 30000);
 });

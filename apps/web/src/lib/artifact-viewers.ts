@@ -564,6 +564,194 @@ export function parseEnhancedDiff(text: string): EnhancedDiffResult {
   return { files, lines };
 }
 
+export type DiffLayoutMode = "auto" | "unified" | "split";
+
+export const DIFF_LAYOUT_STORAGE_KEY = "unharness:diff-layout";
+export const DIFF_VIEWED_STORAGE_KEY = "unharness:diff-viewed";
+export const DIFF_SPLIT_MIN_WIDTH_PX = 720;
+const MAX_STORED_DIFF_ENTRIES = 50;
+
+export function getStoredDiffLayout(): DiffLayoutMode {
+  try {
+    const value = localStorage.getItem(DIFF_LAYOUT_STORAGE_KEY);
+    return value === "unified" || value === "split" ? value : "auto";
+  } catch {
+    return "auto";
+  }
+}
+
+export function setStoredDiffLayout(mode: DiffLayoutMode): void {
+  try {
+    if (mode === "auto") {
+      localStorage.removeItem(DIFF_LAYOUT_STORAGE_KEY);
+    } else {
+      localStorage.setItem(DIFF_LAYOUT_STORAGE_KEY, mode);
+    }
+  } catch {
+    // Storage unavailable.
+  }
+}
+
+export function resolveDiffLayout(
+  mode: DiffLayoutMode,
+  containerWidth: number,
+): "unified" | "split" {
+  if (mode === "unified" || mode === "split") return mode;
+  return containerWidth >= DIFF_SPLIT_MIN_WIDTH_PX ? "split" : "unified";
+}
+
+/**
+ * Deterministic non-cryptographic fingerprint used strictly as a localStorage key
+ * to persist per-file Viewed folding state for a diff across reloads.
+ */
+export function computeDiffHash(text: string, artifactId?: string): string {
+  const normalized = text.replace(/\r\n/g, "\n");
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  for (let i = 0; i < normalized.length; i += 1) {
+    const code = normalized.charCodeAt(i);
+    h1 ^= code;
+    h1 = Math.imul(h1, 0x01000193) >>> 0;
+    h2 ^= code + ((i & 0xff) << 8);
+    h2 = Math.imul(h2, 0x85ebca6b) >>> 0;
+  }
+  const hex = `${h1.toString(16).padStart(8, "0")}${h2.toString(16).padStart(8, "0")}`;
+  return artifactId ? `${artifactId}:${hex}` : hex;
+}
+
+export function getDiffFileKey(file: Pick<DiffFileSummary, "index" | "path">): string {
+  return `${file.index}:${file.path}`;
+}
+
+interface StoredDiffViewedMap {
+  order: string[];
+  entries: Record<string, string[]>;
+}
+
+function readDiffViewedStore(): StoredDiffViewedMap {
+  try {
+    const raw = localStorage.getItem(DIFF_VIEWED_STORAGE_KEY);
+    if (!raw) return { order: [], entries: {} };
+    const parsed = JSON.parse(raw) as Partial<StoredDiffViewedMap>;
+    if (!parsed || typeof parsed !== "object") return { order: [], entries: {} };
+    const entries = parsed.entries && typeof parsed.entries === "object" ? parsed.entries : {};
+    const order = Array.isArray(parsed.order)
+      ? parsed.order.filter((k): k is string => typeof k === "string" && k in entries)
+      : Object.keys(entries);
+    return { order, entries };
+  } catch {
+    return { order: [], entries: {} };
+  }
+}
+
+export function loadViewedDiffFiles(diffHash: string): Set<string> {
+  const store = readDiffViewedStore();
+  const list = store.entries[diffHash];
+  if (!Array.isArray(list)) return new Set();
+  return new Set(list.filter((item): item is string => typeof item === "string"));
+}
+
+export function saveViewedDiffFiles(diffHash: string, viewed: ReadonlySet<string>): void {
+  try {
+    const store = readDiffViewedStore();
+    const nextOrder = store.order.filter((k) => k !== diffHash);
+    if (viewed.size === 0) {
+      delete store.entries[diffHash];
+    } else {
+      store.entries[diffHash] = Array.from(viewed);
+      nextOrder.push(diffHash);
+      while (nextOrder.length > MAX_STORED_DIFF_ENTRIES) {
+        const evicted = nextOrder.shift();
+        if (evicted) delete store.entries[evicted];
+      }
+    }
+    store.order = nextOrder;
+    if (store.order.length === 0) {
+      localStorage.removeItem(DIFF_VIEWED_STORAGE_KEY);
+    } else {
+      localStorage.setItem(DIFF_VIEWED_STORAGE_KEY, JSON.stringify(store));
+    }
+  } catch {
+    // Storage unavailable.
+  }
+}
+
+export interface DiffFileSection {
+  file: DiffFileSummary;
+  fileKey: string;
+  lines: EnhancedDiffLine[];
+}
+
+export function groupDiffLinesByFile(parsed: EnhancedDiffResult): DiffFileSection[] {
+  if (parsed.files.length === 0) return [];
+  const sections: DiffFileSection[] = parsed.files.map((file) => ({
+    file,
+    fileKey: getDiffFileKey(file),
+    lines: [],
+  }));
+  for (const line of parsed.lines) {
+    const section = sections[line.fileIndex];
+    if (section) {
+      section.lines.push(line);
+    }
+  }
+  return sections;
+}
+
+export type SplitDiffRow =
+  | { kind: "meta"; line: EnhancedDiffLine }
+  | { kind: "pair"; left: EnhancedDiffLine | null; right: EnhancedDiffLine | null };
+
+export function buildSplitDiffRows(lines: readonly EnhancedDiffLine[]): SplitDiffRow[] {
+  const rows: SplitDiffRow[] = [];
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    if (!line) break;
+
+    if (line.kind === "file" || line.kind === "hunk") {
+      rows.push({ kind: "meta", line });
+      i += 1;
+      continue;
+    }
+
+    if (line.kind === "context") {
+      rows.push({ kind: "pair", left: line, right: line });
+      i += 1;
+      continue;
+    }
+
+    if (line.kind === "remove") {
+      const removes: EnhancedDiffLine[] = [];
+      while (i < lines.length && lines[i]?.kind === "remove") {
+        const cur = lines[i];
+        if (cur) removes.push(cur);
+        i += 1;
+      }
+      const adds: EnhancedDiffLine[] = [];
+      while (i < lines.length && lines[i]?.kind === "add") {
+        const cur = lines[i];
+        if (cur) adds.push(cur);
+        i += 1;
+      }
+      const maxLen = Math.max(removes.length, adds.length);
+      for (let k = 0; k < maxLen; k += 1) {
+        rows.push({
+          kind: "pair",
+          left: removes[k] ?? null,
+          right: adds[k] ?? null,
+        });
+      }
+      continue;
+    }
+
+    // Standalone add line
+    rows.push({ kind: "pair", left: null, right: line });
+    i += 1;
+  }
+  return rows;
+}
+
 // ---------------------------------------------------------------------------
 // 4. Media Lightbox Pinch-to-Zoom & Drag Pan Math
 // ---------------------------------------------------------------------------

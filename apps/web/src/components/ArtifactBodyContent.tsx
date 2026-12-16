@@ -176,7 +176,7 @@ export const ArtifactBodyContent = memo(function ArtifactBodyContent({
       );
 
     case "diff":
-      return <DiffView text={text} />;
+      return <DiffView text={text} artifactId={artifact.artifactId} />;
 
     case "json":
       return <JsonArtifactView text={text} />;
