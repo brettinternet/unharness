@@ -29,7 +29,6 @@
   --surface-elevated: #f6f7f9;
   --surface-subtle: #eef0f4;
   --surface-user-bubble: #f0f2f5;
-  --surface-header-glass: rgba(255, 255, 255, 0.84);
   --surface-composer: #ffffff;
   --surface-code: #f6f7f9;
   --surface-code-header: #eceef2;
@@ -82,7 +81,6 @@
     --surface-elevated: #161922;
     --surface-subtle: #1d212c;
     --surface-user-bubble: #202532;
-    --surface-header-glass: rgba(14, 16, 21, 0.84);
     --surface-composer: #181c25;
     --surface-code: #12151c;
     --surface-code-header: #1a1e29;
@@ -127,7 +125,6 @@
   --surface-elevated: #161922;
   --surface-subtle: #1d212c;
   --surface-user-bubble: #202532;
-  --surface-header-glass: rgba(14, 16, 21, 0.84);
   --surface-composer: #181c25;
   --surface-code: #12151c;
   --surface-code-header: #1a1e29;

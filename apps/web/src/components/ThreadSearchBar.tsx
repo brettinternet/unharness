@@ -66,7 +66,7 @@ export function ThreadSearchBar({
     <search
       aria-label="Search thread"
       data-testid="thread-search-bar"
-      className="shrink-0 border-b border-[var(--border-subtle)] bg-[var(--surface-header-glass)] backdrop-blur-md"
+      className="shrink-0 border-b border-[var(--border-subtle)] bg-[var(--surface-canvas)]"
     >
       <div className="mx-auto flex w-full max-w-[var(--column-max-width)] items-center gap-1 px-3 py-1 sm:px-4">
         <div className="flex min-w-0 flex-1 items-center gap-2 rounded-xl bg-[var(--surface-subtle)] px-2.5">

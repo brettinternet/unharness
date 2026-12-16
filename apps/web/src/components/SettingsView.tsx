@@ -263,7 +263,7 @@ export function SettingsView({
         paddingBottom: "env(safe-area-inset-bottom)",
       }}
     >
-      <header className="shrink-0 border-b border-[var(--border-subtle)] bg-[var(--surface-header-glass)] backdrop-blur-md">
+      <header className="sticky top-0 z-10 shrink-0 border-b border-[var(--border-subtle)] bg-[var(--surface-canvas)]">
         <div className="mx-auto grid h-12 w-full max-w-xl grid-cols-[1fr_auto_1fr] items-center px-2">
           <button
             type="button"

@@ -562,7 +562,7 @@ export function Shell({
       ) : null}
 
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-        <header className="shrink-0 border-b border-[var(--border-subtle)] bg-[var(--surface-header-glass)] backdrop-blur-md">
+        <header className="sticky top-0 z-10 shrink-0 border-b border-[var(--border-subtle)] bg-[var(--surface-canvas)]">
           <div className="mx-auto flex h-12 w-full max-w-[var(--column-max-width)] items-center gap-2 px-3 sm:px-4">
             <button
               type="button"
