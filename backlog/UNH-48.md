@@ -1,7 +1,7 @@
 ---
 id: UNH-48
 title: Support quiet push urgency and per-alert notification tags in USP push doorbells
-status: todo
+status: done
 priority: medium
 labels: [protocol, push, pwa]
 files:
@@ -11,7 +11,7 @@ files:
   - apps/web/public/sw.js
   - docs/protocol.md
 created: 2026-12-16T07:13:13Z
-updated: 2026-12-16T07:13:17Z
+updated: 2026-12-16T07:21:39Z
 ---
 
 When using Unharness PWA Web Push as a Pushover replacement for a personal agent proactive notifications and scheduled digests, two small USP push doorbell limitations cause usability friction:
@@ -37,14 +37,26 @@ When using Unharness PWA Web Push as a Pushover replacement for a personal agent
 
 ## Acceptance criteria
 
-- [ ] PushUrgencySchema supports low | normal | high and PushDoorbellSchema accepts an optional bounded tag field, with packages/protocol/schemas/ regenerated and docs/protocol.md §9 updated on usp/1
-- [ ] buildDeclarativePushMessage uses doorbell.tag when provided (defaulting to doorbell.session_id) and buildDoorbellAad cryptographically binds tag and urgency into sealed preview AAD
-- [ ] apps/web/public/sw.js honors per-alert notification tags and sets silent: true when doorbell.urgency === low while preserving iOS WebKit declarative push rules
-- [ ] Protocol and web unit tests cover low urgency, custom tag vs session_id fallback, sealed preview AAD tamper rejection on tag/urgency change, and silent notification options
+- [x] PushUrgencySchema supports low | normal | high and PushDoorbellSchema accepts an optional bounded tag field, with packages/protocol/schemas/ regenerated and docs/protocol.md §9 updated on usp/1
+  Evidence: Updated PushUrgencySchema (low|normal|high) and PushDoorbellTagSchema (1..128 safe chars) in packages/protocol/src/schemas/push.ts, regenerated packages/protocol/schemas/openapi.json, and updated docs/protocol.md §9; verified via bun run generate:contract and task ci (contract.test.ts zero drift).
+- [x] buildDeclarativePushMessage uses doorbell.tag when provided (defaulting to doorbell.session_id) and buildDoorbellAad cryptographically binds tag and urgency into sealed preview AAD
+  Evidence: Updated buildDeclarativePushMessage and PushDispatcher.sendDoorbell in packages/protocol/src/server/push.ts to use doorbell.tag ?? doorbell.session_id and bind tag+urgency in buildDoorbellAad; verified via packages/protocol/src/__tests__/server-push.test.ts (9/9 pass).
+- [x] apps/web/public/sw.js honors per-alert notification tags and sets silent: true when doorbell.urgency === low while preserving iOS WebKit declarative push rules
+  Evidence: Updated apps/web/public/sw.js to honor proposed.tag || doorbell?.tag || doorbell?.session_id || 'unharness' and pass silent: doorbell?.urgency === 'low' while never calling setAppBadge on declarative wakes; verified via apps/web/src/__tests__/push.test.ts (9/9 pass).
+- [x] Protocol and web unit tests cover low urgency, custom tag vs session_id fallback, sealed preview AAD tamper rejection on tag/urgency change, and silent notification options
+  Evidence: Added protocol and web unit tests covering low urgency, custom tag vs session_id fallback, AAD tamper rejection on tag/urgency mutation, and silent notification options; verified via bun test (31/31 pass across schemas, server-push, and web push tests).
 
 ## Definition of done
 
-- [ ] task ci passes on the final commit
-- [ ] Every checked acceptance criterion has --evidence naming the verification command and its result
-- [ ] No test was deleted, skipped, or weakened
-- [ ] User-visible behavior or protocol changes are reflected in README.md or docs/ in the same change
+- [x] task ci passes on the final commit
+  Evidence: task ci passed on commit 52a2b46 (protocol 71/71, web 130/130, reference-server 17/17, e2e 36/36, format/lint/typecheck/build all green), merged to main at 2062b3b.
+- [x] Every checked acceptance criterion has --evidence naming the verification command and its result
+  Evidence: All 4 acceptance criteria checked with concrete verification commands and results.
+- [x] No test was deleted, skipped, or weakened
+  Evidence: Verified via git diff 52a2b46: only added assertions and new test cases; no test was deleted, skipped, or weakened.
+- [x] User-visible behavior or protocol changes are reflected in README.md or docs/ in the same change
+  Evidence: Updated docs/protocol.md §9 and docs/security.md §6 alongside the schema and SW changes in commit 52a2b46.
+
+## Summary
+
+Added low push urgency and optional bounded per-alert notification tag (1..128 safe chars) to USP push doorbells on usp/1, regenerated OpenAPI schemas, updated PushDispatcher/buildDeclarativePushMessage and apps/web/public/sw.js (per-alert tag fallback + silent: true on low urgency preserving iOS WebKit declarative rules), updated docs/protocol.md §9 and docs/security.md §6, and added protocol/web unit tests. Merged to main at 2062b3b (commit 52a2b46); task ci passed.
