@@ -24,10 +24,12 @@ import {
 import { navigateAppRoute } from "../lib/router";
 import { generateUuidV7 } from "../lib/uuidv7";
 import { type BackendState, useAppStore } from "../state/store";
-import { ApprovalCard } from "./ApprovalCard";
 import { CloseIcon } from "./Icons";
 import { QuestionCard } from "./QuestionCard";
 
+const ApprovalCard = lazy(() =>
+  import("./ApprovalCard").then((m) => ({ default: m.ApprovalCard })),
+);
 const DockSheets = lazy(() => import("./DockSheets"));
 
 const MAX_INLINE_NEEDS_YOU = 3;
@@ -509,18 +511,20 @@ export const Dock = memo(function Dock({
         </button>
 
         {isExpandedInline ? (
-          <ApprovalCard
-            origin={backend.origin}
-            approval={approval}
-            canApprove={canApprove}
-            sessionTitle={sessionTitle}
-            surface="dock"
-            externalResult={batchResults[approval.approval_id] ?? null}
-            onHashStatusChange={handleHashStatusChange}
-            onHighRiskReviewed={handleHighRiskReviewed}
-            onUnauthorized={onUnauthorized}
-            onClose={insideSheet ? undefined : () => setExpandedApprovalId(null)}
-          />
+          <Suspense fallback={null}>
+            <ApprovalCard
+              origin={backend.origin}
+              approval={approval}
+              canApprove={canApprove}
+              sessionTitle={sessionTitle}
+              surface="dock"
+              externalResult={batchResults[approval.approval_id] ?? null}
+              onHashStatusChange={handleHashStatusChange}
+              onHighRiskReviewed={handleHighRiskReviewed}
+              onUnauthorized={onUnauthorized}
+              onClose={insideSheet ? undefined : () => setExpandedApprovalId(null)}
+            />
+          </Suspense>
         ) : null}
       </div>
     );
