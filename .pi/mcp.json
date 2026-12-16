@@ -1,12 +1,1 @@
-{
-  "mcpServers": {
-    "bl": {
-      "command": "mise",
-      "args": ["exec", "--", "bl", "mcp"]
-    },
-    "hum": {
-      "command": "mise",
-      "args": ["exec", "--", "hum", "mcp"]
-    }
-  }
-}
+../.mcp.json
