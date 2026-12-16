@@ -192,11 +192,21 @@ ordinary state, not an error screen.
 
 - **Thumb-zone voice button:** Tap-to-record or press-and-hold with a live audio level meter, swipe
   or tap to cancel, automatic codec selection by probing `MediaRecorder.isTypeSupported`, and upload
-  to the backend's STT endpoint (e.g., local `mlx_whisper`). The transcript lands in the composer
-  for review before sending.
-- **PWA (Phase 1):** Installable Home Screen app. The iOS share sheet and Action Button reach the
-  assistant through a Shortcut that posts a message over Tailscale HTTPS with a `send`-scoped
-  device token minted for it (iOS has no Web Share Target).
+  to the backend's STT endpoint (e.g., local `mlx_whisper`). The recorder waits for `MediaRecorder`
+  to start before showing the live indicator (avoiding clipped first words during Bluetooth HFP mic
+  handoff), acquires a Screen Wake Lock for long uninterrupted rambles, and stops all media tracks
+  immediately on stop/cancel so Bluetooth audio snaps back to stereo A2DP.
+- **Zero-loss review-first flow:** Transcripts always land in the composer for review (never blind
+  auto-send into tool-calling agents), supporting multiple sequential takes merged into the draft
+  alongside edits and attachments while preserving `client_context.input: "voice"`. If
+  `POST /transcribe` fails or returns empty speech, the recorded audio blob is retained locally in
+  IndexedDB with one-tap Retry, transient local Play/Save fallback, and Discard, then discarded once
+  transcribed or dismissed. Sent messages stay text-only in the timeline.
+- **Hardware buttons & PWA (Phase 1):** Installable Home Screen app. Browsers do not expose phone
+  volume buttons and hijacking Bluetooth play/pause via `mediaSession` breaks system Now Playing, so
+  the iOS share sheet and Action Button reach the assistant through Shortcuts over Tailscale HTTPS
+  with a `send`-scoped device token (including a **Record Audio → `POST /transcribe`** Action Button
+  variant for AirPods/Bluetooth long takes; see `docs/ios-shortcut.md`).
 - **Native SwiftUI (Phase 2):** iOS Share Extension, Siri / App Intents, Lock Screen / Dynamic
   Island Live Activities, hardware post-quantum Face ID confirmation on high-risk approvals
   (iOS 26+ CryptoKit `SecureEnclave.MLDSA65`), on-device Speech dictation.

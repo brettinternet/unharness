@@ -8,10 +8,19 @@ import {
 } from "react";
 import { transcribeAudio } from "../lib/api";
 import {
+  deletePersistedFailedVoice,
+  loadPersistedFailedVoice,
+  savePersistedFailedVoice,
+} from "../lib/storage";
+import {
+  acquireVoiceWakeLock,
   classifyVoiceError,
   formatRecordingDuration,
+  type RecordedAudio,
   startVoiceRecording,
   type VoiceRecordingSession,
+  type VoiceWakeLockHandle,
+  voiceRecordingFilename,
 } from "../lib/voice";
 import { MicIcon } from "./Icons";
 
@@ -19,9 +28,19 @@ const HOLD_THRESHOLD_MS = 350;
 const CANCEL_SWIPE_PX = 64;
 const METER_BAR_WEIGHTS = [0.45, 0.75, 1, 0.85, 0.55] as const;
 
-type RecorderPhase = "idle" | "recording" | "transcribing";
+type RecorderPhase = "idle" | "starting" | "recording" | "transcribing";
+
+interface FailedVoiceClip {
+  blob: Blob;
+  mimeType: string;
+  durationMs: number;
+  errorMessage: string;
+  recordedAt: string;
+}
 
 export interface VoiceRecorderProps {
+  backendId: string;
+  sessionId: string;
   origin: string;
   disabled?: boolean;
   onTranscript: (text: string) => void;
@@ -30,6 +49,8 @@ export interface VoiceRecorderProps {
 }
 
 export function VoiceRecorder({
+  backendId,
+  sessionId,
   origin,
   disabled = false,
   onTranscript,
@@ -41,15 +62,41 @@ export function VoiceRecorder({
   const [durationMs, setDurationMs] = useState(0);
   const [swipeRatio, setSwipeRatio] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const [failedClip, setFailedClip] = useState<FailedVoiceClip | null>(null);
+  const [replayUrl, setReplayUrl] = useState<string | null>(null);
+  const [playing, setPlaying] = useState(false);
 
   const phaseRef = useRef<RecorderPhase>("idle");
   const sessionRef = useRef<VoiceRecordingSession | null>(null);
-  const abortRef = useRef<AbortController | null>(null);
+  const wakeLockRef = useRef<VoiceWakeLockHandle | null>(null);
+  const startAbortRef = useRef<AbortController | null>(null);
+  const uploadAbortRef = useRef<AbortController | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
   const startingRef = useRef(false);
   const cancelRequestedRef = useRef(false);
   const recordingStartedAtRef = useRef(0);
   const holdRef = useRef<{ active: boolean; pointerId: number; startX: number } | null>(null);
   const barSwipeRef = useRef<{ pointerId: number; startX: number } | null>(null);
+
+  const releaseWakeLock = useCallback(() => {
+    if (wakeLockRef.current) {
+      wakeLockRef.current.release();
+      wakeLockRef.current = null;
+    }
+  }, []);
+
+  const stopReplay = useCallback(() => {
+    const el = audioRef.current;
+    if (el) {
+      el.pause();
+      try {
+        el.currentTime = 0;
+      } catch {
+        // Ignore seek errors on unloaded media.
+      }
+    }
+    setPlaying(false);
+  }, []);
 
   const updatePhase = useCallback(
     (next: RecorderPhase) => {
@@ -59,6 +106,45 @@ export function VoiceRecorder({
     },
     [onActiveChange],
   );
+
+  // Restore any failed voice clip persisted for this session (e.g. after mobile reload on flaky signal).
+  useEffect(() => {
+    let active = true;
+    setFailedClip(null);
+    setPlaying(false);
+    void loadPersistedFailedVoice(backendId, sessionId).then((record) => {
+      if (!active || !record) return;
+      setFailedClip({
+        blob: record.blob,
+        mimeType: record.mimeType,
+        durationMs: record.durationMs,
+        errorMessage: record.errorMessage,
+        recordedAt: record.recordedAt,
+      });
+    });
+    return () => {
+      active = false;
+    };
+  }, [backendId, sessionId]);
+
+  // Manage a single local blob: URL for failed-clip replay and save.
+  useEffect(() => {
+    if (!failedClip || typeof URL === "undefined" || typeof URL.createObjectURL !== "function") {
+      setReplayUrl(null);
+      setPlaying(false);
+      return;
+    }
+    const url = URL.createObjectURL(failedClip.blob);
+    setReplayUrl(url);
+    return () => {
+      setPlaying(false);
+      try {
+        URL.revokeObjectURL(url);
+      } catch {
+        // Ignore revoke errors.
+      }
+    };
+  }, [failedClip]);
 
   // Elapsed duration ticker while recording.
   useEffect(() => {
@@ -72,24 +158,97 @@ export function VoiceRecorder({
     return () => clearInterval(id);
   }, [phase]);
 
+  const clearFailedClip = useCallback(() => {
+    stopReplay();
+    setFailedClip(null);
+    void deletePersistedFailedVoice(backendId, sessionId);
+  }, [backendId, sessionId, stopReplay]);
+
+  const retainFailedClip = useCallback(
+    (audio: RecordedAudio, errorMessage: string) => {
+      const nextClip: FailedVoiceClip = {
+        blob: audio.blob,
+        mimeType: audio.mimeType,
+        durationMs: audio.durationMs,
+        errorMessage,
+        recordedAt: new Date().toISOString(),
+      };
+      setFailedClip(nextClip);
+      setError(null);
+      void savePersistedFailedVoice({
+        backendId,
+        sessionId,
+        ...nextClip,
+      });
+    },
+    [backendId, sessionId],
+  );
+
   const cancelAll = useCallback(() => {
     cancelRequestedRef.current = true;
     holdRef.current = null;
     barSwipeRef.current = null;
     setSwipeRatio(0);
     setLevel(0);
+    releaseWakeLock();
 
+    if (startAbortRef.current) {
+      startAbortRef.current.abort();
+      startAbortRef.current = null;
+    }
     if (sessionRef.current) {
       const activeSession = sessionRef.current;
       sessionRef.current = null;
       activeSession.cancel();
     }
-    if (abortRef.current) {
-      abortRef.current.abort();
-      abortRef.current = null;
+    if (uploadAbortRef.current) {
+      uploadAbortRef.current.abort();
+      uploadAbortRef.current = null;
     }
     updatePhase("idle");
-  }, [updatePhase]);
+  }, [releaseWakeLock, updatePhase]);
+
+  const uploadAudioForTranscript = useCallback(
+    async (recorded: RecordedAudio, options: { clearRetainedOnSuccess: boolean }) => {
+      updatePhase("transcribing");
+      const controller = new AbortController();
+      uploadAbortRef.current = controller;
+
+      try {
+        const result = await transcribeAudio(origin, recorded.blob, recorded.mimeType, {
+          signal: controller.signal,
+        });
+        if (uploadAbortRef.current === controller) {
+          uploadAbortRef.current = null;
+        }
+        const trimmed = result.text.trim();
+        updatePhase("idle");
+        if (trimmed.length === 0) {
+          retainFailedClip(recorded, "No speech detected");
+          return;
+        }
+        setError(null);
+        if (options.clearRetainedOnSuccess) {
+          clearFailedClip();
+        }
+        onTranscript(trimmed);
+      } catch (err) {
+        if (uploadAbortRef.current === controller) {
+          uploadAbortRef.current = null;
+        }
+        updatePhase("idle");
+        const classified = classifyVoiceError(err);
+        if (classified.kind === "aborted") {
+          return;
+        }
+        if (classified.kind === "unauthorized") {
+          onUnauthorized?.();
+        }
+        retainFailedClip(recorded, classified.message);
+      }
+    },
+    [clearFailedClip, onTranscript, onUnauthorized, origin, retainFailedClip, updatePhase],
+  );
 
   const finishAndTranscribe = useCallback(async () => {
     const activeSession = sessionRef.current;
@@ -101,42 +260,48 @@ export function VoiceRecorder({
     barSwipeRef.current = null;
     setSwipeRatio(0);
     setLevel(0);
+    releaseWakeLock();
     updatePhase("transcribing");
 
-    const controller = new AbortController();
-    abortRef.current = controller;
-
+    let recorded: RecordedAudio;
     try {
-      const recorded = await activeSession.stop();
-      const result = await transcribeAudio(origin, recorded.blob, recorded.mimeType, {
-        signal: controller.signal,
-      });
-      if (abortRef.current === controller) {
-        abortRef.current = null;
-      }
-      const trimmed = result.text.trim();
-      updatePhase("idle");
-      if (trimmed.length === 0) {
-        setError("No speech detected");
-        return;
-      }
-      setError(null);
-      onTranscript(trimmed);
+      recorded = await activeSession.stop();
     } catch (err) {
-      if (abortRef.current === controller) {
-        abortRef.current = null;
-      }
       updatePhase("idle");
       const classified = classifyVoiceError(err);
-      if (classified.kind === "aborted") {
-        return;
+      if (classified.kind !== "aborted") {
+        setError(classified.message);
       }
-      if (classified.kind === "unauthorized") {
-        onUnauthorized?.();
-      }
-      setError(classified.message);
+      return;
     }
-  }, [onTranscript, onUnauthorized, origin, updatePhase]);
+
+    await uploadAudioForTranscript(recorded, { clearRetainedOnSuccess: false });
+  }, [releaseWakeLock, updatePhase, uploadAudioForTranscript]);
+
+  const handleRetryFailedClip = useCallback(() => {
+    if (!failedClip || disabled || phaseRef.current !== "idle") return;
+    stopReplay();
+    void uploadAudioForTranscript(
+      {
+        blob: failedClip.blob,
+        mimeType: failedClip.mimeType,
+        durationMs: failedClip.durationMs,
+      },
+      { clearRetainedOnSuccess: true },
+    );
+  }, [disabled, failedClip, stopReplay, uploadAudioForTranscript]);
+
+  const handleToggleReplay = useCallback(() => {
+    const el = audioRef.current;
+    if (!el || !replayUrl) return;
+    if (!el.paused) {
+      el.pause();
+      return;
+    }
+    void el.play().catch(() => {
+      setPlaying(false);
+    });
+  }, [replayUrl]);
 
   const beginRecording = useCallback(async () => {
     if (disabled || startingRef.current || phaseRef.current !== "idle") {
@@ -144,17 +309,26 @@ export function VoiceRecorder({
     }
     startingRef.current = true;
     cancelRequestedRef.current = false;
+    stopReplay();
     setError(null);
     setLevel(0);
     setSwipeRatio(0);
+    updatePhase("starting");
+
+    const startController = new AbortController();
+    startAbortRef.current = startController;
+    const wakeLock = acquireVoiceWakeLock();
+    wakeLockRef.current = wakeLock;
 
     try {
       const session = await startVoiceRecording({
+        signal: startController.signal,
         onLevel: (nextLevel) => setLevel(nextLevel),
         onError: (err) => {
           sessionRef.current = null;
           holdRef.current = null;
           setLevel(0);
+          releaseWakeLock();
           updatePhase("idle");
           const classified = classifyVoiceError(err);
           if (classified.kind !== "aborted") {
@@ -163,16 +337,31 @@ export function VoiceRecorder({
         },
       });
 
+      if (startAbortRef.current === startController) {
+        startAbortRef.current = null;
+      }
+
       if (cancelRequestedRef.current) {
         session.cancel();
+        releaseWakeLock();
+        updatePhase("idle");
         return;
       }
 
       sessionRef.current = session;
       recordingStartedAtRef.current = Date.now();
       updatePhase("recording");
+      try {
+        navigator.vibrate?.(10);
+      } catch {
+        // Ignore vibrate errors.
+      }
     } catch (err) {
+      if (startAbortRef.current === startController) {
+        startAbortRef.current = null;
+      }
       holdRef.current = null;
+      releaseWakeLock();
       updatePhase("idle");
       const classified = classifyVoiceError(err);
       if (classified.kind !== "aborted") {
@@ -181,7 +370,7 @@ export function VoiceRecorder({
     } finally {
       startingRef.current = false;
     }
-  }, [disabled, updatePhase]);
+  }, [disabled, releaseWakeLock, stopReplay, updatePhase]);
 
   // Global Esc cancels active recording or upload (never stops an agent run).
   useEffect(() => {
@@ -250,10 +439,14 @@ export function VoiceRecorder({
   useEffect(() => {
     return () => {
       cancelRequestedRef.current = true;
+      startAbortRef.current?.abort();
+      startAbortRef.current = null;
       sessionRef.current?.cancel();
       sessionRef.current = null;
-      abortRef.current?.abort();
-      abortRef.current = null;
+      uploadAbortRef.current?.abort();
+      uploadAbortRef.current = null;
+      wakeLockRef.current?.release();
+      wakeLockRef.current = null;
     };
   }, []);
 
@@ -276,7 +469,7 @@ export function VoiceRecorder({
   }
 
   function handleBarPointerDown(event: ReactPointerEvent<HTMLDivElement>) {
-    if (phaseRef.current !== "recording") return;
+    if (phaseRef.current !== "recording" && phaseRef.current !== "starting") return;
     if ((event.target as HTMLElement | null)?.closest("button")) return;
     barSwipeRef.current = { pointerId: event.pointerId, startX: event.clientX };
   }
@@ -299,7 +492,7 @@ export function VoiceRecorder({
     setSwipeRatio(0);
   }
 
-  if (phase === "recording" || phase === "transcribing") {
+  if (phase !== "idle") {
     const levelPct = Math.round(level * 100);
     return (
       <div
@@ -363,10 +556,12 @@ export function VoiceRecorder({
           <div
             role="status"
             aria-live="polite"
-            data-testid="voice-transcribing-status"
+            data-testid={
+              phase === "starting" ? "voice-starting-status" : "voice-transcribing-status"
+            }
             className="flex min-w-0 flex-1 items-center justify-center text-sm text-[var(--text-secondary)]"
           >
-            Transcribing…
+            {phase === "starting" ? "Starting…" : "Transcribing…"}
           </div>
         )}
 
@@ -387,12 +582,81 @@ export function VoiceRecorder({
 
   return (
     <div className="relative flex shrink-0 items-center">
-      {error ? (
+      {failedClip ? (
+        <div
+          role="status"
+          aria-live="polite"
+          data-testid="voice-recovery"
+          className="absolute bottom-full right-0 z-20 mb-3 flex w-[min(22rem,calc(100vw-2rem))] flex-col gap-2 rounded-2xl border border-[var(--attention-border)] bg-[var(--attention-subtle)] px-3 py-2.5 text-xs text-[var(--attention-fg)] shadow-sm"
+        >
+          <div className="flex items-start justify-between gap-2">
+            <span data-testid="voice-error" className="min-w-0 break-words line-clamp-3">
+              {failedClip.errorMessage}
+            </span>
+            <span className="shrink-0 font-mono tabular-nums opacity-80">
+              {formatRecordingDuration(failedClip.durationMs)}
+            </span>
+          </div>
+          {replayUrl ? (
+            // biome-ignore lint/a11y/useMediaCaption: Transient local playback of user's own failed voice recording prior to transcription.
+            <audio
+              ref={audioRef}
+              src={replayUrl}
+              playsInline
+              preload="metadata"
+              onPlay={() => setPlaying(true)}
+              onPause={() => setPlaying(false)}
+              onEnded={() => setPlaying(false)}
+              className="hidden"
+            />
+          ) : null}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              data-testid="voice-retry-button"
+              disabled={disabled}
+              onClick={handleRetryFailedClip}
+              className="state-transition min-h-8 rounded-full bg-[var(--action-primary-bg)] px-3 py-1 text-xs font-medium text-[var(--action-primary-fg)] hover:opacity-90 disabled:opacity-40"
+            >
+              Retry
+            </button>
+            {replayUrl ? (
+              <>
+                <button
+                  type="button"
+                  data-testid="voice-replay-button"
+                  aria-pressed={playing}
+                  onClick={handleToggleReplay}
+                  className="state-transition min-h-8 rounded-full border border-[var(--attention-border)] bg-[var(--surface-canvas)]/70 px-2.5 py-1 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--surface-canvas)]"
+                >
+                  {playing ? "Pause" : "Play"}
+                </button>
+                <a
+                  href={replayUrl}
+                  download={voiceRecordingFilename(failedClip.mimeType)}
+                  data-testid="voice-download-button"
+                  className="state-transition inline-flex min-h-8 items-center rounded-full border border-[var(--attention-border)] bg-[var(--surface-canvas)]/70 px-2.5 py-1 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--surface-canvas)]"
+                >
+                  Save
+                </a>
+              </>
+            ) : null}
+            <button
+              type="button"
+              data-testid="voice-discard-button"
+              onClick={clearFailedClip}
+              className="state-transition ml-auto min-h-8 px-1.5 py-1 text-xs font-medium underline underline-offset-2 hover:opacity-80"
+            >
+              Discard
+            </button>
+          </div>
+        </div>
+      ) : error ? (
         <div
           role="status"
           aria-live="polite"
           data-testid="voice-error"
-          className="absolute bottom-full right-0 z-20 mb-2 flex w-max max-w-[min(22rem,calc(100vw-2rem))] items-start gap-2 rounded-xl border border-[var(--attention-border)] bg-[var(--attention-subtle)] px-3 py-1.5 text-xs text-[var(--attention-fg)] shadow-sm"
+          className="absolute bottom-full right-0 z-20 mb-3 flex w-max max-w-[min(22rem,calc(100vw-2rem))] items-start gap-2 rounded-xl border border-[var(--attention-border)] bg-[var(--attention-subtle)] px-3 py-1.5 text-xs text-[var(--attention-fg)] shadow-sm"
         >
           <span className="min-w-0 break-words line-clamp-3">{error}</span>
           <button

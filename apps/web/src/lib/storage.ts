@@ -14,13 +14,14 @@ import type {
 } from "@unharness/protocol";
 
 const DB_NAME = "unharness-client";
-const DB_VERSION = 4;
+const DB_VERSION = 5;
 const BACKENDS_STORE = "backends";
 const BACKEND_CACHE_STORE = "backendCache";
 const THREADS_STORE = "threads";
 const DRAFTS_STORE = "drafts";
 const OUTBOX_STORE = "outbox";
 const PUSH_STATE_STORE = "pushState";
+const FAILED_VOICE_STORE = "failedVoice";
 
 export interface PersistedPushRecord {
   backendId: string;
@@ -73,6 +74,26 @@ export interface PersistedDraftRecord {
   backendId: string;
   sessionId: string;
   text: string;
+}
+
+export interface PersistedFailedVoiceRecord {
+  backendId: string;
+  sessionId: string;
+  blob: Blob;
+  mimeType: string;
+  durationMs: number;
+  errorMessage: string;
+  recordedAt: string;
+}
+
+interface StoredFailedVoiceRow {
+  backendId: string;
+  sessionId: string;
+  audioBytes: ArrayBuffer;
+  mimeType: string;
+  durationMs: number;
+  errorMessage: string;
+  recordedAt: string;
 }
 
 export interface PersistedOutboxRecord {
@@ -185,6 +206,12 @@ function openDb(): Promise<IDBDatabase | null> {
       }
       if (!db.objectStoreNames.contains(PUSH_STATE_STORE)) {
         db.createObjectStore(PUSH_STATE_STORE, { keyPath: "backendId" });
+      }
+      if (!db.objectStoreNames.contains(FAILED_VOICE_STORE)) {
+        const store = db.createObjectStore(FAILED_VOICE_STORE, {
+          keyPath: ["backendId", "sessionId"],
+        });
+        store.createIndex("by_backend", "backendId", { unique: false });
       }
     };
     request.onsuccess = () => {
@@ -554,6 +581,86 @@ export async function deletePersistedPushState(backendId: string): Promise<void>
   }
 }
 
+const failedVoiceWriteGenerations = new Map<string, number>();
+
+function failedVoiceKey(backendId: string, sessionId: string): string {
+  return `${backendId}\0${sessionId}`;
+}
+
+function nextFailedVoiceGeneration(backendId: string, sessionId: string): number {
+  const key = failedVoiceKey(backendId, sessionId);
+  const next = (failedVoiceWriteGenerations.get(key) ?? 0) + 1;
+  failedVoiceWriteGenerations.set(key, next);
+  return next;
+}
+
+export async function loadPersistedFailedVoice(
+  backendId: string,
+  sessionId: string,
+): Promise<PersistedFailedVoiceRecord | null> {
+  const db = await openDb();
+  if (!db) return null;
+  try {
+    const row = await runReadTx<StoredFailedVoiceRow | undefined>(db, [FAILED_VOICE_STORE], (tx) =>
+      tx.objectStore(FAILED_VOICE_STORE).get([backendId, sessionId]),
+    );
+    if (!row || !(row.audioBytes instanceof ArrayBuffer) || row.audioBytes.byteLength === 0) {
+      return null;
+    }
+    return {
+      backendId: row.backendId,
+      sessionId: row.sessionId,
+      blob: new Blob([row.audioBytes], { type: row.mimeType }),
+      mimeType: row.mimeType,
+      durationMs: row.durationMs,
+      errorMessage: row.errorMessage,
+      recordedAt: row.recordedAt,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function savePersistedFailedVoice(record: PersistedFailedVoiceRecord): Promise<void> {
+  const key = failedVoiceKey(record.backendId, record.sessionId);
+  const generation = nextFailedVoiceGeneration(record.backendId, record.sessionId);
+  try {
+    const [db, audioBytes] = await Promise.all([openDb(), record.blob.arrayBuffer()]);
+    if (!db || audioBytes.byteLength === 0) return;
+    if (failedVoiceWriteGenerations.get(key) !== generation) return;
+    const row: StoredFailedVoiceRow = {
+      backendId: record.backendId,
+      sessionId: record.sessionId,
+      audioBytes,
+      mimeType: record.mimeType,
+      durationMs: record.durationMs,
+      errorMessage: record.errorMessage,
+      recordedAt: record.recordedAt,
+    };
+    await runWriteTx(db, [FAILED_VOICE_STORE], (tx) => {
+      tx.objectStore(FAILED_VOICE_STORE).put(row);
+    });
+  } catch {
+    // Non-fatal in restricted or quota-exhausted storage contexts.
+  }
+}
+
+export async function deletePersistedFailedVoice(
+  backendId: string,
+  sessionId: string,
+): Promise<void> {
+  nextFailedVoiceGeneration(backendId, sessionId);
+  const db = await openDb();
+  if (!db) return;
+  try {
+    await runWriteTx(db, [FAILED_VOICE_STORE], (tx) => {
+      tx.objectStore(FAILED_VOICE_STORE).delete([backendId, sessionId]);
+    });
+  } catch {
+    // Non-fatal.
+  }
+}
+
 /**
  * Purge all persisted local data for a backend (IndexedDB records, storage keys, push subscription).
  * Called when unpairing a backend per `docs/security.md` §6.
@@ -571,6 +678,7 @@ export async function purgeBackendStorage(backendId: string): Promise<void> {
           DRAFTS_STORE,
           OUTBOX_STORE,
           PUSH_STATE_STORE,
+          FAILED_VOICE_STORE,
         ],
         (tx) => {
           tx.objectStore(BACKENDS_STORE).delete(backendId);
@@ -579,6 +687,7 @@ export async function purgeBackendStorage(backendId: string): Promise<void> {
           deleteByBackendIndex(tx.objectStore(THREADS_STORE), backendId);
           deleteByBackendIndex(tx.objectStore(DRAFTS_STORE), backendId);
           deleteByBackendIndex(tx.objectStore(OUTBOX_STORE), backendId);
+          deleteByBackendIndex(tx.objectStore(FAILED_VOICE_STORE), backendId);
         },
       );
     } catch {

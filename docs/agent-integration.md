@@ -149,3 +149,9 @@ and guard against five real-world failure modes surfaced during live homelab + i
    `agent` CLI (`serve`, `pair`, `doctor`, `healthcheck`) using `exec bun` so the daemon stays PID 1
    and handles `SIGTERM` turn draining cleanly, and enable cloud STT fallback for Linux containers
    without local Whisper binaries.
+6. **Voice STT vocabulary & cleanup:** To make `POST /usp/v1/transcribe` noticeably outperform OS
+   keyboard dictation on technical prompts, pass a concise domain-vocabulary `prompt` hint (project
+   names, hostnames, tool names, acronyms) to Whisper (`mlx_whisper` or cloud Whisper API). Any
+   optional post-STT cleanup should limit itself to punctuation and filler words (`um`, `uh`)—never
+   rewrite technical terms, file paths, or negations—and always return the transcript for composer
+   review rather than auto-sending.

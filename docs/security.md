@@ -131,7 +131,9 @@ Every string returned by an LLM or tool is treated as untrusted input:
   permissive than the app itself. Interactive (scripted) HTML artifacts are deferred until they can
   be served from a dedicated sandbox origin with their own CSP.
 - **Strict PWA CSP:** The web app ships a Content-Security-Policy that blocks inline scripts and all
-  third-party script, font, and image origins. All assets are bundled locally.
+  third-party script, font, image, and media origins (`img-src 'self' blob:` for SVG artifact
+  previews and `media-src 'self' blob:` solely for transient local replay of failed voice recordings
+  before retry/discard). All assets are bundled locally.
 
 ## 6. Content-Free Push & Privacy Ownership
 

@@ -3,11 +3,18 @@ import { jsonResponse, problemResponse } from "@unharness/protocol/server";
 import { type FetchLike, transcribeAudio, UspApiError } from "../lib/api";
 import { sendOrQueueMessage } from "../lib/outbox";
 import {
+  acquireVoiceWakeLock,
   classifyVoiceError,
   computeByteRmsLevel,
   formatRecordingDuration,
   mergeTranscriptIntoDraft,
+  SPEECH_AUDIO_CONSTRAINTS,
   selectSupportedAudioMimeType,
+  startVoiceRecording,
+  voiceRecordingFilename,
+  type WakeLockDocumentLike,
+  type WakeLockNavigatorLike,
+  type WakeLockSentinelLike,
 } from "../lib/voice";
 import { useAppStore } from "../state/store";
 
@@ -162,5 +169,181 @@ describe("transcribeAudio API and voice client_context", () => {
 
     expect(sentBodies).toHaveLength(1);
     expect((sentBodies[0]?.client_context as { input?: string })?.input).toBe("voice");
+  });
+});
+
+describe("wake lock lifecycle, Bluetooth start handoff, and download filenames", () => {
+  it("maps audio MIME types to clean download filenames", () => {
+    expect(voiceRecordingFilename("audio/mp4")).toBe("voice-recording.m4a");
+    expect(voiceRecordingFilename("audio/webm;codecs=opus")).toBe("voice-recording.webm");
+    expect(voiceRecordingFilename("audio/ogg;codecs=opus")).toBe("voice-recording.ogg");
+    expect(voiceRecordingFilename("application/octet-stream")).toBe("voice-recording.audio");
+  });
+
+  it("acquires, re-acquires on visibility return, and releases wake locks even if released before resolve", async () => {
+    let requestCount = 0;
+    let releaseCount = 0;
+    const pending: { resolve: ((sentinel: WakeLockSentinelLike) => void) | null } = {
+      resolve: null,
+    };
+    const listeners = new Set<() => void>();
+    let visibilityState: DocumentVisibilityState = "visible";
+
+    const mockNav: WakeLockNavigatorLike = {
+      wakeLock: {
+        request: () => {
+          requestCount += 1;
+          return new Promise<WakeLockSentinelLike>((resolve) => {
+            pending.resolve = resolve;
+          });
+        },
+      },
+    };
+    const mockDoc: WakeLockDocumentLike = {
+      get visibilityState() {
+        return visibilityState;
+      },
+      addEventListener: (_type, listener) => listeners.add(listener),
+      removeEventListener: (_type, listener) => listeners.delete(listener),
+    };
+
+    // 1. Released before request resolves -> sentinel is released immediately on arrival (no leak).
+    const earlyHandle = acquireVoiceWakeLock(mockNav, mockDoc);
+    expect(requestCount).toBe(1);
+    earlyHandle.release();
+    pending.resolve?.({
+      release: async () => {
+        releaseCount += 1;
+      },
+    });
+    await Promise.resolve();
+    expect(releaseCount).toBe(1);
+    expect(listeners.size).toBe(0);
+
+    // 2. Active lock releases on hide, re-acquires on visible, and releases cleanly on handle.release().
+    const activeHandle = acquireVoiceWakeLock(mockNav, mockDoc);
+    expect(requestCount).toBe(2);
+    pending.resolve?.({
+      release: async () => {
+        releaseCount += 1;
+      },
+    });
+    await Promise.resolve();
+
+    visibilityState = "hidden";
+    for (const listener of listeners) listener();
+    expect(releaseCount).toBe(2);
+
+    visibilityState = "visible";
+    for (const listener of listeners) listener();
+    expect(requestCount).toBe(3);
+    pending.resolve?.({
+      release: async () => {
+        releaseCount += 1;
+      },
+    });
+    await Promise.resolve();
+
+    activeHandle.release();
+    expect(releaseCount).toBe(3);
+    expect(listeners.size).toBe(0);
+
+    // 3. Unsupported browsers degrade to a silent no-op.
+    const noopHandle = acquireVoiceWakeLock({}, mockDoc);
+    noopHandle.release();
+  });
+
+  it("waits for MediaRecorder onstart (Bluetooth HFP handoff), applies speech constraints, and cleans up on abort", async () => {
+    const origMediaDevices = navigator.mediaDevices;
+    const origMediaRecorder = globalThis.MediaRecorder;
+    const constraintsSeen: Array<MediaStreamConstraints | undefined> = [];
+    let stoppedTracks = 0;
+    const startControl: { trigger: (() => void) | null } = { trigger: null };
+
+    class DelayedStartRecorder {
+      static isTypeSupported(mime: string): boolean {
+        return mime === "audio/mp4";
+      }
+
+      readonly mimeType = "audio/mp4";
+      state: "inactive" | "recording" = "inactive";
+      onstart: (() => void) | null = null;
+      ondataavailable: ((event: { data: Blob }) => void) | null = null;
+      onstop: (() => void) | null = null;
+      onerror: ((event: Event) => void) | null = null;
+
+      start(): void {
+        startControl.trigger = () => {
+          this.state = "recording";
+          this.onstart?.();
+        };
+      }
+
+      stop(): void {
+        this.state = "inactive";
+        this.onstop?.();
+      }
+    }
+
+    try {
+      Object.defineProperty(globalThis, "MediaRecorder", {
+        configurable: true,
+        writable: true,
+        value: DelayedStartRecorder,
+      });
+      Object.defineProperty(navigator, "mediaDevices", {
+        configurable: true,
+        value: {
+          getUserMedia: async (constraints?: MediaStreamConstraints) => {
+            constraintsSeen.push(constraints);
+            return {
+              getTracks: () => [
+                {
+                  stop: () => {
+                    stoppedTracks += 1;
+                  },
+                },
+              ],
+            } as unknown as MediaStream;
+          },
+        },
+      });
+
+      // Recording promise stays pending until onstart fires (simulating Bluetooth HFP delay).
+      let started = false;
+      const sessionPromise = startVoiceRecording({}).then((session) => {
+        started = true;
+        return session;
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(started).toBe(false);
+      expect(constraintsSeen[0]).toEqual({ audio: SPEECH_AUDIO_CONSTRAINTS });
+
+      startControl.trigger?.();
+      const session = await sessionPromise;
+      expect(started).toBe(true);
+      session.cancel();
+      expect(stoppedTracks).toBe(1);
+
+      // Aborting during Bluetooth HFP startup rejects with AbortError and stops tracks immediately.
+      const abortController = new AbortController();
+      const abortedPromise = startVoiceRecording({ signal: abortController.signal });
+      await Promise.resolve();
+      await Promise.resolve();
+      abortController.abort();
+      await expect(abortedPromise).rejects.toThrow("Recording canceled");
+      expect(stoppedTracks).toBe(2);
+    } finally {
+      Object.defineProperty(navigator, "mediaDevices", {
+        configurable: true,
+        value: origMediaDevices,
+      });
+      Object.defineProperty(globalThis, "MediaRecorder", {
+        configurable: true,
+        writable: true,
+        value: origMediaRecorder,
+      });
+    }
   });
 });

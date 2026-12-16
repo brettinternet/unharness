@@ -11,6 +11,39 @@ export const PREFERRED_AUDIO_MIME_TYPES = [
   "audio/ogg;codecs=opus",
 ] as const;
 
+/**
+ * Speech-focused `getUserMedia` constraints for clearer capture across built-in and
+ * Bluetooth headset microphones. Falls back to `{ audio: true }` if overconstrained.
+ */
+export const SPEECH_AUDIO_CONSTRAINTS: MediaTrackConstraints = {
+  echoCancellation: true,
+  noiseSuppression: true,
+  autoGainControl: true,
+};
+
+export interface WakeLockSentinelLike {
+  readonly released?: boolean;
+  release: () => Promise<void>;
+  addEventListener?: (type: "release", listener: () => void) => void;
+  removeEventListener?: (type: "release", listener: () => void) => void;
+}
+
+export interface WakeLockNavigatorLike {
+  wakeLock?: {
+    request: (type: "screen") => Promise<WakeLockSentinelLike>;
+  };
+}
+
+export interface WakeLockDocumentLike {
+  readonly visibilityState?: DocumentVisibilityState;
+  addEventListener: (type: "visibilitychange", listener: () => void) => void;
+  removeEventListener: (type: "visibilitychange", listener: () => void) => void;
+}
+
+export interface VoiceWakeLockHandle {
+  release: () => void;
+}
+
 export interface MediaRecorderSupport {
   isTypeSupported?: (mimeType: string) => boolean;
 }
@@ -116,6 +149,94 @@ export function formatRecordingDuration(durationMs: number): string {
   const minutes = Math.floor(totalSeconds / 60);
   const seconds = totalSeconds % 60;
   return `${minutes}:${String(seconds).padStart(2, "0")}`;
+}
+
+export function voiceRecordingFilename(mimeType: string): string {
+  const base = mimeType.split(";")[0]?.trim().toLowerCase() ?? "";
+  if (base === "audio/mp4" || base === "audio/x-m4a" || base === "audio/aac") {
+    return "voice-recording.m4a";
+  }
+  if (base === "audio/webm") {
+    return "voice-recording.webm";
+  }
+  if (base === "audio/ogg") {
+    return "voice-recording.ogg";
+  }
+  return "voice-recording.audio";
+}
+
+/**
+ * Hold a Screen Wake Lock while voice recording is active so mobile auto-lock
+ * does not interrupt multi-minute takes. Degrades silently on unsupported browsers
+ * and releases cleanly even if canceled before the request resolves.
+ */
+export function acquireVoiceWakeLock(
+  nav: WakeLockNavigatorLike | undefined = typeof navigator !== "undefined"
+    ? (navigator as unknown as WakeLockNavigatorLike)
+    : undefined,
+  doc: WakeLockDocumentLike | undefined = typeof document !== "undefined" ? document : undefined,
+): VoiceWakeLockHandle {
+  const wakeLockApi = nav?.wakeLock;
+  if (!wakeLockApi || typeof wakeLockApi.request !== "function") {
+    return { release: () => {} };
+  }
+
+  let active = true;
+  let sentinel: WakeLockSentinelLike | null = null;
+  let requesting = false;
+
+  const requestLock = () => {
+    if (!active || requesting || sentinel) return;
+    if (doc?.visibilityState && doc.visibilityState !== "visible") return;
+    requesting = true;
+    void wakeLockApi
+      .request("screen")
+      .then((acquired) => {
+        requesting = false;
+        if (!active) {
+          void acquired.release().catch(() => {});
+          return;
+        }
+        sentinel = acquired;
+        const onReleased = () => {
+          if (sentinel === acquired) {
+            sentinel = null;
+          }
+          acquired.removeEventListener?.("release", onReleased);
+        };
+        acquired.addEventListener?.("release", onReleased);
+      })
+      .catch(() => {
+        requesting = false;
+      });
+  };
+
+  const onVisibilityChange = () => {
+    if (!active) return;
+    if (doc?.visibilityState === "visible") {
+      requestLock();
+    } else if (sentinel) {
+      const current = sentinel;
+      sentinel = null;
+      void current.release().catch(() => {});
+    }
+  };
+
+  doc?.addEventListener("visibilitychange", onVisibilityChange);
+  requestLock();
+
+  return {
+    release: () => {
+      if (!active) return;
+      active = false;
+      doc?.removeEventListener("visibilitychange", onVisibilityChange);
+      if (sentinel) {
+        const current = sentinel;
+        sentinel = null;
+        void current.release().catch(() => {});
+      }
+    },
+  };
 }
 
 export function classifyVoiceError(err: unknown): VoiceErrorInfo {
@@ -246,22 +367,54 @@ export function createAudioLevelMonitor(
   };
 }
 
+function createAbortError(): Error {
+  const err = new Error("Recording canceled");
+  err.name = "AbortError";
+  return err;
+}
+
+async function requestMicrophoneStream(): Promise<MediaStream> {
+  try {
+    return await navigator.mediaDevices.getUserMedia({ audio: SPEECH_AUDIO_CONSTRAINTS });
+  } catch (err) {
+    const name =
+      err && typeof err === "object" && "name" in err && typeof err.name === "string"
+        ? err.name
+        : "";
+    if (name === "OverconstrainedError" || name === "TypeError") {
+      return await navigator.mediaDevices.getUserMedia({ audio: true });
+    }
+    throw err;
+  }
+}
+
 /**
- * Request microphone access, probe a supported codec, start `MediaRecorder`, and
- * stream live audio levels via `onLevel`. Always releases media tracks on stop,
- * cancel, or failure.
+ * Request microphone access with speech constraints, probe a supported codec, wait for
+ * `MediaRecorder` to actually start (avoiding clipped first words during Bluetooth HFP
+ * handoff), and stream live audio levels via `onLevel`. Always releases media tracks on
+ * stop, cancel, or failure so Bluetooth audio returns promptly to stereo A2DP.
  */
 export async function startVoiceRecording(options: {
   onLevel?: (level: number) => void;
   onError?: (err: unknown) => void;
+  signal?: AbortSignal;
+  startFallbackMs?: number;
 }): Promise<VoiceRecordingSession> {
   if (!isVoiceRecordingSupported()) {
     const err = new Error("Voice recording unsupported in this browser");
     err.name = "VoiceUnsupportedError";
     throw err;
   }
+  if (options.signal?.aborted) {
+    throw createAbortError();
+  }
 
-  const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  const stream = await requestMicrophoneStream();
+  if (options.signal?.aborted) {
+    stopStreamTracks(stream);
+    throw createAbortError();
+  }
+
   const selectedMimeType = selectSupportedAudioMimeType();
 
   let recorder: MediaRecorder;
@@ -276,7 +429,7 @@ export async function startVoiceRecording(options: {
 
   const effectiveMimeType = selectedMimeType || recorder.mimeType || "audio/webm;codecs=opus";
   const chunks: Blob[] = [];
-  const startedAt = Date.now();
+  let startedAt = Date.now();
   let canceled = false;
   let settled = false;
   let resolveStop: ((audio: RecordedAudio) => void) | null = null;
@@ -286,7 +439,10 @@ export async function startVoiceRecording(options: {
     ? createAudioLevelMonitor(stream, options.onLevel)
     : { stop: () => {} };
 
+  let cleanedUp = false;
   const cleanup = () => {
+    if (cleanedUp) return;
+    cleanedUp = true;
     levelMonitor.stop();
     stopStreamTracks(stream);
   };
@@ -297,12 +453,29 @@ export async function startVoiceRecording(options: {
     }
   };
 
+  let startSettled = false;
+  let rejectStart: ((err: unknown) => void) | null = null;
+  let startFallbackTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const clearStartFallback = () => {
+    if (startFallbackTimer !== null) {
+      clearTimeout(startFallbackTimer);
+      startFallbackTimer = null;
+    }
+  };
+
   recorder.onerror = (event: Event) => {
+    clearStartFallback();
     cleanup();
     const error =
       "error" in event && (event as { error?: unknown }).error
         ? (event as { error?: unknown }).error
         : new Error("MediaRecorder error");
+    if (!startSettled) {
+      startSettled = true;
+      rejectStart?.(error);
+      return;
+    }
     if (!settled) {
       settled = true;
       rejectStop?.(error);
@@ -313,14 +486,13 @@ export async function startVoiceRecording(options: {
   };
 
   recorder.onstop = () => {
+    clearStartFallback();
     cleanup();
     if (settled) return;
     settled = true;
 
     if (canceled) {
-      const abortErr = new Error("Recording canceled");
-      abortErr.name = "AbortError";
-      rejectStop?.(abortErr);
+      rejectStop?.(createAbortError());
       return;
     }
 
@@ -340,20 +512,82 @@ export async function startVoiceRecording(options: {
     });
   };
 
-  try {
-    recorder.start();
-  } catch (err) {
-    cleanup();
-    throw err;
-  }
+  await new Promise<void>((resolve, reject) => {
+    rejectStart = reject;
+
+    const finishStart = () => {
+      if (startSettled) return;
+      startSettled = true;
+      clearStartFallback();
+      options.signal?.removeEventListener("abort", onStartAbort);
+      if (options.signal?.aborted) {
+        canceled = true;
+        cleanup();
+        if (recorder.state !== "inactive") {
+          try {
+            recorder.stop();
+          } catch {
+            // Ignore stop errors during abort.
+          }
+        }
+        reject(createAbortError());
+        return;
+      }
+      startedAt = Date.now();
+      resolve();
+    };
+
+    const onStartAbort = () => {
+      if (startSettled) return;
+      startSettled = true;
+      canceled = true;
+      clearStartFallback();
+      cleanup();
+      if (recorder.state !== "inactive") {
+        try {
+          recorder.stop();
+        } catch {
+          // Ignore stop errors during abort.
+        }
+      }
+      reject(createAbortError());
+    };
+
+    options.signal?.addEventListener("abort", onStartAbort, { once: true });
+
+    recorder.onstart = () => {
+      finishStart();
+    };
+
+    try {
+      recorder.start();
+    } catch (err) {
+      startSettled = true;
+      clearStartFallback();
+      options.signal?.removeEventListener("abort", onStartAbort);
+      cleanup();
+      reject(err);
+      return;
+    }
+
+    // Real browsers dispatch `onstart` once audio capture is active (including after Bluetooth
+    // HFP mic handoff). Keep a short fallback for minimal runtimes/mocks that transition to
+    // `state === "recording"` synchronously without firing `onstart`.
+    if (!startSettled && recorder.state === "recording") {
+      const fallbackMs = options.startFallbackMs ?? 60;
+      startFallbackTimer = setTimeout(() => {
+        if (!startSettled && recorder.state === "recording") {
+          finishStart();
+        }
+      }, fallbackMs);
+    }
+  });
 
   return {
-    mimeType: effectiveMimeType,
+    mimeType: recorder.mimeType || effectiveMimeType,
     stop: () => {
       if (canceled) {
-        const abortErr = new Error("Recording canceled");
-        abortErr.name = "AbortError";
-        return Promise.reject(abortErr);
+        return Promise.reject(createAbortError());
       }
       return new Promise<RecordedAudio>((resolve, reject) => {
         resolveStop = resolve;

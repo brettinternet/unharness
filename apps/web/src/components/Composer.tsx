@@ -310,7 +310,9 @@ export function Composer({
 
   const handleVoiceTranscript = useCallback(
     (transcript: string) => {
-      const merged = mergeTranscriptIntoDraft(draft, transcript);
+      const latestDraft =
+        useAppStore.getState().backends[backend.backendId]?.composerDrafts[sessionId] ?? "";
+      const merged = mergeTranscriptIntoDraft(latestDraft, transcript);
       setComposerDraft(backend.backendId, sessionId, merged);
       void savePersistedDraft(backend.backendId, sessionId, merged);
       setDraftInput("voice");
@@ -318,7 +320,7 @@ export function Composer({
       setSelectedCommandIdx(0);
       requestAnimationFrame(() => textareaRef.current?.focus());
     },
-    [backend.backendId, draft, sessionId, setComposerDraft],
+    [backend.backendId, sessionId, setComposerDraft],
   );
 
   const sendText = useCallback(
@@ -859,7 +861,9 @@ export function Composer({
             <div className={`flex items-center gap-1 ${actionsCls}`}>
               {canVoice ? (
                 <VoiceRecorder
-                  key={sessionId}
+                  key={`${backend.backendId}:${sessionId}`}
+                  backendId={backend.backendId}
+                  sessionId={sessionId}
                   origin={backend.origin}
                   disabled={!canSend}
                   onTranscript={handleVoiceTranscript}
