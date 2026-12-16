@@ -1,5 +1,6 @@
 import type { QuestionRequest } from "@unharness/protocol";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { focusNeedsYouDock } from "../lib/a11y";
 import { fetchSessionHistory } from "../lib/api";
 import { clearClearedThroughSeq, getClearedThroughSeq, setClearedThroughSeq } from "../lib/clear";
 import { createSwipeHandlers } from "../lib/gestures";
@@ -357,12 +358,29 @@ export function Shell({
   }, [activeSearchIndex, searchMatches]);
 
   // `Cmd+F` / `Ctrl+F` opens (or focuses) in-thread search on desktop (`docs/design.md` §11).
+  // `Cmd+Shift+Y` / `Ctrl+Shift+Y` focuses the Needs You dock for `↑`/`↓` traversal.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (settingsOpen || drawerOpen || paletteOpen || openArtifact !== null) return;
-      if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === "f") {
+      if (
+        (event.metaKey || event.ctrlKey) &&
+        !event.altKey &&
+        !event.shiftKey &&
+        event.key.toLowerCase() === "f"
+      ) {
         event.preventDefault();
         handleOpenSearch();
+        return;
+      }
+      if (
+        (event.metaKey || event.ctrlKey) &&
+        event.shiftKey &&
+        !event.altKey &&
+        event.key.toLowerCase() === "y"
+      ) {
+        if (focusNeedsYouDock()) {
+          event.preventDefault();
+        }
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -557,6 +575,21 @@ export function Shell({
 
   return (
     <div className="app-shell flex overflow-hidden bg-[var(--surface-canvas)] text-[var(--text-primary)]">
+      {/* biome-ignore lint/a11y/useValidAnchor: in-page skip link moves focus to #composer-input without mutating URL hash */}
+      <a
+        href="#composer-input"
+        data-testid="skip-to-composer"
+        onClick={(event) => {
+          event.preventDefault();
+          const input = document.getElementById("composer-input");
+          if (input instanceof HTMLElement) {
+            input.focus();
+          }
+        }}
+        className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-50 focus:inline-flex focus:min-h-[var(--touch-target-min)] focus:items-center focus:rounded-xl focus:border focus:border-[var(--border-strong)] focus:bg-[var(--surface-canvas)] focus:px-4 focus:text-sm focus:font-medium focus:text-[var(--text-primary)] focus:shadow-lg"
+      >
+        Skip to composer
+      </a>
       {sidebarOpen ? (
         <SessionSidebar {...navProps} onCollapseSidebar={handleToggleDesktopSidebar} />
       ) : null}

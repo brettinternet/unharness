@@ -164,7 +164,10 @@ the Needs You count.
 - Approve controls stay disabled until the client has recomputed `action_hash` from the `args` it is
   showing.
 - **High risk needs the whole payload and a deliberate gesture:** On `risk: "high"` cards, long
-  values start collapsed, and hold-to-approve arms only after every field has been shown in full.
+  values start collapsed, and approval arms only after every field has been shown in full. Pointer
+  users hold to approve; under `prefers-reduced-motion` or keyboard/switch access, a motor-accessible
+  two-step deliberate confirm (`Arm` → `Confirm`) replaces timed hold while preserving
+  anti-accidental-tap protection.
 - **Batch approval** covers `allow_once` options only, never unreviewed `risk: "high"` cards, and
   only when backend policy allows.
 
@@ -224,9 +227,10 @@ ordinary state, not an error screen.
   optional explicit Light or Dark override in Settings.
 - **App icon:** Layered Glass Panes icon rendered locally across vector favicon, 180 px
   `apple-touch-icon`, standard 192/512 px, and maskable 512 px PWA assets.
-- **Accessible by default:** 44 pt minimum touch targets, a `role="log"` timeline with labeled
-  activity lines and cards for VoiceOver, and a polite live region that announces new approvals and
-  questions—never individual tokens.
+- **Accessible by default:** 44 pt minimum touch targets, a visually hidden `Skip to composer`
+  landmark link, trapped Tab focus with trigger restoration across modal overlays, a `role="log"`
+  timeline with labeled activity lines and cards for VoiceOver, and a polite live region that
+  announces new approvals and questions—never individual tokens.
 
 ## 11. Keyboard
 
@@ -239,5 +243,6 @@ ordinary state, not an error screen.
 | `/`           | List commands (at the start of the composer)         |
 | `Cmd+F`       | Search in thread                                     |
 | `Cmd+K`       | Switch session (when there is more than one)         |
+| `Cmd+Shift+Y` | Focus the Needs You dock                             |
 | `↑` / `↓`     | Move through Needs You items when the dock has focus |
 | `Esc`         | Close an overlay; never stops a run                  |

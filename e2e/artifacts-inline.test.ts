@@ -113,13 +113,26 @@ describe("E2E: inline rich artifact previews and full-screen viewer", () => {
         expect(audit.svgRan).toBe(false);
         expect(audit.htmlRan).toBeUndefined();
 
-        // Tapping the image opens the lightbox; zoom toggles; Esc closes without stopping the run.
+        // Tapping the image opens the lightbox; Tab traps focus inside; zoom toggles;
+        // Esc closes without stopping the run and restores focus to the triggering button.
         await pngImg.click();
         const lightbox = page.locator('[data-testid="artifact-lightbox"]');
         await lightbox.waitFor({ state: "visible" });
         const media = lightbox.locator('img[data-lightbox-media="img"]');
         await media.waitFor({ state: "visible" });
         expect(await media.getAttribute("data-zoomed")).toBe("false");
+        for (let i = 0; i < 4; i += 1) {
+          await page.keyboard.press("Tab");
+          expect(
+            await page.evaluate(() =>
+              Boolean(
+                document
+                  .querySelector('[data-testid="artifact-lightbox"]')
+                  ?.contains(document.activeElement),
+              ),
+            ),
+          ).toBe(true);
+        }
         await page.locator('[data-testid="lightbox-zoom-toggle"]').click();
         expect(await media.getAttribute("data-zoomed")).toBe("true");
         expect(
@@ -129,24 +142,41 @@ describe("E2E: inline rich artifact previews and full-screen viewer", () => {
         await page.keyboard.press("Escape");
         await lightbox.waitFor({ state: "detached" });
         expect(
+          await page.evaluate(() => document.activeElement?.getAttribute("data-artifact-ref")),
+        ).toBe("art_inline_png");
+        expect(
           await page.locator('[data-testid="composer-action-button"]').getAttribute("data-action"),
         ).toBe("stop");
 
-        // Non-media artifacts expand to a full-screen viewer and back.
-        await msg
-          .locator(
-            '[data-inline-artifact-preview="art_inline_diff"] button[aria-label="View full screen"]',
-          )
-          .click();
+        // Non-media artifacts expand to a full-screen viewer, trap Tab focus, and restore focus on close.
+        const diffExpandBtn = msg.locator(
+          '[data-inline-artifact-preview="art_inline_diff"] button[aria-label="View full screen"]',
+        );
+        await diffExpandBtn.click();
         const viewer = page.locator('[data-testid="artifact-viewer"]');
         await viewer.waitFor({ state: "visible" });
         expect(await viewer.getAttribute("data-fullscreen")).toBe("true");
+        for (let i = 0; i < 4; i += 1) {
+          await page.keyboard.press("Tab");
+          expect(
+            await page.evaluate(() =>
+              Boolean(
+                document
+                  .querySelector('[data-testid="artifact-viewer"]')
+                  ?.contains(document.activeElement),
+              ),
+            ),
+          ).toBe(true);
+        }
         await page.locator('[data-testid="artifact-fullscreen-toggle"]').click();
         expect(await viewer.getAttribute("data-fullscreen")).toBe("false");
         await page.locator('[data-testid="artifact-fullscreen-toggle"]').click();
         expect(await viewer.getAttribute("data-fullscreen")).toBe("true");
         await page.locator('[data-testid="artifact-viewer-close"]').click();
         await viewer.waitFor({ state: "detached" });
+        expect(await page.evaluate(() => document.activeElement?.getAttribute("aria-label"))).toBe(
+          "View full screen",
+        );
       },
     );
   }, 45000);

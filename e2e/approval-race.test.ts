@@ -490,4 +490,159 @@ describe("E2E: Needs You dock, content-bound approvals, and question quick repli
       },
     );
   }, 45000);
+
+  test("high-risk approvals offer two-step Arm -> Confirm under prefers-reduced-motion and via keyboard, preserving payload review and anti-accidental-tap protection", async () => {
+    await withScenario(
+      browser,
+      {
+        scenario: "offline-resume",
+        viewport: { width: 1024, height: 800 },
+      },
+      async ({ server, page }) => {
+        // 1. Reduced-motion mode: high-risk approval switches to two-step Arm -> Confirm
+        //    and stays gated on full payload review.
+        await page.emulateMedia({ reducedMotion: "reduce" });
+        const longPayload = `DELETE FROM sessions WHERE active = 0; -- ${"z".repeat(160)}`;
+        await server.simulator.requestApproval(
+          {
+            session_id: "main",
+            approval_id: "appr_a11y_reduced_01",
+            tool_name: "sql_exec",
+            args: { query: longPayload },
+            title: "Prune inactive sessions",
+            risk: "high",
+            warnings: ["RESTRICTED"],
+            expires_at: "2030-12-14T15:19:00.000Z",
+            options: [
+              { id: "run", label: "Execute", kind: "allow_once" },
+              { id: "deny", label: "Cancel", kind: "reject_once" },
+            ],
+          },
+          "direct_host",
+        );
+
+        const reducedRow = page.locator(
+          '[data-region="dock"] [data-testid="dock-approval-row"][data-approval-id="appr_a11y_reduced_01"]',
+        );
+        await reducedRow.waitFor({ state: "visible", timeout: 10000 });
+        await reducedRow.click();
+
+        const reducedCard = page.locator(
+          '[data-region="dock"] [data-testid="approval-card"][data-approval-id="appr_a11y_reduced_01"]',
+        );
+        await page.waitForFunction(
+          () =>
+            document
+              .querySelector(
+                '[data-region="dock"] [data-testid="approval-card"][data-approval-id="appr_a11y_reduced_01"]',
+              )
+              ?.getAttribute("data-hash-status") === "verified",
+          { timeout: 5000 },
+        );
+
+        const armBtn = reducedCard.locator(
+          '[data-testid="approval-option-button"][data-option-id="run"]',
+        );
+        expect(await armBtn.getAttribute("data-high-risk-mode")).toBe("two-step");
+        expect(await armBtn.textContent()).toContain("Arm Execute");
+        expect(await armBtn.isDisabled()).toBe(true);
+
+        // Expand full payload -> Arm button enables.
+        await reducedCard
+          .locator('[data-testid="expand-arg-field"][data-expand-field="query"]')
+          .click();
+        expect(await armBtn.isDisabled()).toBe(false);
+
+        // Single click arms (does NOT resolve); focus lands on Cancel to block accidental double-tap/double-Enter.
+        await armBtn.click();
+        const disarmBtn = reducedCard.locator('[data-testid="approval-disarm-button"]');
+        const confirmBtn = reducedCard.locator('[data-testid="approval-confirm-button"]');
+        await confirmBtn.waitFor({ state: "visible", timeout: 5000 });
+        expect(await page.evaluate(() => document.activeElement?.getAttribute("data-testid"))).toBe(
+          "approval-disarm-button",
+        );
+        expect(await reducedCard.isVisible()).toBe(true);
+
+        // Disarming via Cancel returns to Arm state without resolving.
+        await disarmBtn.click();
+        await armBtn.waitFor({ state: "visible", timeout: 5000 });
+
+        // Re-arm and explicitly click Confirm -> resolves and collapses.
+        await armBtn.click();
+        await confirmBtn.click();
+        await reducedRow.waitFor({ state: "detached", timeout: 10000 });
+
+        // 2. Normal motion + keyboard access: Enter on Hold button arms two-step confirm,
+        //    Esc disarms back to Hold button, Space -> Tab -> Enter confirms.
+        await page.emulateMedia({ reducedMotion: "no-preference" });
+        await server.simulator.requestApproval(
+          {
+            session_id: "main",
+            approval_id: "appr_a11y_kbd_01",
+            tool_name: "mail_send",
+            args: { to: "alex@example.com", subject: "Confirm" },
+            title: "Send confirmation email",
+            risk: "high",
+            warnings: ["EXTERNAL RECIPIENT"],
+            expires_at: "2030-12-14T15:19:00.000Z",
+            options: [
+              { id: "send", label: "Send", kind: "allow_once" },
+              { id: "deny", label: "Cancel", kind: "reject_once" },
+            ],
+          },
+          "direct_host",
+        );
+
+        const kbdRow = page.locator(
+          '[data-region="dock"] [data-testid="dock-approval-row"][data-approval-id="appr_a11y_kbd_01"]',
+        );
+        await kbdRow.waitFor({ state: "visible", timeout: 10000 });
+        await kbdRow.click();
+
+        const kbdCard = page.locator(
+          '[data-region="dock"] [data-testid="approval-card"][data-approval-id="appr_a11y_kbd_01"]',
+        );
+        await page.waitForFunction(
+          () =>
+            document
+              .querySelector(
+                '[data-region="dock"] [data-testid="approval-card"][data-approval-id="appr_a11y_kbd_01"]',
+              )
+              ?.getAttribute("data-hash-status") === "verified",
+          { timeout: 5000 },
+        );
+
+        const holdBtn = kbdCard.locator(
+          '[data-testid="approval-option-button"][data-option-id="send"]',
+        );
+        expect(await holdBtn.getAttribute("data-high-risk-mode")).toBe("hold");
+        await holdBtn.focus();
+        await page.keyboard.press("Enter");
+
+        const kbdConfirm = kbdCard.locator('[data-testid="approval-confirm-button"]');
+        await kbdConfirm.waitFor({ state: "visible", timeout: 5000 });
+        expect(await page.evaluate(() => document.activeElement?.getAttribute("data-testid"))).toBe(
+          "approval-disarm-button",
+        );
+
+        // Escape disarms without closing the card and restores focus to Hold button.
+        await page.keyboard.press("Escape");
+        await holdBtn.waitFor({ state: "visible", timeout: 5000 });
+        expect(await kbdCard.isVisible()).toBe(true);
+        expect(
+          await page.evaluate(() => document.activeElement?.getAttribute("data-option-id")),
+        ).toBe("send");
+
+        // Arm via Space, Tab to Confirm, press Enter to resolve.
+        await page.keyboard.press("Space");
+        await kbdConfirm.waitFor({ state: "visible", timeout: 5000 });
+        await page.keyboard.press("Tab");
+        expect(await page.evaluate(() => document.activeElement?.getAttribute("data-testid"))).toBe(
+          "approval-confirm-button",
+        );
+        await page.keyboard.press("Enter");
+        await kbdRow.waitFor({ state: "detached", timeout: 10000 });
+      },
+    );
+  }, 45000);
 });

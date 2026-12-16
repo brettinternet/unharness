@@ -14,6 +14,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { usePrefersReducedMotion } from "../lib/a11y";
 import { resolveApprovals, UspApiError } from "../lib/api";
 import {
   extractBoundArgsFields,
@@ -50,9 +51,13 @@ interface HoldOptionButtonProps {
 }
 
 function HoldOptionButton({ option, disabled, onConfirm }: HoldOptionButtonProps) {
+  const reducedMotion = usePrefersReducedMotion();
   const [holding, setHolding] = useState(false);
+  const [armed, setArmed] = useState(false);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const firedRef = useRef(false);
+  const armButtonRef = useRef<HTMLButtonElement | null>(null);
+  const disarmButtonRef = useRef<HTMLButtonElement | null>(null);
+  const restoreArmFocusRef = useRef(false);
 
   const cancelHold = useCallback(() => {
     if (timerRef.current !== null) {
@@ -66,16 +71,35 @@ function HoldOptionButton({ option, disabled, onConfirm }: HoldOptionButtonProps
   useEffect(() => {
     if (disabled) {
       cancelHold();
+      setArmed(false);
     }
   }, [cancelHold, disabled]);
 
+  useEffect(() => {
+    if (armed) {
+      disarmButtonRef.current?.focus();
+    } else if (restoreArmFocusRef.current) {
+      restoreArmFocusRef.current = false;
+      armButtonRef.current?.focus();
+    }
+  }, [armed]);
+
+  const arm = useCallback(() => {
+    if (disabled) return;
+    cancelHold();
+    setArmed(true);
+  }, [cancelHold, disabled]);
+
+  const disarm = useCallback((restoreFocus: boolean) => {
+    restoreArmFocusRef.current = restoreFocus;
+    setArmed(false);
+  }, []);
+
   const startHold = useCallback(() => {
-    if (disabled || timerRef.current !== null) return;
-    firedRef.current = false;
+    if (disabled || reducedMotion || timerRef.current !== null) return;
     setHolding(true);
     timerRef.current = setTimeout(() => {
       timerRef.current = null;
-      firedRef.current = true;
       setHolding(false);
       try {
         navigator.vibrate?.(15);
@@ -84,9 +108,10 @@ function HoldOptionButton({ option, disabled, onConfirm }: HoldOptionButtonProps
       }
       onConfirm(option);
     }, HOLD_TO_APPROVE_MS);
-  }, [disabled, onConfirm, option]);
+  }, [disabled, onConfirm, option, reducedMotion]);
 
   const handlePointerDown = (event: PointerEvent<HTMLButtonElement>) => {
+    if (reducedMotion) return;
     if (event.button !== 0 && event.pointerType === "mouse") return;
     startHold();
   };
@@ -95,51 +120,100 @@ function HoldOptionButton({ option, disabled, onConfirm }: HoldOptionButtonProps
     if (event.repeat) return;
     if (event.key === " " || event.key === "Enter") {
       event.preventDefault();
-      startHold();
+      arm();
     }
   };
 
-  const handleKeyUp = (event: KeyboardEvent<HTMLButtonElement>) => {
-    if (event.key === " " || event.key === "Enter") {
-      event.preventDefault();
-      cancelHold();
-    }
-  };
+  if (armed) {
+    return (
+      // biome-ignore lint/a11y/noStaticElementInteractions: Esc disarms two-step confirmation within the button group
+      <div
+        data-testid="approval-armed-group"
+        data-option-id={option.id}
+        onKeyDown={(event) => {
+          if (event.key === "Escape") {
+            event.preventDefault();
+            event.stopPropagation();
+            disarm(true);
+          }
+        }}
+        className="inline-flex flex-wrap items-center gap-2"
+      >
+        <button
+          ref={disarmButtonRef}
+          type="button"
+          disabled={disabled}
+          data-testid="approval-disarm-button"
+          data-option-id={option.id}
+          onClick={() => disarm(true)}
+          className="touch-target state-transition rounded-xl border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-3.5 text-sm font-medium text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] disabled:cursor-not-allowed disabled:opacity-40"
+        >
+          Cancel
+        </button>
+        <button
+          type="button"
+          disabled={disabled}
+          data-testid="approval-confirm-button"
+          data-option-id={option.id}
+          data-option-kind={option.kind}
+          data-armed="true"
+          onClick={() => {
+            if (disabled) return;
+            setArmed(false);
+            onConfirm(option);
+          }}
+          className="touch-target state-transition rounded-xl bg-[var(--attention)] px-4 text-sm font-semibold text-white hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
+        >
+          Confirm {option.label}
+        </button>
+      </div>
+    );
+  }
 
   return (
     <button
+      ref={armButtonRef}
       type="button"
       disabled={disabled}
       data-testid="approval-option-button"
       data-option-id={option.id}
       data-option-kind={option.kind}
-      data-hold-to-approve="true"
+      data-high-risk-mode={reducedMotion ? "two-step" : "hold"}
+      data-hold-to-approve={reducedMotion ? undefined : "true"}
       data-holding={holding ? "true" : "false"}
-      aria-label={`Hold to ${option.label}`}
+      data-armed="false"
+      aria-label={reducedMotion ? `Arm ${option.label}` : `Hold to ${option.label}`}
       onPointerDown={handlePointerDown}
       onPointerUp={cancelHold}
       onPointerCancel={cancelHold}
       onPointerLeave={cancelHold}
       onKeyDown={handleKeyDown}
-      onKeyUp={handleKeyUp}
       onClick={(event) => {
-        // Hold-to-approve never triggers on a quick click.
         event.preventDefault();
+        // Reduced-motion mode or keyboard/switch synthetic activation (detail === 0) arms two-step confirm.
+        // Pointer quick clicks in hold mode never arm or resolve.
+        if (reducedMotion || event.detail === 0) {
+          arm();
+        }
       }}
       onContextMenu={(event) => {
         if (holding) event.preventDefault();
       }}
       className="touch-target relative inline-flex select-none items-center justify-center overflow-hidden rounded-xl bg-[var(--attention)] px-4 text-sm font-medium text-white disabled:cursor-not-allowed disabled:opacity-40"
     >
-      <span
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-y-0 left-0 bg-black/25"
-        style={{
-          width: holding ? "100%" : "0%",
-          transition: holding ? `width ${HOLD_TO_APPROVE_MS}ms linear` : "width 120ms ease-out",
-        }}
-      />
-      <span className="relative z-10">Hold to {option.label}</span>
+      {reducedMotion ? null : (
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-y-0 left-0 bg-black/25"
+          style={{
+            width: holding ? "100%" : "0%",
+            transition: holding ? `width ${HOLD_TO_APPROVE_MS}ms linear` : "width 120ms ease-out",
+          }}
+        />
+      )}
+      <span className="relative z-10">
+        {reducedMotion ? `Arm ${option.label}` : `Hold to ${option.label}`}
+      </span>
     </button>
   );
 }
@@ -411,7 +485,7 @@ export const ApprovalCard = memo(function ApprovalCard({
                       data-testid="expand-arg-field"
                       data-expand-field={field.key}
                       onClick={() => expandField(field.key)}
-                      className="mt-1 self-start rounded-lg border border-[var(--border-strong)] bg-[var(--surface-canvas)] px-2.5 py-1 text-xs font-medium text-[var(--accent)] hover:bg-[var(--accent-subtle)]"
+                      className="touch-target mt-1 inline-flex items-center self-start rounded-lg border border-[var(--border-strong)] bg-[var(--surface-canvas)] px-3 text-xs font-medium text-[var(--accent)] hover:bg-[var(--accent-subtle)]"
                     >
                       Show full {field.label}
                     </button>
@@ -429,7 +503,7 @@ export const ApprovalCard = memo(function ApprovalCard({
             type="button"
             data-testid="expand-all-arg-fields"
             onClick={expandAllFields}
-            className="self-start rounded-lg border border-[var(--attention-border)] bg-[var(--attention-subtle)] px-2.5 py-1 text-xs font-medium text-[var(--attention-fg)] hover:opacity-90"
+            className="touch-target inline-flex items-center self-start rounded-lg border border-[var(--attention-border)] bg-[var(--attention-subtle)] px-3 text-xs font-medium text-[var(--attention-fg)] hover:opacity-90"
           >
             Show all fields
           </button>
