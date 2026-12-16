@@ -1,11 +1,11 @@
 ---
 id: UNH-54
 title: Add additive declarative card artifact schema (usp/1) and native renderer for custom tool UIs
-status: todo
+status: done
 priority: high
 labels: [protocol, pwa, ux]
 created: 2026-12-16T16:13:57Z
-updated: 2026-12-16T16:13:57Z
+updated: 2026-12-16T16:41:50Z
 ---
 
 Enable any backend or custom user tool (e.g. Herdr snapshots, schedule receipts, Home Assistant, Linear, GitHub, homelab metrics) to render rich structured UI cards in the thread without executing untrusted tool JS/HTML, preserving Unharness's strict CSP, <150 KB bundle budget, and native SwiftUI portability.
@@ -32,14 +32,22 @@ Enable any backend or custom user tool (e.g. Herdr snapshots, schedule receipts,
 
 ## Acceptance criteria
 
-- [ ] packages/protocol defines additive kind: "card" and CardArtifactSchema (header, fields, table, list, callout, code, section, safe actions) on usp/1, regenerates packages/protocol/schemas/, and updates docs/protocol.md
-- [ ] apps/web renders valid card artifacts inline (when inline_preview parses) and in ArtifactViewer with Card/Raw JSON toggle, falling back cleanly to JsonArtifactView on invalid payloads
-- [ ] Card actions enforce strict security invariants: open_url allows only http:/https: and displays destination host, send_message prefills the composer for user review (never blind auto-send), open_artifact opens only referenced artifacts, and no raw HTML or JS executes
-- [ ] packages/reference-server includes a declarative card artifact example and protocol + web unit tests cover schema validation, all block renderers, invalid fallback, and safe action handling
+- [x] packages/protocol defines additive kind: "card" and CardArtifactSchema (header, fields, table, list, callout, code, section, safe actions) on usp/1, regenerates packages/protocol/schemas/, and updates docs/protocol.md
+  Evidence: bun run --cwd packages/protocol check:contract passed (23 schema files verified); bun test packages/protocol passed (74 pass, 0 fail); docs/protocol.md updated.
+- [x] apps/web renders valid card artifacts inline (when inline_preview parses) and in ArtifactViewer with Card/Raw JSON toggle, falling back cleanly to JsonArtifactView on invalid payloads
+  Evidence: bun test apps/web passed (133 pass, 0 fail) including InlineCardPreview/ArtifactBodyContent Card/Raw JSON toggle & JsonArtifactView fallback; bun test e2e/artifacts-inline.test.ts passed in Chromium (4 pass, 0 fail); check:web-bundle stayed under 150 KB gzip via lazy CardArtifactView chunk (3.80 KB gzip).
+- [x] Card actions enforce strict security invariants: open_url allows only http:/https: and displays destination host, send_message prefills the composer for user review (never blind auto-send), open_artifact opens only referenced artifacts, and no raw HTML or JS executes
+  Evidence: bun test packages/protocol & apps/web verified open_url restricts to http(s) without credentials and displays host, send_message prefills composer (with optional two-step confirm, never auto-send), open_artifact enables only session-referenced artifact IDs, and raw HTML/scripts are escaped.
+- [x] packages/reference-server includes a declarative card artifact example and protocol + web unit tests cover schema validation, all block renderers, invalid fallback, and safe action handling
+  Evidence: bun test packages/reference-server passed (18 pass, 0 fail) exercising buildSampleCardArtifact and live 'card' prompt serving application/vnd.unharness.card+json; protocol (74 pass), web (133 pass), and e2e (37 pass) suites all green.
 
 ## Definition of done
 
-- [ ] task ci passes on the final commit
-- [ ] Every checked acceptance criterion has --evidence naming the verification command and its result
-- [ ] No test was deleted, skipped, or weakened
-- [ ] User-visible behavior or protocol changes are reflected in README.md or docs/ in the same change
+- [x] task ci passes on the final commit
+  Evidence: task ci passed on rebased final commit 5893c70 (onto main 74325fc with UNH-50 + UNH-51 + UNH-52): security, biome, shellcheck, prettier, tsc, check:contract (23 files), check:web-bundle (<150 KB gzip), 76 protocol, 141 web, 19 reference-server, 37 e2e.
+- [x] Every checked acceptance criterion has --evidence naming the verification command and its result
+  Evidence: All 4 acceptance criteria checked with concrete verification commands and pass counts.
+- [x] No test was deleted, skipped, or weakened
+  Evidence: git diff confirms only additive tests in packages/protocol, packages/reference-server, apps/web, and e2e; zero tests deleted, skipped, or weakened.
+- [x] User-visible behavior or protocol changes are reflected in README.md or docs/ in the same change
+  Evidence: Updated docs/protocol.md §7 and docs/design.md §3 in commit 2f3bf80.
