@@ -35,6 +35,7 @@ import {
   parseDiffLines,
   purgeArtifactCache,
   setDraftEdit,
+  shouldRenderDraftAsMarkdown,
 } from "../lib/artifacts";
 import { type ArtifactRef, buildSettledTimeline } from "../lib/timeline";
 
@@ -255,6 +256,46 @@ describe("Draft Cards and channel hand-off builders", () => {
     expect(buildDraftRevisePrompt(emailDraft)).toBe(
       'Revise the "Email Pat" draft (email to pat@example.com): ',
     );
+    expect(
+      buildDraftRevisePrompt({
+        ...emailDraft,
+        title: "Copy draft",
+        draft: undefined,
+      }),
+    ).toBe("Revise this draft: ");
+    expect(
+      buildDraftRevisePrompt({
+        ...emailDraft,
+        title: "Email draft",
+        draft: { channel: "email", to: "pat@example.com" },
+      }),
+    ).toBe('Revise the "Email draft" (email to pat@example.com): ');
+
+    // Rich Markdown/Mermaid drafts render via MarkdownContent in Preview mode; plain email/SMS preserve plain text.
+    expect(shouldRenderDraftAsMarkdown("```mermaid\nflowchart TD\nA-->B\n```", "text/plain")).toBe(
+      true,
+    );
+    expect(shouldRenderDraftAsMarkdown("Hi Pat,\n\nThanks,\nBrett", "text/plain", "email")).toBe(
+      false,
+    );
+    const mermaidBody = "```mermaid\nflowchart TD\n  A --> B\n```";
+    const mermaidDraft: ArtifactRef = {
+      artifactId: "art_mermaid_draft",
+      title: "Architecture flow",
+      kind: "draft",
+      mimeType: "text/plain; charset=utf-8",
+      byteSize: mermaidBody.length,
+      inlinePreview: mermaidBody,
+    };
+    const mermaidHtml = renderToStaticMarkup(
+      createElement(DraftCard, {
+        backendId: "b1",
+        origin: "http://127.0.0.1:4174",
+        artifact: mermaidDraft,
+      }),
+    );
+    expect(mermaidHtml).toContain('data-draft-preview="markdown"');
+    expect(mermaidHtml).toContain('data-mermaid-block="true"');
 
     // Without edits, Reset is hidden; Ask agent to revise renders when onRevise is supplied.
     const cleanHtml = renderToStaticMarkup(

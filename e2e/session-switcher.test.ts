@@ -18,9 +18,18 @@ describe("E2E: multi-session switcher, pins, Cmd+K, mobile drawer, and single ba
     async () => {
       await withScenario(browser, { scenario: "offline-resume" }, async ({ page }) => {
         await expect(page.locator('[data-region="session-sidebar"]').count()).resolves.toBe(0);
-        await page.keyboard.press("Meta+k");
+        // Cmd+K opens the command palette with quick actions (and zero session rows) in single-session mode.
         await page.keyboard.press("Control+k");
-        await expect(page.locator('[data-testid="session-palette"]').count()).resolves.toBe(0);
+        const singlePalette = page.locator('[data-testid="session-palette"]');
+        await singlePalette.waitFor({ state: "visible", timeout: 5000 });
+        await expect(
+          singlePalette.locator('[data-testid="session-palette-option"]').count(),
+        ).resolves.toBe(0);
+        await expect(
+          singlePalette.locator('[data-testid="palette-settings-button"]').isVisible(),
+        ).resolves.toBe(true);
+        await page.keyboard.press("Escape");
+        await singlePalette.waitFor({ state: "detached", timeout: 5000 });
 
         // Menu opens the sidebar: zero session rows, no ⌘K, working Settings, and header toggle hides while open.
         await page.locator('[data-testid="nav-drawer-button"]').click();

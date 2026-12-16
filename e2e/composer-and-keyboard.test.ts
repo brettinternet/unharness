@@ -255,6 +255,14 @@ describe("E2E: modern composer, + menu, and mobile keyboard pinning", () => {
         await page.keyboard.press("Enter");
         expect(await page.evaluate(() => document.activeElement?.id)).toBe("composer-input");
 
+        // 1b. Pressing `/` while composer is unfocused focuses composer and inserts `/` when empty.
+        await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+        await page.keyboard.press("/");
+        expect(await page.evaluate(() => document.activeElement?.id)).toBe("composer-input");
+        expect(await page.locator("#composer-input").inputValue()).toBe("/");
+        await page.locator("#composer-input").fill("");
+        await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+
         // 2. Direct shortcut (Ctrl+Shift+Y / Cmd+Shift+Y) focuses Needs You dock for ArrowUp/ArrowDown traversal.
         await page
           .locator('[data-region="dock"] [data-dock-nav-item="true"]')

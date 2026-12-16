@@ -59,6 +59,7 @@ export interface ArtifactViewerProps {
   /** Optional ordered media gallery for lightbox prev/next stepping. */
   gallery?: readonly ArtifactRef[];
   onSelectArtifact?: (artifact: ArtifactRef) => void;
+  onReviseDraft?: (artifact: ArtifactRef) => void;
   onClose: () => void;
 }
 
@@ -803,6 +804,7 @@ export const ArtifactViewer = memo(function ArtifactViewer({
   visualState = "open",
   gallery,
   onSelectArtifact,
+  onReviseDraft,
   onClose,
 }: ArtifactViewerProps) {
   const [result, setResult] = useState<ArtifactFetchResult | null>(null);
@@ -1562,6 +1564,14 @@ export const ArtifactViewer = memo(function ArtifactViewer({
               backendId={backendId}
               origin={origin}
               artifact={artifact}
+              onRevise={
+                onReviseDraft
+                  ? (target) => {
+                      onClose();
+                      onReviseDraft(target);
+                    }
+                  : undefined
+              }
             />
           ) : loading ? (
             <div

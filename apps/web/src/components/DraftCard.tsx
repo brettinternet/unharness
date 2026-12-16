@@ -12,8 +12,10 @@ import {
   isInlinePreviewComplete,
   loadDraftEdit,
   setDraftEdit,
+  shouldRenderDraftAsMarkdown,
 } from "../lib/artifacts";
 import type { ArtifactRef } from "../lib/timeline";
+import { MarkdownContent } from "./MarkdownContent";
 
 export interface DraftCardProps {
   backendId: string;
@@ -214,6 +216,8 @@ export const DraftCard = memo(function DraftCard({
     metaParts.push(draftMeta.to);
   }
 
+  const renderMarkdownPreview = shouldRenderDraftAsMarkdown(text, artifact.mimeType, channel);
+
   return (
     <section
       data-draft-card={artifact.artifactId}
@@ -221,22 +225,36 @@ export const DraftCard = memo(function DraftCard({
       aria-label={artifact.title}
       className="mt-2 overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)]"
     >
-      <div className="border-b border-[var(--border-subtle)] px-3.5 py-2.5">
-        <div className="flex items-baseline justify-between gap-2">
-          <h3 className="truncate text-sm font-semibold text-[var(--text-primary)]">
-            {artifact.title}
-          </h3>
-          {metaParts.length > 0 ? (
-            <span className="shrink-0 truncate text-xs text-[var(--text-muted)]">
-              {metaParts.join(" · ")}
-            </span>
-          ) : null}
-        </div>
-        {draftMeta?.subject ? (
-          <div className="mt-0.5 truncate text-xs text-[var(--text-secondary)]">
-            {draftMeta.subject}
+      <div className="border-b border-[var(--border-subtle)] px-3.5 py-2">
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0 flex-1">
+            <div className="flex items-baseline gap-2">
+              <h3 className="truncate text-sm font-semibold text-[var(--text-primary)]">
+                {artifact.title}
+              </h3>
+              {metaParts.length > 0 ? (
+                <span className="shrink-0 truncate text-xs text-[var(--text-muted)]">
+                  {metaParts.join(" · ")}
+                </span>
+              ) : null}
+            </div>
+            {draftMeta?.subject ? (
+              <div className="mt-0.5 truncate text-xs text-[var(--text-secondary)]">
+                {draftMeta.subject}
+              </div>
+            ) : null}
           </div>
-        ) : null}
+          <button
+            type="button"
+            disabled={loading}
+            data-draft-edit={artifact.artifactId}
+            aria-pressed={editing}
+            onClick={() => void handleToggleEdit()}
+            className="touch-target state-transition inline-flex shrink-0 items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-3 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)] disabled:opacity-50"
+          >
+            {editing ? "Preview" : "Edit"}
+          </button>
+        </div>
       </div>
 
       <div className="px-3.5 py-3">
@@ -253,10 +271,24 @@ export const DraftCard = memo(function DraftCard({
         ) : (
           <div
             data-draft-body={artifact.artifactId}
-            className="whitespace-pre-wrap break-words text-sm leading-[var(--leading-prose)] text-[var(--text-primary)]"
+            data-draft-preview={renderMarkdownPreview ? "markdown" : "plain"}
+            className={
+              renderMarkdownPreview
+                ? "text-sm leading-[var(--leading-prose)] text-[var(--text-primary)]"
+                : "whitespace-pre-wrap break-words text-sm leading-[var(--leading-prose)] text-[var(--text-primary)]"
+            }
           >
-            {text}
-            {!fullLoaded ? "…" : ""}
+            {renderMarkdownPreview ? (
+              <MarkdownContent
+                text={fullLoaded ? text : `${text}\n\n…`}
+                className="text-sm leading-[var(--leading-prose)] text-[var(--text-primary)]"
+              />
+            ) : (
+              <>
+                {text}
+                {!fullLoaded ? "…" : ""}
+              </>
+            )}
           </div>
         )}
 
@@ -318,17 +350,6 @@ export const DraftCard = memo(function DraftCard({
           className="touch-target state-transition inline-flex items-center justify-center rounded-xl border border-[var(--border-strong)] bg-[var(--surface-canvas)] px-3.5 text-sm font-medium text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] disabled:opacity-50"
         >
           {copied ? "Copied" : "Copy"}
-        </button>
-
-        <button
-          type="button"
-          disabled={loading}
-          data-draft-edit={artifact.artifactId}
-          aria-pressed={editing}
-          onClick={() => void handleToggleEdit()}
-          className="touch-target state-transition inline-flex items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-transparent px-3.5 text-sm font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)] disabled:opacity-50"
-        >
-          {editing ? "Done" : "Edit"}
         </button>
 
         {hasEdits ? (

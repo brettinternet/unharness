@@ -1,0 +1,289 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useFocusTrap } from "../lib/a11y";
+import { filterSessions, type OrderedSessions, type SessionListItem } from "../lib/sessions";
+import { LayersIcon, SearchIcon, SettingsIcon } from "./Icons";
+
+export interface SessionPaletteProps {
+  open: boolean;
+  hasMultipleSessions: boolean;
+  ordered: OrderedSessions;
+  activeSessionId: string;
+  artifactCount?: number;
+  onOpenArtifactIndex?: () => void;
+  onOpenSearch?: () => void;
+  onOpenSettings?: () => void;
+  onSelect: (sessionId: string) => void;
+  onClose: () => void;
+}
+
+interface PaletteActionItem {
+  readonly kind: "action";
+  readonly id: "artifacts" | "search" | "settings";
+  readonly label: string;
+  readonly badge?: string;
+  readonly testId: string;
+  readonly run: () => void;
+}
+
+interface PaletteSessionItem {
+  readonly kind: "session";
+  readonly item: SessionListItem;
+}
+
+type PaletteEntry = PaletteSessionItem | PaletteActionItem;
+
+export function SessionPalette({
+  open,
+  hasMultipleSessions,
+  ordered,
+  activeSessionId,
+  artifactCount = 0,
+  onOpenArtifactIndex,
+  onOpenSearch,
+  onOpenSettings,
+  onSelect,
+  onClose,
+}: SessionPaletteProps) {
+  const [query, setQuery] = useState("");
+  const [selectedIndex, setSelectedIndex] = useState(0);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+
+  useFocusTrap(dialogRef, { active: open });
+
+  const entries = useMemo<PaletteEntry[]>(() => {
+    const q = query.trim().toLowerCase();
+    const list: PaletteEntry[] = [];
+
+    if (hasMultipleSessions) {
+      for (const item of filterSessions(ordered.all, query)) {
+        list.push({ kind: "session", item });
+      }
+    }
+
+    const actions: PaletteActionItem[] = [];
+    if (artifactCount > 0 && onOpenArtifactIndex) {
+      actions.push({
+        kind: "action",
+        id: "artifacts",
+        label: "Session artifacts",
+        badge: String(artifactCount),
+        testId: "palette-artifact-index-button",
+        run: onOpenArtifactIndex,
+      });
+    }
+    if (onOpenSearch) {
+      actions.push({
+        kind: "action",
+        id: "search",
+        label: "Search thread",
+        testId: "palette-search-button",
+        run: onOpenSearch,
+      });
+    }
+    if (onOpenSettings) {
+      actions.push({
+        kind: "action",
+        id: "settings",
+        label: "Settings",
+        testId: "palette-settings-button",
+        run: onOpenSettings,
+      });
+    }
+
+    for (const action of actions) {
+      if (!q || action.label.toLowerCase().includes(q)) {
+        list.push(action);
+      }
+    }
+
+    return list;
+  }, [
+    artifactCount,
+    hasMultipleSessions,
+    onOpenArtifactIndex,
+    onOpenSearch,
+    onOpenSettings,
+    ordered.all,
+    query,
+  ]);
+
+  useEffect(() => {
+    if (!open) return;
+    setQuery("");
+    if (hasMultipleSessions) {
+      const activeIdx = ordered.all.findIndex((item) => item.session.id === activeSessionId);
+      setSelectedIndex(Math.max(activeIdx, 0));
+    } else {
+      setSelectedIndex(0);
+    }
+    queueMicrotask(() => inputRef.current?.focus());
+  }, [open, hasMultipleSessions, ordered.all, activeSessionId]);
+
+  useEffect(() => {
+    setSelectedIndex((prev) => (entries.length === 0 ? 0 : Math.min(prev, entries.length - 1)));
+  }, [entries.length]);
+
+  if (!open) return null;
+
+  const commitSelection = (index: number) => {
+    const target = entries[index];
+    if (!target) return;
+    onClose();
+    if (target.kind === "session") {
+      onSelect(target.item.session.id);
+    } else {
+      target.run();
+    }
+  };
+
+  return (
+    <div
+      data-testid="session-palette"
+      role="dialog"
+      aria-modal="true"
+      aria-label={hasMultipleSessions ? "Switch session or action" : "Command palette"}
+      className="fixed inset-0 z-50 flex items-start justify-center px-4 pt-[15vh]"
+    >
+      <button
+        type="button"
+        aria-label="Close command palette"
+        onClick={onClose}
+        className="fixed inset-0 bg-black/40"
+      />
+      <div
+        ref={dialogRef}
+        className="relative z-10 w-full max-w-md overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] shadow-2xl"
+      >
+        <input
+          ref={inputRef}
+          type="text"
+          role="combobox"
+          aria-expanded="true"
+          aria-controls="session-palette-list"
+          aria-label={hasMultipleSessions ? "Filter sessions and actions" : "Filter actions"}
+          data-testid="session-palette-input"
+          value={query}
+          onChange={(event) => {
+            setQuery(event.target.value);
+            setSelectedIndex(0);
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "Escape") {
+              event.preventDefault();
+              event.stopPropagation();
+              onClose();
+              return;
+            }
+            if (event.key === "ArrowDown") {
+              event.preventDefault();
+              setSelectedIndex((prev) => (entries.length === 0 ? 0 : (prev + 1) % entries.length));
+              return;
+            }
+            if (event.key === "ArrowUp") {
+              event.preventDefault();
+              setSelectedIndex((prev) =>
+                entries.length === 0 ? 0 : (prev - 1 + entries.length) % entries.length,
+              );
+              return;
+            }
+            if (event.key === "Enter") {
+              event.preventDefault();
+              commitSelection(selectedIndex);
+            }
+          }}
+          placeholder={hasMultipleSessions ? "Switch session or jump to…" : "Jump to…"}
+          className="w-full border-b border-[var(--border-subtle)] bg-transparent px-4 py-3 text-base text-[var(--text-primary)] outline-none placeholder:text-[var(--text-muted)]"
+        />
+        <div id="session-palette-list" role="listbox" className="max-h-72 overflow-y-auto p-1.5">
+          {entries.length === 0 ? (
+            <div className="px-3 py-4 text-center text-sm text-[var(--text-muted)]">No matches</div>
+          ) : (
+            entries.map((entry, idx) => {
+              const isSelected = idx === selectedIndex;
+              if (entry.kind === "session") {
+                const { item } = entry;
+                const working = item.session.status === "working";
+                return (
+                  <button
+                    key={item.session.id}
+                    type="button"
+                    role="option"
+                    aria-selected={isSelected}
+                    data-testid="session-palette-option"
+                    data-session-id={item.session.id}
+                    onMouseEnter={() => setSelectedIndex(idx)}
+                    onClick={() => commitSelection(idx)}
+                    className={`flex w-full items-center gap-2 rounded-xl px-3 py-2.5 text-left text-sm font-medium ${
+                      isSelected
+                        ? "bg-[var(--surface-subtle)] text-[var(--text-primary)]"
+                        : "text-[var(--text-secondary)]"
+                    }`}
+                  >
+                    <span
+                      className={`h-2 w-2 shrink-0 rounded-full ${
+                        working ? "bg-[var(--accent)]" : "bg-transparent"
+                      }`}
+                    />
+                    <span className="min-w-0 flex-1 truncate">
+                      {item.session.title || item.session.id}
+                    </span>
+                    {item.pinned ? (
+                      <span className="text-xs text-[var(--accent)]">Pinned</span>
+                    ) : null}
+                    {item.needsYouCount > 0 ? (
+                      <span className="inline-flex shrink-0 items-center rounded-full bg-[var(--attention-subtle)] px-1.5 py-0.5 text-xs font-semibold text-[var(--attention)]">
+                        {item.needsYouCount}
+                      </span>
+                    ) : null}
+                    {item.session.unread_count > 0 ? (
+                      <span className="inline-flex shrink-0 items-center rounded-full bg-[var(--accent-subtle)] px-1.5 py-0.5 text-xs font-medium text-[var(--accent)]">
+                        {item.session.unread_count}
+                      </span>
+                    ) : null}
+                  </button>
+                );
+              }
+
+              const firstActionAfterSessions = idx > 0 && entries[idx - 1]?.kind === "session";
+              return (
+                <button
+                  key={entry.id}
+                  type="button"
+                  role="option"
+                  aria-selected={isSelected}
+                  data-testid={entry.testId}
+                  onMouseEnter={() => setSelectedIndex(idx)}
+                  onClick={() => commitSelection(idx)}
+                  className={`touch-target state-transition flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm font-medium ${
+                    firstActionAfterSessions
+                      ? "mt-1 border-t border-[var(--border-subtle)] pt-2"
+                      : ""
+                  } ${
+                    isSelected
+                      ? "bg-[var(--surface-subtle)] text-[var(--text-primary)]"
+                      : "text-[var(--text-secondary)]"
+                  }`}
+                >
+                  {entry.id === "artifacts" ? (
+                    <LayersIcon size={16} />
+                  ) : entry.id === "search" ? (
+                    <SearchIcon size={16} />
+                  ) : (
+                    <SettingsIcon size={16} />
+                  )}
+                  <span className="flex-1">{entry.label}</span>
+                  {entry.badge ? (
+                    <span className="text-xs font-normal text-[var(--text-muted)]">
+                      {entry.badge}
+                    </span>
+                  ) : null}
+                </button>
+              );
+            })
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

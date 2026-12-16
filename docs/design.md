@@ -49,8 +49,10 @@ Mobile                               Desktop (>1 session + artifact open)
   desktop it expands the left sidebar (persisted locally across refreshes), and while the sidebar is
   open the desktop collapse button sits inside the sidebar header beside the `Unharness` brand mark
   rather than repeating in the main header. Sessions appear in the drawer/sidebar only when the
-  backend lists more than one, with `Cmd+K` for quick switching, pinned sessions first
-  (client-local), then recency, and a small inline dot for work in progress without reordering rows.
+  backend lists more than one, pinned sessions first (client-local), then recency, and a small
+  inline dot for work in progress without reordering rows. `Cmd+K` opens the command palette in
+  both single-session and multi-session modes (switching sessions when there is more than one, and
+  jumping to Session artifacts, Search thread, or Settings).
   A compact session artifact index (accessible from the header, drawer/sidebar, or `Cmd+K`) lists
   every artifact and draft created in the active session so users can open or jump directly to any
   item without scrolling through the full thread. Settings lives in the drawer/sidebar footer and
@@ -118,10 +120,13 @@ briefing`) so unsolicited content is never mistaken for a reply. Messages that a
   line numbers, intra-line word highlights, and multi-file jump navigation. `html` artifacts never
   auto-render inline and remain tap-to-open chips into a scriptless opaque-origin sandboxed iframe.
   Nothing ever auto-opens a drawer or modal on session reopen.
-- **Draft cards:** Outbound drafts (messages, emails, PR replies) render as cards with a hand-off
-  first: the system share sheet, or a prefilled `mailto:` / `sms:` link when the draft names a
-  channel. Copy, inline edit (persisted locally in IndexedDB across reloads with Reset to original),
-  and Ask agent to revise (pre-filling the composer with a reference to the draft) sit beside it.
+- **Draft cards:** Outbound drafts (messages, emails, PR replies) render as cards with a single
+  **Preview / Edit** toggle in the card header: Preview renders Markdown, fenced code, math, and
+  Mermaid diagrams live via `<MarkdownContent>` (while preserving plain line breaks for simple
+  email/SMS drafts), and Edit swaps the same surface in-place to a textarea persisted locally in
+  IndexedDB across reloads with Reset to original. Hand-off first (system share sheet or prefilled
+  `mailto:` / `sms:` link), Copy (raw text), and Ask agent to revise (pre-filling the composer with
+  a reference to the draft, inline and in `ArtifactViewer`) sit in the footer.
 - **Older history pages in on scroll** with no jump in position.
 - **In-thread search:** `Cmd+F` on desktop or the header search button on desktop and mobile opens a
   compact privacy-local search bar directly under the header. Queries match user and assistant
@@ -290,9 +295,9 @@ ordinary state, not an error screen.
 | `Shift+Enter` | Newline                                              |
 | `Opt+Enter`   | Queue a follow-up                                    |
 | `Cmd+.`       | Stop the run                                         |
-| `/`           | List commands (at the start of the composer)         |
+| `/`           | Focus composer and list commands                     |
 | `Cmd+F`       | Search in thread                                     |
-| `Cmd+K`       | Switch session (when there is more than one)         |
+| `Cmd+K`       | Command palette (sessions & quick actions)           |
 | `Cmd+Shift+Y` | Focus the Needs You dock                             |
 | `↑` / `↓`     | Move through Needs You items when the dock has focus |
 | `Esc`         | Close an overlay; never stops a run                  |

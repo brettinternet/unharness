@@ -234,7 +234,32 @@ export function buildDraftRevisePrompt(artifact: ArtifactRef): string {
     details.push(`to ${to}`);
   }
   const context = details.length > 0 ? ` (${details.join(" ")})` : "";
-  return `Revise the "${artifact.title}" draft${context}: `;
+  const title = artifact.title.trim();
+  if (!title || /^(?:copy\s+)?draft(?:\s+\d+)?$/i.test(title)) {
+    return `Revise this draft${context}: `;
+  }
+  if (/\bdraft$/i.test(title)) {
+    return `Revise the "${title}"${context}: `;
+  }
+  return `Revise the "${title}" draft${context}: `;
+}
+
+const DRAFT_MARKDOWN_BLOCK_RE =
+  /(^|\n)(?:```|~~~|\$\$|#{1,6}\s|>\s*\[!(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]|[^\n]*\|[^\n]*\n\s*\|?\s*:?-{3,}:?)/i;
+
+/**
+ * Returns true when a draft artifact should render through `<MarkdownContent>` in Preview mode
+ * (e.g. Mermaid diagrams, fenced code, headings, callouts, tables, math, or Markdown MIME type),
+ * while preserving plain-text line breaks for simple email/SMS drafts.
+ */
+export function shouldRenderDraftAsMarkdown(
+  text: string,
+  mimeType: string,
+  channel?: string,
+): boolean {
+  if (/markdown/i.test(mimeType)) return true;
+  if (channel === "sms") return false;
+  return DRAFT_MARKDOWN_BLOCK_RE.test(text);
 }
 
 export function clearDraftEdits(backendId?: string): void {

@@ -3,6 +3,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import { focusNeedsYouDock } from "../lib/a11y";
 import { fetchSessionHistory } from "../lib/api";
 import { buildSessionArtifactIndex } from "../lib/artifact-index";
+import { buildDraftRevisePrompt } from "../lib/artifacts";
 import {
   extractFilesFromDataTransfer,
   hasFilesInDataTransfer,
@@ -26,13 +27,12 @@ import { type BackendState, toPersistedBackendRecord, useAppStore } from "../sta
 import { Composer } from "./Composer";
 import { Dock } from "./Dock";
 import { ArrowDownIcon, LayersIcon, MenuIcon, SearchIcon, SidebarIcon } from "./Icons";
-import {
-  type DrawerDragHandle,
-  SessionDrawer,
-  SessionPalette,
-  SessionSidebar,
-} from "./SessionSwitcher";
+import { type DrawerDragHandle, SessionDrawer, SessionSidebar } from "./SessionSwitcher";
 import { type ThreadSearchTarget, ThreadView } from "./ThreadView";
+
+const SessionPalette = lazy(() =>
+  import("./SessionPalette").then((m) => ({ default: m.SessionPalette })),
+);
 
 const ThreadSearchBar = lazy(() =>
   import("./ThreadSearchBar").then((m) => ({ default: m.ThreadSearchBar })),
@@ -208,12 +208,8 @@ export function Shell({
     [backend.backendId],
   );
 
-  // `Cmd+K` / `Ctrl+K` switcher only when the backend exposes multiple sessions (`docs/design.md` §2).
+  // `Cmd+K` / `Ctrl+K` opens the command palette (sessions when multi-session, plus quick actions).
   useEffect(() => {
-    if (!hasMultipleSessions) {
-      setPaletteOpen(false);
-      return;
-    }
     const onKeyDown = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
@@ -222,7 +218,7 @@ export function Shell({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [hasMultipleSessions]);
+  }, []);
 
   // Sync route session ID with active session and fall back gracefully on unknown sessions.
   useEffect(() => {
@@ -611,7 +607,13 @@ export function Shell({
 
   // `Cmd+F` / `Ctrl+F` opens (or focuses) in-thread search on desktop (`docs/design.md` §11).
   // `Cmd+Shift+Y` / `Ctrl+Shift+Y` focuses the Needs You dock for `↑`/`↓` traversal.
+  // `/` outside an editable field focuses the composer and inserts `/` when empty to open commands.
   useEffect(() => {
+    const isEditableElement = (el: EventTarget | null): boolean => {
+      if (!(el instanceof HTMLElement)) return false;
+      const tag = el.tagName;
+      return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || el.isContentEditable;
+    };
     const onKeyDown = (event: KeyboardEvent) => {
       if (settingsOpen || drawerOpen || paletteOpen || openArtifact !== null || artifactIndexOpen)
         return;
@@ -634,11 +636,50 @@ export function Shell({
         if (focusNeedsYouDock()) {
           event.preventDefault();
         }
+        return;
+      }
+      if (
+        event.key === "/" &&
+        !event.metaKey &&
+        !event.ctrlKey &&
+        !event.altKey &&
+        !searchOpen &&
+        !isEditableElement(event.target) &&
+        !isEditableElement(document.activeElement)
+      ) {
+        const input = document.getElementById("composer-input");
+        if (!(input instanceof HTMLTextAreaElement) || input.disabled) return;
+        event.preventDefault();
+        const existing =
+          useAppStore.getState().backends[backend.backendId]?.composerDrafts[sessionId] ?? "";
+        if (existing.length === 0) {
+          useAppStore.getState().setComposerDraft(backend.backendId, sessionId, "/");
+          void savePersistedDraft(backend.backendId, sessionId, "/");
+        }
+        input.focus();
+        requestAnimationFrame(() => {
+          const currentInput = document.getElementById("composer-input");
+          if (currentInput instanceof HTMLTextAreaElement) {
+            currentInput.focus();
+            const len = currentInput.value.length;
+            currentInput.setSelectionRange(len, len);
+          }
+        });
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [artifactIndexOpen, drawerOpen, handleOpenSearch, openArtifact, paletteOpen, settingsOpen]);
+  }, [
+    artifactIndexOpen,
+    backend.backendId,
+    drawerOpen,
+    handleOpenSearch,
+    openArtifact,
+    paletteOpen,
+    searchOpen,
+    sessionId,
+    settingsOpen,
+  ]);
 
   // Keep layout pinned cleanly above the virtual keyboard on iOS Safari & standalone PWAs (`docs/architecture.md` §5.3).
   useEffect(() => {
@@ -867,6 +908,31 @@ export function Shell({
   }
   const renderedArtifact =
     openArtifact ?? (artifactPresence.mounted ? lastArtifactRef.current : null);
+
+  const handleReviseDraftFromViewer = useCallback(
+    (artifact: ArtifactRef) => {
+      const prompt = buildDraftRevisePrompt(artifact);
+      const store = useAppStore.getState();
+      const existing = store.backends[backend.backendId]?.composerDrafts[sessionId] ?? "";
+      const nextDraft =
+        existing.trim().length > 0 && !existing.startsWith(prompt)
+          ? `${prompt}${existing}`
+          : existing.startsWith(prompt)
+            ? existing
+            : prompt;
+      store.setComposerDraft(backend.backendId, sessionId, nextDraft);
+      void savePersistedDraft(backend.backendId, sessionId, nextDraft);
+      requestAnimationFrame(() => {
+        const input = document.getElementById("composer-input");
+        if (input instanceof HTMLTextAreaElement) {
+          input.focus();
+          const len = input.value.length;
+          input.setSelectionRange(len, len);
+        }
+      });
+    },
+    [backend.backendId, sessionId],
+  );
 
   const handleOpenSettings = useCallback(() => {
     settingsPushedInAppRef.current = true;
@@ -1251,6 +1317,9 @@ export function Shell({
             visualState={openArtifact !== null && artifactPresence.visible ? "open" : "closed"}
             gallery={renderedArtifact.gallery}
             onSelectArtifact={handleSelectArtifactFromGallery}
+            onReviseDraft={
+              backend.scopes.includes("send") ? handleReviseDraftFromViewer : undefined
+            }
             onClose={handleCloseArtifact}
           />
         </Suspense>
@@ -1287,16 +1356,21 @@ export function Shell({
         dragHandleRef={drawerDragHandleRef}
         onClose={() => setDrawerOpen(false)}
       />
-      {hasMultipleSessions ? (
-        <SessionPalette
-          open={paletteOpen}
-          ordered={orderedSessions}
-          activeSessionId={sessionId}
-          artifactCount={sessionArtifacts.length}
-          onOpenArtifactIndex={() => setArtifactIndexOpen(true)}
-          onSelect={handleSelectSession}
-          onClose={() => setPaletteOpen(false)}
-        />
+      {paletteOpen ? (
+        <Suspense fallback={null}>
+          <SessionPalette
+            open={paletteOpen}
+            hasMultipleSessions={hasMultipleSessions}
+            ordered={orderedSessions}
+            activeSessionId={sessionId}
+            artifactCount={sessionArtifacts.length}
+            onOpenArtifactIndex={() => setArtifactIndexOpen(true)}
+            onOpenSearch={handleOpenSearch}
+            onOpenSettings={handleOpenSettings}
+            onSelect={handleSelectSession}
+            onClose={() => setPaletteOpen(false)}
+          />
+        </Suspense>
       ) : null}
 
       {dropActive ? (

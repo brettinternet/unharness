@@ -33,9 +33,9 @@ const SHORTCUTS: [string, string][] = [
   ["New line", "Shift+Enter"],
   ["Queue follow-up", "Opt+Enter"],
   ["Stop run", "Cmd+."],
-  ["Commands", "/"],
+  ["Focus composer & commands", "/"],
   ["Search thread", "Cmd+F"],
-  ["Switch session", "Cmd+K"],
+  ["Command palette", "Cmd+K"],
   ["Focus Needs You", "Cmd+Shift+Y"],
 ];
 
