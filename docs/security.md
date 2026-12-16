@@ -138,9 +138,9 @@ Every string returned by an LLM or tool is treated as untrusted input:
 ## 6. Content-Free Push & Privacy Ownership
 
 - **Zero plaintext in push relays:** Push payloads contain only opaque wake metadata (`kind`,
-  `backend_id`, `session_id`, `target_id`, `urgency`, `expires_at`, `badge`) and fixed generic
-  notification strings. Content is fetched directly from the user's backend over private HTTPS once
-  the client wakes.
+  `backend_id`, `session_id`, `target_id`, `urgency`, optional `tag`, `expires_at`, `badge`) and
+  fixed generic notification strings. Content is fetched directly from the user's backend over
+  private HTTPS once the client wakes.
 - **Sealed previews:** A device that wants notification text generates a 256-bit key, keeps it as a
   non-extractable AES-GCM key in IndexedDB, and registers it once with its push subscription over
   the hybrid TLS session. The backend seals a short title and body with AES-256-GCM under a fresh

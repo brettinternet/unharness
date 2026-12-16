@@ -4335,9 +4335,16 @@
           "urgency": {
             "type": "string",
             "enum": [
+              "low",
               "normal",
               "high"
             ]
+          },
+          "tag": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9._:/-]+$"
           },
           "expires_at": {
             "type": "string",
@@ -4442,9 +4449,16 @@
                   "urgency": {
                     "type": "string",
                     "enum": [
+                      "low",
                       "normal",
                       "high"
                     ]
+                  },
+                  "tag": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128,
+                    "pattern": "^[A-Za-z0-9._:/-]+$"
                   },
                   "expires_at": {
                     "type": "string",

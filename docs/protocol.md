@@ -451,14 +451,21 @@ next open.
 ```
 
 - `kind` is `approval | question | message`; `target_id` names the card or message to open.
+- `urgency` is `low | normal | high` and maps to the RFC 8030 `Urgency` header on Web Push
+  delivery. `low` requests quiet presentation (`silent: true` in `showNotification(...)`) for
+  scheduled digests and batched summaries while still displaying a visible notification.
+- `tag` (optional, 1–128 characters matching `^[A-Za-z0-9._:/-]+$`) overrides the notification
+  coalescing tag so distinct proactive alerts in the same session do not clobber each other in the
+  OS tray. When omitted, notifications default to `session_id` as their `tag` so repeated doorbells
+  collapse on engines that coalesce tags (note: iOS 18.4+ currently stacks matching tags in
+  Notification Center per WebKit bug 319860, so clients should not depend on tag replacement to hide
+  stale prompts). Both `tag` and `urgency` are part of the doorbell object and are therefore
+  authenticated in the sealed preview AAD.
 - `badge` is the backend's current count of pending approvals plus open questions. On declarative
   engines the top-level `app_badge` integer sets the icon badge directly; on non-declarative
   engines the worker sets it from `badge` via `navigator.setAppBadge()`.
 - Every doorbell MUST produce a visible notification. iOS revokes subscriptions that receive silent
   pushes, so push is never used for background sync.
-- Notifications use `session_id` as their `tag` so repeated doorbells collapse on engines that
-  coalesce tags (note: iOS 18.4+ currently stacks matching tags in Notification Center per WebKit
-  bug 319860, so clients should not depend on tag replacement to hide stale prompts).
 - Backends MUST set the VAPID `sub` claim to a real `https://` origin (such as the home backend's
   HTTPS URL) or a real `mailto:` domain; Apple APNs (`web.push.apple.com`) rejects synthetic
   `.test` domains.
@@ -495,8 +502,8 @@ The push message body is a declarative push message (W3C Push API):
 - A `notification` object with `mutable: true` (retained alongside top-level `mutable: true` for
   Safari 18.4+ compatibility), fixed generic `title` and `body` strings chosen by `kind`, a **full
   absolute HTTPS** `navigate: "<home origin>/s/<session_id>/<target_id>"` (origin-relative `/s/...`
-  is rejected by WebKit's declarative parser and falls back to classic push), `tag: "<session_id>"`,
-  and `data` holding the doorbell.
+  is rejected by WebKit's declarative parser and falls back to classic push),
+  `tag: "<doorbell.tag ?? session_id>"`, and `data` holding the doorbell.
 
 Engines with declarative support show the generic notification and update the Home Screen badge
 even when the service worker fails or is absent, which removes the silent-push revocation risk.

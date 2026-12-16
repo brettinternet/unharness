@@ -85,7 +85,7 @@ describe("sealed push previews (AES-256-GCM + JCS AAD)", () => {
       }),
     ).toBeNull();
 
-    // AAD mismatch: splicing sealed preview onto another target_id, session_id, badge, or kind
+    // AAD mismatch: splicing sealed preview onto another target_id, session_id, badge, kind, urgency, or tag
     expect(
       await openPreview(keyB64, { ...BASE_DOORBELL, target_id: "appr_other", sealed }),
     ).toBeNull();
@@ -94,6 +94,34 @@ describe("sealed push previews (AES-256-GCM + JCS AAD)", () => {
     ).toBeNull();
     expect(await openPreview(keyB64, { ...BASE_DOORBELL, badge: 99, sealed })).toBeNull();
     expect(await openPreview(keyB64, { ...BASE_DOORBELL, kind: "message", sealed })).toBeNull();
+    expect(await openPreview(keyB64, { ...BASE_DOORBELL, urgency: "low", sealed })).toBeNull();
+    expect(
+      await openPreview(keyB64, { ...BASE_DOORBELL, tag: "alert:injected", sealed }),
+    ).toBeNull();
+
+    // Sealed preview with explicit tag & low urgency rejects tag/urgency mutation or tag stripping
+    const taggedDoorbell: PushDoorbell = {
+      ...BASE_DOORBELL,
+      kind: "message",
+      urgency: "low",
+      tag: "digest:daily",
+    };
+    const sealedTagged = await sealPreview(keyB64, taggedDoorbell, {
+      title: "Morning digest",
+      body: "3 items summarized",
+    });
+    expect(await openPreview(keyB64, { ...taggedDoorbell, sealed: sealedTagged })).toEqual({
+      title: "Morning digest",
+      body: "3 items summarized",
+    });
+    expect(
+      await openPreview(keyB64, { ...taggedDoorbell, tag: "digest:other", sealed: sealedTagged }),
+    ).toBeNull();
+    expect(
+      await openPreview(keyB64, { ...taggedDoorbell, urgency: "high", sealed: sealedTagged }),
+    ).toBeNull();
+    const { tag: _strippedTag, ...withoutTag } = taggedDoorbell;
+    expect(await openPreview(keyB64, { ...withoutTag, sealed: sealedTagged })).toBeNull();
 
     // Missing sealed field
     expect(await openPreview(keyB64, { ...BASE_DOORBELL })).toBeNull();
@@ -136,6 +164,26 @@ describe("declarative push message builder and VAPID subject validation", () => 
     expect(message.notification.data).toEqual(BASE_DOORBELL);
     // Content-free check: no app_badge nested inside notification
     expect("app_badge" in message.notification).toBe(false);
+  });
+
+  test("uses doorbell.tag when provided and falls back to doorbell.session_id when omitted", () => {
+    const withTag = buildDeclarativePushMessage({
+      homeOrigin: "https://agent.example.com",
+      displayName: "Personal Assistant",
+      doorbell: { ...BASE_DOORBELL, urgency: "low", tag: "alert:backup-warning" },
+    });
+    expect(DeclarativePushMessageSchema.safeParse(withTag).success).toBe(true);
+    expect(withTag.notification.tag).toBe("alert:backup-warning");
+    expect(withTag.notification.data.tag).toBe("alert:backup-warning");
+    expect(withTag.notification.data.urgency).toBe("low");
+
+    const withoutTag = buildDeclarativePushMessage({
+      homeOrigin: "https://agent.example.com",
+      displayName: "Personal Assistant",
+      doorbell: { ...BASE_DOORBELL },
+    });
+    expect(withoutTag.notification.tag).toBe("main");
+    expect(withoutTag.notification.data.tag).toBeUndefined();
   });
 
   test("validates VAPID sub claim and rejects synthetic .test domains", () => {
@@ -258,5 +306,56 @@ describe("PushSubscriptionRegistry and PushDispatcher", () => {
     );
     expect(plainDelivery?.message.notification.data.sealed).toBeUndefined();
     expect(JSON.stringify(plainDelivery?.message)).not.toContain("confidential");
+  });
+
+  test("PushDispatcher forwards low urgency and optional per-alert tag into transport, notification, and AAD", async () => {
+    const registry = new PushSubscriptionRegistry();
+    const key1 = randomBase64Url(32);
+    registry.register("dev_1", sampleSub("https://push.example.com/keyed", key1));
+
+    const sent: PushSendInput[] = [];
+    const dispatcher = new PushDispatcher({
+      registry,
+      backendId: "acme-personal",
+      displayName: "Personal Assistant",
+      homeOrigin: "https://agent.example.com",
+      vapidPublicKey: "BExampleVapidPublicKey",
+      vapidSubject: "https://agent.example.com",
+      transport: async (input) => {
+        sent.push(input);
+        return { ok: true, status: 201 };
+      },
+    });
+
+    const summary = await dispatcher.sendDoorbell({
+      kind: "message",
+      session_id: "main",
+      target_id: "msg_digest_1",
+      urgency: "low",
+      tag: "digest:morning",
+      badge: 0,
+      preview: { title: "Morning digest", body: "All backups green" },
+    });
+
+    expect(summary).toEqual({ attempted: 1, delivered: 1, failed: 0, removedGone: 0 });
+    expect(sent).toHaveLength(1);
+    const delivery = sent[0];
+    expect(delivery?.urgency).toBe("low");
+    expect(delivery?.message.notification.tag).toBe("digest:morning");
+    expect(delivery?.message.notification.data.tag).toBe("digest:morning");
+    expect(delivery?.message.notification.data.urgency).toBe("low");
+    if (delivery) {
+      expect(await openPreview(key1, delivery.message.notification.data)).toEqual({
+        title: "Morning digest",
+        body: "All backups green",
+      });
+      // Tampering with tag or urgency fails AAD verification
+      expect(
+        await openPreview(key1, { ...delivery.message.notification.data, tag: "digest:other" }),
+      ).toBeNull();
+      expect(
+        await openPreview(key1, { ...delivery.message.notification.data, urgency: "high" }),
+      ).toBeNull();
+    }
   });
 });
