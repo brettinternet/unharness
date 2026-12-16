@@ -199,6 +199,8 @@ function loadServiceWorkerHarness(options: SwHarnessOptions = {}) {
     },
   };
 
+  let activeDeclarativePush = false;
+
   const mockSelf = {
     location: new URL("https://agent.example.com/sw.js"),
     navigator: {
@@ -211,6 +213,25 @@ function loadServiceWorkerHarness(options: SwHarnessOptions = {}) {
     },
     registration: {
       showNotification: async (title: string, opts: Record<string, unknown>) => {
+        // Mirror iOS WebKit ServiceWorkerRegistration::showNotification:
+        // replacing a declarative push requires a valid top-level `navigate` URL.
+        if (activeDeclarativePush) {
+          const nav = opts?.navigate;
+          let valid = false;
+          if (typeof nav === "string" && nav.length > 0) {
+            try {
+              const parsed = new URL(nav);
+              valid = parsed.protocol === "https:" || parsed.protocol === "http:";
+            } catch {
+              valid = false;
+            }
+          }
+          if (!valid) {
+            throw new TypeError(
+              "Call to showNotification() while handling a `push` event did not include NotificationOptions that specify a valid defaultAction url",
+            );
+          }
+        }
         shownNotifications.push({ title, options: opts });
       },
     },
@@ -246,10 +267,20 @@ function loadServiceWorkerHarness(options: SwHarnessOptions = {}) {
         promises.push(p);
       },
     };
-    for (const fn of listeners.get(type) ?? []) {
-      fn(fullEvent);
+    const isDeclarative = type === "push" && event.notification != null && event.data == null;
+    if (isDeclarative) {
+      activeDeclarativePush = true;
     }
-    await Promise.all(promises);
+    try {
+      for (const fn of listeners.get(type) ?? []) {
+        fn(fullEvent);
+      }
+      await Promise.all(promises);
+    } finally {
+      if (isDeclarative) {
+        activeDeclarativePush = false;
+      }
+    }
   };
 
   return { dispatch, shownNotifications, badgeCalls, openedWindows };
@@ -297,13 +328,17 @@ describe("Service Worker push doorbell & notificationclick handling (apps/web/pu
       appBadge: declarative.app_badge,
     });
 
-    // CRITICAL iOS WebKit rule: setAppBadge MUST NOT be called on declarative wake!
+    // CRITICAL iOS WebKit rule: setAppBadge MUST NOT be called on declarative wake,
+    // and showNotification MUST receive a valid top-level `navigate` URL!
     expect(sw.badgeCalls).toEqual([]);
     expect(sw.shownNotifications.length).toBe(1);
     expect(sw.shownNotifications[0]?.title).toBe("Send email to pat@example.com");
     expect(sw.shownNotifications[0]?.options.body).toBe("Subject: Thursday");
     expect(sw.shownNotifications[0]?.options.tag).toBe("main");
     expect(sw.shownNotifications[0]?.options.silent).toBe(false);
+    expect(sw.shownNotifications[0]?.options.navigate).toBe(
+      "https://agent.example.com/s/main/appr_01",
+    );
   });
 
   test("declarative push wake: honors custom per-alert tag and sets silent: true for low urgency without calling setAppBadge", async () => {
@@ -348,6 +383,44 @@ describe("Service Worker push doorbell & notificationclick handling (apps/web/pu
     expect(sw.shownNotifications[0]?.options.body).toBe("Root volume at 84%");
     expect(sw.shownNotifications[0]?.options.tag).toBe("alert:disk-pressure");
     expect(sw.shownNotifications[0]?.options.silent).toBe(true);
+    expect(sw.shownNotifications[0]?.options.navigate).toBe(
+      "https://agent.example.com/s/main/msg_digest_42",
+    );
+  });
+
+  test("declarative push wake: falls back to doorbell-derived navigate URL if proposed.navigate is missing or cross-origin", async () => {
+    const { cryptoKey, base64UrlKey } = await generateSealedPreviewKey();
+    const sealed = await sealPreview(base64UrlKey, baseDoorbell, {
+      title: "Send email to pat@example.com",
+      body: "Subject: Thursday",
+    });
+
+    const sw = loadServiceWorkerHarness({
+      pushState: {
+        backendId: "acme-personal",
+        previewsEnabled: true,
+        previewKey: cryptoKey,
+        displayName: "Personal Assistant",
+      },
+    });
+
+    await sw.dispatch("push", {
+      notification: {
+        title: "Approval waiting · Personal Assistant",
+        body: "Open to review",
+        tag: "main",
+        navigate: "https://evil.example.test/phish",
+        data: { ...baseDoorbell, sealed },
+      },
+      data: null,
+      appBadge: 3,
+    });
+
+    expect(sw.shownNotifications).toHaveLength(1);
+    expect(sw.shownNotifications[0]?.title).toBe("Send email to pat@example.com");
+    expect(sw.shownNotifications[0]?.options.navigate).toBe(
+      "https://agent.example.com/s/main/appr_01",
+    );
   });
 
   test("classic push wake: falls back to doorbell.tag then session_id, sets silent only on low urgency, and rejects tag/urgency AAD tamper", async () => {

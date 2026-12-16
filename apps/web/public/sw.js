@@ -220,6 +220,20 @@ function buildNavigateUrl(doorbell) {
   return `${origin}/`;
 }
 
+function resolveNavigateUrl(candidate, doorbell) {
+  if (typeof candidate === "string" && candidate.trim().length > 0) {
+    try {
+      const parsed = new URL(candidate, self.location.origin);
+      if (parsed.origin === self.location.origin) {
+        return parsed.href;
+      }
+    } catch {
+      // Fall back to doorbell-derived navigate URL.
+    }
+  }
+  return buildNavigateUrl(doorbell);
+}
+
 function readPushContextFromIdb(backendId) {
   if (typeof indexedDB === "undefined") {
     return Promise.resolve({ pushState: null, displayName: null });
@@ -429,7 +443,7 @@ self.addEventListener("push", (event) => {
         const proposed = event.notification;
         doorbell = proposed.data || null;
         tag = proposed.tag || doorbell?.tag || doorbell?.session_id || "unharness";
-        navigate = proposed.navigate || buildNavigateUrl(doorbell);
+        navigate = resolveNavigateUrl(proposed.navigate, doorbell);
       } else {
         let payload = null;
         try {
@@ -441,7 +455,7 @@ self.addEventListener("push", (event) => {
         if (payload && payload.web_push === 8030 && payload.notification) {
           doorbell = payload.notification.data || null;
           tag = payload.notification.tag || doorbell?.tag || doorbell?.session_id || "unharness";
-          navigate = payload.notification.navigate || buildNavigateUrl(doorbell);
+          navigate = resolveNavigateUrl(payload.notification.navigate, doorbell);
           badge =
             typeof payload.app_badge === "number"
               ? payload.app_badge
@@ -473,12 +487,16 @@ self.addEventListener("push", (event) => {
       const data =
         doorbell && typeof doorbell === "object" ? { ...doorbell, navigate } : { navigate };
 
+      // iOS WebKit requires a valid top-level `navigate` URL on showNotification()
+      // when replacing a mutable Declarative Web Push notification; omitting it
+      // rejects with TypeError and silently falls back to the generic prompt.
       await self.registration.showNotification(content.title, {
         body: content.body,
         tag,
         silent: doorbell?.urgency === "low",
         icon: "/icons/icon-192.png",
         badge: "/icons/icon-192.png",
+        navigate,
         data,
       });
     })(),

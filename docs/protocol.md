@@ -531,8 +531,11 @@ Engines with declarative support show the generic notification and update the Ho
 even when the service worker fails or is absent, which removes the silent-push revocation risk.
 When the worker runs on a mutable declarative push, Safari hands the proposed notification on
 `event.notification` (with `event.data === null` and `event.appBadge` populated from top-level
-`app_badge`) and the worker replaces it via `registration.showNotification(...)` as described under
-Notification Text. **Do not await `navigator.setAppBadge()` inside a declarative push SW handler
+`app_badge`) and the worker replaces it via `registration.showNotification(title, options)` as
+described under Notification Text. **Always pass a valid top-level absolute `navigate` URL in
+`options` to `registration.showNotification(...)`:** on iOS WebKit, omitting `options.navigate`
+during a declarative push rejects with a `TypeError` and silently falls back to the generic
+notification. **Do not await `navigator.setAppBadge()` inside a declarative push SW handler
 (`event.notification !== null`):** on iOS WebKit it hangs inside `event.waitUntil()`, causing a
 timeout back to the generic fallback; rely on top-level `app_badge` instead, and call
 `navigator.setAppBadge()` only on the classic non-declarative path (`event.data !== null`). Engines
