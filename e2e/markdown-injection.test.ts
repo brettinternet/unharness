@@ -419,6 +419,101 @@ describe("E2E: Markdown injection & exfiltration guard", () => {
 
         await page.locator('[data-testid="lightbox-zoom-toggle"]').click();
         expect(await media.getAttribute("data-zoomed")).toBe("true");
+        // Reset back to fit before verifying 2-finger pinch-to-zoom and 1-finger pan.
+        await page.locator('[data-testid="lightbox-zoom-toggle"]').click();
+        expect(await media.getAttribute("data-zoomed")).toBe("false");
+
+        const pinchAudit = await page.evaluate(() => {
+          const stage = document.querySelector('[data-testid="lightbox-stage"]');
+          if (!stage) throw new Error("lightbox-stage missing");
+          const touchAction = getComputedStyle(stage).touchAction;
+          const mkTouch = (id: number, x: number, y: number) =>
+            new Touch({ identifier: id, target: stage, clientX: x, clientY: y });
+          const startTouches = [mkTouch(1, 460, 400), mkTouch(2, 560, 400)];
+          const startEvent = new TouchEvent("touchstart", {
+            bubbles: true,
+            cancelable: true,
+            touches: startTouches,
+            targetTouches: startTouches,
+            changedTouches: startTouches,
+          });
+          stage.dispatchEvent(startEvent);
+          const moveTouches = [mkTouch(1, 410, 400), mkTouch(2, 610, 400)];
+          const moveEvent = new TouchEvent("touchmove", {
+            bubbles: true,
+            cancelable: true,
+            touches: moveTouches,
+            targetTouches: moveTouches,
+            changedTouches: moveTouches,
+          });
+          stage.dispatchEvent(moveEvent);
+          stage.dispatchEvent(
+            new TouchEvent("touchend", {
+              bubbles: true,
+              cancelable: true,
+              touches: [],
+              targetTouches: [],
+              changedTouches: moveTouches,
+            }),
+          );
+          return {
+            touchAction,
+            startPrevented: startEvent.defaultPrevented,
+            movePrevented: moveEvent.defaultPrevented,
+          };
+        });
+
+        expect(pinchAudit.touchAction).toBe("none");
+        expect(pinchAudit.startPrevented).toBe(true);
+        expect(pinchAudit.movePrevented).toBe(true);
+
+        await page.waitForFunction(
+          () =>
+            document
+              .querySelector('[data-testid="mermaid-lightbox"] img[data-lightbox-media="img"]')
+              ?.getAttribute("data-zoomed") === "true",
+          { timeout: 3000 },
+        );
+        expect(Number(await media.getAttribute("data-zoom-scale"))).toBeGreaterThan(1.5);
+
+        await page.evaluate(() => {
+          const stage = document.querySelector('[data-testid="lightbox-stage"]');
+          if (!stage) throw new Error("lightbox-stage missing");
+          const mkTouch = (id: number, x: number, y: number) =>
+            new Touch({ identifier: id, target: stage, clientX: x, clientY: y });
+          const panStart = [mkTouch(3, 500, 400)];
+          stage.dispatchEvent(
+            new TouchEvent("touchstart", {
+              bubbles: true,
+              cancelable: true,
+              touches: panStart,
+              targetTouches: panStart,
+              changedTouches: panStart,
+            }),
+          );
+          const panMove = [mkTouch(3, 540, 430)];
+          stage.dispatchEvent(
+            new TouchEvent("touchmove", {
+              bubbles: true,
+              cancelable: true,
+              touches: panMove,
+              targetTouches: panMove,
+              changedTouches: panMove,
+            }),
+          );
+          stage.dispatchEvent(
+            new TouchEvent("touchend", {
+              bubbles: true,
+              cancelable: true,
+              touches: [],
+              targetTouches: [],
+              changedTouches: panMove,
+            }),
+          );
+        });
+
+        expect(Math.abs(Number(await media.getAttribute("data-pan-x")))).toBeGreaterThan(10);
+
         const downloadLink = page.locator('[data-testid="lightbox-download"]');
         expect(await downloadLink.getAttribute("href")).toStartWith("blob:");
         expect(await downloadLink.getAttribute("download")).toBe("mermaid-diagram.svg");

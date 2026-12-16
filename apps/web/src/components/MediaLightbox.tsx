@@ -1,7 +1,7 @@
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { useFocusTrap } from "../lib/a11y";
-import { createSwipeHandlers } from "../lib/gestures";
+import { useLightboxGestures } from "../lib/useLightboxGestures";
 import { CloseIcon, DownloadIcon } from "./Icons";
 
 export interface MediaLightboxProps {
@@ -14,8 +14,8 @@ export interface MediaLightboxProps {
 
 /**
  * Full-screen media lightbox rendered via a body portal.
- * Supports focus trapping, Esc dismissal without stopping runs, swipe-down when not zoomed,
- * zoom/fit toggle, and direct Blob URL download.
+ * Supports focus trapping, Esc dismissal without stopping runs, pinch-zoom and pan,
+ * double-tap/wheel/button zoom toggle, swipe-down when unzoomed, and direct Blob URL download.
  */
 export const MediaLightbox = memo(function MediaLightbox({
   title,
@@ -24,8 +24,16 @@ export const MediaLightbox = memo(function MediaLightbox({
   isSvg = false,
   onClose,
 }: MediaLightboxProps) {
-  const [zoomed, setZoomed] = useState(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const { stageRef, transform, zoomed, toggleZoom, resetTransform, stageHandlers } =
+    useLightboxGestures({
+      active: true,
+      onClose,
+    });
+
+  useEffect(() => {
+    resetTransform();
+  }, [blobUrl, resetTransform]);
 
   useFocusTrap(containerRef, {
     active: true,
@@ -43,16 +51,6 @@ export const MediaLightbox = memo(function MediaLightbox({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [onClose]);
 
-  const swipeHandlers = useMemo(
-    () =>
-      createSwipeHandlers({
-        minDistance: 64,
-        canStart: () => !zoomed,
-        onSwipeDown: onClose,
-      }),
-    [onClose, zoomed],
-  );
-
   const toolbarButton =
     "touch-target state-transition flex items-center justify-center rounded-xl px-3 text-sm font-medium text-white/80 hover:bg-white/10 hover:text-white";
 
@@ -64,7 +62,6 @@ export const MediaLightbox = memo(function MediaLightbox({
       aria-modal="true"
       aria-label={title}
       data-testid="mermaid-lightbox"
-      {...swipeHandlers}
       className="fixed inset-0 z-50 flex flex-col bg-black/92 text-white"
     >
       <div
@@ -74,7 +71,7 @@ export const MediaLightbox = memo(function MediaLightbox({
         className="absolute inset-0"
       />
       <header
-        className="relative flex shrink-0 items-center justify-between gap-2 pb-2"
+        className="relative z-10 flex shrink-0 items-center justify-between gap-2 pb-2"
         style={{
           paddingTop: "max(0.5rem, env(safe-area-inset-top))",
           paddingLeft: "max(1rem, env(safe-area-inset-left))",
@@ -89,7 +86,7 @@ export const MediaLightbox = memo(function MediaLightbox({
             type="button"
             data-testid="lightbox-zoom-toggle"
             aria-pressed={zoomed}
-            onClick={() => setZoomed((z) => !z)}
+            onClick={toggleZoom}
             className={toolbarButton}
           >
             {zoomed ? "Fit" : "Zoom"}
@@ -115,25 +112,32 @@ export const MediaLightbox = memo(function MediaLightbox({
         </div>
       </header>
       <div
+        ref={stageRef}
         data-testid="lightbox-stage"
-        className={
-          zoomed
-            ? "relative flex min-h-0 flex-1 overflow-auto overscroll-contain p-4"
-            : "pointer-events-none relative flex min-h-0 flex-1 items-center justify-center overflow-hidden p-4"
-        }
+        {...stageHandlers}
+        className={`relative flex min-h-0 flex-1 touch-none select-none items-center justify-center overflow-hidden p-4 ${
+          zoomed ? "cursor-grab active:cursor-grabbing" : ""
+        }`}
         style={{ paddingBottom: "max(1rem, env(safe-area-inset-bottom))" }}
       >
         <img
           src={blobUrl}
           alt={title}
+          draggable={false}
           data-lightbox-media="img"
           data-zoomed={zoomed ? "true" : "false"}
+          data-zoom-scale={transform.scale.toFixed(2)}
+          data-pan-x={Math.round(transform.tx)}
+          data-pan-y={Math.round(transform.ty)}
+          onDoubleClick={toggleZoom}
+          style={{
+            transform: `translate3d(${transform.tx}px, ${transform.ty}px, 0) scale(${transform.scale})`,
+            transformOrigin: "center center",
+          }}
           className={
-            zoomed
-              ? "m-auto max-w-none shrink-0"
-              : isSvg
-                ? "pointer-events-auto h-full max-h-full w-full max-w-full object-contain"
-                : "pointer-events-auto max-h-full max-w-full object-contain"
+            isSvg
+              ? "h-full max-h-full w-full max-w-full object-contain"
+              : "max-h-full max-w-full object-contain"
           }
         />
       </div>
