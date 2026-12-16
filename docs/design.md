@@ -119,9 +119,14 @@ Mobile                               Desktop (>1 session + artifact open)
   pulsing waiting indicator shows elapsed seconds. A thread of ten tool calls reads as prose with
   one line between paragraphs, not ten pills.
 - **Lands on the first unread:** Opening a thread with unread events positions it at the first one,
-  under a divider, with a floating circular `↓` button above the composer whenever scrolled away
-  from the latest message. A morning briefing is read from its top, not found by scrolling up from
-  its end.
+  under an inline `Unread` divider, with a floating circular `↓` button above the composer whenever
+  scrolled away from the latest message. A morning briefing is read from its top, not found by
+  scrolling up from its end. The inline `Unread` divider stays visible as a reading bookmark while
+  scrolling through unread messages (never clearing immediately as `read_seq` advances or on a
+  timer); it clears on explicit boundaries—switching sessions, sending a message in the active
+  thread, or returning focus/visibility to the active thread when already caught up
+  (`read_seq >= last_seq`)—and updates to the new `read_seq` boundary when new unread events arrive
+  while the window is hidden or unfocused on the active session.
 - **Read state follows the eye:** The read cursor advances to the last event actually scrolled into
   view. The badge clears on every device, and an escalation for something not yet seen stays armed.
 - **Origin labels:** Proactive and scheduled messages carry a quiet label (`Scheduled · Morning
