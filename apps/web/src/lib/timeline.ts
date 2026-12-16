@@ -11,6 +11,7 @@ import {
   type MessageQueueStatus,
   type QuestionRequest,
   type QuestionResolutionStatus,
+  type ToolCompletedStatus,
 } from "@unharness/protocol";
 import type { LiveDraft, LiveToolProgress } from "../state/reducer";
 
@@ -33,6 +34,7 @@ export interface ActivityStep {
     tier?: "fast" | "deep";
     model?: string;
     artifactId?: string;
+    approvalId?: string;
   };
 }
 
@@ -85,6 +87,13 @@ export interface MarkerRow {
   timestamp?: string;
 }
 
+export interface ApprovalToolOutcome {
+  toolCallId: string;
+  status: ToolCompletedStatus;
+  summary?: string;
+  artifactId?: string;
+}
+
 export interface ApprovalRow {
   kind: "approval";
   key: string;
@@ -100,6 +109,7 @@ export interface ApprovalRow {
     resolvedBy?: string;
     resolvedAt: string;
   };
+  toolOutcome?: ApprovalToolOutcome;
 }
 
 export interface QuestionRow {
@@ -331,6 +341,7 @@ export function buildSettledTimeline(
   const artifacts: Record<string, ArtifactRef> = {};
   const messageRowIndexById = new Map<string, number>();
   const approvalRowIndexById = new Map<string, number>();
+  const toolCallApprovalIds = new Map<string, string>();
   const questionRowIndexById = new Map<string, number>();
   const messageStatuses = new Map<string, MessageQueueStatus>();
   if (externalMessageStatuses) {
@@ -391,6 +402,9 @@ export function buildSettledTimeline(
 
       case "tool.started": {
         const act = ensurePending(env.data.seq);
+        if (env.data.approval_id) {
+          toolCallApprovalIds.set(env.data.tool_call_id, env.data.approval_id);
+        }
         const existingIdx = act.byToolId.get(env.data.tool_call_id);
         const step: ActivityStep = {
           id: `tool:${env.data.tool_call_id}`,
@@ -401,6 +415,7 @@ export function buildSettledTimeline(
           detail: {
             name: env.data.name,
             argsPreview: env.data.args_preview,
+            approvalId: env.data.approval_id,
           },
         };
         if (existingIdx !== undefined) {
@@ -415,6 +430,10 @@ export function buildSettledTimeline(
       case "tool.completed": {
         const act = ensurePending(env.data.seq);
         const existingIdx = act.byToolId.get(env.data.tool_call_id);
+        const linkedApprovalId =
+          env.data.approval_id ??
+          (existingIdx !== undefined ? act.steps[existingIdx]?.detail?.approvalId : undefined) ??
+          toolCallApprovalIds.get(env.data.tool_call_id);
         if (existingIdx !== undefined) {
           const prev = act.steps[existingIdx];
           if (prev) {
@@ -426,6 +445,7 @@ export function buildSettledTimeline(
                 ...prev.detail,
                 summary: env.data.summary,
                 artifactId: env.data.artifact_id,
+                approvalId: linkedApprovalId,
               },
             };
           }
@@ -441,8 +461,26 @@ export function buildSettledTimeline(
             detail: {
               summary: env.data.summary,
               artifactId: env.data.artifact_id,
+              approvalId: linkedApprovalId,
             },
           });
+        }
+        if (linkedApprovalId) {
+          const approvalIdx = approvalRowIndexById.get(linkedApprovalId);
+          if (approvalIdx !== undefined) {
+            const approvalRow = rows[approvalIdx];
+            if (approvalRow?.kind === "approval") {
+              rows[approvalIdx] = {
+                ...approvalRow,
+                toolOutcome: {
+                  toolCallId: env.data.tool_call_id,
+                  status: env.data.status,
+                  summary: env.data.summary || undefined,
+                  artifactId: env.data.artifact_id,
+                },
+              };
+            }
+          }
         }
         break;
       }

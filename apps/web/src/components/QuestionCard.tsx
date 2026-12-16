@@ -1,7 +1,9 @@
 import type { QuestionOption, QuestionRequest } from "@unharness/protocol";
 import { memo, useCallback, useState } from "react";
+import { useAnimatedPresence } from "../lib/motion";
 import { sendOrQueueMessage } from "../lib/outbox";
 import type { QuestionRow } from "../lib/timeline";
+import { ChevronDownIcon, ChevronRightIcon } from "./Icons";
 
 export interface QuestionCardProps {
   backendId: string;
@@ -110,14 +112,22 @@ export const QuestionCard = memo(function QuestionCard({
   );
 });
 
+export interface CollapsedQuestionRowProps {
+  row: QuestionRow;
+  defaultExpanded?: boolean;
+}
+
 export const CollapsedQuestionRow = memo(function CollapsedQuestionRow({
   row,
-}: {
-  row: QuestionRow;
-}) {
+  defaultExpanded = false,
+}: CollapsedQuestionRowProps) {
+  const [expanded, setExpanded] = useState(defaultExpanded);
   const status = row.resolution?.status ?? "answered";
   const statusLabel =
     status === "answered" ? "Answered" : status === "expired" ? "Expired" : "Withdrawn";
+  const expandable = row.question.prompt.trim().length > 0 || row.question.options.length > 0;
+  const isExpanded = expandable && expanded;
+  const detailPresence = useAnimatedPresence(isExpanded);
 
   return (
     <div
@@ -126,15 +136,93 @@ export const CollapsedQuestionRow = memo(function CollapsedQuestionRow({
       data-question-id={row.question.question_id}
       data-question-status={status}
       data-seq-end={row.endSeq}
-      className="thread-row flex items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] px-3 py-2 text-xs text-[var(--text-secondary)]"
+      className="thread-row flex flex-col overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] text-xs text-[var(--text-secondary)]"
     >
-      <span className="truncate font-medium text-[var(--text-primary)]">{row.question.prompt}</span>
-      <span
-        data-testid="question-collapsed-status"
-        className="shrink-0 rounded-full bg-[var(--surface-subtle)] px-2 py-0.5 font-medium text-[var(--text-secondary)]"
+      <button
+        type="button"
+        disabled={!expandable}
+        aria-expanded={expandable ? isExpanded : undefined}
+        onClick={() => {
+          if (expandable) setExpanded((prev) => !prev);
+        }}
+        className="touch-target state-transition flex w-full items-center justify-between gap-2 px-3 py-2 text-left hover:bg-[var(--surface-subtle)] disabled:pointer-events-none"
       >
-        {statusLabel}
-      </span>
+        <span className="flex min-w-0 items-center gap-2">
+          {expandable ? (
+            <span aria-hidden="true" className="shrink-0 text-[var(--text-muted)]">
+              {isExpanded ? <ChevronDownIcon size={12} /> : <ChevronRightIcon size={12} />}
+            </span>
+          ) : null}
+          <span className="truncate font-medium text-[var(--text-primary)]">
+            {row.question.prompt}
+          </span>
+        </span>
+        <span
+          data-testid="question-collapsed-status"
+          className="shrink-0 rounded-full bg-[var(--surface-subtle)] px-2 py-0.5 font-medium text-[var(--text-secondary)]"
+        >
+          {statusLabel}
+        </span>
+      </button>
+
+      {detailPresence.mounted ? (
+        <div
+          className="collapse-grid"
+          data-state={isExpanded && detailPresence.visible ? "open" : "closed"}
+        >
+          <div className="collapse-grid-inner">
+            <div
+              data-testid="question-expanded-detail"
+              className="flex flex-col gap-2 border-t border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-3 py-2.5 text-xs text-[var(--text-secondary)]"
+            >
+              {row.question.prompt.trim().length > 0 ? (
+                <p
+                  data-testid="question-expanded-prompt"
+                  className="whitespace-pre-wrap break-words text-sm font-medium leading-[var(--leading-ui)] text-[var(--text-primary)]"
+                >
+                  {row.question.prompt}
+                </p>
+              ) : null}
+
+              {row.question.options.length > 0 ? (
+                <div
+                  data-testid="question-expanded-options"
+                  className="flex flex-wrap items-center gap-1.5"
+                >
+                  {row.question.options.map((option) => (
+                    <span
+                      key={option.id}
+                      data-testid="question-expanded-option"
+                      data-option-id={option.id}
+                      className="inline-flex items-center rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-elevated)] px-2.5 py-1 text-xs font-medium text-[var(--text-secondary)]"
+                    >
+                      {option.label}
+                    </span>
+                  ))}
+                </div>
+              ) : null}
+
+              <div
+                data-testid="question-resolution-meta"
+                className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[var(--text-muted)]"
+              >
+                <span
+                  data-testid="question-resolution-status"
+                  className="font-medium text-[var(--text-secondary)]"
+                >
+                  {statusLabel}
+                </span>
+                {row.resolution?.resolvedBy ? (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span data-testid="question-resolved-by">by {row.resolution.resolvedBy}</span>
+                  </>
+                ) : null}
+              </div>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 });
