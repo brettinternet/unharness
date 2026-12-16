@@ -1,13 +1,228 @@
-import { memo, useState } from "react";
+import { memo, useMemo, useState } from "react";
+import { groupActivitySteps, parseActivityPayload, stripAnsi } from "../lib/activity-format";
 import { useAnimatedPresence } from "../lib/motion";
 import {
   type ActivityRow,
   type ActivityStep,
+  type ActivityStepStatus,
   type ArtifactRef,
   formatDurationMs,
 } from "../lib/timeline";
-import { ChevronDownIcon, ChevronRightIcon } from "./Icons";
+import { useCopyFeedback } from "../lib/useCopyFeedback";
+import { HighlightedCode } from "./HighlightedCode";
+import { CheckIcon, ChevronDownIcon, ChevronRightIcon, ChevronUpIcon, CopyIcon } from "./Icons";
 import { MarkdownContent } from "./MarkdownContent";
+
+const JSON_COLLAPSE_THRESHOLD = 12;
+const JSON_COLLAPSE_PREVIEW_LINES = 8;
+
+type TerminalAlertStatus = "error" | "denied" | "canceled";
+
+function isTerminalAlertStatus(status: ActivityStepStatus): status is TerminalAlertStatus {
+  return status === "error" || status === "denied" || status === "canceled";
+}
+
+const STATUS_BADGE_CLASSES: Record<TerminalAlertStatus, string> = {
+  error:
+    "border-[var(--callout-caution-border)]/40 bg-[var(--callout-caution-bg)] text-[var(--callout-caution-title)]",
+  denied:
+    "border-[var(--callout-warning-border)]/40 bg-[var(--callout-warning-bg)] text-[var(--callout-warning-title)]",
+  canceled: "border-[var(--border-strong)] bg-[var(--surface-subtle)] text-[var(--text-secondary)]",
+};
+
+const DETAIL_ACCENT_CLASSES: Record<TerminalAlertStatus, string> = {
+  error: "border-l-2 border-l-[var(--callout-caution-border)]",
+  denied: "border-l-2 border-l-[var(--callout-warning-border)]",
+  canceled: "border-l-2 border-l-[var(--border-strong)]",
+};
+
+const SUMMARY_BOX_CLASSES: Record<TerminalAlertStatus, string> = {
+  error:
+    "border-[var(--callout-caution-border)]/35 bg-[var(--callout-caution-bg)] text-[var(--text-primary)]",
+  denied:
+    "border-[var(--callout-warning-border)]/35 bg-[var(--callout-warning-bg)] text-[var(--text-primary)]",
+  canceled: "border-[var(--border-subtle)] bg-[var(--surface-subtle)] text-[var(--text-secondary)]",
+};
+
+function StepStatusBadge({ status }: { status: TerminalAlertStatus }) {
+  return (
+    <span
+      data-step-status-badge={status}
+      className={`inline-flex shrink-0 items-center rounded-full border px-1.5 py-0.5 text-[11px] font-medium leading-none ${STATUS_BADGE_CLASSES[status]}`}
+    >
+      {status}
+    </span>
+  );
+}
+
+function ActivityCopyButton({ text, label = "Copy output" }: { text: string; label?: string }) {
+  const { copied, copy } = useCopyFeedback(text);
+  return (
+    <button
+      type="button"
+      data-activity-copy="true"
+      aria-label={label}
+      onClick={copy}
+      className="state-transition inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
+    >
+      {copied ? <CheckIcon size={12} /> : <CopyIcon size={12} />}
+      <span>{copied ? "Copied" : "Copy"}</span>
+    </button>
+  );
+}
+
+function ActivityPayloadBlock({
+  text,
+  field,
+  status,
+  copyable = false,
+}: {
+  text: string;
+  field: "args" | "summary";
+  status?: ActivityStepStatus;
+  copyable?: boolean;
+}) {
+  const parsed = useMemo(() => parseActivityPayload(text), [text]);
+  const [expanded, setExpanded] = useState(false);
+
+  if (parsed.kind === "json") {
+    const lines = parsed.formatted.split("\n");
+    const isLong = parsed.lineCount > JSON_COLLAPSE_THRESHOLD;
+    const isCollapsed = isLong && !expanded;
+    const displayCode = isCollapsed
+      ? lines.slice(0, JSON_COLLAPSE_PREVIEW_LINES).join("\n")
+      : parsed.formatted;
+    const copyPayload = parsed.header ? `${parsed.header}\n${parsed.formatted}` : parsed.formatted;
+
+    return (
+      <div
+        data-activity-payload={field}
+        data-activity-json="true"
+        className="overflow-hidden rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-code)]"
+      >
+        {parsed.header || copyable ? (
+          <div className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--surface-code-header)] px-2 py-1 text-[11px] text-[var(--text-muted)]">
+            {parsed.header ? (
+              <span data-activity-json-header="true" className="truncate font-mono">
+                {parsed.header}
+              </span>
+            ) : (
+              <span className="font-mono">json</span>
+            )}
+            {copyable ? <ActivityCopyButton text={copyPayload} label={`Copy ${field}`} /> : null}
+          </div>
+        ) : null}
+
+        <div className="relative">
+          <pre
+            data-activity-json-collapsed={isCollapsed ? "true" : "false"}
+            className="overflow-x-auto p-2 font-mono text-xs leading-[1.5] text-[var(--text-primary)]"
+          >
+            <HighlightedCode code={displayCode} lang="json" />
+          </pre>
+          {isCollapsed ? (
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-x-0 bottom-0 h-8 bg-gradient-to-t from-[var(--surface-code)] to-transparent"
+            />
+          ) : null}
+        </div>
+
+        {isLong ? (
+          <button
+            type="button"
+            data-activity-json-toggle="true"
+            aria-expanded={expanded}
+            onClick={() => setExpanded((prev) => !prev)}
+            className="state-transition flex w-full items-center justify-center gap-1 border-t border-[var(--border-subtle)] bg-[var(--surface-code-header)] py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
+          >
+            {expanded ? (
+              <>
+                <ChevronUpIcon size={12} />
+                <span>Collapse</span>
+              </>
+            ) : (
+              <>
+                <ChevronDownIcon size={12} />
+                <span>Show all {parsed.lineCount} lines</span>
+              </>
+            )}
+          </button>
+        ) : null}
+      </div>
+    );
+  }
+
+  if (field === "args") {
+    return (
+      <pre
+        data-activity-payload="args"
+        className="overflow-x-auto rounded-lg bg-[var(--surface-subtle)] p-2 font-mono text-xs text-[var(--text-primary)]"
+      >
+        {parsed.text}
+      </pre>
+    );
+  }
+
+  if (status && isTerminalAlertStatus(status)) {
+    return (
+      <div
+        data-activity-payload="summary"
+        data-activity-alert={status}
+        className={`flex items-start justify-between gap-2 rounded-lg border px-2.5 py-2 ${SUMMARY_BOX_CLASSES[status]}`}
+      >
+        <div className="min-w-0 flex-1 whitespace-pre-wrap break-words font-mono text-xs leading-[1.5]">
+          {parsed.text}
+        </div>
+        {copyable ? (
+          <ActivityCopyButton text={parsed.text} label={`Copy ${status} output`} />
+        ) : null}
+      </div>
+    );
+  }
+
+  return (
+    <div
+      data-activity-payload="summary"
+      className="flex items-start justify-between gap-2 text-[var(--text-primary)]"
+    >
+      <div className="min-w-0 flex-1 whitespace-pre-wrap break-words">{parsed.text}</div>
+      {copyable ? <ActivityCopyButton text={parsed.text} label="Copy output" /> : null}
+    </div>
+  );
+}
+
+function ActivityProgressBlock({ text, copyable = false }: { text: string; copyable?: boolean }) {
+  const cleaned = useMemo(() => stripAnsi(text), [text]);
+  const isMultiline = cleaned.includes("\n");
+
+  if (isMultiline) {
+    return (
+      <div className="overflow-hidden rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-code)]">
+        {copyable ? (
+          <div className="flex items-center justify-end border-b border-[var(--border-subtle)] bg-[var(--surface-code-header)] px-2 py-0.5">
+            <ActivityCopyButton text={cleaned} label="Copy progress log" />
+          </div>
+        ) : null}
+        <pre
+          data-activity-progress="log"
+          className="max-h-48 overflow-auto p-2 font-mono text-xs leading-[1.5] text-[var(--text-primary)]"
+        >
+          {cleaned}
+        </pre>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex items-start justify-between gap-2">
+      <div data-activity-progress="inline" className="min-w-0 flex-1 text-[var(--text-secondary)]">
+        {cleaned}
+      </div>
+      {copyable ? <ActivityCopyButton text={cleaned} label="Copy output" /> : null}
+    </div>
+  );
+}
 
 function getStepDuration(step: ActivityStep): string | null {
   if (!step.startedAt || !step.completedAt) return null;
@@ -17,7 +232,12 @@ function getStepDuration(step: ActivityStep): string | null {
   return formatDurationMs(end - start);
 }
 
-function hasStepDetail(step: ActivityStep, onOpenArtifact?: unknown): boolean {
+function hasStepDetail(
+  step: ActivityStep,
+  onOpenArtifact?: unknown,
+  childrenSteps: readonly ActivityStep[] = [],
+): boolean {
+  if (childrenSteps.length > 0) return true;
   const d = step.detail;
   if (!d) return false;
   return Boolean(
@@ -31,40 +251,68 @@ function hasStepDetail(step: ActivityStep, onOpenArtifact?: unknown): boolean {
   );
 }
 
-function renderStepDetail(
-  step: ActivityStep,
-  artifacts?: Record<string, ArtifactRef>,
-  onOpenArtifact?: (artifact: ArtifactRef) => void,
-) {
+const ActivityStepDetail = memo(function ActivityStepDetail({
+  step,
+  childrenSteps,
+  artifacts,
+  onOpenArtifact,
+}: {
+  step: ActivityStep;
+  childrenSteps: readonly ActivityStep[];
+  artifacts?: Record<string, ArtifactRef>;
+  onOpenArtifact?: (artifact: ArtifactRef) => void;
+}) {
   const detail = step.detail;
-  if (!detail) return null;
+  if (!detail && childrenSteps.length === 0) return null;
+
+  const accentClass = isTerminalAlertStatus(step.status) ? DETAIL_ACCENT_CLASSES[step.status] : "";
+  const subagentKey =
+    step.kind === "subagent" && step.id.startsWith("subagent:")
+      ? step.id.slice("subagent:".length)
+      : step.id;
+  const copyProgressFallback = Boolean(
+    detail?.progress && !detail?.summary && isTerminalAlertStatus(step.status),
+  );
 
   return (
     <div
       data-activity-step-detail={step.id}
-      className="space-y-1.5 bg-[var(--surface-elevated)] px-3 py-2 text-xs text-[var(--text-secondary)]"
+      data-step-status={step.status}
+      className={`space-y-1.5 bg-[var(--surface-elevated)] px-3 py-2 text-xs text-[var(--text-secondary)] ${accentClass}`}
     >
-      {detail.thinkingText ? (
+      {detail?.thinkingText ? (
         <MarkdownContent text={detail.thinkingText} className="activity-thinking-prose" />
       ) : null}
-      {detail.name ? <div className="font-mono text-[var(--text-muted)]">{detail.name}</div> : null}
-      {detail.model ? (
+      {detail?.name ? (
+        <div className="font-mono text-[var(--text-muted)]">{detail.name}</div>
+      ) : null}
+      {detail?.model ? (
         <div className="font-mono text-[var(--text-muted)]">{detail.model}</div>
       ) : null}
-      {detail.argsPreview ? (
-        <pre className="overflow-x-auto rounded-lg bg-[var(--surface-subtle)] p-2 font-mono text-xs text-[var(--text-primary)]">
-          {detail.argsPreview}
-        </pre>
+      {detail?.argsPreview ? <ActivityPayloadBlock text={detail.argsPreview} field="args" /> : null}
+      {detail?.progress ? (
+        <ActivityProgressBlock text={detail.progress} copyable={copyProgressFallback} />
       ) : null}
-      {detail.progress ? (
-        <div className="text-[var(--text-secondary)]">{detail.progress}</div>
+      {detail?.summary ? (
+        <ActivityPayloadBlock text={detail.summary} field="summary" status={step.status} copyable />
       ) : null}
-      {detail.summary ? (
-        <div className="whitespace-pre-wrap break-words text-[var(--text-primary)]">
-          {detail.summary}
-        </div>
+      {childrenSteps.length > 0 ? (
+        <ul
+          data-subagent-steps={subagentKey}
+          className="mt-1.5 overflow-hidden rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-canvas)]"
+        >
+          {childrenSteps.map((child) => (
+            <ActivityStepItem
+              key={child.id}
+              step={child}
+              childrenSteps={[]}
+              artifacts={artifacts}
+              onOpenArtifact={onOpenArtifact}
+            />
+          ))}
+        </ul>
       ) : null}
-      {detail.artifactId && onOpenArtifact ? (
+      {detail?.artifactId && onOpenArtifact ? (
         <div>
           <button
             type="button"
@@ -88,33 +336,39 @@ function renderStepDetail(
       ) : null}
     </div>
   );
-}
+});
 
-const ActivityStepItem = memo(function ActivityStepItem({
+export const ActivityStepItem = memo(function ActivityStepItem({
   step,
+  childrenSteps = [],
   artifacts,
   onOpenArtifact,
+  defaultOpen = false,
 }: {
   step: ActivityStep;
+  childrenSteps?: readonly ActivityStep[];
   artifacts?: Record<string, ArtifactRef>;
   onOpenArtifact?: (artifact: ArtifactRef) => void;
+  defaultOpen?: boolean;
 }) {
-  const [open, setOpen] = useState(false);
-  const expandable = hasStepDetail(step, onOpenArtifact);
+  const [open, setOpen] = useState(defaultOpen);
+  const expandable = hasStepDetail(step, onOpenArtifact, childrenSteps);
   const detailPresence = useAnimatedPresence(expandable && open);
   const duration = getStepDuration(step);
-  const statusLabel =
-    step.status === "running" ? "running" : step.status === "ok" ? null : step.status;
+  const alertStatus = isTerminalAlertStatus(step.status) ? step.status : null;
 
   const metaParts: string[] = [];
   if (step.kind === "subagent" && step.detail?.tier) {
     metaParts.push(step.detail.tier);
   }
+  if (childrenSteps.length > 0) {
+    metaParts.push(childrenSteps.length === 1 ? "1 tool" : `${childrenSteps.length} tools`);
+  }
   if (duration) {
     metaParts.push(duration);
   }
-  if (statusLabel) {
-    metaParts.push(statusLabel);
+  if (step.status === "running") {
+    metaParts.push("running");
   }
 
   return (
@@ -146,18 +400,26 @@ const ActivityStepItem = memo(function ActivityStepItem({
           </span>
           <span className="truncate">{step.label}</span>
         </span>
-        {metaParts.length > 0 ? (
-          <span className="shrink-0 text-xs text-[var(--text-muted)]">{metaParts.join(" · ")}</span>
+        {metaParts.length > 0 || alertStatus ? (
+          <span className="flex shrink-0 items-center gap-1.5 text-xs text-[var(--text-muted)]">
+            {metaParts.length > 0 ? <span>{metaParts.join(" · ")}</span> : null}
+            {alertStatus ? <StepStatusBadge status={alertStatus} /> : null}
+          </span>
         ) : null}
       </button>
 
-      {detailPresence.mounted && step.detail ? (
+      {detailPresence.mounted && (step.detail || childrenSteps.length > 0) ? (
         <div
           className="collapse-grid"
           data-state={expandable && open && detailPresence.visible ? "open" : "closed"}
         >
           <div className="collapse-grid-inner">
-            {renderStepDetail(step, artifacts, onOpenArtifact)}
+            <ActivityStepDetail
+              step={step}
+              childrenSteps={childrenSteps}
+              artifacts={artifacts}
+              onOpenArtifact={onOpenArtifact}
+            />
           </div>
         </div>
       ) : null}
@@ -183,10 +445,15 @@ export const ActivityLine = memo(function ActivityLine({
   defaultExpanded = false,
 }: ActivityLineProps) {
   const [expanded, setExpanded] = useState(defaultExpanded);
-  const singleStep = row.steps.length === 1 ? row.steps[0] : undefined;
-  const expandable = singleStep ? hasStepDetail(singleStep, onOpenArtifact) : row.steps.length > 0;
+  const groupedSteps = useMemo(() => groupActivitySteps(row.steps), [row.steps]);
+  const singleEntry = groupedSteps.length === 1 ? groupedSteps[0] : undefined;
+  const expandable = singleEntry
+    ? hasStepDetail(singleEntry.step, onOpenArtifact, singleEntry.children)
+    : groupedSteps.length > 0;
   const isExpanded = expandable && expanded;
   const stepsPresence = useAnimatedPresence(isExpanded);
+  const singleAlertStatus =
+    singleEntry && isTerminalAlertStatus(singleEntry.step.status) ? singleEntry.step.status : null;
 
   return (
     <div
@@ -225,6 +492,7 @@ export const ActivityLine = memo(function ActivityLine({
           />
         ) : null}
         <span className="truncate">{row.summary}</span>
+        {singleAlertStatus ? <StepStatusBadge status={singleAlertStatus} /> : null}
       </button>
 
       {stepsPresence.mounted ? (
@@ -233,19 +501,25 @@ export const ActivityLine = memo(function ActivityLine({
           data-state={isExpanded && stepsPresence.visible ? "open" : "closed"}
         >
           <div className="collapse-grid-inner">
-            {singleStep ? (
+            {singleEntry ? (
               <div className="mt-1 overflow-hidden rounded-xl border border-[var(--border-subtle)]">
-                {renderStepDetail(singleStep, artifacts, onOpenArtifact)}
+                <ActivityStepDetail
+                  step={singleEntry.step}
+                  childrenSteps={singleEntry.children}
+                  artifacts={artifacts}
+                  onOpenArtifact={onOpenArtifact}
+                />
               </div>
             ) : (
               <ul
                 data-activity-steps="true"
                 className="mt-1 overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-canvas)]"
               >
-                {row.steps.map((step) => (
+                {groupedSteps.map((entry) => (
                   <ActivityStepItem
-                    key={step.id}
-                    step={step}
+                    key={entry.step.id}
+                    step={entry.step}
+                    childrenSteps={entry.children}
                     artifacts={artifacts}
                     onOpenArtifact={onOpenArtifact}
                   />

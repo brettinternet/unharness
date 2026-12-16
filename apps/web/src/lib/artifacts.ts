@@ -32,6 +32,28 @@ const SAFE_IMAGE_MIME_TYPES = new Set([
   "image/svg+xml",
 ]);
 
+const TEXT_APP_SUBTYPES = new Set([
+  "json",
+  "xml",
+  "javascript",
+  "ecmascript",
+  "typescript",
+  "x-javascript",
+  "x-typescript",
+  "yaml",
+  "x-yaml",
+  "toml",
+  "x-toml",
+  "sql",
+  "graphql",
+  "x-sh",
+  "x-shellscript",
+  "x-ndjson",
+  "ndjson",
+  "jsonl",
+  "x-www-form-urlencoded",
+]);
+
 export interface ParsedCacheControl {
   maxAgeSec: number | null;
   noCache: boolean;
@@ -85,6 +107,20 @@ export function isInlinePreviewComplete(artifact: ArtifactRef): boolean {
 
 export function decodeArtifactText(bytes: Uint8Array): string {
   return utf8Decoder.decode(bytes);
+}
+
+/**
+ * Returns true for binary / non-text MIME types (e.g. `application/pdf`, `application/octet-stream`,
+ * `application/zip`, `audio/*`, `video/*`) that must not fall through to UTF-8 text decoding.
+ */
+export function isBinaryArtifactMimeType(mimeType: string): boolean {
+  const normalized = mimeType.split(";")[0]?.trim().toLowerCase() ?? "";
+  if (!normalized || normalized.startsWith("text/")) return false;
+  if (normalized.endsWith("+json") || normalized.endsWith("+xml")) return false;
+  if (normalized.startsWith("application/") && TEXT_APP_SUBTYPES.has(normalized.slice(12))) {
+    return false;
+  }
+  return true;
 }
 
 export function getSafeImageMimeType(mimeType: string, kind: ArtifactKind): string {

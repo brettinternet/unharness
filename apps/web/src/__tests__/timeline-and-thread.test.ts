@@ -2,7 +2,13 @@ import { describe, expect, test } from "bun:test";
 import type { DurableEventEnvelope } from "@unharness/protocol";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { ActivityLine } from "../components/ActivityLine";
+import { ActivityLine, ActivityStepItem } from "../components/ActivityLine";
+import {
+  formatProgressPreviewLine,
+  groupActivitySteps,
+  parseActivityPayload,
+  stripAnsi,
+} from "../lib/activity-format";
 import {
   type ActivityRow,
   buildLiveTail,
@@ -477,5 +483,227 @@ describe("timeline builder and activity line collapsing", () => {
     expect(multiExpandedHtml).toContain('data-activity-step="thinking"');
     expect(multiExpandedHtml).toContain('data-activity-step="tool"');
     expect(multiExpandedHtml).not.toContain("data-activity-step-detail");
+  });
+
+  test("ActivityLine auto-formats JSON and [host=...] prefixed JSON with collapse toggle for long payloads", () => {
+    const prefixed = parseActivityPayload('[host=acme server=mac_host]\n{"ok":true,"items":[1,2]}');
+    expect(prefixed.kind).toBe("json");
+    if (prefixed.kind === "json") {
+      expect(prefixed.header).toBe("[host=acme server=mac_host]");
+      expect(prefixed.formatted).toBe('{\n  "ok": true,\n  "items": [\n    1,\n    2\n  ]\n}');
+    }
+
+    const plainText = parseActivityPayload("Found 3 meetings");
+    expect(plainText).toEqual({ kind: "text", text: "Found 3 meetings" });
+
+    const longObj: Record<string, number> = {};
+    for (let i = 1; i <= 15; i += 1) {
+      longObj[`field_${i}`] = i;
+    }
+
+    const jsonRow: ActivityRow = {
+      kind: "activity",
+      key: "activity:json",
+      startSeq: 10,
+      endSeq: 11,
+      active: false,
+      summary: "mcp_call · 2s",
+      steps: [
+        {
+          id: "tool:mcp_1",
+          kind: "tool",
+          label: "mcp_call",
+          status: "ok",
+          detail: {
+            name: "mcp_call",
+            argsPreview: '{"query":"calendar","limit":5}',
+            summary: `[host=acme server=mac_host]\n${JSON.stringify(longObj)}`,
+          },
+        },
+      ],
+    };
+
+    const html = renderToStaticMarkup(
+      createElement(ActivityLine, { row: jsonRow, defaultExpanded: true }),
+    );
+    expect(html).toContain('data-activity-payload="args"');
+    expect(html).toContain('data-activity-payload="summary"');
+    expect(html).toContain('data-activity-json="true"');
+    expect(html).toContain('data-activity-json-header="true"');
+    expect(html).toContain("[host=acme server=mac_host]");
+    expect(html).toContain('data-activity-json-collapsed="true"');
+    expect(html).toContain('data-activity-json-toggle="true"');
+    expect(html).toContain("Show all 17 lines");
+    expect(html).toContain('data-activity-copy="true"');
+  });
+
+  test("ActivityLine strips ANSI escape codes, styles multi-line tool.progress as scrollable log, and distinguishes error/denied/canceled steps with Copy", () => {
+    const rawAnsi =
+      "\u001b[32mPASS\u001b[0m tests/app.test.ts\n\u001b[31mFAIL\u001b[0m tests/auth.test.ts";
+    expect(stripAnsi(rawAnsi)).toBe("PASS tests/app.test.ts\nFAIL tests/auth.test.ts");
+    expect(formatProgressPreviewLine(rawAnsi)).toBe("FAIL tests/auth.test.ts");
+
+    const progressSummary = formatActivitySummary(
+      [
+        {
+          id: "tool:test_run",
+          kind: "tool",
+          label: "bun test",
+          status: "running",
+          detail: { progress: rawAnsi },
+        },
+      ],
+      true,
+    );
+    expect(progressSummary).toBe("bun test · FAIL tests/auth.test.ts");
+    expect(progressSummary).not.toContain("\u001b[");
+
+    const errorRow: ActivityRow = {
+      kind: "activity",
+      key: "activity:err",
+      startSeq: 20,
+      endSeq: 21,
+      active: false,
+      summary: "run_tests · 3s",
+      steps: [
+        {
+          id: "tool:test_run",
+          kind: "tool",
+          label: "run_tests",
+          status: "error",
+          detail: {
+            name: "run_tests",
+            progress: rawAnsi,
+            summary: "\u001b[31mError:\u001b[0m 1 test failed",
+          },
+        },
+      ],
+    };
+
+    const errorHtml = renderToStaticMarkup(
+      createElement(ActivityLine, { row: errorRow, defaultExpanded: true }),
+    );
+    expect(errorHtml).toContain('data-step-status-badge="error"');
+    expect(errorHtml).toContain('data-activity-alert="error"');
+    expect(errorHtml).toContain('data-activity-progress="log"');
+    expect(errorHtml).toContain("max-h-48 overflow-auto");
+    expect(errorHtml).toContain("PASS tests/app.test.ts\nFAIL tests/auth.test.ts");
+    expect(errorHtml).toContain("Error: 1 test failed");
+    expect(errorHtml).not.toContain("\u001b[");
+    expect(errorHtml).toContain('data-activity-copy="true"');
+
+    for (const status of ["denied", "canceled"] as const) {
+      const statusHtml = renderToStaticMarkup(
+        createElement(ActivityStepItem, {
+          step: {
+            id: `tool:${status}`,
+            kind: "tool",
+            label: "send_email",
+            status,
+            detail: { summary: `Tool was ${status}` },
+          },
+          defaultOpen: true,
+        }),
+      );
+      expect(statusHtml).toContain(`data-step-status-badge="${status}"`);
+      expect(statusHtml).toContain(`data-activity-alert="${status}"`);
+      expect(statusHtml).toContain('data-activity-copy="true"');
+    }
+  });
+
+  test("preserves subagent_id on tool steps and nests child tools under their parent subagent in ActivityLine", () => {
+    const events: DurableEventEnvelope[] = [
+      {
+        event: "subagent.started",
+        data: {
+          seq: 1,
+          ts: "2026-12-16T10:00:00.000Z",
+          subagent_id: "sub_alpha",
+          label: "Research agent",
+          tier: "deep",
+        },
+      },
+      {
+        event: "tool.started",
+        data: {
+          seq: 2,
+          ts: "2026-12-16T10:00:01.000Z",
+          subagent_id: "sub_alpha",
+          tool_call_id: "tool_child",
+          name: "web_search",
+          label: "Web Search",
+          args_preview: '{"q":"usp"}',
+        },
+      },
+      {
+        event: "tool.completed",
+        data: {
+          seq: 3,
+          ts: "2026-12-16T10:00:03.000Z",
+          tool_call_id: "tool_child",
+          status: "ok",
+          summary: "5 hits",
+        },
+      },
+      {
+        event: "tool.started",
+        data: {
+          seq: 4,
+          ts: "2026-12-16T10:00:04.000Z",
+          subagent_id: "sub_missing",
+          tool_call_id: "tool_orphan",
+          name: "read_file",
+          label: "Orphan Tool",
+          args_preview: "{}",
+        },
+      },
+      {
+        event: "subagent.completed",
+        data: {
+          seq: 5,
+          ts: "2026-12-16T10:00:06.000Z",
+          subagent_id: "sub_alpha",
+          status: "ok",
+          summary: "Research complete",
+        },
+      },
+    ];
+
+    const timeline = buildSettledTimeline(events);
+    const activity = timeline.rows[0];
+    expect(activity?.kind).toBe("activity");
+    if (activity?.kind !== "activity") return;
+
+    const childStep = activity.steps.find((s) => s.id === "tool:tool_child");
+    expect(childStep?.subagentId).toBe("sub_alpha");
+
+    const grouped = groupActivitySteps(activity.steps);
+    expect(grouped).toHaveLength(2);
+    expect(grouped[0]?.step.id).toBe("subagent:sub_alpha");
+    expect(grouped[0]?.children.map((c) => c.id)).toEqual(["tool:tool_child"]);
+    expect(grouped[1]?.step.id).toBe("tool:tool_orphan");
+
+    // Top-level expanded list has the subagent and orphan tool, NOT the nested child tool flattened.
+    const topHtml = renderToStaticMarkup(
+      createElement(ActivityLine, { row: activity, defaultExpanded: true }),
+    );
+    expect(topHtml).toContain("Research agent");
+    expect(topHtml).toContain("1 tool");
+    expect(topHtml).toContain("Orphan Tool");
+    expect(topHtml).not.toContain("Web Search");
+
+    // Expanding the subagent step reveals its nested child tool list.
+    const firstGroup = grouped[0];
+    expect(firstGroup).toBeDefined();
+    if (!firstGroup) return;
+    const subagentExpandedHtml = renderToStaticMarkup(
+      createElement(ActivityStepItem, {
+        step: firstGroup.step,
+        childrenSteps: firstGroup.children,
+        defaultOpen: true,
+      }),
+    );
+    expect(subagentExpandedHtml).toContain('data-subagent-steps="sub_alpha"');
+    expect(subagentExpandedHtml).toContain("Web Search");
   });
 });

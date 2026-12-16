@@ -14,6 +14,7 @@ import {
   type ToolCompletedStatus,
 } from "@unharness/protocol";
 import type { LiveDraft, LiveToolProgress } from "../state/reducer";
+import { formatProgressPreviewLine } from "./activity-format";
 
 export type ActivityStepKind = "thinking" | "tool" | "subagent";
 export type ActivityStepStatus = "running" | "ok" | "error" | "denied" | "canceled";
@@ -23,6 +24,7 @@ export interface ActivityStep {
   kind: ActivityStepKind;
   label: string;
   status: ActivityStepStatus;
+  subagentId?: string;
   startedAt?: string;
   completedAt?: string;
   detail?: {
@@ -196,9 +198,10 @@ export function formatActivitySummary(steps: readonly ActivityStep[], active: bo
   if (active) {
     const running = [...steps].reverse().find((s) => s.status === "running") ?? steps.at(-1);
     if (running) {
-      const currentText = running.detail?.progress
-        ? `${running.label} · ${running.detail.progress}`
-        : running.label;
+      const progressPreview = running.detail?.progress
+        ? formatProgressPreviewLine(running.detail.progress)
+        : "";
+      const currentText = progressPreview ? `${running.label} · ${progressPreview}` : running.label;
       return stepCount > 1 ? `${currentText} · ${stepLabel}` : currentText;
     }
   }
@@ -411,6 +414,7 @@ export function buildSettledTimeline(
           kind: "tool",
           label: env.data.label || env.data.name,
           status: "running",
+          subagentId: env.data.subagent_id,
           startedAt: env.data.ts,
           detail: {
             name: env.data.name,
@@ -434,12 +438,17 @@ export function buildSettledTimeline(
           env.data.approval_id ??
           (existingIdx !== undefined ? act.steps[existingIdx]?.detail?.approvalId : undefined) ??
           toolCallApprovalIds.get(env.data.tool_call_id);
+        const completedSubagentId =
+          typeof env.data.subagent_id === "string" && env.data.subagent_id.length > 0
+            ? env.data.subagent_id
+            : undefined;
         if (existingIdx !== undefined) {
           const prev = act.steps[existingIdx];
           if (prev) {
             act.steps[existingIdx] = {
               ...prev,
               status: env.data.status,
+              subagentId: prev.subagentId ?? completedSubagentId,
               completedAt: env.data.ts,
               detail: {
                 ...prev.detail,
@@ -456,6 +465,7 @@ export function buildSettledTimeline(
             kind: "tool",
             label: env.data.summary || env.data.tool_call_id,
             status: env.data.status,
+            subagentId: completedSubagentId,
             startedAt: env.data.ts,
             completedAt: env.data.ts,
             detail: {
@@ -769,7 +779,7 @@ export function buildLiveTail(
       steps.push({
         id: `tool:${prog.tool_call_id}`,
         kind: "tool",
-        label: prog.text,
+        label: formatProgressPreviewLine(prog.text) || prog.tool_call_id,
         status: "running",
         detail: { progress: prog.text },
       });

@@ -324,6 +324,13 @@ describe("E2E: push doorbells, sealed preview key lifecycle, #open= tap-through,
           parts: [{ type: "text", text: "Arrived while backgrounded." }],
         });
 
+        const resumeRequestPromise = page.waitForRequest(
+          (req) =>
+            req.url().includes("/usp/v1/sessions/main/events") &&
+            Boolean(req.headers()["last-event-id"]?.includes(":")),
+          { timeout: 10000 },
+        );
+
         await page.evaluate(() => {
           Object.defineProperty(document, "visibilityState", {
             configurable: true,
@@ -331,6 +338,8 @@ describe("E2E: push doorbells, sealed preview key lifecycle, #open= tap-through,
           });
           document.dispatchEvent(new Event("visibilitychange"));
         });
+
+        await resumeRequestPromise;
 
         // Message appears exactly once, Last-Event-ID was sent on reconnect, and no stuck reconnecting indicator.
         await page

@@ -19,6 +19,7 @@ import {
   fetchArtifactBody,
   formatByteSize,
   getSafeImageMimeType,
+  isBinaryArtifactMimeType,
 } from "../lib/artifacts";
 import { createInteractiveDragHandlers } from "../lib/gestures";
 import type { ArtifactRef } from "../lib/timeline";
@@ -68,6 +69,93 @@ const TEXT_COPYABLE_KINDS = new Set<ArtifactRef["kind"]>([
   "html",
   "svg",
 ]);
+
+const SPECIALIZED_ARTIFACT_KINDS = new Set<ArtifactRef["kind"]>([
+  "html",
+  "svg",
+  "image",
+  "markdown",
+  "diff",
+  "json",
+  "draft",
+]);
+
+function isBinaryFallbackArtifact(kind: ArtifactRef["kind"], mimeType: string): boolean {
+  return !SPECIALIZED_ARTIFACT_KINDS.has(kind) && isBinaryArtifactMimeType(mimeType);
+}
+
+function BinaryArtifactCard({
+  artifact,
+  bytes,
+  mimeType,
+  blobUrl,
+}: {
+  artifact: ArtifactRef;
+  bytes: Uint8Array;
+  mimeType: string;
+  blobUrl: string | null;
+}) {
+  const displayMime =
+    (mimeType || artifact.mimeType).split(";")[0]?.trim() || "application/octet-stream";
+  const byteSize = bytes.byteLength || artifact.byteSize;
+  const downloadName = artifact.title.trim() || artifact.artifactId;
+
+  const handleFallbackDownload = useCallback(() => {
+    const url = URL.createObjectURL(
+      new Blob([new Uint8Array(bytes)], { type: "application/octet-stream" }),
+    );
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = downloadName;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  }, [bytes, downloadName]);
+
+  const actionClass =
+    "touch-target state-transition inline-flex items-center gap-2 rounded-xl bg-[var(--action-primary-bg)] px-4 text-sm font-medium text-[var(--action-primary-fg)] hover:opacity-90";
+
+  return (
+    <div
+      data-artifact-binary="true"
+      data-artifact-mime={displayMime}
+      className="flex flex-col items-start gap-4 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-5"
+    >
+      <div className="min-w-0 space-y-1">
+        <div className="break-words text-sm font-semibold text-[var(--text-primary)]">
+          {artifact.title}
+        </div>
+        <div className="flex flex-wrap items-center gap-2 font-mono text-xs text-[var(--text-muted)]">
+          <span>{displayMime}</span>
+          {byteSize > 0 ? <span>· {formatByteSize(byteSize)}</span> : null}
+        </div>
+      </div>
+
+      {blobUrl ? (
+        <a
+          href={blobUrl}
+          download={downloadName}
+          data-artifact-binary-download="true"
+          className={actionClass}
+        >
+          <DownloadIcon size={16} />
+          <span>Download</span>
+        </a>
+      ) : (
+        <button
+          type="button"
+          data-artifact-binary-download="true"
+          onClick={handleFallbackDownload}
+          className={actionClass}
+        >
+          <DownloadIcon size={16} />
+          <span>Download</span>
+        </button>
+      )}
+    </div>
+  );
+}
 
 // ---------------------------------------------------------------------------
 // Enhanced Diff View (line numbers, intra-line word highlights, multi-file jump)
@@ -692,12 +780,20 @@ export const ArtifactBodyContent = memo(function ArtifactBodyContent({
   mimeType,
   blobUrl,
 }: ArtifactBodyContentProps) {
+  const effectiveMime = mimeType || artifact.mimeType;
+  const isBinary = isBinaryFallbackArtifact(artifact.kind, effectiveMime);
+
   const text = useMemo(() => {
-    if (artifact.kind === "image" || artifact.kind === "svg") {
+    if (
+      artifact.kind === "image" ||
+      artifact.kind === "svg" ||
+      artifact.kind === "draft" ||
+      isBinary
+    ) {
       return "";
     }
     return decodeArtifactText(bytes);
-  }, [artifact.kind, bytes]);
+  }, [artifact.kind, bytes, isBinary]);
 
   switch (artifact.kind) {
     case "html":
@@ -726,11 +822,11 @@ export const ArtifactBodyContent = memo(function ArtifactBodyContent({
       );
 
     case "image": {
-      const safeMime = getSafeImageMimeType(mimeType, "image");
+      const safeMime = getSafeImageMimeType(effectiveMime, "image");
       if (!blobUrl || safeMime === "application/octet-stream") {
         return (
           <p className="text-sm text-[var(--text-secondary)]">
-            Unsupported image type ({mimeType}).
+            Unsupported image type ({effectiveMime}).
           </p>
         );
       }
@@ -764,7 +860,17 @@ export const ArtifactBodyContent = memo(function ArtifactBodyContent({
       return <DraftCard backendId={backendId} origin={origin} artifact={artifact} />;
 
     default: {
-      const delimited = detectDelimitedFormat(mimeType || artifact.mimeType, artifact.title);
+      if (isBinary) {
+        return (
+          <BinaryArtifactCard
+            artifact={artifact}
+            bytes={bytes}
+            mimeType={effectiveMime}
+            blobUrl={blobUrl}
+          />
+        );
+      }
+      const delimited = detectDelimitedFormat(effectiveMime, artifact.title);
       if (delimited) {
         return <DelimitedTableView text={text} format={delimited} />;
       }
@@ -938,33 +1044,50 @@ export const ArtifactViewer = memo(function ArtifactViewer({
     };
   }, [artifact, backendId, origin, retryState]);
 
-  // Create & revoke `blob:` URL for SVG and raster image artifacts.
+  // Create & revoke `blob:` URL for SVG, raster image, and binary download artifacts.
+  const fetchedMime = result?.entry.mimeType ?? "";
+  const effectiveMime =
+    fetchedMime && fetchedMime.split(";")[0]?.trim().toLowerCase() !== "application/octet-stream"
+      ? fetchedMime
+      : (artifact?.mimeType ?? fetchedMime);
+  const isBinaryArtifact =
+    artifact !== null && isBinaryFallbackArtifact(artifact.kind, effectiveMime);
+
   useEffect(() => {
     if (!artifact || !result) {
       setBlobUrl(null);
       return;
     }
-    if (artifact.kind !== "svg" && artifact.kind !== "image") {
-      setBlobUrl(null);
-      return;
+
+    if (artifact.kind === "svg" || artifact.kind === "image") {
+      const safeMime = getSafeImageMimeType(
+        result.entry.mimeType || artifact.mimeType,
+        artifact.kind,
+      );
+      if (safeMime === "application/octet-stream") {
+        setBlobUrl(null);
+        return;
+      }
+
+      const bytesCopy = new Uint8Array(result.entry.bytes);
+      const url = URL.createObjectURL(new Blob([bytesCopy], { type: safeMime }));
+      setBlobUrl(url);
+      return () => {
+        URL.revokeObjectURL(url);
+      };
     }
 
-    const safeMime = getSafeImageMimeType(
-      result.entry.mimeType || artifact.mimeType,
-      artifact.kind,
-    );
-    if (safeMime === "application/octet-stream") {
-      setBlobUrl(null);
-      return;
+    if (isBinaryArtifact) {
+      const bytesCopy = new Uint8Array(result.entry.bytes);
+      const url = URL.createObjectURL(new Blob([bytesCopy], { type: "application/octet-stream" }));
+      setBlobUrl(url);
+      return () => {
+        URL.revokeObjectURL(url);
+      };
     }
 
-    const bytesCopy = new Uint8Array(result.entry.bytes);
-    const url = URL.createObjectURL(new Blob([bytesCopy], { type: safeMime }));
-    setBlobUrl(url);
-    return () => {
-      URL.revokeObjectURL(url);
-    };
-  }, [artifact, result]);
+    setBlobUrl(null);
+  }, [artifact, isBinaryArtifact, result]);
 
   const handleCopy = useCallback(async () => {
     if (!result) return;
@@ -1085,7 +1208,7 @@ export const ArtifactViewer = memo(function ArtifactViewer({
 
   const kindLabel = KIND_LABELS[artifact.kind] ?? artifact.kind;
   const byteSize = result?.entry.bytes.byteLength ?? artifact.byteSize;
-  const canCopy = result !== null && TEXT_COPYABLE_KINDS.has(artifact.kind);
+  const canCopy = result !== null && TEXT_COPYABLE_KINDS.has(artifact.kind) && !isBinaryArtifact;
   const isMedia = artifact.kind === "image" || artifact.kind === "svg";
 
   if (fullscreen && isMedia) {
@@ -1390,7 +1513,7 @@ export const ArtifactViewer = memo(function ArtifactViewer({
               origin={origin}
               artifact={artifact}
               bytes={result.entry.bytes}
-              mimeType={result.entry.mimeType || artifact.mimeType}
+              mimeType={effectiveMime}
               blobUrl={blobUrl}
             />
           ) : null}

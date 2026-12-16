@@ -100,9 +100,16 @@ Mobile                               Desktop (>1 session + artifact open)
   (`Calendar, Mail · 42s · 6 steps`, or simply `Thinking` / `web_search · 5s` for a single step).
   Expanding a single-step line reveals its detail directly inline (or stays non-expandable when the
   step has no detail); expanding a multi-step line lists each step, and each step expands to its
-  detail. While a run is active the line shows the current step, and before the first activity step
-  or token delta arrives a calm pulsing waiting indicator shows elapsed seconds. A thread of ten
-  tool calls reads as prose with one line between paragraphs, not ten pills.
+  detail. Tool steps carrying a `subagent_id` nest under their parent subagent step's expanded
+  detail when that subagent appears in the same stretch. Expanded tool arguments and outputs
+  auto-format and syntax-highlight valid JSON (including single-line bracketed metadata headers like
+  `[host=... server=...]` above JSON payloads), collapsing long payloads behind an explicit expand
+  toggle; ANSI escape codes are stripped from `tool.progress` and summaries, multi-line progress
+  renders in a compact scrollable monospace log box, and `error`, `denied`, and `canceled` steps
+  show distinct status badges with a one-tap Copy action on expanded output. While a run is active
+  the line shows the current step, and before the first activity step or token delta arrives a calm
+  pulsing waiting indicator shows elapsed seconds. A thread of ten tool calls reads as prose with
+  one line between paragraphs, not ten pills.
 - **Lands on the first unread:** Opening a thread with unread events positions it at the first one,
   under a divider, with a floating circular `↓` button above the composer whenever scrolled away
   from the latest message. A morning briefing is read from its top, not found by scrolling up from
@@ -121,9 +128,12 @@ briefing`) so unsolicited content is never mistaken for a reply. Messages that a
   `inline_preview` render compact preview cards with Open and full-screen expand controls; opening
   in `ArtifactViewer` provides a collapsible JSON tree (with node counts, copy path/value, and raw
   toggle), sortable CSV/TSV table rendering for `text/csv` and TSV artifacts, and unified diffs with
-  line numbers, intra-line word highlights, and multi-file jump navigation. `html` artifacts never
-  auto-render inline and remain tap-to-open chips into a scriptless opaque-origin sandboxed iframe.
-  Nothing ever auto-opens a drawer or modal on session reopen.
+  line numbers, intra-line word highlights, and multi-file jump navigation. Binary and non-text
+  artifacts (`application/pdf`, `application/octet-stream`, `application/zip`, `audio/*`, `video/*`,
+  etc.) never fall through to UTF-8 text decoding and instead render a safe metadata and Blob
+  Download card. `html` artifacts never auto-render inline and remain tap-to-open chips into a
+  scriptless opaque-origin sandboxed iframe. Nothing ever auto-opens a drawer or modal on session
+  reopen.
 - **Draft cards:** Outbound drafts (messages, emails, PR replies) render as cards with a single
   **Preview / Edit** toggle in the card header: Preview renders Markdown, fenced code, math, and
   Mermaid diagrams live via `<MarkdownContent>` (while preserving plain line breaks for simple
