@@ -18,6 +18,7 @@ import {
   buildSettledTimeline,
   type MarkerRow,
   type MessageRow,
+  type SettledTimelineResult,
   type TimelineRow,
 } from "../lib/timeline";
 import { useCopyFeedback } from "../lib/useCopyFeedback";
@@ -43,8 +44,14 @@ const TOP_PAGING_THRESHOLD_PX = 240;
 const BOTTOM_PAGING_THRESHOLD_PX = 240;
 const PIN_THRESHOLD_PX = 40;
 const READ_CURSOR_DEBOUNCE_MS = 120;
+const SEARCH_HIGHLIGHT_MS = 1800;
 
 let coldStartMeasured = false;
+
+export interface ThreadSearchTarget {
+  rowKey: string;
+  seq: number;
+}
 
 export interface ThreadViewProps {
   backendId: string;
@@ -52,6 +59,8 @@ export interface ThreadViewProps {
   sessionId: string;
   session: SessionSummary | undefined;
   thread: ThreadState | undefined;
+  settledResult?: SettledTimelineResult;
+  searchTarget?: ThreadSearchTarget | null;
   pendingApprovals?: Readonly<Record<string, ApprovalRequest>>;
   openQuestions?: Readonly<Record<string, QuestionRequest>>;
   canApprove?: boolean;
@@ -139,14 +148,20 @@ const MessageRowView = memo(function MessageRowView({
   row,
   backendId,
   origin,
+  searchActive,
+  searchHighlighted,
   onOpenArtifact,
 }: {
   row: MessageRow;
   backendId: string;
   origin: string;
+  searchActive?: boolean;
+  searchHighlighted?: boolean;
   onOpenArtifact?: OpenArtifactFn;
 }) {
   const seqEnd = Number.isFinite(row.endSeq) ? row.endSeq : undefined;
+  const searchMatchAttr = searchActive ? "active" : undefined;
+  const searchHighlightAttr = searchHighlighted ? "true" : undefined;
 
   // A handled slash command renders as a compact system row, not a conversation bubble (`docs/design.md` §5).
   if (row.role === "user" && row.disposition === "handled") {
@@ -159,6 +174,8 @@ const MessageRowView = memo(function MessageRowView({
         data-row-key={row.key}
         data-message-id={row.messageId}
         data-seq-end={seqEnd}
+        data-search-match={searchMatchAttr}
+        data-search-highlighted={searchHighlightAttr}
         className="thread-row whitespace-pre-wrap break-words rounded-xl bg-[var(--surface-subtle)] px-3 py-1 font-mono text-xs text-[var(--text-muted)]"
       >
         {row.text}
@@ -184,6 +201,8 @@ const MessageRowView = memo(function MessageRowView({
         data-row-key={row.key}
         data-message-id={row.messageId}
         data-seq-end={seqEnd}
+        data-search-match={searchMatchAttr}
+        data-search-highlighted={searchHighlightAttr}
         className="thread-row flex flex-col items-end gap-1"
       >
         {channelLabel ? (
@@ -223,6 +242,8 @@ const MessageRowView = memo(function MessageRowView({
         data-row-key={row.key}
         data-message-id={row.messageId}
         data-seq-end={seqEnd}
+        data-search-match={searchMatchAttr}
+        data-search-highlighted={searchHighlightAttr}
         className="thread-row whitespace-pre-wrap break-words rounded-xl bg-[var(--surface-elevated)] px-3 py-1.5 text-xs text-[var(--text-secondary)]"
       >
         {row.text}
@@ -240,6 +261,8 @@ const MessageRowView = memo(function MessageRowView({
       data-message-id={row.messageId}
       data-seq-end={seqEnd}
       data-live={row.live ? "true" : undefined}
+      data-search-match={searchMatchAttr}
+      data-search-highlighted={searchHighlightAttr}
       className={row.live ? "flex flex-col gap-1" : "thread-row flex flex-col gap-1"}
     >
       {originLabel ? (
@@ -392,6 +415,8 @@ const OptimisticMessageRowView = memo(function OptimisticMessageRowView({
 const SettledRowList = memo(function SettledRowList({
   rows,
   unreadDividerRowKey,
+  activeSearchRowKey,
+  highlightedRowKey,
   backendId,
   origin,
   artifacts,
@@ -406,6 +431,8 @@ const SettledRowList = memo(function SettledRowList({
 }: {
   rows: readonly TimelineRow[];
   unreadDividerRowKey: string | null;
+  activeSearchRowKey: string | null;
+  highlightedRowKey: string | null;
   backendId: string;
   origin: string;
   artifacts: Record<string, ArtifactRef>;
@@ -420,79 +447,96 @@ const SettledRowList = memo(function SettledRowList({
 }) {
   return (
     <>
-      {rows.map((row) => (
-        <Fragment key={row.key}>
-          {unreadDividerRowKey === row.key ? (
-            <div
-              data-testid="unread-divider"
-              className="my-2 flex items-center gap-3 text-xs font-medium text-[var(--accent)]"
-            >
-              <span className="h-px flex-1 bg-[var(--accent)]/40" />
-              <span>Unread</span>
-              <span className="h-px flex-1 bg-[var(--accent)]/40" />
-            </div>
-          ) : null}
-          {row.kind === "marker" ? (
-            <MarkerRowView row={row} />
-          ) : row.kind === "activity" ? (
-            <ActivityLine row={row} artifacts={artifacts} onOpenArtifact={onOpenArtifact} />
-          ) : row.kind === "approval" ? (
-            row.resolution !== undefined ||
-            (pendingApprovals !== undefined && !(row.approval.approval_id in pendingApprovals)) ? (
-              <CollapsedApprovalRow row={row} />
-            ) : (
+      {rows.map((row) => {
+        const isSearchActive = activeSearchRowKey === row.key;
+        const isSearchHighlighted = highlightedRowKey === row.key;
+        return (
+          <Fragment key={row.key}>
+            {unreadDividerRowKey === row.key ? (
               <div
-                data-row-kind="approval"
-                data-row-key={row.key}
-                data-approval-id={row.approval.approval_id}
-                data-approval-status="pending"
-                data-seq-end={row.endSeq}
-                className="thread-row"
+                data-testid="unread-divider"
+                className="my-2 flex items-center gap-3 text-xs font-medium text-[var(--accent)]"
               >
-                <ApprovalCard
-                  origin={origin}
-                  approval={row.approval}
-                  canApprove={canApprove}
-                  surface="thread"
-                  onUnauthorized={onUnauthorized}
-                />
+                <span className="h-px flex-1 bg-[var(--accent)]/40" />
+                <span>Unread</span>
+                <span className="h-px flex-1 bg-[var(--accent)]/40" />
               </div>
-            )
-          ) : row.kind === "question" ? (
-            row.resolution !== undefined ||
-            (openQuestions !== undefined && !(row.question.question_id in openQuestions)) ? (
-              <CollapsedQuestionRow row={row} />
+            ) : null}
+            {row.kind === "marker" ? (
+              <MarkerRowView row={row} />
+            ) : row.kind === "activity" ? (
+              <ActivityLine
+                row={row}
+                artifacts={artifacts}
+                searchActive={isSearchActive}
+                searchHighlighted={isSearchHighlighted}
+                onOpenArtifact={onOpenArtifact}
+              />
+            ) : row.kind === "approval" ? (
+              row.resolution !== undefined ||
+              (pendingApprovals !== undefined &&
+                !(row.approval.approval_id in pendingApprovals)) ? (
+                <CollapsedApprovalRow row={row} />
+              ) : (
+                <div
+                  data-row-kind="approval"
+                  data-row-key={row.key}
+                  data-approval-id={row.approval.approval_id}
+                  data-approval-status="pending"
+                  data-seq-end={row.endSeq}
+                  data-search-match={isSearchActive ? "active" : undefined}
+                  data-search-highlighted={isSearchHighlighted ? "true" : undefined}
+                  className="thread-row"
+                >
+                  <ApprovalCard
+                    origin={origin}
+                    approval={row.approval}
+                    canApprove={canApprove}
+                    surface="thread"
+                    onUnauthorized={onUnauthorized}
+                  />
+                </div>
+              )
+            ) : row.kind === "question" ? (
+              row.resolution !== undefined ||
+              (openQuestions !== undefined && !(row.question.question_id in openQuestions)) ? (
+                <CollapsedQuestionRow row={row} />
+              ) : (
+                <div
+                  data-row-kind="question"
+                  data-row-key={row.key}
+                  data-question-id={row.question.question_id}
+                  data-question-status="open"
+                  data-seq-end={row.endSeq}
+                  data-search-match={isSearchActive ? "active" : undefined}
+                  data-search-highlighted={isSearchHighlighted ? "true" : undefined}
+                  className="thread-row"
+                >
+                  <QuestionCard
+                    backendId={backendId}
+                    origin={origin}
+                    question={row.question}
+                    canSend={canSend}
+                    surface="thread"
+                    isBoundToComposer={replyTargetQuestionId === row.question.question_id}
+                    onBindToComposer={onBindQuestionToComposer}
+                    onUnauthorized={onUnauthorized}
+                  />
+                </div>
+              )
             ) : (
-              <div
-                data-row-kind="question"
-                data-row-key={row.key}
-                data-question-id={row.question.question_id}
-                data-question-status="open"
-                data-seq-end={row.endSeq}
-                className="thread-row"
-              >
-                <QuestionCard
-                  backendId={backendId}
-                  origin={origin}
-                  question={row.question}
-                  canSend={canSend}
-                  surface="thread"
-                  isBoundToComposer={replyTargetQuestionId === row.question.question_id}
-                  onBindToComposer={onBindQuestionToComposer}
-                  onUnauthorized={onUnauthorized}
-                />
-              </div>
-            )
-          ) : (
-            <MessageRowView
-              row={row}
-              backendId={backendId}
-              origin={origin}
-              onOpenArtifact={onOpenArtifact}
-            />
-          )}
-        </Fragment>
-      ))}
+              <MessageRowView
+                row={row}
+                backendId={backendId}
+                origin={origin}
+                searchActive={isSearchActive}
+                searchHighlighted={isSearchHighlighted}
+                onOpenArtifact={onOpenArtifact}
+              />
+            )}
+          </Fragment>
+        );
+      })}
     </>
   );
 });
@@ -525,6 +569,8 @@ export const ThreadView = memo(function ThreadView({
   sessionId,
   session,
   thread,
+  settledResult: providedSettledResult,
+  searchTarget = null,
   pendingApprovals,
   openQuestions,
   canApprove = false,
@@ -542,6 +588,7 @@ export const ThreadView = memo(function ThreadView({
   const [windowRange, setWindowRange] = useState<{ start: number; end: number } | null>(null);
   const [unreadDividerAfterSeq, setUnreadDividerAfterSeq] = useState<number | null>(null);
   const [showJumpToLatest, setShowJumpToLatest] = useState(false);
+  const [highlightedRowKey, setHighlightedRowKey] = useState<string | null>(null);
 
   const recordedColdStartRef = useRef(false);
   const contentRef = useRef<HTMLDivElement | null>(null);
@@ -556,14 +603,19 @@ export const ThreadView = memo(function ThreadView({
   const historyLoadingRef = useRef(false);
   const lastSentReadSeqRef = useRef(0);
   const readTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastSearchJumpSeqRef = useRef(0);
+  const pendingSearchJumpRef = useRef<ThreadSearchTarget | null>(null);
 
   const sessionKey = `${backendId}:${sessionId}`;
 
   // 1. Build settled timeline from durable events only (memoized independent of live deltas).
-  const settledResult = useMemo(
-    () => buildSettledTimeline(thread?.events ?? [], thread?.messageStatuses),
-    [thread?.events, thread?.messageStatuses],
+  const computedSettledResult = useMemo(
+    () =>
+      providedSettledResult ?? buildSettledTimeline(thread?.events ?? [], thread?.messageStatuses),
+    [providedSettledResult, thread?.events, thread?.messageStatuses],
   );
+  const settledResult = computedSettledResult;
 
   const hasLiveDrafts = thread ? Object.keys(thread.drafts).length > 0 : false;
   const hasLiveToolProgress = thread ? Object.keys(thread.toolProgress).length > 0 : false;
@@ -606,6 +658,13 @@ export const ThreadView = memo(function ThreadView({
     setWindowRange(null);
     setUnreadDividerAfterSeq(null);
     setShowJumpToLatest(false);
+    setHighlightedRowKey(null);
+    pendingSearchJumpRef.current = null;
+    lastSearchJumpSeqRef.current = 0;
+    if (highlightTimerRef.current !== null) {
+      clearTimeout(highlightTimerRef.current);
+      highlightTimerRef.current = null;
+    }
     prevHistoryMetaRef.current = {
       sessionKey,
       firstSeq: 0,
@@ -774,8 +833,95 @@ export const ThreadView = memo(function ThreadView({
         clearTimeout(readTimerRef.current);
         readTimerRef.current = null;
       }
+      if (highlightTimerRef.current !== null) {
+        clearTimeout(highlightTimerRef.current);
+        highlightTimerRef.current = null;
+      }
     };
   }, []);
+
+  // Scroll to active search match, shifting the sliding window first if needed, and briefly highlight.
+  useLayoutEffect(() => {
+    if (!searchTarget) {
+      pendingSearchJumpRef.current = null;
+      setHighlightedRowKey(null);
+      if (highlightTimerRef.current !== null) {
+        clearTimeout(highlightTimerRef.current);
+        highlightTimerRef.current = null;
+      }
+      return;
+    }
+
+    if (searchTarget.seq !== lastSearchJumpSeqRef.current) {
+      lastSearchJumpSeqRef.current = searchTarget.seq;
+      pendingSearchJumpRef.current = searchTarget;
+    }
+
+    const pending = pendingSearchJumpRef.current;
+    if (!pending) return;
+
+    const targetIdx = settledRows.findIndex((row) => row.key === pending.rowKey);
+    if (targetIdx === -1) return;
+
+    if (targetIdx < effectiveStart || targetIdx >= effectiveEnd) {
+      const half = Math.floor(MAX_RENDERED_ROWS / 2);
+      let nextStart = Math.max(0, targetIdx - half);
+      const nextEnd = Math.min(totalSettled, nextStart + MAX_RENDERED_ROWS);
+      if (nextEnd - nextStart < MAX_RENDERED_ROWS) {
+        nextStart = Math.max(0, nextEnd - MAX_RENDERED_ROWS);
+      }
+      skipAnchorRestoreOnceRef.current = true;
+      anchorRef.current = null;
+      if (nextEnd >= totalSettled) {
+        setWindowRange(null);
+      } else {
+        setWindowRange({ start: nextStart, end: nextEnd });
+      }
+      return;
+    }
+
+    const container = scrollContainerRef.current;
+    if (!container) return;
+    const el = container.querySelector<HTMLElement>(
+      `[data-row-key="${escapeAttrValue(pending.rowKey)}"]`,
+    );
+    if (!el) return;
+
+    pendingSearchJumpRef.current = null;
+    const containerRect = container.getBoundingClientRect();
+    const elRect = el.getBoundingClientRect();
+    const targetScrollTop = Math.max(
+      0,
+      container.scrollTop +
+        (elRect.top - containerRect.top) -
+        Math.max(0, (container.clientHeight - elRect.height) / 2),
+    );
+    container.scrollTop = targetScrollTop;
+    programmaticTargetScrollTopRef.current = container.scrollTop;
+    lastScrollTopRef.current = container.scrollTop;
+
+    const distFromBottom = container.scrollHeight - container.scrollTop - container.clientHeight;
+    const isAtBottom = atLiveTail && distFromBottom <= PIN_THRESHOLD_PX;
+    pinnedToBottomRef.current = isAtBottom;
+    setShowJumpToLatest(!isAtBottom);
+
+    setHighlightedRowKey(pending.rowKey);
+    if (highlightTimerRef.current !== null) {
+      clearTimeout(highlightTimerRef.current);
+    }
+    highlightTimerRef.current = setTimeout(() => {
+      highlightTimerRef.current = null;
+      setHighlightedRowKey((prev) => (prev === pending.rowKey ? null : prev));
+    }, SEARCH_HIGHLIGHT_MS);
+  }, [
+    atLiveTail,
+    effectiveEnd,
+    effectiveStart,
+    scrollContainerRef,
+    searchTarget,
+    settledRows,
+    totalSettled,
+  ]);
 
   // Initial landing: land on first unread under a divider, or pin to bottom when caught up.
   useLayoutEffect(() => {
@@ -1133,6 +1279,8 @@ export const ThreadView = memo(function ThreadView({
       <SettledRowList
         rows={visibleSettledRows}
         unreadDividerRowKey={unreadDividerRowKey}
+        activeSearchRowKey={searchTarget?.rowKey ?? null}
+        highlightedRowKey={highlightedRowKey}
         backendId={backendId}
         origin={origin}
         artifacts={settledResult.artifacts}

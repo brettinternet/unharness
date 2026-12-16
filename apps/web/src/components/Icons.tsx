@@ -40,6 +40,17 @@ export const ChevronDownIcon = (p: IconProps) => (
     <path d="M5 9l7 7 7-7" />
   </Svg>
 );
+export const ChevronUpIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M5 15l7-7 7 7" />
+  </Svg>
+);
+export const SearchIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <circle cx="11" cy="11" r="7" />
+    <path d="M20 20l-4.2-4.2" />
+  </Svg>
+);
 export const ChevronLeftIcon = (p: IconProps) => (
   <Svg {...p}>
     <path d="M15 5l-7 7 7 7" />

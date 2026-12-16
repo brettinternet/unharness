@@ -150,12 +150,16 @@ const ActivityStepItem = memo(function ActivityStepItem({
 export interface ActivityLineProps {
   row: ActivityRow;
   artifacts?: Record<string, ArtifactRef>;
+  searchActive?: boolean;
+  searchHighlighted?: boolean;
   onOpenArtifact?: (artifact: ArtifactRef) => void;
 }
 
 export const ActivityLine = memo(function ActivityLine({
   row,
   artifacts,
+  searchActive,
+  searchHighlighted,
   onOpenArtifact,
 }: ActivityLineProps) {
   const [expanded, setExpanded] = useState(false);
@@ -167,6 +171,8 @@ export const ActivityLine = memo(function ActivityLine({
       data-seq-end={Number.isFinite(row.endSeq) ? row.endSeq : undefined}
       data-activity-active={row.active ? "true" : undefined}
       data-step-count={row.steps.length}
+      data-search-match={searchActive ? "active" : undefined}
+      data-search-highlighted={searchHighlighted ? "true" : undefined}
       className="thread-row flex flex-col"
     >
       <button
