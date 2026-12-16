@@ -1,4 +1,10 @@
-import type { BusyMode, ClientContext, CommandInfo, QuestionRequest } from "@unharness/protocol";
+import {
+  type BusyMode,
+  type ClientContext,
+  type CommandInfo,
+  generateUuidV7,
+  type QuestionRequest,
+} from "@unharness/protocol";
 import {
   type ChangeEvent,
   type ClipboardEvent,
@@ -24,7 +30,6 @@ import {
 import { createSwipeHandlers } from "../lib/gestures";
 import { sendOrQueueMessage } from "../lib/outbox";
 import { savePersistedDraft } from "../lib/storage";
-import { generateUuidV7 } from "../lib/uuidv7";
 import { mergeTranscriptIntoDraft } from "../lib/voice";
 import { type BackendState, useAppStore } from "../state/store";
 import { AttachmentChips } from "./AttachmentChips";

@@ -1,5 +1,5 @@
 import { memo } from "react";
-import { formatByteSize } from "../lib/artifacts";
+import { formatByteSize } from "../lib/format";
 import type { ArtifactRef } from "../lib/timeline";
 
 export interface ArtifactChipProps {

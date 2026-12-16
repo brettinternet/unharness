@@ -1,11 +1,11 @@
 import { lazy, memo, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import {
   fetchArtifactBody,
-  formatByteSize,
   formatJsonArtifact,
   getSafeImageMimeType,
   parseDiffLines,
 } from "../lib/artifacts";
+import { formatByteSize } from "../lib/format";
 import type { ArtifactRef } from "../lib/timeline";
 import { ArtifactChip } from "./ArtifactChip";
 import type { CardActionHandlers } from "./CardArtifactView";

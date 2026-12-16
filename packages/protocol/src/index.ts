@@ -47,3 +47,4 @@ export {
   UspSessionStream,
 } from "./sse-client";
 export { assertSecureUspUrl, isLoopbackHostname, UspTransportError } from "./transport";
+export { generateUuidV7 } from "./uuidv7";

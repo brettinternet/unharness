@@ -58,7 +58,7 @@ tasks:
       - mise exec bun -- bun run --cwd apps/web check:bundle
 
   typecheck:
-    desc: Type-check scripts, E2E checks, and all workspace packages
+    desc: Type-check scripts, examples, E2E checks, and all workspace packages
     cmds:
       - mise exec bun -- bunx tsc --noEmit
       - mise exec bun -- bunx tsc --noEmit -p e2e/tsconfig.json
@@ -88,11 +88,16 @@ tasks:
     desc: Run all tests
     cmds:
       - task: test:worktree
+      - task: test:examples
       - task: test:packages
 
   test:worktree:
     desc: Verify worktree env isolation, broker routing, and commit-msg hook
     cmd: mise exec bun -- bun test scripts
+
+  test:examples:
+    desc: Run example smoke tests
+    cmd: mise exec bun -- bun test examples
 
   test:packages:
     desc: Run tests across all workspace packages

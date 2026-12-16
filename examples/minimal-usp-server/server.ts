@@ -38,7 +38,6 @@ import {
 } from "../../packages/protocol/src/server/index";
 
 const PORT = Number(process.env.PORT ?? 4175);
-const BASE_URL = `http://127.0.0.1:${PORT}`;
 const WEB_DIST_DIR = resolve(import.meta.dirname, "../../apps/web/dist");
 
 const registry = new DeviceRegistry({ cookie: { secure: false } }); // Loopback dev only; use secure: true behind HTTPS
@@ -137,7 +136,9 @@ async function runAgentTurn(prompt: string): Promise<void> {
   mainSession.appendDurable("run.finished", { run_id: runId, status: "completed" });
 }
 
-Bun.serve({
+let baseUrl = `http://127.0.0.1:${PORT}`;
+
+const server = Bun.serve({
   hostname: "127.0.0.1",
   port: PORT,
   async fetch(request) {
@@ -171,7 +172,7 @@ Bun.serve({
     // All other /usp/v1/* routes fail closed unless authenticated.
     const auth = await registry.authenticateRequest(request, {
       requiredScope: null,
-      allowedOrigins: [BASE_URL],
+      allowedOrigins: [baseUrl],
     });
     if (!auth.ok) {
       return auth.response();
@@ -322,13 +323,21 @@ Bun.serve({
         parsed.data,
         () => {
           const messageId = `msg_${randomBase64Url(8)}`;
+          const attachmentCount = parsed.data.attachments?.length ?? 0;
+          const prompt =
+            parsed.data.text && parsed.data.text.length > 0
+              ? parsed.data.text
+              : (parsed.data.option_id ??
+                (attachmentCount > 0
+                  ? `[${attachmentCount} attachment${attachmentCount === 1 ? "" : "s"}]`
+                  : ""));
           session.appendDurable("message.created", {
             message_id: messageId,
             role: "user",
-            parts: [{ type: "text", text: parsed.data.text }],
+            parts: [{ type: "text", text: prompt }],
             idempotency_key: parsed.data.idempotency_key,
           });
-          void runAgentTurn(parsed.data.text);
+          void runAgentTurn(prompt);
           return { message_id: messageId, disposition: "started" as const };
         },
       );
@@ -345,6 +354,8 @@ Bun.serve({
   },
 });
 
+baseUrl = `http://127.0.0.1:${server.port}`;
+
 const pair = await registry.mintPairingCode();
-console.log(`Minimal USP server listening at ${BASE_URL}`);
-console.log(`Open to pair (90s): ${formatPairingUrl(BASE_URL, pair.code)}`);
+console.log(`Minimal USP server listening at ${baseUrl}`);
+console.log(`Open to pair (90s): ${formatPairingUrl(baseUrl, pair.code)}`);
