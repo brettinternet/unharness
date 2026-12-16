@@ -3,12 +3,15 @@ import type { DurableEventEnvelope } from "@unharness/protocol";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ActivityLine, ActivityStepItem } from "../components/ActivityLine";
+import { ThreadView } from "../components/ThreadView";
 import {
   formatProgressPreviewLine,
   groupActivitySteps,
   parseActivityPayload,
   stripAnsi,
 } from "../lib/activity-format";
+import { buildSessionArtifactIndex, buildSessionLinkIndex } from "../lib/artifact-index";
+import { searchTimelineRows } from "../lib/search";
 import {
   type ActivityRow,
   buildLiveTail,
@@ -771,5 +774,230 @@ describe("timeline builder and activity line collapsing", () => {
     expect(multiStepHtml).toContain('data-activity-step-detail="thinking:msg_think:0"');
     expect(multiStepHtml).toContain("Evaluating options carefully.");
     expect(multiStepHtml).not.toContain('data-activity-step-detail="tool:tc_1"');
+  });
+
+  test("message.deleted removes messages from timeline, search, and exclusively-referenced artifacts/links while preserving shared ones", () => {
+    const events: DurableEventEnvelope[] = [
+      {
+        event: "artifact.created",
+        data: {
+          seq: 1,
+          ts: "2026-12-16T10:00:00.000Z",
+          artifact_id: "art_only_deleted",
+          message_id: "msg_asst_deleted",
+          kind: "markdown",
+          title: "Private Draft",
+          mime_type: "text/markdown",
+          byte_size: 42,
+        },
+      },
+      {
+        event: "artifact.created",
+        data: {
+          seq: 2,
+          ts: "2026-12-16T10:00:01.000Z",
+          artifact_id: "art_shared",
+          message_id: "msg_asst_deleted",
+          kind: "markdown",
+          title: "Shared Report",
+          mime_type: "text/markdown",
+          byte_size: 64,
+        },
+      },
+      {
+        event: "artifact.created",
+        data: {
+          seq: 3,
+          ts: "2026-12-16T10:00:02.000Z",
+          artifact_id: "art_snapshot_omitted",
+          message_id: "msg_omitted_from_snapshot",
+          kind: "text",
+          title: "Omitted Msg Attachment",
+          mime_type: "text/plain",
+          byte_size: 16,
+        },
+      },
+      {
+        event: "message.created",
+        data: {
+          seq: 4,
+          ts: "2026-12-16T10:00:03.000Z",
+          message_id: "msg_user_keep",
+          role: "user",
+          origin: "user",
+          parts: [{ type: "text", text: "Keep this prompt with https://keep.example.com" }],
+        },
+      },
+      {
+        event: "message.created",
+        data: {
+          seq: 5,
+          ts: "2026-12-16T10:00:04.000Z",
+          message_id: "msg_asst_deleted",
+          role: "assistant",
+          origin: "user",
+          parts: [
+            {
+              type: "text",
+              text: "Secret needle with https://deleted-only.example.com and https://shared.example.com",
+            },
+            { type: "artifact", artifact_id: "art_only_deleted" },
+            { type: "artifact", artifact_id: "art_shared" },
+          ],
+        },
+      },
+      {
+        event: "message.created",
+        data: {
+          seq: 6,
+          ts: "2026-12-16T10:00:05.000Z",
+          message_id: "msg_asst_keep",
+          role: "assistant",
+          origin: "user",
+          parts: [
+            { type: "text", text: "Surviving reply with https://shared.example.com" },
+            { type: "artifact", artifact_id: "art_shared" },
+          ],
+        },
+      },
+      {
+        event: "message.deleted",
+        data: {
+          seq: 7,
+          ts: "2026-12-16T10:00:06.000Z",
+          message_id: "msg_asst_deleted",
+        },
+      },
+      {
+        event: "message.deleted",
+        data: {
+          seq: 8,
+          ts: "2026-12-16T10:00:07.000Z",
+          message_id: "msg_omitted_from_snapshot",
+        },
+      },
+    ];
+
+    const timeline = buildSettledTimeline(events);
+    expect(timeline.rows.map((r) => (r.kind === "message" ? r.messageId : r.kind))).toEqual([
+      "msg_user_keep",
+      "msg_asst_keep",
+    ]);
+    // Last surviving row's endSeq advances across message.deleted tombstones for read cursor tracking.
+    expect(timeline.rows[1]?.endSeq).toBe(8);
+
+    // Exclusively-referenced artifacts (both inline and snapshot-omitted) disappear; shared survives.
+    expect(Object.keys(timeline.artifacts)).toEqual(["art_shared"]);
+    const artifactIndex = buildSessionArtifactIndex(timeline.rows, timeline.artifacts);
+    expect(artifactIndex.map((entry) => entry.artifact.artifactId)).toEqual(["art_shared"]);
+
+    // Links only in deleted messages disappear; shared and surviving links stay.
+    const linkIndex = buildSessionLinkIndex(timeline.rows);
+    expect(linkIndex.map((entry) => entry.href)).toEqual([
+      "https://shared.example.com/",
+      "https://keep.example.com/",
+    ]);
+
+    // In-thread search no longer matches deleted message text or deleted-only artifact title.
+    expect(searchTimelineRows(timeline.rows, "Secret needle", timeline.artifacts)).toHaveLength(0);
+    expect(searchTimelineRows(timeline.rows, "Private Draft", timeline.artifacts)).toHaveLength(0);
+    expect(searchTimelineRows(timeline.rows, "Surviving reply", timeline.artifacts)).toHaveLength(
+      1,
+    );
+  });
+
+  test("ThreadView declutters assistant actions into Copy, Quote, overflow (⋯), timestamp and exposes overflow trigger on artifact-only, user, and system rows", () => {
+    const events: DurableEventEnvelope[] = [
+      {
+        event: "artifact.created",
+        data: {
+          seq: 1,
+          ts: "2026-12-16T10:00:00.000Z",
+          artifact_id: "art_only",
+          message_id: "msg_asst_art_only",
+          kind: "text",
+          title: "Standalone Artifact",
+          mime_type: "text/plain",
+          byte_size: 12,
+          inline_preview: "hello",
+        },
+      },
+      {
+        event: "message.created",
+        data: {
+          seq: 2,
+          ts: "2026-12-16T10:00:01.000Z",
+          message_id: "msg_asst_prose",
+          role: "assistant",
+          origin: "user",
+          parts: [{ type: "text", text: "Hello **world**" }],
+        },
+      },
+      {
+        event: "message.created",
+        data: {
+          seq: 3,
+          ts: "2026-12-16T10:00:02.000Z",
+          message_id: "msg_asst_art_only",
+          role: "assistant",
+          origin: "user",
+          parts: [{ type: "artifact", artifact_id: "art_only" }],
+        },
+      },
+      {
+        event: "message.created",
+        data: {
+          seq: 4,
+          ts: "2026-12-16T10:00:03.000Z",
+          message_id: "msg_user_settled",
+          role: "user",
+          origin: "user",
+          parts: [{ type: "text", text: "User prompt" }],
+        },
+      },
+      {
+        event: "message.created",
+        data: {
+          seq: 5,
+          ts: "2026-12-16T10:00:04.000Z",
+          message_id: "msg_sys_status",
+          role: "system",
+          origin: "user",
+          parts: [{ type: "text", text: "System status" }],
+        },
+      },
+    ];
+
+    const settled = buildSettledTimeline(events);
+    const html = renderToStaticMarkup(
+      createElement(ThreadView, {
+        backendId: "test",
+        origin: "http://127.0.0.1:4174",
+        sessionId: "main",
+        session: undefined,
+        thread: { ...createEmptyThreadState("main"), events },
+        settledResult: settled,
+        canSend: true,
+        scrollContainerRef: { current: null },
+        onQuote: () => {},
+        onDeleteMessage: () => {},
+      }),
+    );
+
+    // Inline assistant row keeps Copy, Quote, and overflow trigger; Copy MD & Share are tucked into overflow.
+    expect(html).toContain('data-testid="copy-message-button"');
+    expect(html).toContain('data-testid="quote-message-button"');
+    expect(html).toContain('data-testid="message-overflow-button"');
+    expect(html).not.toContain('data-testid="copy-markdown-button"');
+    expect(html).not.toContain('data-testid="share-message-button"');
+    // No permanent mobile action bar rendered at rest on user or system rows.
+    expect(html).not.toContain('data-testid="user-message-actions"');
+    expect(html).not.toContain('data-testid="system-message-actions"');
+    // Artifact-only assistant message still gets message-actions (with overflow trigger + timestamp).
+    const actionBarCount = html.match(/data-testid="message-actions"/g)?.length ?? 0;
+    expect(actionBarCount).toBe(2);
+    // All 4 settled rows (prose assistant, artifact-only assistant, user, system) expose an overflow button.
+    const overflowBtnCount = html.match(/data-testid="message-overflow-button"/g)?.length ?? 0;
+    expect(overflowBtnCount).toBe(4);
   });
 });

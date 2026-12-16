@@ -39,7 +39,7 @@ describe("USP generated JSON Schema and OpenAPI 3.2 contract", () => {
     }
   });
 
-  test("generates OpenAPI 3.2.0 covering all 17 USP endpoints and 22 per-event JSON Schemas", () => {
+  test("generates OpenAPI 3.2.0 covering all USP endpoints and 23 per-event JSON Schemas", () => {
     const openapi = generateOpenApiDocument() as {
       openapi: string;
       jsonSchemaDialect: string;
@@ -60,6 +60,7 @@ describe("USP generated JSON Schema and OpenAPI 3.2 contract", () => {
       "/sessions/{id}/events",
       "/sessions/{id}/history",
       "/sessions/{id}/messages",
+      "/sessions/{id}/messages/{message_id}",
       "/sessions/{id}/read",
       "/sessions/{id}/stop",
       "/approvals/resolve",

@@ -353,11 +353,47 @@ export function buildSettledTimeline(
     }
   }
 
+  const deletedMessageIds = new Set<string>();
+  const activeArtifactIds = new Set<string>();
+  const deletedCandidateArtifactIds = new Set<string>();
+
   for (const env of events) {
-    if (isKnownDurableEnvelope(env) && env.event === "artifact.created") {
-      artifactsById.set(env.data.artifact_id, env.data);
-      artifacts[env.data.artifact_id] = toArtifactRef(env.data.artifact_id, env.data);
+    if (isKnownDurableEnvelope(env) && env.event === "message.deleted") {
+      deletedMessageIds.add(env.data.message_id);
     }
+  }
+
+  for (const env of events) {
+    if (!isKnownDurableEnvelope(env)) continue;
+    if (env.event === "artifact.created") {
+      artifactsById.set(env.data.artifact_id, env.data);
+      if (env.data.message_id && deletedMessageIds.has(env.data.message_id)) {
+        deletedCandidateArtifactIds.add(env.data.artifact_id);
+      }
+    } else if (env.event === "message.created") {
+      const ids = extractArtifactIdsFromParts(env.data.parts);
+      if (deletedMessageIds.has(env.data.message_id)) {
+        for (const id of ids) {
+          deletedCandidateArtifactIds.add(id);
+        }
+      } else {
+        for (const id of ids) {
+          activeArtifactIds.add(id);
+        }
+      }
+    } else if (
+      (env.event === "tool.completed" || env.event === "subagent.completed") &&
+      env.data.artifact_id
+    ) {
+      activeArtifactIds.add(env.data.artifact_id);
+    }
+  }
+
+  for (const [artifactId, artifactEvent] of artifactsById) {
+    if (deletedCandidateArtifactIds.has(artifactId) && !activeArtifactIds.has(artifactId)) {
+      continue;
+    }
+    artifacts[artifactId] = toArtifactRef(artifactId, artifactEvent);
   }
   let pending: PendingActivityBuilder | null = null as PendingActivityBuilder | null;
 
@@ -554,6 +590,10 @@ export function buildSettledTimeline(
       }
 
       case "message.created": {
+        if (deletedMessageIds.has(env.data.message_id)) {
+          extendLastRowSeq(env.data.seq);
+          break;
+        }
         const thinkingChunks = extractThinkingFromParts(env.data.parts);
         if (thinkingChunks.length > 0) {
           const act = ensurePending(env.data.seq);
@@ -615,6 +655,11 @@ export function buildSettledTimeline(
             };
           }
         }
+        extendLastRowSeq(env.data.seq);
+        break;
+      }
+
+      case "message.deleted": {
         extendLastRowSeq(env.data.seq);
         break;
       }

@@ -3,7 +3,9 @@ import {
   type ChangeEvent,
   type ClipboardEvent,
   type KeyboardEvent,
+  lazy,
   type PointerEvent,
+  Suspense,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -30,12 +32,16 @@ import {
   ArrowUpIcon,
   CameraIcon,
   CloseIcon,
+  MicIcon,
   PaperclipIcon,
   PlusIcon,
   SlashIcon,
   StopSquareIcon,
 } from "./Icons";
-import { VoiceRecorder } from "./VoiceRecorder";
+
+const VoiceRecorder = lazy(() =>
+  import("./VoiceRecorder").then((m) => ({ default: m.VoiceRecorder })),
+);
 
 const LONG_PRESS_MS = 450;
 const LONG_PRESS_MOVE_SLOP_PX = 12;
@@ -822,16 +828,27 @@ export function Composer({
 
             <div className={`flex items-center gap-1 ${actionsCls}`}>
               {canVoice ? (
-                <VoiceRecorder
-                  key={`${backend.backendId}:${sessionId}`}
-                  backendId={backend.backendId}
-                  sessionId={sessionId}
-                  origin={backend.origin}
-                  disabled={!canSend}
-                  onTranscript={handleVoiceTranscript}
-                  onActiveChange={setVoiceActive}
-                  onUnauthorized={onUnauthorized}
-                />
+                <Suspense
+                  fallback={
+                    <span
+                      aria-hidden="true"
+                      className="touch-target inline-flex shrink-0 items-center justify-center rounded-full text-[var(--text-secondary)]"
+                    >
+                      <MicIcon size={20} />
+                    </span>
+                  }
+                >
+                  <VoiceRecorder
+                    key={`${backend.backendId}:${sessionId}`}
+                    backendId={backend.backendId}
+                    sessionId={sessionId}
+                    origin={backend.origin}
+                    disabled={!canSend}
+                    onTranscript={handleVoiceTranscript}
+                    onActiveChange={setVoiceActive}
+                    onUnauthorized={onUnauthorized}
+                  />
+                </Suspense>
               ) : null}
 
               {voiceActive || !showAction ? null : showStop ? (

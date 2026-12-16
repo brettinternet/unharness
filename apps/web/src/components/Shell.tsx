@@ -1,7 +1,7 @@
 import type { QuestionRequest } from "@unharness/protocol";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { focusNeedsYouDock } from "../lib/a11y";
-import { fetchSessionHistory } from "../lib/api";
+import { deleteSessionMessage, fetchSessionHistory, UspApiError } from "../lib/api";
 import { buildSessionArtifactIndex, buildSessionLinkIndex } from "../lib/artifact-index";
 import { buildDraftRevisePrompt } from "../lib/artifacts";
 import {
@@ -274,6 +274,10 @@ export function Shell({
   const isRunActive = hasActiveRuns || activeSession?.status === "working";
   const canSend = backend.scopes.includes("send");
   const canApprove = backend.scopes.includes("approve") && backend.capabilities.approvals !== false;
+  const canDeleteMessage =
+    backend.capabilities.delete_message === true &&
+    backend.scopes.includes("read") &&
+    backend.scopes.includes("send");
 
   const totalNeedsYouCount =
     Object.keys(backend.pendingApprovals).length + Object.keys(backend.openQuestions).length;
@@ -898,6 +902,20 @@ export function Shell({
     [backend.backendId, handleCloseSearch, searchOpen, sessionId],
   );
 
+  const handleDeleteMessage = useCallback(
+    async (messageId: string) => {
+      try {
+        await deleteSessionMessage(backend.origin, sessionId, messageId);
+        useAppStore.getState().announce("Message removed from thread");
+      } catch (err) {
+        if (err instanceof UspApiError && err.status === 401) {
+          onUnauthorized?.();
+        }
+      }
+    },
+    [backend.origin, onUnauthorized, sessionId],
+  );
+
   const mainColumnRef = useRef<HTMLDivElement | null>(null);
   const drawerDragHandleRef = useRef<DrawerDragHandle | null>(null);
   const drawerOverlayBlockedRef = useRef(false);
@@ -1342,6 +1360,7 @@ export function Shell({
                 onRevealCleared={handleRevealCleared}
                 onOpenArtifact={handleOpenArtifact}
                 onQuote={canSend ? handleQuoteText : undefined}
+                onDeleteMessage={canDeleteMessage ? handleDeleteMessage : undefined}
                 onBindQuestionToComposer={handleBindQuestionToComposer}
                 onJumpToLatestChange={handleJumpToLatestChange}
                 onUnauthorized={onUnauthorized}

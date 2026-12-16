@@ -23,7 +23,7 @@ function shouldSkipTextNode(node: Text): boolean {
   if (!parent) return true;
   if (
     parent.closest(
-      '[data-testid="message-actions"], [data-testid="copy-code-button"], [data-testid="day-divider"], [data-testid="unread-divider"], [data-testid="selection-quote-button"], [data-testid="show-earlier-messages"]',
+      '[data-testid="message-actions"], [data-testid="message-overflow-menu"], [data-testid="user-message-actions"], [data-testid="system-message-actions"], [data-testid="copy-code-button"], [data-testid="day-divider"], [data-testid="unread-divider"], [data-testid="selection-quote-button"], [data-testid="show-earlier-messages"]',
     )
   ) {
     return true;

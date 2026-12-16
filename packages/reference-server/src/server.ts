@@ -440,6 +440,7 @@ export async function startReferenceServer(
           const eventType = envelope.event as DurableEventType;
           const payload = stripDurableFields(envelope.data as Record<string, unknown>);
           log.appendDurable(eventType, payload as DurableEventPayload<typeof eventType>, {
+            seq: envelope.data.seq,
             ts: envelope.data.ts,
           });
         }
@@ -625,6 +626,7 @@ export async function startReferenceServer(
           questions: true,
           artifacts: true,
           voice_stt: true,
+          delete_message: true,
           push:
             pushEnabled && vapidPublicKey !== null
               ? {
@@ -958,6 +960,48 @@ export async function startReferenceServer(
         },
         200,
       );
+    }
+
+    // DELETE /usp/v1/sessions/:id/messages/:message_id (scopes: read + send)
+    const deleteMessageMatch = /^\/sessions\/([^/]+)\/messages\/([^/]+)$/.exec(subPath);
+    if (
+      method === "DELETE" &&
+      deleteMessageMatch?.[1] !== undefined &&
+      deleteMessageMatch[2] !== undefined
+    ) {
+      const auth = await registry.authenticateRequest(request, {
+        requiredScopes: ["read", "send"],
+        allowedOrigins: getAllowedOrigins(),
+      });
+      if (!auth.ok) {
+        return auth.response();
+      }
+      const sessionId = decodeURIComponent(deleteMessageMatch[1]);
+      const messageId = decodeURIComponent(deleteMessageMatch[2]);
+      const session = hub.getSession(sessionId);
+      if (session === null) {
+        return problemResponse(404, "not_found", {
+          detail: `Session "${sessionId}" not found`,
+        });
+      }
+      if (session.isMessageDeleted(messageId)) {
+        return new Response(null, { status: 204 });
+      }
+      if (!session.hasMessage(messageId)) {
+        return problemResponse(404, "not_found", {
+          detail: `Message "${messageId}" not found`,
+        });
+      }
+      if (session.isMessageActivelyQueued(messageId)) {
+        return problemResponse(409, "run_active", {
+          title: "Queued Message Active",
+          detail: `Queued message "${messageId}" must be canceled before removing`,
+        });
+      }
+      simulator.appendDurable(session, "message.deleted", {
+        message_id: messageId,
+      });
+      return new Response(null, { status: 204 });
     }
 
     // Session-scoped routes: /sessions/:id/{events,history,messages,read,stop}

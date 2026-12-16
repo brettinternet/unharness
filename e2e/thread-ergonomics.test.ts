@@ -202,12 +202,18 @@ describe("E2E: thread reading and steering ergonomics (UNH-36)", () => {
         expect(await page.evaluate(() => document.activeElement?.id)).toBe("composer-input");
         await composerInput.fill("");
 
-        // 3. Clean plain/rich-text copy, raw Markdown copy, and native Share.
+        // 3. Clean plain/rich-text copy inline, and raw Markdown copy + native Share inside overflow (⋯).
         await page
           .locator('[data-message-id="msg_today_asst"] [data-testid="copy-message-button"]')
           .click();
         await page
+          .locator('[data-message-id="msg_today_asst"] [data-testid="message-overflow-button"]')
+          .click();
+        await page
           .locator('[data-message-id="msg_today_asst"] [data-testid="copy-markdown-button"]')
+          .click();
+        await page
+          .locator('[data-message-id="msg_today_asst"] [data-testid="message-overflow-button"]')
           .click();
         await page
           .locator('[data-message-id="msg_today_asst"] [data-testid="share-message-button"]')
@@ -330,6 +336,178 @@ describe("E2E: thread reading and steering ergonomics (UNH-36)", () => {
           run_id: "run_ttft_e2e",
           status: "completed",
         });
+      },
+    );
+  }, 30000);
+
+  test("removes assistant, user, and system messages via desktop overflow and mobile tap bar, persists across reload, and updates search and Artifacts & Links index (UNH-55)", async () => {
+    // 1. Desktop flow: assistant overflow menu, user hover overflow, system row overflow,
+    //    Artifacts & Links cleanup, search cleanup, and reload persistence.
+    await withScenario(
+      browser,
+      {
+        scenario: "proactive-briefing",
+        viewport: { width: 1280, height: 860 },
+        beforeNavigate: (server) => {
+          const session = server.hub.getSession("main");
+          if (!session) throw new Error("Missing main session");
+
+          server.simulator.appendDurable(session, "artifact.created", {
+            artifact_id: "art_del_only",
+            message_id: "msg_rm_asst",
+            kind: "text",
+            title: "Disposable Note",
+            mime_type: "text/plain",
+            byte_size: 16,
+            inline_preview: "secret draft",
+          });
+          server.simulator.appendDurable(session, "message.created", {
+            message_id: "msg_rm_asst",
+            role: "assistant",
+            origin: "user",
+            parts: [
+              {
+                type: "text",
+                text: "Disposable briefing https://disposable.example.com with unique needle",
+              },
+              { type: "artifact", artifact_id: "art_del_only" },
+            ],
+          });
+          server.simulator.appendDurable(session, "message.created", {
+            message_id: "msg_rm_user",
+            role: "user",
+            origin: "user",
+            parts: [{ type: "text", text: "User message to remove on desktop" }],
+          });
+          server.simulator.appendDurable(session, "message.created", {
+            message_id: "msg_rm_sys",
+            role: "system",
+            origin: "user",
+            parts: [{ type: "text", text: "System notice to remove" }],
+          });
+        },
+      },
+      async ({ page }) => {
+        const asstRow = page.locator('[data-message-id="msg_rm_asst"]');
+        const userRow = page.locator('[data-message-id="msg_rm_user"]');
+        const sysRow = page.locator('[data-message-id="msg_rm_sys"]');
+        await asstRow.waitFor({ state: "visible", timeout: 10000 });
+        await userRow.waitFor({ state: "visible", timeout: 10000 });
+        await sysRow.waitFor({ state: "visible", timeout: 10000 });
+
+        // Verify the assistant's artifact and link are initially indexed.
+        await page.locator('[data-testid="artifact-index-button"]').click();
+        const indexSheet = page.locator('[data-testid="artifact-index"]');
+        await indexSheet.waitFor({ state: "visible", timeout: 5000 });
+        expect(await indexSheet.textContent()).toContain("Disposable Note");
+        await page.keyboard.press("Escape");
+        await indexSheet.waitFor({ state: "hidden", timeout: 5000 });
+
+        // Remove assistant message from its ⋯ overflow menu.
+        await asstRow.locator('[data-testid="message-overflow-button"]').click();
+        await asstRow.locator('[data-testid="remove-message-button"]').click();
+        await asstRow.waitFor({ state: "detached", timeout: 5000 });
+
+        // Remove user message via desktop hover ⋯ overflow menu.
+        await userRow.hover();
+        await userRow.locator('[data-testid="message-overflow-button"]').click();
+        await userRow.locator('[data-testid="remove-message-button"]').click();
+        await userRow.waitFor({ state: "detached", timeout: 5000 });
+
+        // Remove system message via desktop hover ⋯ overflow menu.
+        await sysRow.hover();
+        await sysRow.locator('[data-testid="message-overflow-button"]').click();
+        await sysRow.locator('[data-testid="remove-message-button"]').click();
+        await sysRow.waitFor({ state: "detached", timeout: 5000 });
+
+        // Exclusively referenced artifact/link dropped from index and search no longer matches.
+        await page.locator('[data-testid="thread-search-button"]').click();
+        await page.locator('[data-testid="thread-search-input"]').fill("unique needle");
+        expect(await page.locator('[data-testid="thread-search-count"]').textContent()).toBe(
+          "0 / 0",
+        );
+        await page.keyboard.press("Escape");
+
+        const indexBtn = page.locator('[data-testid="artifact-index-button"]');
+        if (await indexBtn.isVisible()) {
+          await indexBtn.click();
+          await indexSheet.waitFor({ state: "visible", timeout: 5000 });
+          expect(await indexSheet.textContent()).not.toContain("Disposable Note");
+          expect(await indexSheet.textContent()).not.toContain("disposable.example.com");
+          await page.keyboard.press("Escape");
+        }
+
+        // Reload page -> removed messages stay gone from snapshot/rehydration.
+        await page.reload();
+        await page.locator('[data-row-kind="message"]').first().waitFor({
+          state: "visible",
+          timeout: 10000,
+        });
+        expect(await page.locator('[data-message-id="msg_rm_asst"]').count()).toBe(0);
+        expect(await page.locator('[data-message-id="msg_rm_user"]').count()).toBe(0);
+        expect(await page.locator('[data-message-id="msg_rm_sys"]').count()).toBe(0);
+      },
+    );
+
+    // 2. Mobile flow (390x844): tap user bubble to reveal compact action bar + timestamp
+    //    (without toggling during text selection) and remove live + across reload.
+    await withScenario(
+      browser,
+      {
+        scenario: "proactive-briefing",
+        viewport: { width: 390, height: 844 },
+        beforeNavigate: (server) => {
+          const session = server.hub.getSession("main");
+          if (!session) throw new Error("Missing main session");
+          server.simulator.appendDurable(session, "message.created", {
+            message_id: "msg_mobile_user",
+            role: "user",
+            origin: "user",
+            parts: [{ type: "text", text: "Mobile tap target message" }],
+          });
+        },
+      },
+      async ({ page }) => {
+        const mobileUserRow = page.locator('[data-message-id="msg_mobile_user"]');
+        await mobileUserRow.waitFor({ state: "visible", timeout: 10000 });
+
+        // At rest, no mobile action bar is rendered.
+        expect(await mobileUserRow.locator('[data-testid="user-message-actions"]').count()).toBe(0);
+
+        // Selecting text on the bubble does NOT toggle the action bar.
+        await page.evaluate(() => {
+          const bubble = document.querySelector<HTMLElement>(
+            '[data-message-id="msg_mobile_user"] [title]',
+          );
+          if (!bubble?.firstChild) throw new Error("Missing mobile bubble text");
+          const range = document.createRange();
+          range.selectNodeContents(bubble.firstChild);
+          const sel = window.getSelection();
+          sel?.removeAllRanges();
+          sel?.addRange(range);
+          bubble.click();
+        });
+        expect(await mobileUserRow.locator('[data-testid="user-message-actions"]').count()).toBe(0);
+
+        // Clear selection and tap the bubble -> reveals compact action bar with timestamp + Copy + Remove.
+        await page.evaluate(() => window.getSelection()?.removeAllRanges());
+        await mobileUserRow.getByText("Mobile tap target message").click();
+        const mobileBar = mobileUserRow.locator('[data-testid="user-message-actions"]');
+        await mobileBar.waitFor({ state: "visible", timeout: 5000 });
+        expect(await mobileBar.locator("time").count()).toBe(1);
+        expect(await mobileBar.locator('[data-testid="copy-message-button"]').isVisible()).toBe(
+          true,
+        );
+        await mobileBar.locator('[data-testid="remove-message-button"]').click();
+        await mobileUserRow.waitFor({ state: "detached", timeout: 5000 });
+
+        // Stays removed across reload.
+        await page.reload();
+        await page.locator('[data-row-kind="message"]').first().waitFor({
+          state: "visible",
+          timeout: 10000,
+        });
+        expect(await page.locator('[data-message-id="msg_mobile_user"]').count()).toBe(0);
       },
     );
   }, 30000);

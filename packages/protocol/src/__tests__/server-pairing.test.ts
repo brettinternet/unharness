@@ -216,6 +216,17 @@ describe("pairing codes and device registry", () => {
       expect(approveAuth.problem.code).toBe("forbidden");
     }
 
+    // Multi-scope enforcement (`requiredScopes: ["read", "send"]`) rejects send-only credentials.
+    const multiScopeDenied = await registry.authenticateRequest(sendReq, {
+      requiredScopes: ["read", "send"],
+    });
+    expect(multiScopeDenied.ok).toBe(false);
+    if (!multiScopeDenied.ok) {
+      expect(multiScopeDenied.status).toBe(403);
+      expect(multiScopeDenied.problem.code).toBe("forbidden");
+      expect(multiScopeDenied.problem.detail).toContain('"read"');
+    }
+
     // Admin list omits token_hash; revoke invalidates credential immediately.
     const listed = registry.listDevices();
     expect(listed).toHaveLength(1);

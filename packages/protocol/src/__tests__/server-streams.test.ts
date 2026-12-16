@@ -310,4 +310,79 @@ describe("SessionEventLog durable/live split, replay, snapshot fallback, resume 
       ),
     ).toThrow(RangeError);
   });
+
+  test("omits superseded message.created payloads on snapshot, history, and replay while keeping message.deleted tombstones and monotonic seq", async () => {
+    const log = new SessionEventLog({ id: "main", title: "Main", epoch: "ep_del" });
+    log.appendDurable("message.created", {
+      message_id: "msg_user_1",
+      role: "user",
+      origin: "user",
+      parts: [{ type: "text", text: "secret user message" }],
+    });
+    log.appendDurable("message.created", {
+      message_id: "msg_asst_1",
+      role: "assistant",
+      origin: "user",
+      parts: [{ type: "text", text: "assistant reply" }],
+    });
+    log.appendDurable("message.created", {
+      message_id: "msg_queued_1",
+      role: "user",
+      origin: "user",
+      disposition: "queued",
+      parts: [{ type: "text", text: "queued follow-up" }],
+    });
+
+    expect(log.hasMessage("msg_user_1")).toBe(true);
+    expect(log.isMessageDeleted("msg_user_1")).toBe(false);
+    expect(log.isMessageActivelyQueued("msg_queued_1")).toBe(true);
+
+    log.appendDurable("message.updated", { message_id: "msg_queued_1", status: "canceled" });
+    expect(log.isMessageActivelyQueued("msg_queued_1")).toBe(false);
+
+    log.appendDurable("message.deleted", { message_id: "msg_user_1" });
+    expect(log.isMessageDeleted("msg_user_1")).toBe(true);
+    expect(log.getLastSeq()).toBe(5);
+
+    // Snapshot omits superseded msg_user_1 payload while keeping message.deleted tombstone and seq 5.
+    const snap = log.buildSnapshot();
+    expect(snap.last_seq).toBe(5);
+    expect(
+      snap.events.some(
+        (ev) =>
+          ev.event === "message.created" &&
+          "message_id" in ev.data &&
+          ev.data.message_id === "msg_user_1",
+      ),
+    ).toBe(false);
+    expect(
+      snap.events.some(
+        (ev) =>
+          ev.event === "message.deleted" &&
+          "message_id" in ev.data &&
+          ev.data.message_id === "msg_user_1",
+      ),
+    ).toBe(true);
+
+    // History also omits superseded msg_user_1 while returning remaining events and tombstones.
+    const hist = log.getHistory({ limit: 50 });
+    expect(hist.events.map((ev) => ev.data.seq)).toEqual([2, 3, 4, 5]);
+    expect(hist.events.map((ev) => ev.event)).toEqual([
+      "message.created",
+      "message.created",
+      "message.updated",
+      "message.deleted",
+    ]);
+
+    // Replay from seq 0 omits superseded seq 1 while sending seq 2..5 + replay.complete (5 frames total).
+    const replayRes = log.openStream("ep_del:0");
+    const frames = await collectFrames(replayRes, 5);
+    expect(frames.at(-1)?.event).toBe("replay.complete");
+    expect(frames.filter((f) => f.event !== "replay.complete").map((f) => f.id)).toEqual([
+      "ep_del:2",
+      "ep_del:3",
+      "ep_del:4",
+      "ep_del:5",
+    ]);
+  });
 });

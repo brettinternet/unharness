@@ -62,26 +62,27 @@ Design lineage:
 
 ## 2. Endpoint Surface
 
-| Method & Path                    | Required         | Purpose                                                          |
-| -------------------------------- | ---------------- | ---------------------------------------------------------------- |
-| `GET /info`                      | Yes              | Backend identity, protocol version (`usp/1`), capabilities       |
-| `POST /pair`                     | Yes              | Exchange a one-time pairing code for a device credential         |
-| `DELETE /devices/current`        | Yes              | Revoke the calling device's credential                           |
-| `GET /sessions`                  | Yes              | Session index with attention and unread counts                   |
-| `GET /attention`                 | Yes              | All pending approvals and open questions (one-shot fetch)        |
-| `GET /events`                    | Yes              | Backend stream: session summaries + attention events             |
-| `GET /sessions/:id/events`       | Yes              | Session stream: resumable replay + live events                   |
-| `GET /sessions/:id/history`      | Yes              | Page older durable events (`before_seq`, `limit`)                |
-| `POST /sessions/:id/messages`    | Yes              | Send; steer or queue while a run is active; answer a question    |
-| `POST /sessions/:id/read`        | Yes              | Advance the read cursor (syncs badges, acknowledges escalations) |
-| `POST /sessions`                 | `create_session` | Create a session                                                 |
-| `POST /sessions/:id/stop`        | `stop`           | Stop the active run, a subagent or tool, or a queued message     |
-| `POST /approvals/resolve`        | `approvals`      | Resolve one or more approvals with echoed `action_hash`          |
-| `GET /artifacts/:id`             | `artifacts`      | Fetch a full artifact body (ETag, size bounds)                   |
-| `POST /transcribe`               | `voice_stt`      | Upload recorded audio, receive a transcript                      |
-| `POST /push/subscriptions`       | `push`           | Register a Web Push subscription for this device                 |
-| `DELETE /push/subscriptions/:id` | `push`           | Unregister a push subscription                                   |
-| `POST /presence`                 | Optional         | Report ephemeral device focus/visibility for push suppression    |
+| Method & Path                               | Required         | Purpose                                                          |
+| ------------------------------------------- | ---------------- | ---------------------------------------------------------------- |
+| `GET /info`                                 | Yes              | Backend identity, protocol version (`usp/1`), capabilities       |
+| `POST /pair`                                | Yes              | Exchange a one-time pairing code for a device credential         |
+| `DELETE /devices/current`                   | Yes              | Revoke the calling device's credential                           |
+| `GET /sessions`                             | Yes              | Session index with attention and unread counts                   |
+| `GET /attention`                            | Yes              | All pending approvals and open questions (one-shot fetch)        |
+| `GET /events`                               | Yes              | Backend stream: session summaries + attention events             |
+| `GET /sessions/:id/events`                  | Yes              | Session stream: resumable replay + live events                   |
+| `GET /sessions/:id/history`                 | Yes              | Page older durable events (`before_seq`, `limit`)                |
+| `POST /sessions/:id/messages`               | Yes              | Send; steer or queue while a run is active; answer a question    |
+| `DELETE /sessions/:id/messages/:message_id` | `delete_message` | Permanently remove a settled message from the session timeline   |
+| `POST /sessions/:id/read`                   | Yes              | Advance the read cursor (syncs badges, acknowledges escalations) |
+| `POST /sessions`                            | `create_session` | Create a session                                                 |
+| `POST /sessions/:id/stop`                   | `stop`           | Stop the active run, a subagent or tool, or a queued message     |
+| `POST /approvals/resolve`                   | `approvals`      | Resolve one or more approvals with echoed `action_hash`          |
+| `GET /artifacts/:id`                        | `artifacts`      | Fetch a full artifact body (ETag, size bounds)                   |
+| `POST /transcribe`                          | `voice_stt`      | Upload recorded audio, receive a transcript                      |
+| `POST /push/subscriptions`                  | `push`           | Register a Web Push subscription for this device                 |
+| `DELETE /push/subscriptions/:id`            | `push`           | Unregister a push subscription                                   |
+| `POST /presence`                            | Optional         | Report ephemeral device focus/visibility for push suppression    |
 
 ### Capability Negotiation (`GET /info`)
 
@@ -109,6 +110,7 @@ Backends declare what they support; the client hides controls for anything absen
         "questions": true,
         "artifacts": true,
         "voice_stt": true,
+        "delete_message": true,
         "push": { "vapid_public_key": "BExamplePublicKey...", "sealed_previews": true }
     }
 }
@@ -152,7 +154,9 @@ approve an action.
 | `send`    | Messages (including question answers and commands), stop, transcription, and session creation            |
 | `approve` | `POST /approvals/resolve`                                                                                |
 
-`GET /info` and `DELETE /devices/current` accept any valid credential.
+`DELETE /sessions/:id/messages/:message_id` requires **both** `read` and `send` scopes so an
+interactive user credential can remove messages while a `send`-only Shortcut token cannot wipe
+thread history. `GET /info` and `DELETE /devices/current` accept any valid credential.
 
 ### 2.2 Session Index
 
@@ -249,6 +253,7 @@ Durable events (persisted in the session log; all carry `seq`, `ts`, and SSE `id
 | -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `message.created`    | `message_id`, `role` (`user\|assistant\|system`), `origin` (`user\|schedule\|proactive`), `channel?`, `idempotency_key?`, `disposition?` (`started\|steered\|queued\|handled`), `reply_to?`, `option_id?`, `parts[]` |
 | `message.updated`    | `message_id`, `status` (`started\|canceled`)                                                                                                                                                                         |
+| `message.deleted`    | `message_id`                                                                                                                                                                                                         |
 | `run.started`        | `run_id`, `trigger` (`user\|schedule\|event`), `model?`                                                                                                                                                              |
 | `tool.started`       | `tool_call_id`, `name`, `label`, `args_preview`, `run_id?`, `approval_id?`, `subagent_id?`                                                                                                                           |
 | `tool.completed`     | `tool_call_id`, `status` (`ok\|error\|denied\|canceled`), `summary`, `run_id?`, `approval_id?`, `artifact_id?`                                                                                                       |
@@ -327,6 +332,23 @@ is `/name args`: the backend intercepts it whatever the run state, answers with
 `disposition: "handled"`, and replies with a `message.created` of `role: "system"`. Text that
 matches no listed command is a normal message. Commands MUST NOT resolve approvals; that always goes
 through `POST /approvals/resolve` with the echoed hash.
+
+### `DELETE /sessions/:id/messages/:message_id`
+
+Permanently removes a settled durable message (`assistant`, `user`, or `system`, including canceled
+queued messages and handled slash commands) from the session timeline across all connected clients.
+
+- Capability-gated by `delete_message` in `GET /info` and user-initiated only; requires an
+  authenticated credential holding both `read` and `send` scopes.
+- Appends a durable `message.deleted` (`{"message_id": "..."}`) tombstone event without mutating
+  historical `seq` rows, and returns `204 No Content` (idempotent if already removed).
+- Returns `404 not_found` for unknown sessions or messages, and `409 run_active` if the target is
+  an active queued message that has not been canceled or started yet.
+- Backends omit superseded `message.created` (and `message.updated`) payloads for deleted messages
+  from `session.snapshot`, `GET /sessions/:id/history`, and SSE replay while keeping `message.deleted`
+  tombstones and strictly monotonic `seq` numbers.
+- Removes the message from the UI timeline without rewriting immutable backend transcripts or LLM
+  memory unless a backend explicitly supports it.
 
 ### `POST /sessions/:id/stop`
 

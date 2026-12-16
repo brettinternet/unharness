@@ -164,6 +164,8 @@ export type AuthResult =
 export interface AuthenticateRequestOptions {
   /** Required scope for this endpoint, or `null`/`undefined` if any valid credential suffices. */
   requiredScope?: Scope | null;
+  /** Multiple required scopes (all must be held by the calling credential). */
+  requiredScopes?: readonly Scope[];
   /** Exact allowed origins for cookie-authenticated requests (e.g. `["https://agent.example.ts.net"]`). */
   allowedOrigins?: readonly string[];
   /** Session cookie name (default: `"usp_session"`). */
@@ -677,25 +679,34 @@ export class DeviceRegistry {
       };
     }
 
-    if (
-      options.requiredScope !== undefined &&
-      options.requiredScope !== null &&
-      !hasScope(device, options.requiredScope)
-    ) {
-      const problem = problemDetails(403, "forbidden", {
-        title: "Insufficient Scope",
-        detail: `Credential is missing required scope "${options.requiredScope}"`,
-      });
-      return {
-        ok: false,
-        status: 403,
-        problem,
-        response: () =>
-          problemResponse(403, "forbidden", {
-            title: problem.title,
-            detail: problem.detail,
-          }),
-      };
+    const requiredScopes: Scope[] = [];
+    if (options.requiredScope !== undefined && options.requiredScope !== null) {
+      requiredScopes.push(options.requiredScope);
+    }
+    if (options.requiredScopes !== undefined) {
+      for (const scope of options.requiredScopes) {
+        if (!requiredScopes.includes(scope)) {
+          requiredScopes.push(scope);
+        }
+      }
+    }
+    for (const scope of requiredScopes) {
+      if (!hasScope(device, scope)) {
+        const problem = problemDetails(403, "forbidden", {
+          title: "Insufficient Scope",
+          detail: `Credential is missing required scope "${scope}"`,
+        });
+        return {
+          ok: false,
+          status: 403,
+          problem,
+          response: () =>
+            problemResponse(403, "forbidden", {
+              title: problem.title,
+              detail: problem.detail,
+            }),
+        };
+      }
     }
 
     return { ok: true, device, authMode };

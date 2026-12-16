@@ -1056,3 +1056,238 @@ describe("same-origin PWA bundle serving", () => {
     expect(res.status).toBe(404);
   });
 });
+
+describe("DELETE /sessions/:id/messages/:message_id (UNH-55)", () => {
+  test("enforces delete_message capability, read+send scopes, uniform role removal, active-queue guard, live sync, snapshot/history omission, and SQLite restart persistence", async () => {
+    const dbPath = makeTempDbPath("delete-msg.sqlite");
+    const handle = trackServer(
+      await startReferenceServer({
+        port: 0,
+        dbPath,
+        stepDelayMs: 5,
+        webDistDir: false,
+      }),
+    );
+
+    const fullUser = await pairBearer(handle, "Phone", ["read", "send", "approve"]);
+    const secondDevice = await pairBearer(handle, "Laptop", ["read", "send"]);
+    const sendOnly = await pairBearer(handle, "Shortcut", ["send"]);
+    const readOnly = await pairBearer(handle, "Monitor", ["read"]);
+
+    // 1. GET /info advertises delete_message capability.
+    const infoRes = await fetch(`${handle.url}${USP_BASE_PATH}/info`, {
+      headers: { Authorization: `Bearer ${fullUser.token}` },
+    });
+    expect(infoRes.status).toBe(200);
+    const info = (await infoRes.json()) as InfoResponse;
+    expect(info.capabilities.delete_message).toBe(true);
+
+    const session = handle.hub.getSession("main");
+    if (!session) throw new Error("Expected default main session");
+
+    // Seed user, assistant, handled command, system, and active-queued messages.
+    const userMsg = handle.simulator.appendDurable(session, "message.created", {
+      message_id: "msg_del_user",
+      role: "user",
+      origin: "user",
+      parts: [{ type: "text", text: "sensitive user text" }],
+    });
+    const asstMsg = handle.simulator.appendDurable(session, "message.created", {
+      message_id: "msg_del_asst",
+      role: "assistant",
+      origin: "user",
+      parts: [{ type: "text", text: "noisy assistant reply" }],
+    });
+    const cmdMsg = handle.simulator.appendDurable(session, "message.created", {
+      message_id: "msg_del_cmd",
+      role: "user",
+      origin: "user",
+      disposition: "handled",
+      parts: [{ type: "text", text: "/status" }],
+    });
+    const sysMsg = handle.simulator.appendDurable(session, "message.created", {
+      message_id: "msg_del_sys",
+      role: "system",
+      origin: "user",
+      parts: [{ type: "text", text: "Status: idle" }],
+    });
+    handle.simulator.appendDurable(session, "message.created", {
+      message_id: "msg_del_queued",
+      role: "user",
+      origin: "user",
+      disposition: "queued",
+      parts: [{ type: "text", text: "queued follow-up" }],
+    });
+    const baselineSeq = session.getLastSeq();
+    const epoch = session.getEpoch();
+
+    // 2. Auth and scope enforcement: unauthenticated 401; send-only and read-only 403 forbidden.
+    const unauthRes = await fetch(
+      `${handle.url}${USP_BASE_PATH}/sessions/main/messages/msg_del_user`,
+      { method: "DELETE" },
+    );
+    expect(unauthRes.status).toBe(401);
+
+    const sendOnlyRes = await fetch(
+      `${handle.url}${USP_BASE_PATH}/sessions/main/messages/msg_del_user`,
+      {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${sendOnly.token}` },
+      },
+    );
+    expect(sendOnlyRes.status).toBe(403);
+    expect(((await sendOnlyRes.json()) as { code: string }).code).toBe("forbidden");
+
+    const readOnlyRes = await fetch(
+      `${handle.url}${USP_BASE_PATH}/sessions/main/messages/msg_del_user`,
+      {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${readOnly.token}` },
+      },
+    );
+    expect(readOnlyRes.status).toBe(403);
+    expect(((await readOnlyRes.json()) as { code: string }).code).toBe("forbidden");
+
+    // 3. Unknown session / unknown message -> 404; active queued message -> 409 run_active.
+    const badSessRes = await fetch(
+      `${handle.url}${USP_BASE_PATH}/sessions/missing/messages/msg_del_user`,
+      { method: "DELETE", headers: { Authorization: `Bearer ${fullUser.token}` } },
+    );
+    expect(badSessRes.status).toBe(404);
+
+    const badMsgRes = await fetch(
+      `${handle.url}${USP_BASE_PATH}/sessions/main/messages/msg_nonexistent`,
+      { method: "DELETE", headers: { Authorization: `Bearer ${fullUser.token}` } },
+    );
+    expect(badMsgRes.status).toBe(404);
+
+    const queuedRes = await fetch(
+      `${handle.url}${USP_BASE_PATH}/sessions/main/messages/msg_del_queued`,
+      { method: "DELETE", headers: { Authorization: `Bearer ${fullUser.token}` } },
+    );
+    expect(queuedRes.status).toBe(409);
+    expect(((await queuedRes.json()) as { code: string }).code).toBe("run_active");
+
+    // Once canceled, the queued message can be removed cleanly.
+    handle.simulator.appendDurable(session, "message.updated", {
+      message_id: "msg_del_queued",
+      status: "canceled",
+    });
+
+    // 4. Open two live SSE clients to verify cross-device durable message.deleted sync.
+    const streamA = collectSseUntil(
+      `${handle.url}${USP_BASE_PATH}/sessions/main/events`,
+      {
+        Authorization: `Bearer ${fullUser.token}`,
+        "Last-Event-ID": `${epoch}:${baselineSeq}`,
+      },
+      (frames) => frames.filter((f) => f.event === "message.deleted").length >= 5,
+    );
+    const streamB = collectSseUntil(
+      `${handle.url}${USP_BASE_PATH}/sessions/main/events`,
+      {
+        Authorization: `Bearer ${secondDevice.token}`,
+        "Last-Event-ID": `${epoch}:${baselineSeq}`,
+      },
+      (frames) => frames.filter((f) => f.event === "message.deleted").length >= 5,
+    );
+
+    // Wait briefly so streams attach before deletions broadcast live.
+    await Bun.sleep(25);
+
+    const targetIds = [
+      userMsg.data.message_id,
+      asstMsg.data.message_id,
+      cmdMsg.data.message_id,
+      sysMsg.data.message_id,
+      "msg_del_queued",
+    ];
+    for (const id of targetIds) {
+      const delRes = await fetch(`${handle.url}${USP_BASE_PATH}/sessions/main/messages/${id}`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${secondDevice.token}` },
+      });
+      expect(delRes.status).toBe(204);
+    }
+
+    // Idempotent repeat DELETE returns 204 without appending a duplicate tombstone.
+    const seqBeforeRepeat = session.getLastSeq();
+    const repeatRes = await fetch(
+      `${handle.url}${USP_BASE_PATH}/sessions/main/messages/msg_del_user`,
+      {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${fullUser.token}` },
+      },
+    );
+    expect(repeatRes.status).toBe(204);
+    expect(session.getLastSeq()).toBe(seqBeforeRepeat);
+
+    const [framesA, framesB] = await Promise.all([streamA, streamB]);
+    for (const frames of [framesA, framesB]) {
+      const deleted = frames.filter((f) => f.event === "message.deleted");
+      expect(deleted).toHaveLength(5);
+      for (const frame of deleted) {
+        expect(frame.id).toBeDefined();
+      }
+      expect(deleted.map((f) => (JSON.parse(f.data) as { message_id: string }).message_id)).toEqual(
+        targetIds,
+      );
+    }
+
+    // 5. History & cold snapshot omit all deleted message.created payloads while keeping monotonic seq.
+    const historyRes = await fetch(
+      `${handle.url}${USP_BASE_PATH}/sessions/main/history?limit=100`,
+      {
+        headers: { Authorization: `Bearer ${fullUser.token}` },
+      },
+    );
+    expect(historyRes.status).toBe(200);
+    const history = (await historyRes.json()) as HistoryResponse;
+    for (const id of targetIds) {
+      expect(
+        history.events.some(
+          (ev) =>
+            ev.event === "message.created" && "message_id" in ev.data && ev.data.message_id === id,
+        ),
+      ).toBe(false);
+      expect(
+        history.events.some(
+          (ev) =>
+            ev.event === "message.deleted" && "message_id" in ev.data && ev.data.message_id === id,
+        ),
+      ).toBe(true);
+    }
+
+    // 6. Restart server against the same SQLite DB: seq, epoch, and omission persist cleanly.
+    const lastSeqBeforeRestart = session.getLastSeq();
+    handle.stop();
+    const restarted = trackServer(
+      await startReferenceServer({
+        port: 0,
+        dbPath,
+        stepDelayMs: 5,
+        webDistDir: false,
+      }),
+    );
+
+    const snapFrames = await collectSseUntil(
+      `${restarted.url}${USP_BASE_PATH}/sessions/main/events`,
+      { Authorization: `Bearer ${fullUser.token}` },
+      (frames) => frames.some((f) => f.event === "replay.complete"),
+    );
+    const snapFrame = snapFrames.find((f) => f.event === "session.snapshot");
+    expect(snapFrame).toBeDefined();
+    const snap = JSON.parse(snapFrame?.data ?? "{}") as {
+      epoch: string;
+      last_seq: number;
+      events: Array<{ event: string; data: { message_id?: string } }>;
+    };
+    expect(snap.epoch).toBe(epoch);
+    expect(snap.last_seq).toBe(lastSeqBeforeRestart);
+    for (const id of targetIds) {
+      expect(
+        snap.events.some((ev) => ev.event === "message.created" && ev.data.message_id === id),
+      ).toBe(false);
+    }
+  });
+});

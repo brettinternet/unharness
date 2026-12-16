@@ -493,7 +493,19 @@ describe("USP SSE events: durable vs live, unknown tolerance, and strict known v
       expect(sessionUpdated.value.durable).toBe(false);
     }
 
-    expect(Object.keys(ALL_EVENT_SCHEMAS).length).toBe(22);
+    expect(Object.keys(ALL_EVENT_SCHEMAS).length).toBe(23);
+
+    const messageDeleted = parseSessionStreamEvent("message.deleted", {
+      seq: 15,
+      ts: VALID_TS,
+      message_id: "msg_deleted_1",
+    });
+    expect(messageDeleted.ok).toBe(true);
+    if (messageDeleted.ok) {
+      expect(messageDeleted.value.known).toBe(true);
+      expect(messageDeleted.value.durable).toBe(true);
+    }
+    expect(parseSessionStreamEvent("message.deleted", { seq: 15, ts: VALID_TS }).ok).toBe(false);
   });
 });
 

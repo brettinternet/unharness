@@ -173,3 +173,17 @@ export const LayersIcon = (p: IconProps) => (
     <path d="M3 17l9 5 9-5" />
   </Svg>
 );
+export const MoreHorizontalIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <circle cx="5.5" cy="12" r="1.25" fill="currentColor" stroke="none" />
+    <circle cx="12" cy="12" r="1.25" fill="currentColor" stroke="none" />
+    <circle cx="18.5" cy="12" r="1.25" fill="currentColor" stroke="none" />
+  </Svg>
+);
+export const TrashIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M4 7h16" />
+    <path d="M9.5 7V4.75A1.25 1.25 0 0 1 10.75 3.5h2.5A1.25 1.25 0 0 1 14.5 4.75V7" />
+    <path d="M6.5 7l.8 11.5a2 2 0 0 0 2 1.85h5.4a2 2 0 0 0 2-1.85L17.5 7" />
+  </Svg>
+);

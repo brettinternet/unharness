@@ -461,6 +461,29 @@ export function generateOpenApiDocument(): JsonObject {
           },
         },
       },
+      "/sessions/{id}/messages/{message_id}": {
+        delete: {
+          operationId: "deleteMessage",
+          summary: "Permanently remove a settled message from the session timeline",
+          parameters: [
+            sessionIdParam,
+            {
+              name: "message_id",
+              in: "path",
+              required: true,
+              description: "Opaque message identifier to remove from the timeline",
+              schema: { type: "string", minLength: 1 },
+            },
+          ],
+          responses: {
+            "204": { description: "Message removed from the timeline" },
+            "404": problemErrorResponse("Session or message not found"),
+            "409": problemErrorResponse("Queued message must be canceled before removal"),
+            "501": problemErrorResponse("delete_message capability unsupported"),
+            ...defaultAuthErrors,
+          },
+        },
+      },
       "/sessions/{id}/read": {
         post: {
           operationId: "advanceReadCursor",

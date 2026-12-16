@@ -106,6 +106,9 @@ export class SessionEventLog {
   private readonly onAttentionEvent?: SessionEventLogOptions["onAttentionEvent"];
 
   private readonly events: KnownDurableEventEnvelope[] = [];
+  private readonly createdMessageIds = new Set<string>();
+  private readonly deletedMessageIds = new Set<string>();
+  private readonly queuedMessageIds = new Set<string>();
   private readonly activeRuns = new Map<string, ActiveRun>();
   private readonly messagePartials = new Map<string, MessagePartialEvent>();
   private readonly toolProgress = new Map<string, ToolProgressEvent>();
@@ -189,6 +192,25 @@ export class SessionEventLog {
 
   getActiveRuns(): ActiveRun[] {
     return Array.from(this.activeRuns.values(), (run) => ({ ...run }));
+  }
+
+  hasMessage(messageId: string): boolean {
+    return this.createdMessageIds.has(messageId);
+  }
+
+  isMessageDeleted(messageId: string): boolean {
+    return this.deletedMessageIds.has(messageId);
+  }
+
+  isMessageActivelyQueued(messageId: string): boolean {
+    return this.queuedMessageIds.has(messageId);
+  }
+
+  private isSupersededByDelete(envelope: KnownDurableEventEnvelope): boolean {
+    if (envelope.event === "message.created" || envelope.event === "message.updated") {
+      return this.deletedMessageIds.has(envelope.data.message_id);
+    }
+    return false;
   }
 
   /** Update mutable session metadata (title/status) and broadcast non-durable `session.updated`. */
@@ -285,6 +307,22 @@ export class SessionEventLog {
         break;
       }
       case "message.created": {
+        this.createdMessageIds.add(envelope.data.message_id);
+        this.messagePartials.delete(envelope.data.message_id);
+        if (envelope.data.disposition === "queued") {
+          this.queuedMessageIds.add(envelope.data.message_id);
+        }
+        break;
+      }
+      case "message.updated": {
+        if (envelope.data.status === "started" || envelope.data.status === "canceled") {
+          this.queuedMessageIds.delete(envelope.data.message_id);
+        }
+        break;
+      }
+      case "message.deleted": {
+        this.deletedMessageIds.add(envelope.data.message_id);
+        this.queuedMessageIds.delete(envelope.data.message_id);
         this.messagePartials.delete(envelope.data.message_id);
         break;
       }
@@ -404,8 +442,10 @@ export class SessionEventLog {
   getHistory(query: HistoryQuery = {}): HistoryResponse {
     const limit = Math.max(1, Math.min(200, query.limit ?? 50));
     const beforeSeq = query.before_seq;
-    const filtered =
-      beforeSeq === undefined ? this.events : this.events.filter((ev) => ev.data.seq < beforeSeq);
+    const filtered = this.events.filter(
+      (ev) =>
+        (beforeSeq === undefined || ev.data.seq < beforeSeq) && !this.isSupersededByDelete(ev),
+    );
 
     if (filtered.length <= limit) {
       return {
@@ -423,10 +463,11 @@ export class SessionEventLog {
 
   /** Synthesize a `session.snapshot` payload as of `last_seq` without mutating the durable log. */
   buildSnapshot(eventLimit = this.snapshotEventLimit): SessionSnapshotEvent {
+    const visibleEvents = this.events.filter((ev) => !this.isSupersededByDelete(ev));
     const recentEvents =
-      this.events.length <= eventLimit
-        ? this.events
-        : this.events.slice(this.events.length - eventLimit);
+      visibleEvents.length <= eventLimit
+        ? visibleEvents
+        : visibleEvents.slice(visibleEvents.length - eventLimit);
 
     return {
       epoch: this.epoch,
@@ -448,6 +489,9 @@ export class SessionEventLog {
     this.lastSeq = 0;
     this.readSeq = 0;
     this.events.length = 0;
+    this.createdMessageIds.clear();
+    this.deletedMessageIds.clear();
+    this.queuedMessageIds.clear();
     this.activeRuns.clear();
     this.messagePartials.clear();
     this.toolProgress.clear();
@@ -505,7 +549,7 @@ export class SessionEventLog {
     const replay = this.canReplay(lastEventId);
     if (replay.ok) {
       for (const envelope of this.events) {
-        if (envelope.data.seq > replay.seq) {
+        if (envelope.data.seq > replay.seq && !this.isSupersededByDelete(envelope)) {
           handle.send(envelope.event, envelope.data, formatEventId(this.epoch, envelope.data.seq));
         }
       }

@@ -32,7 +32,7 @@ const durableFields = {
 };
 
 // ---------------------------------------------------------------------------
-// Durable session events (14)
+// Durable session events (15)
 // ---------------------------------------------------------------------------
 
 export const MessageCreatedEventSchema = z.looseObject({
@@ -55,6 +55,12 @@ export const MessageUpdatedEventSchema = z.looseObject({
   status: MessageQueueStatusSchema,
 });
 export type MessageUpdatedEvent = z.infer<typeof MessageUpdatedEventSchema>;
+
+export const MessageDeletedEventSchema = z.looseObject({
+  ...durableFields,
+  message_id: NonEmptyStringSchema,
+});
+export type MessageDeletedEvent = z.infer<typeof MessageDeletedEventSchema>;
 
 export const RunTriggerSchema = z.enum(["user", "schedule", "event"]);
 export type RunTrigger = z.infer<typeof RunTriggerSchema>;
@@ -188,6 +194,7 @@ export type MarkerCreatedEvent = z.infer<typeof MarkerCreatedEventSchema>;
 export const DURABLE_EVENT_SCHEMAS = {
   "message.created": MessageCreatedEventSchema,
   "message.updated": MessageUpdatedEventSchema,
+  "message.deleted": MessageDeletedEventSchema,
   "run.started": RunStartedEventSchema,
   "tool.started": ToolStartedEventSchema,
   "tool.completed": ToolCompletedEventSchema,
@@ -211,6 +218,7 @@ export type DurableEventDataMap = {
 export const KnownDurableEventEnvelopeSchema = z.discriminatedUnion("event", [
   z.looseObject({ event: z.literal("message.created"), data: MessageCreatedEventSchema }),
   z.looseObject({ event: z.literal("message.updated"), data: MessageUpdatedEventSchema }),
+  z.looseObject({ event: z.literal("message.deleted"), data: MessageDeletedEventSchema }),
   z.looseObject({ event: z.literal("run.started"), data: RunStartedEventSchema }),
   z.looseObject({ event: z.literal("tool.started"), data: ToolStartedEventSchema }),
   z.looseObject({ event: z.literal("tool.completed"), data: ToolCompletedEventSchema }),
@@ -332,7 +340,7 @@ export const LIVE_AND_CONTROL_EVENT_SCHEMAS = {
 
 export type LiveOrControlEventType = keyof typeof LIVE_AND_CONTROL_EVENT_SCHEMAS;
 
-/** All 22 canonical USP SSE event schemas (used for per-event JSON Schema generation). */
+/** All 23 canonical USP SSE event schemas (used for per-event JSON Schema generation). */
 export const ALL_EVENT_SCHEMAS = {
   ...DURABLE_EVENT_SCHEMAS,
   ...LIVE_AND_CONTROL_EVENT_SCHEMAS,

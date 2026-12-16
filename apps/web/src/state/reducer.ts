@@ -395,6 +395,22 @@ export function applyDurableEventToThread(
       }
       break;
     }
+    case "message.deleted": {
+      const data = envelope.data;
+      const msgId =
+        "message_id" in data && typeof data.message_id === "string" ? data.message_id : undefined;
+      if (msgId !== undefined) {
+        drafts = omitKey(drafts, msgId);
+        messageStatuses = omitKey(messageStatuses, msgId);
+        if (optimisticMessages.length > 0) {
+          const filtered = optimisticMessages.filter((opt) => opt.messageId !== msgId);
+          if (filtered.length !== optimisticMessages.length) {
+            optimisticMessages = filtered;
+          }
+        }
+      }
+      break;
+    }
     case "run.started": {
       const data = envelope.data;
       if (
@@ -489,6 +505,12 @@ export function deriveDockItems(state: ReducibleBackendState): DockItem[] {
   if (activeThread) {
     const runningSubagents = new Map<string, string>();
     const queuedMessages: Array<{ id: string; title: string }> = [];
+    const deletedMessageIds = new Set<string>();
+    for (const env of activeThread.events) {
+      if (env.event === "message.deleted" && "message_id" in env.data) {
+        deletedMessageIds.add(String(env.data.message_id));
+      }
+    }
 
     for (const env of activeThread.events) {
       if (env.event === "subagent.started" && "subagent_id" in env.data) {
@@ -506,7 +528,7 @@ export function deriveDockItems(state: ReducibleBackendState): DockItem[] {
       ) {
         const msgId = String(env.data.message_id);
         const status = activeThread.messageStatuses[msgId];
-        if (status !== "started" && status !== "canceled") {
+        if (!deletedMessageIds.has(msgId) && status !== "started" && status !== "canceled") {
           const textPart =
             "parts" in env.data && Array.isArray(env.data.parts)
               ? env.data.parts.find(

@@ -282,6 +282,33 @@ export async function sendSessionMessage(
   return parsed.data;
 }
 
+export async function deleteSessionMessage(
+  origin: string,
+  sessionId: string,
+  messageId: string,
+  fetchFn: FetchLike = fetch,
+): Promise<void> {
+  const url = buildHomeEndpoint(
+    origin,
+    `/sessions/${encodeURIComponent(sessionId)}/messages/${encodeURIComponent(messageId)}`,
+  );
+  const response = await fetchFn(url, {
+    method: "DELETE",
+    credentials: "same-origin",
+    headers: { Accept: "application/json" },
+  });
+
+  if (!response.ok) {
+    const problem = await readProblem(response);
+    throw new UspApiError(
+      response.status,
+      problem?.code ?? "delete_message_failed",
+      problem?.detail ?? problem?.title ?? `Delete message failed (HTTP ${response.status})`,
+      problem,
+    );
+  }
+}
+
 export async function stopSessionWork(
   origin: string,
   sessionId: string,

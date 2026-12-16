@@ -76,10 +76,12 @@ Mobile                               Desktop (>1 session + artifact open)
 ## 3. Thread
 
 - **Prose first:** Assistant responses take visual priority and run full-width without a bubble,
-  with quiet clean-copy (plain + rich text), raw Markdown copy, quote-reply, native Share (when
-  supported by the platform), and timestamp actions underneath. Selecting assistant prose also
-  surfaces a quiet Quote pill that inserts a Markdown blockquote into the composer and focuses it
-  for fast follow-up steering. Markdown supports nested ordered/unordered lists, GFM task lists
+  with a lean action row underneath: quiet clean-copy (plain + rich text), quote-reply, an anchored
+  `⋯` overflow menu (`Copy as Markdown`, native `Share` when supported, and destructive-tinted
+  `Remove from thread` when the backend advertises `delete_message`), and timestamp (artifact-only
+  assistant messages omit Copy/Quote and still expose `⋯` and timestamp). Selecting assistant prose
+  also surfaces a quiet Quote pill that inserts a Markdown blockquote into the composer and focuses
+  it for fast follow-up steering. Markdown supports nested ordered/unordered lists, GFM task lists
   (`- [ ]` / `- [x]`), GitHub-style callouts (`> [!NOTE]`, `> [!TIP]`, `> [!WARNING]`), and
   column-aligned tables with Copy CSV/TSV actions and a horizontal-scroll affordance on narrow
   screens, while strictly enforcing zero raw HTML and zero remote requests. Fenced code blocks (and
@@ -91,7 +93,13 @@ Mobile                               Desktop (>1 session + artifact open)
   syntax error. Fenced `mermaid` blocks lazy-load Mermaid offscreen, convert the sanitized SVG to a
   Blob URL, and display strictly through `<img src="blob:...">` (never inline `<svg>`) with
   tap-to-lightbox zoom and download, and graceful source fallback on syntax error. User messages are
-  compact, right-aligned bubbles.
+  compact, right-aligned bubbles with no permanent toolbar; desktop reveals a quiet `⋯` trigger on
+  hover/`focus-within` (`Copy`, `Remove from thread`) and mobile toggles a compact action bar
+  (`Copy`, `Remove from thread`, and timestamp) on tap without interfering with native text
+  selection. System and handled slash-command rows expose the same quiet hover/`focus-within` and
+  tap-to-reveal actions. Removing a message removes it live and across reload on every connected
+  device, drops it from in-thread search, and removes artifacts and links referenced exclusively by
+  that message from the session Artifacts & Links index.
 - **Day dividers & full timestamps:** Quiet centered day dividers (`Today`, `Yesterday`, or a
   formatted local date) separate multi-day history, and messages expose full local date-and-time
   timestamps on hover and to assistive tech.
