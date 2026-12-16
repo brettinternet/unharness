@@ -31,6 +31,7 @@ const SHORTCUTS: [string, string][] = [
   ["Send as steer", "Opt+Enter"],
   ["Stop run", "Cmd+."],
   ["Commands", "/"],
+  ["Search thread", "Cmd+F"],
   ["Switch session", "Cmd+K"],
 ];
 

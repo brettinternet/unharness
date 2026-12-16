@@ -249,3 +249,15 @@
 .thread-scroll-container {
   overflow-anchor: none;
 }
+
+.thread-row {
+  transition:
+    background-color var(--duration-state) var(--ease-state),
+    box-shadow var(--duration-state) var(--ease-state);
+}
+
+[data-search-highlighted="true"] {
+  border-radius: 0.75rem;
+  background-color: var(--accent-subtle);
+  box-shadow: 0 0 0 2px var(--accent);
+}

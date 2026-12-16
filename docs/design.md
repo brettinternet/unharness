@@ -43,13 +43,13 @@ Mobile                               Desktop (>1 session + artifact open)
   fills the screen above them. On desktop it is a centered reading column, with artifacts opening in
   a drawer beside it (or full-screen on expand).
 - **Minimal header & unified left navigation:** The top bar holds only the navigation toggle on the
-  left (with an unread/attention dot when collapsed) and the active session title. On mobile the
-  toggle opens a slide-over left drawer; on desktop it collapses or expands the left sidebar
-  (persisted locally). Sessions appear in the drawer/sidebar only when the backend lists more than
-  one, with `Cmd+K` for quick switching, pinned sessions first (client-local), then recency, and a
-  small inline dot for work in progress without reordering rows. Settings lives in the drawer/sidebar
-  footer and opens a dedicated grouped Settings view (Appearance, Notifications, Connection,
-  Shortcuts on desktop, and confirmed device unpairing).
+  left (with an unread/attention dot when collapsed), the active session title, and a quiet search
+  trigger on the right. On mobile the toggle opens a slide-over left drawer; on desktop it collapses
+  or expands the left sidebar (persisted locally). Sessions appear in the drawer/sidebar only when
+  the backend lists more than one, with `Cmd+K` for quick switching, pinned sessions first
+  (client-local), then recency, and a small inline dot for work in progress without reordering rows.
+  Settings lives in the drawer/sidebar footer and opens a dedicated grouped Settings view
+  (Appearance, Notifications, Connection, Shortcuts on desktop, and confirmed device unpairing).
 - **Empty and loading states carry no copy.** An empty thread is the composer. A cached thread
   renders at once and reconciles underneath; there are no skeletons or full-screen spinners.
 
@@ -84,6 +84,12 @@ briefing`) so unsolicited content is never mistaken for a reply. Messages that a
   first: the system share sheet, or a prefilled `mailto:` / `sms:` link when the draft names a
   channel. Copy and inline edit sit beside it.
 - **Older history pages in on scroll** with no jump in position.
+- **In-thread search:** `Cmd+F` on desktop or the header search button on desktop and mobile opens a
+  compact privacy-local search bar directly under the header. Queries match user and assistant
+  messages, artifact titles, and activity summaries case-insensitively with a match count and
+  previous/next stepping (`Shift+Enter` / `Enter`). Jumping to a match scrolls the target row into
+  view—loading older paginated history on demand when needed—and highlights it briefly without
+  breaking pin-to-end when dismissed. `Esc` closes search without stopping an active run.
 
 ## 4. Dock
 
@@ -211,6 +217,7 @@ ordinary state, not an error screen.
 | `Opt+Enter`   | Queue a follow-up                                    |
 | `Cmd+.`       | Stop the run                                         |
 | `/`           | List commands (at the start of the composer)         |
+| `Cmd+F`       | Search in thread                                     |
 | `Cmd+K`       | Switch session (when there is more than one)         |
 | `↑` / `↓`     | Move through Needs You items when the dock has focus |
 | `Esc`         | Close an overlay; never stops a run                  |

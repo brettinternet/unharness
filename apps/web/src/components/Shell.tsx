@@ -1,14 +1,21 @@
 import type { QuestionRequest } from "@unharness/protocol";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { fetchSessionHistory } from "../lib/api";
+import { searchTimelineRows, stepSearchIndex, type ThreadSearchMatch } from "../lib/search";
 import { countNeedsYouBySession, orderSessions } from "../lib/sessions";
 import { savePersistedBackend } from "../lib/storage";
-import type { ArtifactRef } from "../lib/timeline";
+import { type ArtifactRef, buildSettledTimeline } from "../lib/timeline";
 import { type BackendState, toPersistedBackendRecord, useAppStore } from "../state/store";
 import { Composer } from "./Composer";
 import { Dock } from "./Dock";
-import { ArrowDownIcon, MenuIcon, SidebarIcon } from "./Icons";
+import { ArrowDownIcon, MenuIcon, SearchIcon, SidebarIcon } from "./Icons";
 import { SessionDrawer, SessionPalette, SessionSidebar } from "./SessionSwitcher";
-import { ThreadView } from "./ThreadView";
+import { ThreadSearchBar } from "./ThreadSearchBar";
+import { type ThreadSearchTarget, ThreadView } from "./ThreadView";
+
+const EMPTY_SEARCH_MATCHES: ThreadSearchMatch[] = [];
+const SEARCH_HISTORY_PAGE_LIMIT = 100;
+const MAX_SEARCH_HISTORY_PAGES = 25;
 
 const ArtifactViewer = lazy(() =>
   import("./ArtifactViewer").then((m) => ({ default: m.ArtifactViewer })),
@@ -38,6 +45,13 @@ export function Shell({
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchFocusSeq, setSearchFocusSeq] = useState(0);
+  const [activeMatchRowKey, setActiveMatchRowKey] = useState<string | null>(null);
+  const [searchJumpSeq, setSearchJumpSeq] = useState(0);
+  const [loadingOlderForSearch, setLoadingOlderForSearch] = useState(false);
+  const searchLoadGenerationRef = useRef(0);
   const [openArtifact, setOpenArtifact] = useState<{
     artifact: ArtifactRef;
     fullscreen?: boolean;
@@ -147,6 +161,178 @@ export function Shell({
   const isRunActive = hasActiveRuns || activeSession?.status === "working";
   const canSend = backend.scopes.includes("send");
   const canApprove = backend.scopes.includes("approve") && backend.capabilities.approvals !== false;
+
+  const settledResult = useMemo(
+    () => buildSettledTimeline(activeThread?.events ?? [], activeThread?.messageStatuses),
+    [activeThread?.events, activeThread?.messageStatuses],
+  );
+
+  const searchMatches = useMemo(
+    () =>
+      searchOpen
+        ? searchTimelineRows(settledResult.rows, searchQuery, settledResult.artifacts)
+        : EMPTY_SEARCH_MATCHES,
+    [searchOpen, searchQuery, settledResult.artifacts, settledResult.rows],
+  );
+
+  const activeSearchIndex = useMemo(() => {
+    if (searchMatches.length === 0) return -1;
+    if (activeMatchRowKey !== null) {
+      const idx = searchMatches.findIndex((m) => m.rowKey === activeMatchRowKey);
+      if (idx !== -1) return idx;
+    }
+    return searchMatches.length - 1;
+  }, [activeMatchRowKey, searchMatches]);
+
+  const activeSearchTarget = useMemo<ThreadSearchTarget | null>(() => {
+    if (!searchOpen || activeSearchIndex < 0) return null;
+    const match = searchMatches[activeSearchIndex];
+    if (!match) return null;
+    return { rowKey: match.rowKey, seq: searchJumpSeq };
+  }, [activeSearchIndex, searchJumpSeq, searchMatches, searchOpen]);
+
+  const handleOpenSearch = useCallback(() => {
+    setSearchOpen(true);
+    setSearchFocusSeq((seq) => seq + 1);
+  }, []);
+
+  const handleCloseSearch = useCallback(() => {
+    searchLoadGenerationRef.current += 1;
+    setSearchOpen(false);
+    setSearchQuery("");
+    setActiveMatchRowKey(null);
+    setLoadingOlderForSearch(false);
+  }, []);
+
+  const handleToggleSearch = useCallback(() => {
+    if (searchOpen) {
+      handleCloseSearch();
+    } else {
+      handleOpenSearch();
+    }
+  }, [handleCloseSearch, handleOpenSearch, searchOpen]);
+
+  const handleSearchQueryChange = useCallback((nextQuery: string) => {
+    searchLoadGenerationRef.current += 1;
+    setLoadingOlderForSearch(false);
+    setSearchQuery(nextQuery);
+    setActiveMatchRowKey(null);
+    setSearchJumpSeq((seq) => seq + 1);
+  }, []);
+
+  const handleLoadOlderForSearch = useCallback(async () => {
+    const query = searchQuery.trim();
+    if (query.length === 0 || loadingOlderForSearch) return;
+
+    const generation = ++searchLoadGenerationRef.current;
+    setLoadingOlderForSearch(true);
+
+    try {
+      const initialThread = useAppStore.getState().backends[backend.backendId]?.threads[sessionId];
+      const initialTimeline = buildSettledTimeline(
+        initialThread?.events ?? [],
+        initialThread?.messageStatuses,
+      );
+      const seenKeys = new Set(
+        searchTimelineRows(initialTimeline.rows, query, initialTimeline.artifacts).map(
+          (m) => m.rowKey,
+        ),
+      );
+
+      for (let page = 0; page < MAX_SEARCH_HISTORY_PAGES; page += 1) {
+        if (searchLoadGenerationRef.current !== generation) return;
+        const currentThread =
+          useAppStore.getState().backends[backend.backendId]?.threads[sessionId];
+        if (!currentThread?.hasMoreHistory) return;
+        const oldestSeq = currentThread.events[0]?.data.seq;
+        if (!oldestSeq || oldestSeq <= 1) return;
+
+        const response = await fetchSessionHistory(backend.origin, sessionId, {
+          beforeSeq: oldestSeq,
+          limit: SEARCH_HISTORY_PAGE_LIMIT,
+        });
+        if (searchLoadGenerationRef.current !== generation) return;
+
+        useAppStore
+          .getState()
+          .prependThreadHistory(backend.backendId, sessionId, response.events, response.has_more);
+
+        const updatedThread =
+          useAppStore.getState().backends[backend.backendId]?.threads[sessionId];
+        const updatedTimeline = buildSettledTimeline(
+          updatedThread?.events ?? [],
+          updatedThread?.messageStatuses,
+        );
+        const allMatches = searchTimelineRows(
+          updatedTimeline.rows,
+          query,
+          updatedTimeline.artifacts,
+        );
+        const newMatches = allMatches.filter((m) => !seenKeys.has(m.rowKey));
+        const newestNewMatch = newMatches.at(-1);
+        if (newestNewMatch) {
+          setActiveMatchRowKey(newestNewMatch.rowKey);
+          setSearchJumpSeq((seq) => seq + 1);
+          return;
+        }
+        if (!response.has_more || response.events.length === 0) {
+          return;
+        }
+      }
+    } catch {
+      // Network/offline failure: keep loaded matches intact.
+    } finally {
+      if (searchLoadGenerationRef.current === generation) {
+        setLoadingOlderForSearch(false);
+      }
+    }
+  }, [backend.backendId, backend.origin, loadingOlderForSearch, searchQuery, sessionId]);
+
+  const handleSearchPrev = useCallback(() => {
+    if (searchMatches.length === 0) {
+      if (activeThread?.hasMoreHistory && !loadingOlderForSearch) {
+        void handleLoadOlderForSearch();
+      }
+      return;
+    }
+    if (activeSearchIndex === 0 && activeThread?.hasMoreHistory && !loadingOlderForSearch) {
+      void handleLoadOlderForSearch();
+      return;
+    }
+    const nextIdx = stepSearchIndex(activeSearchIndex, searchMatches.length, "prev");
+    const target = searchMatches[nextIdx];
+    if (!target) return;
+    setActiveMatchRowKey(target.rowKey);
+    setSearchJumpSeq((seq) => seq + 1);
+  }, [
+    activeSearchIndex,
+    activeThread?.hasMoreHistory,
+    handleLoadOlderForSearch,
+    loadingOlderForSearch,
+    searchMatches,
+  ]);
+
+  const handleSearchNext = useCallback(() => {
+    if (searchMatches.length === 0) return;
+    const nextIdx = stepSearchIndex(activeSearchIndex, searchMatches.length, "next");
+    const target = searchMatches[nextIdx];
+    if (!target) return;
+    setActiveMatchRowKey(target.rowKey);
+    setSearchJumpSeq((seq) => seq + 1);
+  }, [activeSearchIndex, searchMatches]);
+
+  // `Cmd+F` / `Ctrl+F` opens (or focuses) in-thread search on desktop (`docs/design.md` §11).
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (settingsOpen || drawerOpen || paletteOpen || openArtifact !== null) return;
+      if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === "f") {
+        event.preventDefault();
+        handleOpenSearch();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [drawerOpen, handleOpenSearch, openArtifact, paletteOpen, settingsOpen]);
 
   // Keep layout pinned cleanly above the virtual keyboard on iOS Safari (`docs/architecture.md` §5.3).
   useEffect(() => {
@@ -258,9 +444,14 @@ export function Shell({
     setOpenArtifact(null);
   }, []);
 
-  // Close open artifact drawer/sheet when switching backend or session.
+  // Close open artifact drawer/sheet and thread search when switching backend or session.
   useEffect(() => {
     setOpenArtifact(null);
+    searchLoadGenerationRef.current += 1;
+    setSearchOpen(false);
+    setSearchQuery("");
+    setActiveMatchRowKey(null);
+    setLoadingOlderForSearch(false);
   }, [backend.backendId, sessionId]);
 
   return (
@@ -307,8 +498,37 @@ export function Shell({
                 />
               ) : null}
             </div>
+            <button
+              type="button"
+              data-testid="thread-search-button"
+              aria-label="Search thread"
+              aria-expanded={searchOpen}
+              onClick={handleToggleSearch}
+              className="touch-target state-transition -mr-2 ml-auto flex shrink-0 items-center justify-center rounded-xl px-2 text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
+            >
+              <SearchIcon size={18} />
+            </button>
           </div>
         </header>
+
+        {searchOpen ? (
+          <ThreadSearchBar
+            query={searchQuery}
+            matchCount={searchMatches.length}
+            activeIndex={activeSearchIndex}
+            hasMoreHistory={activeThread?.hasMoreHistory === true}
+            loadingOlder={loadingOlderForSearch}
+            focusSeq={searchFocusSeq}
+            suspendGlobalEscape={settingsOpen || drawerOpen || paletteOpen || openArtifact !== null}
+            onQueryChange={handleSearchQueryChange}
+            onPrev={handleSearchPrev}
+            onNext={handleSearchNext}
+            onLoadOlder={() => {
+              void handleLoadOlderForSearch();
+            }}
+            onClose={handleCloseSearch}
+          />
+        ) : null}
 
         {/* Region 1: Thread (fills viewport above dock & composer; empty thread carries no copy) */}
         <div className="relative flex min-h-0 flex-1 flex-col">
@@ -327,6 +547,8 @@ export function Shell({
                 sessionId={sessionId}
                 session={activeSession}
                 thread={activeThread}
+                settledResult={settledResult}
+                searchTarget={activeSearchTarget}
                 pendingApprovals={backend.pendingApprovals}
                 openQuestions={backend.openQuestions}
                 canApprove={canApprove}
