@@ -19,14 +19,17 @@ async function installMockVoiceApis(
   options: {
     supportedTypes: string[];
     denyPermission?: boolean;
+    startDelayMs?: number;
   },
 ): Promise<void> {
   await page.addInitScript(
-    ({ supportedTypes, denyPermission }) => {
+    ({ supportedTypes, denyPermission, startDelayMs }) => {
       const state = {
         stoppedTracks: 0,
         lastMimeType: "",
         startCount: 0,
+        wakeLockRequests: 0,
+        wakeLockReleases: 0,
       };
       (window as unknown as Record<string, unknown>).__voiceMockState = state;
 
@@ -37,6 +40,7 @@ async function installMockVoiceApis(
 
         readonly mimeType: string;
         state: "inactive" | "recording" = "inactive";
+        onstart: (() => void) | null = null;
         ondataavailable: ((event: { data: Blob }) => void) | null = null;
         onstop: (() => void) | null = null;
         onerror: ((event: Event) => void) | null = null;
@@ -47,8 +51,16 @@ async function installMockVoiceApis(
         }
 
         start(): void {
-          this.state = "recording";
           state.startCount += 1;
+          if (startDelayMs > 0) {
+            setTimeout(() => {
+              this.state = "recording";
+              this.onstart?.();
+            }, startDelayMs);
+            return;
+          }
+          this.state = "recording";
+          this.onstart?.();
         }
 
         stop(): void {
@@ -85,8 +97,29 @@ async function installMockVoiceApis(
         configurable: true,
         value: { getUserMedia: mockGetUserMedia },
       });
+
+      Object.defineProperty(navigator, "wakeLock", {
+        configurable: true,
+        value: {
+          request: async () => {
+            state.wakeLockRequests += 1;
+            return {
+              released: false,
+              release: async () => {
+                state.wakeLockReleases += 1;
+              },
+              addEventListener: () => {},
+              removeEventListener: () => {},
+            };
+          },
+        },
+      });
     },
-    { supportedTypes: options.supportedTypes, denyPermission: options.denyPermission ?? false },
+    {
+      supportedTypes: options.supportedTypes,
+      denyPermission: options.denyPermission ?? false,
+      startDelayMs: options.startDelayMs ?? 0,
+    },
   );
 }
 
@@ -277,6 +310,204 @@ describe("E2E: voice recording and send-scoped Shortcut", () => {
         });
         expect(approveRes.status).toBe(403);
         expect(((await approveRes.json()) as { code: string }).code).toBe("forbidden");
+      },
+    );
+  });
+
+  test("preserves failed voice recording across reload for Retry, Replay, Save, and Discard", async () => {
+    let failNextTranscribe = true;
+    let transcribeAttempts = 0;
+
+    await withScenario(
+      browser,
+      {
+        scenario: "fast-stream",
+        serverOptions: { stepDelayMs: 10 },
+        beforeNavigate: async (_server, page) => {
+          await installMockVoiceApis(page, { supportedTypes: ["audio/mp4"] });
+          await page.route("**/usp/v1/transcribe", async (route) => {
+            transcribeAttempts += 1;
+            if (failNextTranscribe) {
+              await route.fulfill({
+                status: 503,
+                contentType: "application/problem+json",
+                body: JSON.stringify({
+                  type: "about:blank",
+                  title: "Service Unavailable",
+                  status: 503,
+                  code: "internal_error",
+                  detail: "STT backend unreachable",
+                }),
+              });
+              return;
+            }
+            await route.continue();
+          });
+        },
+      },
+      async ({ page }) => {
+        const micButton = page.locator('[data-testid="voice-record-button"]');
+        await micButton.waitFor({ state: "visible", timeout: 10000 });
+
+        // 1. Record -> first upload fails -> recovery bar appears with Retry, Play, Save, Discard
+        await micButton.click();
+        await page
+          .locator('[data-testid="voice-stop-button"]')
+          .waitFor({ state: "visible", timeout: 5000 });
+        await page.locator('[data-testid="voice-stop-button"]').click();
+
+        const recovery = page.locator('[data-testid="voice-recovery"]');
+        await recovery.waitFor({ state: "visible", timeout: 5000 });
+        expect(await page.locator('[data-testid="voice-error"]').textContent()).toContain(
+          "Transcription failed (HTTP 503)",
+        );
+        expect(await page.locator('[data-testid="voice-replay-button"]').isVisible()).toBe(true);
+        const downloadLink = page.locator('[data-testid="voice-download-button"]');
+        expect(await downloadLink.getAttribute("download")).toBe("voice-recording.m4a");
+        expect(await downloadLink.getAttribute("href")).toMatch(/^blob:/);
+
+        // Composer remains usable while failed clip is retained.
+        const textarea = page.locator("#composer-input");
+        expect(await textarea.isDisabled()).toBe(false);
+
+        // 2. Reload page -> persisted failed clip restores from IndexedDB without losing audio
+        await page.reload({ waitUntil: "domcontentloaded" });
+        await recovery.waitFor({ state: "visible", timeout: 10000 });
+
+        // 3. Retry succeeds -> transcript lands in composer and recovery bar disappears
+        failNextTranscribe = false;
+        await page.locator('[data-testid="voice-retry-button"]').click();
+        await page.waitForFunction(() => {
+          const el = document.querySelector("#composer-input") as HTMLTextAreaElement | null;
+          return Boolean(el?.value.includes("calendar conflicts"));
+        });
+        await recovery.waitFor({ state: "hidden", timeout: 5000 });
+        expect(transcribeAttempts).toBe(2);
+
+        // 4. Subsequent failure + Discard removes persisted clip across reload
+        failNextTranscribe = true;
+        await micButton.click();
+        await page
+          .locator('[data-testid="voice-stop-button"]')
+          .waitFor({ state: "visible", timeout: 5000 });
+        await page.locator('[data-testid="voice-stop-button"]').click();
+        await recovery.waitFor({ state: "visible", timeout: 5000 });
+
+        await page.locator('[data-testid="voice-discard-button"]').click();
+        await recovery.waitFor({ state: "hidden", timeout: 5000 });
+        await page.waitForFunction(async () => {
+          return await new Promise<boolean>((resolve) => {
+            const req = indexedDB.open("unharness-client");
+            req.onerror = () => resolve(false);
+            req.onsuccess = () => {
+              const db = req.result;
+              const tx = db.transaction(["failedVoice"], "readonly");
+              const countReq = tx.objectStore("failedVoice").count();
+              countReq.onsuccess = () => {
+                db.close();
+                resolve(countReq.result === 0);
+              };
+              countReq.onerror = () => {
+                db.close();
+                resolve(false);
+              };
+            };
+          });
+        });
+
+        await page.reload({ waitUntil: "domcontentloaded" });
+        await micButton.waitFor({ state: "visible", timeout: 10000 });
+        expect(await recovery.isVisible()).toBe(false);
+      },
+    );
+  });
+
+  test("waits for Bluetooth start handoff, manages wake lock, and merges multiple voice takes into one reviewable draft", async () => {
+    let takeNumber = 0;
+
+    await withScenario(
+      browser,
+      {
+        scenario: "fast-stream",
+        serverOptions: { stepDelayMs: 10 },
+        beforeNavigate: async (_server, page) => {
+          await installMockVoiceApis(page, {
+            supportedTypes: ["audio/webm;codecs=opus"],
+            startDelayMs: 120,
+          });
+          await page.route("**/usp/v1/transcribe", async (route) => {
+            takeNumber += 1;
+            await route.fulfill({
+              status: 200,
+              contentType: "application/json",
+              body: JSON.stringify({
+                text: takeNumber === 1 ? "First thought about Unharness." : "Second follow-up.",
+              }),
+            });
+          });
+        },
+      },
+      async ({ page }) => {
+        const micButton = page.locator('[data-testid="voice-record-button"]');
+        await micButton.waitFor({ state: "visible", timeout: 10000 });
+
+        // Take 1: shows starting phase during delayed Bluetooth handoff, then transitions to recording
+        await micButton.click();
+        await page
+          .locator('[data-testid="voice-starting-status"]')
+          .waitFor({ state: "visible", timeout: 5000 });
+        await page
+          .locator('[data-testid="voice-stop-button"]')
+          .waitFor({ state: "visible", timeout: 5000 });
+        await page.locator('[data-testid="voice-stop-button"]').click();
+
+        await page.waitForFunction(() => {
+          const el = document.querySelector("#composer-input") as HTMLTextAreaElement | null;
+          return el?.value === "First thought about Unharness.";
+        });
+
+        // Take 2: appends cleanly without overwriting take 1
+        await micButton.click();
+        await page
+          .locator('[data-testid="voice-stop-button"]')
+          .waitFor({ state: "visible", timeout: 5000 });
+        await page.locator('[data-testid="voice-stop-button"]').click();
+
+        await page.waitForFunction(() => {
+          const el = document.querySelector("#composer-input") as HTMLTextAreaElement | null;
+          return el?.value === "First thought about Unharness. Second follow-up.";
+        });
+
+        // Wake lock was acquired and released for each recording, and tracks stopped cleanly.
+        const mockState = await page.evaluate(
+          () =>
+            (
+              window as unknown as {
+                __voiceMockState: {
+                  wakeLockRequests: number;
+                  wakeLockReleases: number;
+                  stoppedTracks: number;
+                };
+              }
+            ).__voiceMockState,
+        );
+        expect(mockState.wakeLockRequests).toBe(2);
+        expect(mockState.wakeLockReleases).toBe(2);
+        expect(mockState.stoppedTracks).toBeGreaterThanOrEqual(2);
+
+        // Submitting sends merged text-only message with client_context.input = "voice".
+        const msgReqPromise = page.waitForRequest(
+          (req) => req.url().includes("/messages") && req.method() === "POST",
+        );
+        await page.locator('[data-testid="composer-action-button"]').click();
+        const msgPayload = JSON.parse((await msgReqPromise).postData() ?? "{}") as {
+          text?: string;
+          attachments?: unknown[];
+          client_context?: { input?: string };
+        };
+        expect(msgPayload.text).toBe("First thought about Unharness. Second follow-up.");
+        expect(msgPayload.attachments).toBeUndefined();
+        expect(msgPayload.client_context?.input).toBe("voice");
       },
     );
   });

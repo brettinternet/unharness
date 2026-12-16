@@ -189,6 +189,30 @@ Trigger a hands-free or typed prompt directly from the iPhone Action Button over
         ```
 5. Open iOS **Settings -> Action Button -> Shortcut** and choose **Ask Unharness**.
 
+### 4.2 Voice Ramble Variant (Action Button + AirPods → Backend STT)
+
+Apple's **Dictate Text** action stops on thinking pauses and struggles with technical vocabulary. To
+use your own backend STT (`POST /usp/v1/transcribe`) from the iPhone Action Button—including over
+AirPods or a Bluetooth speakerphone—use the same `send`-scoped token:
+
+1. Create a Shortcut named **Voice Note to Unharness**.
+2. Add **Record Audio** (Audio Quality: **Normal**, Start Recording: **Immediately**, Finish
+   Recording: **On Tap**).
+3. Add **Get Contents of URL** to transcribe the M4A clip on your backend:
+    - **URL**: `https://agent.example.ts.net/usp/v1/transcribe`
+    - **Method**: `POST`
+    - **Headers**:
+        - `Authorization`: `Bearer <your send-scoped bearer token>`
+        - `Content-Type`: `audio/mp4`
+    - **Request Body**: **File** -> `Recorded Audio`
+4. Add **Get Dictionary Value** for key `text` from `Contents of URL` -> `Transcript`.
+5. _(Recommended)_ Add **Ask for Input** (Text, Prompt: `Review transcript`, Default Answer:
+   `Transcript`) so you can fix any mangled proper noun before starting an agent run.
+6. Generate a fresh UUIDv7 `idempotency_key` as in §3 and **POST** to
+   `https://agent.example.ts.net/usp/v1/sessions/main/messages` with `text: <Provided Input>` and
+   `client_context: { "device": "mobile", "input": "voice", "timezone": "UTC" }`.
+7. Assign **Voice Note to Unharness** in **Settings -> Action Button -> Shortcut**.
+
 ## 5. Automated Contract Verification
 
 The exact payloads above (plain text share, URL share, base64 JPEG image share, Action Button

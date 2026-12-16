@@ -1,8 +1,9 @@
 /**
  * Canonical strict Content-Security-Policy for the Unharness PWA (`docs/security.md` §5).
  *
- * - Blocks inline scripts, eval, and all third-party script, font, image, and telemetry origins.
- * - Allows `blob:` in `img-src` for local SVG artifact previews rendered through `<img>`.
+ * - Blocks inline scripts, eval, and all third-party script, font, image, media, and telemetry origins.
+ * - Allows `blob:` in `img-src` for local SVG artifact previews rendered through `<img>`, and
+ *   `blob:` in `media-src` for transient local playback of failed voice recordings before retry.
  * - `frame-ancestors` is only valid in HTTP headers, so `STRICT_CSP` (for `<meta>`) omits it
  *   and `STRICT_CSP_HEADER` appends `frame-ancestors 'none'`.
  */
@@ -11,6 +12,7 @@ export const STRICT_CSP_DIRECTIVES = [
   "script-src 'self'",
   "style-src 'self'",
   "img-src 'self' blob:",
+  "media-src 'self' blob:",
   "font-src 'self'",
   "connect-src 'self'",
   "manifest-src 'self'",
