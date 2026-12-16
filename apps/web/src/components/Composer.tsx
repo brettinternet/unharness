@@ -6,6 +6,7 @@ import {
   type PointerEvent,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -54,6 +55,7 @@ export interface ComposerProps {
   onFocus?: () => void;
   onClearScreen?: () => void;
   onDismissReplyTarget?: () => void;
+  onMessageSent?: () => void;
   onReplySent?: (questionId: string) => void;
   onUnauthorized?: () => void;
 }
@@ -68,6 +70,7 @@ export function Composer({
   onFocus,
   onClearScreen,
   onDismissReplyTarget,
+  onMessageSent,
   onReplySent,
   onUnauthorized,
 }: ComposerProps) {
@@ -136,8 +139,8 @@ export function Composer({
     ? Math.min(selectedCommandIdx, matchingCommands.length - 1)
     : 0;
 
-  // Auto-resize composer textarea without layout jump.
-  useEffect(() => {
+  // Auto-resize composer textarea synchronously before paint without layout jump.
+  useLayoutEffect(() => {
     const el = textareaRef.current;
     if (!el) return;
     el.style.height = "auto";
@@ -333,6 +336,9 @@ export function Composer({
           replyTo: replyTarget.question_id,
           onUnauthorized,
         });
+        if (replyTarget.session_id === sessionId) {
+          onMessageSent?.();
+        }
         onReplySent?.(replyTarget.question_id);
         return;
       }
@@ -347,6 +353,7 @@ export function Composer({
         input: inputSource,
         onUnauthorized,
       });
+      onMessageSent?.();
     },
     [
       attachments,
@@ -359,6 +366,7 @@ export function Composer({
       clearComposerAttachments,
       draftInput,
       onClearScreen,
+      onMessageSent,
       onReplySent,
       onUnauthorized,
       replyTarget,

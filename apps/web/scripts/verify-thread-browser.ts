@@ -834,6 +834,196 @@ async function verifyUnreadAndTwoClients(cdp: CdpClient): Promise<void> {
   }
 }
 
+async function verifyMobileSendFollowsScroll(cdp: CdpClient): Promise<void> {
+  console.log(
+    "\n[5/5] Verifying mobile send follows new message through keyboard/composer resize...",
+  );
+
+  const server = await startReferenceServer({
+    port: 0,
+    webDistDir: WEB_DIST_DIR,
+    stepDelayMs: 60,
+  });
+
+  try {
+    const main = server.hub.getSession("main");
+    assert(main, "main session missing");
+    for (let i = 1; i <= 14; i += 1) {
+      server.simulator.appendDurable(main, "message.created", {
+        message_id: `msg_mob_${i}`,
+        role: i % 2 === 1 ? "user" : "assistant",
+        origin: "user",
+        parts: [
+          {
+            type: "text",
+            text: `Mobile scroll test message ${i}: ${"Long enough to wrap across multiple lines on a 390px viewport. ".repeat(3)}`,
+          },
+        ],
+      });
+    }
+    const lastSeq = main.getLastSeq();
+    main.advanceReadCursor(lastSeq);
+    server.store.updateSessionReadSeq("main", lastSeq);
+
+    const pair = await server.mintPairingCode();
+    const page = await openIsolatedPage(cdp, pair.url, { width: 390, height: 844 });
+    try {
+      await cdp.send(
+        "Emulation.setDeviceMetricsOverride",
+        { width: 390, height: 844, deviceScaleFactor: 3, mobile: true },
+        page.sessionId,
+      );
+      await waitForCondition("mobile thread rendered", () =>
+        evalInPage<boolean>(
+          cdp,
+          page.sessionId,
+          `document.querySelectorAll('[data-row-kind="message"]').length >= 14`,
+        ),
+      );
+      await Bun.sleep(150);
+
+      // Simulate virtual keyboard opening (viewport shrinks 844 -> 500)
+      await cdp.send(
+        "Emulation.setDeviceMetricsOverride",
+        { width: 390, height: 500, deviceScaleFactor: 3, mobile: true },
+        page.sessionId,
+      );
+      await Bun.sleep(150);
+
+      // Type a multi-line message (grows composer) and tap Send (shrinks composer + lengthens scroll view)
+      const sendMultilineResult = await evalInPage<{
+        ok: boolean;
+      }>(
+        cdp,
+        page.sessionId,
+        `(() => {
+          const input = document.getElementById('composer-input');
+          if (!(input instanceof HTMLTextAreaElement)) return { ok: false };
+          input.focus();
+          const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
+          setter?.call(input, 'Line 1\\nLine 2\\nLine 3\\nLine 4\\nMobile keyboard send check');
+          input.dispatchEvent(new Event('input', { bubbles: true }));
+          return { ok: true };
+        })()`,
+      );
+      assert(sendMultilineResult.ok, "expected composer textarea to accept multi-line draft");
+      await Bun.sleep(100);
+
+      await evalInPage<void>(
+        cdp,
+        page.sessionId,
+        `(() => {
+          const btn = document.querySelector('[data-testid="composer-action-button"]');
+          if (!(btn instanceof HTMLButtonElement)) throw new Error('missing send button');
+          btn.click();
+        })()`,
+      );
+
+      await waitForCondition("multi-line mobile message rendered", () =>
+        evalInPage<boolean>(
+          cdp,
+          page.sessionId,
+          `document.body.innerText.includes('Mobile keyboard send check')`,
+        ),
+      );
+      await Bun.sleep(150);
+
+      const afterKeyboardSend = await evalInPage<{
+        distFromBottom: number;
+        hasJumpBtn: boolean;
+      }>(
+        cdp,
+        page.sessionId,
+        `(() => {
+          const el = document.querySelector('[data-region="thread"]');
+          return {
+            distFromBottom: el.scrollHeight - el.scrollTop - el.clientHeight,
+            hasJumpBtn: Boolean(document.querySelector('[data-testid="jump-to-latest"]')),
+          };
+        })()`,
+      );
+      assert(
+        afterKeyboardSend.distFromBottom <= 2 && !afterKeyboardSend.hasJumpBtn,
+        `expected pinned at bottom after mobile multi-line send, got ${JSON.stringify(afterKeyboardSend)}`,
+      );
+
+      // Now scroll UP on mobile (unpinning), then send another message: must re-pin and follow it.
+      await evalInPage<void>(
+        cdp,
+        page.sessionId,
+        `(() => {
+          const el = document.querySelector('[data-region="thread"]');
+          el.scrollTop = Math.max(0, el.scrollTop - 300);
+          el.dispatchEvent(new Event('scroll'));
+        })()`,
+      );
+      await waitForCondition("jump-to-latest visible after scrolling up", () =>
+        evalInPage<boolean>(
+          cdp,
+          page.sessionId,
+          `Boolean(document.querySelector('[data-testid="jump-to-latest"]'))`,
+        ),
+      );
+
+      await evalInPage<void>(
+        cdp,
+        page.sessionId,
+        `(() => {
+          const input = document.getElementById('composer-input');
+          const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
+          setter?.call(input, 'Scrolled-up mobile send follow check');
+          input.dispatchEvent(new Event('input', { bubbles: true }));
+        })()`,
+      );
+      await Bun.sleep(50);
+      await evalInPage<void>(
+        cdp,
+        page.sessionId,
+        `(() => {
+          const btn = document.querySelector('[data-testid="composer-action-button"]');
+          if (!(btn instanceof HTMLButtonElement)) throw new Error('missing send button');
+          btn.click();
+        })()`,
+      );
+
+      await waitForCondition("scrolled-up mobile message rendered", () =>
+        evalInPage<boolean>(
+          cdp,
+          page.sessionId,
+          `document.body.innerText.includes('Scrolled-up mobile send follow check')`,
+        ),
+      );
+      await Bun.sleep(150);
+
+      const afterScrolledUpSend = await evalInPage<{
+        distFromBottom: number;
+        hasJumpBtn: boolean;
+      }>(
+        cdp,
+        page.sessionId,
+        `(() => {
+          const el = document.querySelector('[data-region="thread"]');
+          return {
+            distFromBottom: el.scrollHeight - el.scrollTop - el.clientHeight,
+            hasJumpBtn: Boolean(document.querySelector('[data-testid="jump-to-latest"]')),
+          };
+        })()`,
+      );
+      console.log(
+        `  mobile send: afterKeyboardSend dist=${afterKeyboardSend.distFromBottom.toFixed(1)}px, afterScrolledUpSend dist=${afterScrolledUpSend.distFromBottom.toFixed(1)}px`,
+      );
+      assert(
+        afterScrolledUpSend.distFromBottom <= 2 && !afterScrolledUpSend.hasJumpBtn,
+        `expected send while scrolled up to re-pin to bottom, got ${JSON.stringify(afterScrolledUpSend)}`,
+      );
+    } finally {
+      await page.close();
+    }
+  } finally {
+    await server.stop();
+  }
+}
+
 async function main(): Promise<void> {
   const browser = await launchChrome();
   try {
@@ -841,7 +1031,8 @@ async function main(): Promise<void> {
     await verifyLongThread(browser.cdp);
     await verifyOfflineResume(browser.cdp);
     await verifyUnreadAndTwoClients(browser.cdp);
-    console.log("\nALL 4 REAL-BROWSER SCENARIOS PASSED!");
+    await verifyMobileSendFollowsScroll(browser.cdp);
+    console.log("\nALL 5 REAL-BROWSER SCENARIOS PASSED!");
   } finally {
     await browser.close();
   }
