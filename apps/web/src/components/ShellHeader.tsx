@@ -1,0 +1,104 @@
+import { memo } from "react";
+import type { ConnectionState } from "../state/store";
+import { LayersIcon, MenuIcon, SearchIcon, SidebarIcon } from "./Icons";
+
+export interface ShellHeaderProps {
+  headerTitle: string;
+  unreadCount: number;
+  connectionState: ConnectionState;
+  sidebarOpen: boolean;
+  otherSessionAttention: { attention: number; unread: number };
+  sessionIndexCount: number;
+  sessionIndexLabel: string;
+  artifactIndexOpen: boolean;
+  searchOpen: boolean;
+  onNavClick: () => void;
+  onToggleArtifactIndex: () => void;
+  onToggleSearch: () => void;
+}
+
+export const ShellHeader = memo(function ShellHeader({
+  headerTitle,
+  unreadCount,
+  connectionState,
+  sidebarOpen,
+  otherSessionAttention,
+  sessionIndexCount,
+  sessionIndexLabel,
+  artifactIndexOpen,
+  searchOpen,
+  onNavClick,
+  onToggleArtifactIndex,
+  onToggleSearch,
+}: ShellHeaderProps) {
+  return (
+    <header className="sticky top-0 z-10 h-12 shrink-0 border-b border-[var(--border-subtle)] bg-[var(--surface-canvas)]">
+      <div className="mx-auto flex h-full w-full max-w-[var(--column-max-width)] items-center gap-2 px-3 sm:px-4">
+        <button
+          type="button"
+          data-testid="nav-drawer-button"
+          aria-label="Open menu"
+          onClick={onNavClick}
+          className={`touch-target state-transition relative -ml-2 flex shrink-0 items-center justify-center rounded-xl px-2 text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)] ${
+            sidebarOpen ? "md:hidden" : ""
+          }`}
+        >
+          <MenuIcon size={20} className="md:hidden" />
+          <SidebarIcon size={20} className="hidden md:block" />
+          {otherSessionAttention.attention > 0 ? (
+            <span className="absolute right-1.5 top-2 h-2 w-2 rounded-full bg-[var(--attention)] md:hidden" />
+          ) : otherSessionAttention.unread > 0 ? (
+            <span className="absolute right-1.5 top-2 h-2 w-2 rounded-full bg-[var(--accent)] md:hidden" />
+          ) : null}
+        </button>
+        <div className="flex min-w-0 items-center gap-2" data-unread-count={unreadCount}>
+          <h1 className="truncate text-base font-semibold leading-[var(--leading-ui)]">
+            {headerTitle}
+          </h1>
+          {unreadCount > 0 ? (
+            <span
+              role="status"
+              data-testid="unread-badge"
+              aria-label={`${unreadCount} unread`}
+              className="inline-flex shrink-0 items-center rounded-full bg-[var(--accent-subtle)] px-2 py-0.5 text-xs font-medium text-[var(--accent)]"
+            >
+              {unreadCount}
+            </span>
+          ) : null}
+          {connectionState === "reconnecting" ? (
+            <span
+              role="status"
+              aria-label="Reconnecting"
+              className="inline-block h-2 w-2 shrink-0 rounded-full bg-[var(--text-muted)]"
+            />
+          ) : null}
+        </div>
+        <div className="-mr-2 ml-auto flex shrink-0 items-center">
+          {sessionIndexCount > 0 ? (
+            <button
+              type="button"
+              data-testid="artifact-index-button"
+              aria-label={sessionIndexLabel}
+              aria-expanded={artifactIndexOpen}
+              onClick={onToggleArtifactIndex}
+              className="touch-target state-transition flex shrink-0 items-center justify-center gap-1 rounded-xl px-2 text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
+            >
+              <LayersIcon size={18} />
+              <span className="text-xs font-medium">{sessionIndexCount}</span>
+            </button>
+          ) : null}
+          <button
+            type="button"
+            data-testid="thread-search-button"
+            aria-label="Search thread"
+            aria-expanded={searchOpen}
+            onClick={onToggleSearch}
+            className="touch-target state-transition flex shrink-0 items-center justify-center rounded-xl px-2 text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
+          >
+            <SearchIcon size={18} />
+          </button>
+        </div>
+      </div>
+    </header>
+  );
+});
