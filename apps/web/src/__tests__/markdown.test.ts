@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { MarkdownContent } from "../components/MarkdownContent";
 import { highlightCode } from "../lib/highlight";
 import {
+  formatDisplayHost,
   formatTableAsDelimited,
   parseInlineMarkdown,
   parseMarkdownBlock,
@@ -295,10 +296,60 @@ describe("Markdown XSS and exfiltration defenses", () => {
       "Read [the guide](https://docs.example.test/guide) or <mailto:pat@example.com>.",
     );
     expect(html).toContain('href="https://docs.example.test/guide"');
+    expect(html).toContain('title="https://docs.example.test/guide"');
     expect(html).toContain('data-link-host="docs.example.test"');
-    expect(html).toContain("(docs.example.test)");
+    expect(html).toContain("docs.example.test<span");
+    expect(html).toContain("↗");
     expect(html).toContain('href="mailto:pat@example.com"');
     expect(html).toContain('rel="noopener noreferrer nofollow"');
+  });
+
+  test("formats display hosts by stripping leading www. and renders non-underlined host pills on links and inert images", () => {
+    expect(formatDisplayHost("www.amazon.com")).toBe("amazon.com");
+    expect(formatDisplayHost("WWW.Docs.Example.Test:8443")).toBe("Docs.Example.Test:8443");
+    expect(formatDisplayHost("docs.example.test")).toBe("docs.example.test");
+    expect(formatDisplayHost("www.com")).toBe("www.com");
+    expect(formatDisplayHost("www.support@example.com")).toBe("www.support@example.com");
+
+    const linkHtml = renderMd("Buy on [Amazon](https://www.amazon.com/dp/B001).");
+    // Anchor carries --text-link and no-underline; underline sits only on the inner label span.
+    const anchorMatch = linkHtml.match(/<a\b[^>]*>/);
+    expect(anchorMatch?.[0]).toContain("text-[var(--text-link)]");
+    expect(anchorMatch?.[0]).toContain("no-underline");
+    expect(anchorMatch?.[0]).not.toMatch(/\b(?<!no-)underline\b/);
+    expect(linkHtml).toContain('data-link-host="www.amazon.com"');
+    expect(linkHtml).toContain('title="https://www.amazon.com/dp/B001"');
+    expect(linkHtml).toContain(
+      '<span class="underline decoration-[var(--text-link)]/40 underline-offset-2 group-hover:decoration-[var(--text-link-hover)]">Amazon</span>',
+    );
+    expect(linkHtml).toContain("rounded-full");
+    expect(linkHtml).toContain("amazon.com<span");
+    expect(linkHtml).toContain("↗");
+
+    // Redundant pill is omitted when label already names the displayed host,
+    // but spoofed lookalike hosts still show the real destination pill.
+    const matchingLabelHtml = renderMd("[amazon.com](https://www.amazon.com/dp/B001)");
+    expect(matchingLabelHtml).not.toContain("↗");
+    expect(matchingLabelHtml).toContain('data-link-host="www.amazon.com"');
+
+    const spoofHtml = renderMd("[amazon.com](https://www.amazon.com.evil.test/login)");
+    expect(spoofHtml).toContain('data-link-host="www.amazon.com.evil.test"');
+    expect(spoofHtml).toContain("amazon.com.evil.test<span");
+    expect(spoofHtml).toContain("↗");
+
+    // Inert image links match inline link styling and preserve host-preview attributes.
+    const imgHtml = renderMd("![Receipt](https://www.cdn.example.test/r.png)");
+    expect(imgHtml).not.toMatch(/<img\b/i);
+    const imgAnchor = imgHtml.match(/<a\b[^>]*>/);
+    expect(imgAnchor?.[0]).toContain('data-inert-image="true"');
+    expect(imgAnchor?.[0]).toContain('data-link-host="www.cdn.example.test"');
+    expect(imgAnchor?.[0]).toContain('title="https://www.cdn.example.test/r.png"');
+    expect(imgAnchor?.[0]).toContain("text-[var(--text-link)]");
+    expect(imgAnchor?.[0]).toContain("no-underline");
+    expect(imgAnchor?.[0]).not.toMatch(/\b(?<!no-)underline\b/);
+    expect(imgHtml).toContain("rounded-full");
+    expect(imgHtml).toContain("cdn.example.test<span");
+    expect(imgHtml).toContain("↗");
   });
 
   test("preserves escaped HTML literals inside inline code and fenced code blocks", () => {

@@ -45,6 +45,8 @@
   --text-primary: #111318;
   --text-secondary: #4a5160;
   --text-muted: #6b7280;
+  --text-link: #2563eb;
+  --text-link-hover: #1d4ed8;
 
   /* One accent hue: interactive controls */
   --accent: #2563eb;
@@ -127,6 +129,8 @@
     --text-primary: #f3f5f8;
     --text-secondary: #b0b7c6;
     --text-muted: #848d9f;
+    --text-link: #60a5fa;
+    --text-link-hover: #93c5fd;
 
     --accent: #3b82f6;
     --accent-hover: #60a5fa;
@@ -203,6 +207,8 @@
   --text-primary: #f3f5f8;
   --text-secondary: #b0b7c6;
   --text-muted: #848d9f;
+  --text-link: #60a5fa;
+  --text-link-hover: #93c5fd;
 
   --accent: #3b82f6;
   --accent-hover: #60a5fa;

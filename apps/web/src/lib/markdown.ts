@@ -125,6 +125,16 @@ export function sanitizeLinkUrl(raw: string): SafeUrl | null {
 }
 
 /**
+ * Format a sanitized link host for compact display by stripping a leading `www.`
+ * from multi-label web hostnames while leaving email addresses and bare labels intact.
+ */
+export function formatDisplayHost(host: string): string {
+  if (host.includes("@")) return host;
+  const stripped = host.replace(/^www\./i, "");
+  return stripped.includes(".") ? stripped : host;
+}
+
+/**
  * Strip raw HTML from non-code Markdown text while preserving safe autolinks
  * (`<https://...>`, `<http://...>`, `<mailto:...>`) and math comparisons (`a < b`).
  */
