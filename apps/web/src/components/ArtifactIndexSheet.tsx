@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useFocusTrap } from "../lib/a11y";
 import { filterSessionArtifacts, type SessionArtifactEntry } from "../lib/artifact-index";
 import { formatByteSize } from "../lib/artifacts";
@@ -35,6 +35,19 @@ export const ArtifactIndexSheet = memo(function ArtifactIndexSheet({
   const [query, setQuery] = useState("");
   const containerRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const backdropGuardCleanupRef = useRef<(() => void) | null>(null);
+
+  const setBackdropRef = useCallback((node: HTMLButtonElement | null) => {
+    backdropGuardCleanupRef.current?.();
+    backdropGuardCleanupRef.current = null;
+    if (node) {
+      const onTouchMove = (event: TouchEvent) => {
+        if (event.cancelable) event.preventDefault();
+      };
+      node.addEventListener("touchmove", onTouchMove, { passive: false });
+      backdropGuardCleanupRef.current = () => node.removeEventListener("touchmove", onTouchMove);
+    }
+  }, []);
 
   const filtered = useMemo(() => filterSessionArtifacts(entries, query), [entries, query]);
   const sessionMedia = useMemo(
@@ -51,7 +64,13 @@ export const ArtifactIndexSheet = memo(function ArtifactIndexSheet({
   useEffect(() => {
     if (!open) return;
     setQuery("");
-    queueMicrotask(() => inputRef.current?.focus());
+    const isCoarsePointer =
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(pointer: coarse)").matches;
+    if (!isCoarsePointer) {
+      queueMicrotask(() => inputRef.current?.focus());
+    }
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         event.preventDefault();
@@ -71,18 +90,22 @@ export const ArtifactIndexSheet = memo(function ArtifactIndexSheet({
       role="dialog"
       aria-modal="true"
       aria-label="Session artifacts"
-      className="fixed inset-0 z-50 flex items-end justify-center md:items-start md:px-4 md:pt-[12vh]"
+      onTouchStart={(event) => event.stopPropagation()}
+      onTouchMove={(event) => event.stopPropagation()}
+      className="fixed inset-0 z-50 flex items-end justify-center overflow-x-hidden md:items-start md:px-4 md:pt-[12vh]"
     >
       <button
+        ref={setBackdropRef}
         type="button"
+        data-testid="artifact-index-backdrop"
         aria-label="Close session artifacts"
         onClick={onClose}
-        className="fixed inset-0 bg-black/45"
+        className="fixed inset-0 touch-none overscroll-none bg-black/45"
       />
       <div
         ref={containerRef}
         tabIndex={-1}
-        className="relative z-10 flex max-h-[80dvh] w-full flex-col overflow-hidden rounded-t-2xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] shadow-2xl md:max-h-[65dvh] md:max-w-lg md:rounded-2xl"
+        className="relative z-10 flex max-h-[80dvh] w-full max-w-full flex-col overflow-hidden overflow-x-hidden rounded-t-2xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] shadow-2xl md:max-h-[65dvh] md:max-w-lg md:rounded-2xl"
         style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
       >
         <div className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-4 py-2.5">
@@ -110,7 +133,7 @@ export const ArtifactIndexSheet = memo(function ArtifactIndexSheet({
             aria-label="Filter session artifacts"
             placeholder="Filter artifacts…"
             onChange={(event) => setQuery(event.target.value)}
-            className="w-full rounded-xl bg-[var(--surface-canvas)] px-3 py-2 text-sm text-[var(--text-primary)] outline-none ring-1 ring-[var(--border-subtle)] placeholder:text-[var(--text-muted)] focus:ring-[var(--accent)]"
+            className="w-full rounded-xl bg-[var(--surface-canvas)] px-3 py-2 text-base text-[var(--text-primary)] outline-none ring-1 ring-[var(--border-subtle)] placeholder:text-[var(--text-muted)] focus:ring-[var(--accent)]"
           />
         </div>
 

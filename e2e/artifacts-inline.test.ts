@@ -469,4 +469,231 @@ describe("E2E: inline rich artifact previews and full-screen viewer", () => {
       },
     );
   }, 45000);
+
+  test("aligns desktop drawer header border and enforces mobile sheet overflow, touch isolation, and >=16px inputs", async () => {
+    await withScenario(
+      browser,
+      {
+        viewport: { width: 1280, height: 800 },
+        async beforeNavigate(server) {
+          const main = server.hub.getSession("main");
+          if (!main) throw new Error("main session missing");
+
+          // Populate enough thread messages to make the background thread scrollable.
+          for (let i = 1; i <= 18; i += 1) {
+            main.appendDurable("message.created", {
+              message_id: `msg_scroll_${i}`,
+              role: i % 2 === 0 ? "assistant" : "user",
+              origin: "user",
+              parts: [
+                {
+                  type: "text",
+                  text: `Thread message ${i}: `.concat("lorem ipsum dolor sit amet ".repeat(6)),
+                },
+              ],
+            });
+          }
+
+          const jsonArt = await server.simulator.createArtifact(main, {
+            artifact_id: "art_mobile_json",
+            kind: "json",
+            title: "very-long-configuration-snapshot-for-mobile-sheet-overflow-check.json",
+            mime_type: "application/json",
+            body: JSON.stringify(
+              {
+                service: "unharness",
+                nested: {
+                  long_key_that_must_not_expand_mobile_sheet_beyond_viewport:
+                    "https://example.test/very/long/path/that/could/otherwise/push/viewport/width",
+                  items: [1, 2, 3, 4, 5],
+                },
+              },
+              null,
+              2,
+            ),
+            inline_preview: '{"service":"unharness"}',
+          });
+
+          main.appendDurable("message.created", {
+            message_id: "msg_mobile_json",
+            role: "assistant",
+            origin: "user",
+            parts: [
+              { type: "text", text: "JSON artifact ready." },
+              { type: "artifact", artifact_id: jsonArt.artifact_id },
+            ],
+          });
+        },
+      },
+      async ({ page }) => {
+        const msg = page.locator('[data-message-id="msg_mobile_json"]');
+        await msg.waitFor({ state: "visible", timeout: 15000 });
+
+        // 1. Desktop (1280x800): sidebar, main chat, and right ArtifactViewer drawer headers align at 48px (0px offset).
+        const sidebar = page.locator('[data-region="session-sidebar"]');
+        if (!(await sidebar.isVisible())) {
+          await page.locator('[data-testid="nav-drawer-button"]').click();
+          await sidebar.waitFor({ state: "visible", timeout: 5000 });
+        }
+
+        await msg.locator('button[data-artifact-ref="art_mobile_json"]').click();
+        const viewer = page.locator('[data-testid="artifact-viewer"]');
+        await viewer.waitFor({ state: "visible", timeout: 5000 });
+
+        const headerRects = await page.evaluate(() => {
+          const sidebarHeader = document.querySelector<HTMLElement>(
+            '[data-region="session-sidebar"] > div:first-child',
+          );
+          const mainHeader = document.querySelector<HTMLElement>("header");
+          const viewerHeader = document.querySelector<HTMLElement>(
+            '[data-testid="artifact-viewer"] header',
+          );
+          if (!sidebarHeader || !mainHeader || !viewerHeader) return null;
+          const s = sidebarHeader.getBoundingClientRect();
+          const m = mainHeader.getBoundingClientRect();
+          const v = viewerHeader.getBoundingClientRect();
+          return {
+            sidebarHeight: s.height,
+            sidebarBottom: s.bottom,
+            mainHeight: m.height,
+            mainBottom: m.bottom,
+            viewerHeight: v.height,
+            viewerBottom: v.bottom,
+          };
+        });
+        expect(headerRects).not.toBeNull();
+        expect(headerRects?.sidebarHeight).toBe(48);
+        expect(headerRects?.mainHeight).toBe(48);
+        expect(headerRects?.viewerHeight).toBe(48);
+        expect(headerRects?.sidebarBottom).toBe(headerRects?.mainBottom);
+        expect(headerRects?.viewerBottom).toBe(headerRects?.mainBottom);
+
+        await viewer.locator('[data-testid="artifact-viewer-close"]').click();
+        await viewer.waitFor({ state: "detached" });
+
+        // 2. Mobile (390x844) with coarse pointer: ArtifactIndexSheet filter is >= 16px, skips autofocus, no X overflow.
+        await page.setViewportSize({ width: 390, height: 844 });
+        await page.evaluate(() => {
+          const origMatchMedia = window.matchMedia.bind(window);
+          window.matchMedia = ((query: string) => {
+            if (query === "(pointer: coarse)") {
+              return {
+                matches: true,
+                media: query,
+                onchange: null,
+                addEventListener() {},
+                removeEventListener() {},
+                addListener() {},
+                removeListener() {},
+                dispatchEvent() {
+                  return false;
+                },
+              } as MediaQueryList;
+            }
+            return origMatchMedia(query);
+          }) as typeof window.matchMedia;
+        });
+
+        await page.locator('[data-testid="artifact-index-button"]').click();
+        const indexSheet = page.locator('[data-testid="artifact-index"]');
+        await indexSheet.waitFor({ state: "visible", timeout: 5000 });
+
+        const indexMetrics = await page.evaluate(() => {
+          const filter = document.querySelector<HTMLInputElement>(
+            '[data-testid="artifact-index-filter"]',
+          );
+          const backdrop = document.querySelector<HTMLElement>(
+            '[data-testid="artifact-index-backdrop"]',
+          );
+          const panel = document.querySelector<HTMLElement>('[data-testid="artifact-index"] > div');
+          if (!filter || !backdrop || !panel) return null;
+          const filterStyle = getComputedStyle(filter);
+          const backdropStyle = getComputedStyle(backdrop);
+          const panelRect = panel.getBoundingClientRect();
+          const touchEvent = new TouchEvent("touchmove", {
+            bubbles: true,
+            cancelable: true,
+            touches: [new Touch({ identifier: 1, target: backdrop, clientX: 100, clientY: 120 })],
+          });
+          backdrop.dispatchEvent(touchEvent);
+          return {
+            fontSizePx: Number.parseFloat(filterStyle.fontSize),
+            filterFocused: document.activeElement === filter,
+            backdropTouchAction: backdropStyle.touchAction,
+            backdropOverscroll: backdropStyle.overscrollBehavior,
+            backdropMoveCanceled: touchEvent.defaultPrevented,
+            docScrollWidth: document.documentElement.scrollWidth,
+            innerWidth: window.innerWidth,
+            panelRight: panelRect.right,
+          };
+        });
+        expect(indexMetrics).not.toBeNull();
+        expect(indexMetrics?.fontSizePx ?? 0).toBeGreaterThanOrEqual(16);
+        expect(indexMetrics?.filterFocused).toBe(false);
+        expect(indexMetrics?.backdropTouchAction).toBe("none");
+        expect(indexMetrics?.backdropOverscroll).toBe("none");
+        expect(indexMetrics?.backdropMoveCanceled).toBe(true);
+        expect(indexMetrics?.docScrollWidth).toBeLessThanOrEqual(indexMetrics?.innerWidth ?? 0);
+        expect(indexMetrics?.panelRight).toBeLessThanOrEqual(indexMetrics?.innerWidth ?? 0);
+
+        // Open JSON artifact from index into mobile bottom sheet.
+        await indexSheet.locator('[data-testid="artifact-index-open"]').click();
+        await indexSheet.waitFor({ state: "detached" });
+        await viewer.waitFor({ state: "visible", timeout: 5000 });
+        await viewer.locator('[data-testid="json-tree"]').waitFor({ state: "visible" });
+
+        // 3. Mobile ArtifactViewer bottom sheet: no horizontal overflow, touch-none on handle/backdrop,
+        // non-passive touchmove cancellation prevents background thread scroll.
+        const viewerMetrics = await page.evaluate(() => {
+          const sheet = document.querySelector<HTMLElement>('[data-testid="artifact-viewer"]');
+          const backdrop = document.querySelector<HTMLElement>('[data-testid="artifact-backdrop"]');
+          const handleWrap = sheet?.firstElementChild as HTMLElement | null;
+          const thread = document.querySelector<HTMLElement>('[data-region="thread"]');
+          if (!sheet || !backdrop || !handleWrap || !thread) return null;
+
+          thread.scrollTop = 120;
+          const beforeScrollTop = thread.scrollTop;
+
+          const mkTouch = (target: EventTarget, x: number, y: number) =>
+            new Touch({ identifier: 7, target, clientX: x, clientY: y });
+
+          const handleMove = new TouchEvent("touchmove", {
+            bubbles: true,
+            cancelable: true,
+            touches: [mkTouch(handleWrap, 180, 260)],
+          });
+          handleWrap.dispatchEvent(handleMove);
+
+          const backdropMove = new TouchEvent("touchmove", {
+            bubbles: true,
+            cancelable: true,
+            touches: [mkTouch(backdrop, 180, 100)],
+          });
+          backdrop.dispatchEvent(backdropMove);
+
+          const sheetRect = sheet.getBoundingClientRect();
+          return {
+            docScrollWidth: document.documentElement.scrollWidth,
+            innerWidth: window.innerWidth,
+            sheetRight: sheetRect.right,
+            handleTouchAction: getComputedStyle(handleWrap).touchAction,
+            backdropTouchAction: getComputedStyle(backdrop).touchAction,
+            backdropOverscroll: getComputedStyle(backdrop).overscrollBehavior,
+            handleMoveCanceled: handleMove.defaultPrevented,
+            backdropMoveCanceled: backdropMove.defaultPrevented,
+            scrollTopUnchanged: thread.scrollTop === beforeScrollTop,
+          };
+        });
+        expect(viewerMetrics).not.toBeNull();
+        expect(viewerMetrics?.docScrollWidth).toBeLessThanOrEqual(viewerMetrics?.innerWidth ?? 0);
+        expect(viewerMetrics?.sheetRight).toBeLessThanOrEqual(viewerMetrics?.innerWidth ?? 0);
+        expect(viewerMetrics?.handleTouchAction).toBe("none");
+        expect(viewerMetrics?.backdropTouchAction).toBe("none");
+        expect(viewerMetrics?.backdropOverscroll).toBe("none");
+        expect(viewerMetrics?.handleMoveCanceled).toBe(true);
+        expect(viewerMetrics?.backdropMoveCanceled).toBe(true);
+        expect(viewerMetrics?.scrollTopUnchanged).toBe(true);
+      },
+    );
+  }, 45000);
 });
