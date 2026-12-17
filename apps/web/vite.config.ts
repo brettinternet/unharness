@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -10,7 +11,30 @@ import { DEV_CSP_HEADER, STRICT_CSP_HEADER, STRICT_CSP_META } from "./src/lib/cs
 const WEB_APP_TITLE = "Unharness";
 const WEB_PROTOCOL_VERSION = "usp/1";
 
-function unharnessPwaPlugin(config: ReturnType<typeof readWebServerConfig>): Plugin {
+function resolveClientVersion(): string {
+  const fromEnv = process.env.UNHARNESS_CLIENT_VERSION?.trim();
+  if (fromEnv) {
+    return fromEnv;
+  }
+  try {
+    const sha = execFileSync("git", ["rev-parse", "--short", "HEAD"], {
+      cwd: import.meta.dirname,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+    if (sha) {
+      return sha;
+    }
+  } catch {
+    // Fall back to "dev" when building outside a git checkout.
+  }
+  return "dev";
+}
+
+function unharnessPwaPlugin(
+  config: ReturnType<typeof readWebServerConfig>,
+  clientVersion: string,
+): Plugin {
   let outDir = resolve(import.meta.dirname, "dist");
 
   return {
@@ -46,6 +70,7 @@ function unharnessPwaPlugin(config: ReturnType<typeof readWebServerConfig>): Plu
               status: "ok",
               app: WEB_APP_TITLE,
               protocol: WEB_PROTOCOL_VERSION,
+              version: clientVersion,
               apiUrl: config.apiUrl,
             }),
           );
@@ -70,6 +95,7 @@ function unharnessPwaPlugin(config: ReturnType<typeof readWebServerConfig>): Plu
               status: "ok",
               app: WEB_APP_TITLE,
               protocol: WEB_PROTOCOL_VERSION,
+              version: clientVersion,
               apiUrl: config.apiUrl,
             }),
           );
@@ -154,9 +180,13 @@ function unharnessPwaPlugin(config: ReturnType<typeof readWebServerConfig>): Plu
 
 export default defineConfig(() => {
   const serverConfig = readWebServerConfig();
+  const clientVersion = resolveClientVersion();
 
   return {
-    plugins: [react(), tailwindcss(), unharnessPwaPlugin(serverConfig)],
+    define: {
+      __CLIENT_VERSION__: JSON.stringify(clientVersion),
+    },
+    plugins: [react(), tailwindcss(), unharnessPwaPlugin(serverConfig, clientVersion)],
     server: {
       host: serverConfig.hostname,
       port: serverConfig.port,

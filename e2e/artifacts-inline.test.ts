@@ -606,6 +606,26 @@ describe("E2E: inline rich artifact previews and full-screen viewer", () => {
         await msg.locator('button[data-artifact-ref="art_mobile_json"]').click();
         const viewer = page.locator('[data-testid="artifact-viewer"]');
         await viewer.waitFor({ state: "visible", timeout: 5000 });
+        await page.waitForFunction(() => {
+          const el = document.querySelector<HTMLElement>('[data-testid="artifact-viewer"]');
+          return (
+            el?.getAttribute("data-state") === "open" &&
+            Number.parseFloat(getComputedStyle(el).marginRight) === 0
+          );
+        });
+        const drawerMotion = await page.evaluate(() => {
+          const el = document.querySelector<HTMLElement>('[data-testid="artifact-viewer"]');
+          if (!el) return null;
+          const style = getComputedStyle(el);
+          return {
+            transitionProperty: style.transitionProperty,
+            transitionDuration: style.transitionDuration,
+            marginRight: style.marginRight,
+          };
+        });
+        expect(drawerMotion?.transitionProperty).toContain("margin-right");
+        expect(drawerMotion?.transitionDuration).not.toBe("0s");
+        expect(drawerMotion?.marginRight).toBe("0px");
 
         const headerRects = await page.evaluate(() => {
           const sidebarHeader = document.querySelector<HTMLElement>(

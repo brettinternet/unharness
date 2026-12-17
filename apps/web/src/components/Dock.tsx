@@ -23,6 +23,7 @@ import {
   getBatchApprovableItems,
   resolveApprovals,
 } from "../lib/approvals";
+import { STATE_DURATION_MS, useAnimatedPresence } from "../lib/motion";
 import { summarizePlan } from "../lib/plan-helpers";
 import { navigateAppRoute } from "../lib/router";
 import { resolveSessionCapabilities } from "../lib/session-capabilities";
@@ -582,10 +583,6 @@ export const Dock = memo(function Dock({
     batchFailures.length > 0 ||
     batchError !== null;
 
-  if (!hasDockContent) {
-    return null;
-  }
-
   const hasOverflow = needsYouEntries.length > MAX_INLINE_NEEDS_YOU;
   const visibleNeedsYou = hasOverflow
     ? needsYouEntries.slice(0, MAX_INLINE_NEEDS_YOU - 1)
@@ -601,7 +598,41 @@ export const Dock = memo(function Dock({
       : null;
   const mobileSheetApproval = mobileSheetApprovalEntry?.approval ?? null;
   const mobileSheetPlan = isMobile && planExpanded && activePlan && planSummary ? activePlan : null;
-  const mobileSheetSessionTitle = mobileSheetApprovalEntry?.sessionTitle;
+  const anyDockSheetOpen =
+    mobileSheetApproval !== null || overflowSheetOpen || mobileSheetPlan !== null;
+  const dockSheetsPresence = useAnimatedPresence(anyDockSheetOpen, STATE_DURATION_MS + 50);
+
+  const lastMobileApprovalEntryRef = useRef(mobileSheetApprovalEntry);
+  if (mobileSheetApprovalEntry !== null) {
+    lastMobileApprovalEntryRef.current = mobileSheetApprovalEntry;
+  } else if (!dockSheetsPresence.mounted) {
+    lastMobileApprovalEntryRef.current = null;
+  }
+
+  const lastMobilePlanRef = useRef<{
+    plan: NonNullable<typeof mobileSheetPlan>;
+    summary: NonNullable<typeof planSummary>;
+  } | null>(null);
+  if (mobileSheetPlan !== null && planSummary !== null) {
+    lastMobilePlanRef.current = { plan: mobileSheetPlan, summary: planSummary };
+  } else if (!dockSheetsPresence.mounted) {
+    lastMobilePlanRef.current = null;
+  }
+
+  if (!hasDockContent && !dockSheetsPresence.mounted) {
+    return null;
+  }
+
+  const renderedApprovalEntry =
+    mobileSheetApprovalEntry ??
+    (dockSheetsPresence.mounted ? lastMobileApprovalEntryRef.current : null);
+  const renderedApproval = renderedApprovalEntry?.approval ?? null;
+  const renderedPlanState =
+    mobileSheetPlan !== null && planSummary !== null
+      ? { plan: mobileSheetPlan, summary: planSummary }
+      : dockSheetsPresence.mounted
+        ? lastMobilePlanRef.current
+        : null;
 
   const renderNeedsYouEntry = (entry: NeedsYouEntry, insideSheet: boolean) => {
     const owner = entry.ownerBackend;
@@ -741,290 +772,290 @@ export const Dock = memo(function Dock({
 
   return (
     <>
-      <section
-        ref={dockRef}
-        data-region="dock"
-        aria-label="Dock"
-        onKeyDown={handleDockKeyDown}
-        className="max-h-[33dvh] shrink-0 overflow-y-auto border-t border-[var(--border-subtle)] bg-[var(--surface-elevated)]"
-      >
-        <div className="mx-auto flex w-full max-w-[var(--column-max-width)] flex-col gap-1.5 px-3 py-2 sm:px-4">
-          {/* Batch approve control (capability-gated, allow_once only, excluding unreviewed high risk) */}
-          {canBatchApprove && batchEligible.length >= 2 ? (
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-medium text-[var(--text-secondary)]">
-                Needs you ({needsYouCount})
-              </span>
-              <button
-                type="button"
-                data-testid="batch-approve-button"
-                disabled={batchBusy}
-                onClick={handleBatchApprove}
-                className="touch-target state-transition rounded-xl bg-[var(--attention)] px-3 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-40"
-              >
-                {batchBusy ? "Approving…" : `Approve all (${batchEligible.length})`}
-              </button>
-            </div>
-          ) : null}
-
-          {/* Per-item batch failure results */}
-          {batchFailures.length > 0 ? (
-            <div
-              role="alert"
-              data-testid="batch-approve-results"
-              className="flex items-start justify-between gap-2 rounded-xl border border-[var(--attention-border)] bg-[var(--attention-subtle)] px-3 py-2 text-xs text-[var(--attention-fg)]"
-            >
-              <ul className="flex flex-col gap-1">
-                {batchFailures.map((item) => (
-                  <li
-                    key={item.approvalId}
-                    data-batch-result-id={item.approvalId}
-                    data-batch-result-status={item.status}
-                  >
-                    <span className="font-semibold">{item.title}:</span>{" "}
-                    {formatResolutionResultMessage(item.status)}
-                  </li>
-                ))}
-              </ul>
-              <button
-                type="button"
-                aria-label="Dismiss batch results"
-                onClick={() => setBatchFailures([])}
-                className="shrink-0 px-1.5 text-[var(--attention-fg)] hover:opacity-75"
-              >
-                <CloseIcon />
-              </button>
-            </div>
-          ) : null}
-
-          {batchError ? (
-            <div
-              role="alert"
-              className="flex items-center justify-between gap-2 rounded-xl border border-[var(--attention-border)] bg-[var(--attention-subtle)] px-3 py-2 text-xs text-[var(--attention-fg)]"
-            >
-              <span>{batchError}</span>
-              <button
-                type="button"
-                aria-label="Dismiss error"
-                onClick={() => setBatchError(null)}
-                className="shrink-0 px-1.5"
-              >
-                <CloseIcon />
-              </button>
-            </div>
-          ) : null}
-
-          {/* 1. Needs You */}
-          {visibleNeedsYou.map((entry) => renderNeedsYouEntry(entry, false))}
-
-          {hasOverflow ? (
-            <button
-              type="button"
-              data-testid="dock-overflow-button"
-              data-dock-nav-item="true"
-              onClick={() => setOverflowSheetOpen(true)}
-              className="touch-target state-transition flex items-center justify-between rounded-xl border border-[var(--attention-border)] bg-[var(--surface-canvas)] px-3 text-sm font-medium text-[var(--attention-fg)] hover:bg-[var(--attention-subtle)]"
-            >
-              <span>+{hiddenNeedsYouCount} more needing you</span>
-              <span className="text-xs text-[var(--text-muted)]">View all</span>
-            </button>
-          ) : null}
-
-          {/* 2. Background work (active session plan + running subagents with stop controls) */}
-          {activePlan && planSummary ? (
-            <div
-              data-dock-group="background"
-              data-testid="dock-plan-row"
-              data-plan-id={activePlan.plan_id}
-              className="flex flex-col gap-1.5"
-            >
-              <button
-                type="button"
-                data-testid="dock-plan-toggle"
-                data-dock-nav-item="true"
-                aria-expanded={planExpanded}
-                aria-controls={!isMobile && planExpanded ? "dock-plan-panel" : undefined}
-                onClick={() => setPlanExpanded((prev) => !prev)}
-                className="touch-target state-transition flex h-11 w-full items-center justify-between gap-2 overflow-hidden whitespace-nowrap rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-3 text-left text-sm text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
-              >
-                <span className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
-                  <span
-                    aria-hidden="true"
-                    className={`inline-block h-2 w-2 shrink-0 rounded-full ${
-                      planSummary.isCompleted ? "bg-[var(--text-muted)]" : "bg-[var(--accent)]"
-                    }`}
-                  />
-                  <span
-                    data-testid="dock-plan-progress"
-                    className="shrink-0 font-medium tabular-nums text-[var(--text-primary)]"
-                  >
-                    {planSummary.progressLabel}
-                  </span>
-                  {planSummary.currentEntry ? (
-                    <>
-                      <span aria-hidden="true" className="shrink-0 text-[var(--text-muted)]">
-                        ·
-                      </span>
-                      <span
-                        data-testid="dock-plan-current"
-                        className="min-w-0 flex-1 truncate text-[var(--text-muted)]"
-                      >
-                        {planSummary.currentEntry.content}
-                      </span>
-                    </>
-                  ) : null}
+      {hasDockContent ? (
+        <section
+          ref={dockRef}
+          data-region="dock"
+          aria-label="Dock"
+          onKeyDown={handleDockKeyDown}
+          className="max-h-[33dvh] shrink-0 overflow-y-auto border-t border-[var(--border-subtle)] bg-[var(--surface-elevated)]"
+        >
+          <div className="mx-auto flex w-full max-w-[var(--column-max-width)] flex-col gap-1.5 px-3 py-2 sm:px-4">
+            {/* Batch approve control (capability-gated, allow_once only, excluding unreviewed high risk) */}
+            {canBatchApprove && batchEligible.length >= 2 ? (
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-medium text-[var(--text-secondary)]">
+                  Needs you ({needsYouCount})
                 </span>
-                <span aria-hidden="true" className="shrink-0 text-[var(--text-muted)]">
-                  {planExpanded ? <ChevronUpIcon size={15} /> : <ChevronDownIcon size={15} />}
-                </span>
-              </button>
-
-              {!isMobile && planExpanded ? (
-                <div
-                  id="dock-plan-panel"
-                  data-testid="dock-plan-panel"
-                  className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-3 py-2.5"
+                <button
+                  type="button"
+                  data-testid="batch-approve-button"
+                  disabled={batchBusy}
+                  onClick={handleBatchApprove}
+                  className="touch-target state-transition rounded-xl bg-[var(--attention)] px-3 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-40"
                 >
-                  {activePlan.title ? (
-                    <div className="mb-2 text-xs font-semibold text-[var(--text-primary)]">
-                      {activePlan.title}
-                    </div>
-                  ) : null}
-                  <Suspense fallback={null}>
-                    <DockPlanList plan={activePlan} summary={planSummary} />
-                  </Suspense>
-                </div>
-              ) : null}
-            </div>
-          ) : null}
-
-          {backgroundItems.map((item) => {
-            const targetId = item.targetId;
-            return (
-              <div
-                key={item.id}
-                data-dock-group="background"
-                data-target-id={targetId}
-                className="touch-target flex items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-3 text-sm text-[var(--text-secondary)]"
-              >
-                <span className="flex min-w-0 items-center gap-2">
-                  <span
-                    aria-hidden="true"
-                    className="inline-block h-2 w-2 shrink-0 rounded-full bg-[var(--accent)]"
-                  />
-                  <span className="truncate">{item.title}</span>
-                </span>
-                {canStop && targetId ? (
-                  <button
-                    type="button"
-                    data-testid="stop-background-button"
-                    aria-label={`Stop ${item.title}`}
-                    disabled={Boolean(stoppingIds[targetId])}
-                    onClick={() => handleStopTarget(targetId)}
-                    className="touch-target state-transition shrink-0 rounded-xl px-2.5 text-xs font-medium text-[var(--attention-fg)] hover:bg-[var(--attention-subtle)] disabled:opacity-40"
-                  >
-                    Stop
-                  </button>
-                ) : null}
+                  {batchBusy ? "Approving…" : `Approve all (${batchEligible.length})`}
+                </button>
               </div>
-            );
-          })}
+            ) : null}
 
-          {/* 3. Queued follow-ups (tap to edit in composer, promote to steer, or cancel) */}
-          {queuedItems.map((item) => {
-            const targetId = item.targetId;
-            const queuedText = (item.text ?? "").trim();
-            const isBusy = Boolean(targetId && stoppingIds[targetId]);
-            const canEdit = Boolean(canStop && canSend && targetId && queuedText.length > 0);
-            const canPromote = Boolean(canEdit && canSteer);
-            return (
+            {/* Per-item batch failure results */}
+            {batchFailures.length > 0 ? (
               <div
-                key={item.id}
-                data-dock-group="queued"
-                data-target-id={targetId}
-                className="touch-target flex items-center justify-between gap-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-canvas)] pl-3 pr-1 text-sm text-[var(--text-secondary)]"
+                role="alert"
+                data-testid="batch-approve-results"
+                className="flex items-start justify-between gap-2 rounded-xl border border-[var(--attention-border)] bg-[var(--attention-subtle)] px-3 py-2 text-xs text-[var(--attention-fg)]"
               >
-                {canEdit && targetId ? (
-                  <button
-                    type="button"
-                    data-testid="queued-item-edit"
-                    aria-label={`Edit queued follow-up: ${item.title}`}
-                    disabled={isBusy}
-                    onClick={() => handleEditQueued(targetId, queuedText)}
-                    className="touch-target state-transition flex min-w-0 flex-1 items-center rounded-lg text-left text-sm text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-40"
-                  >
-                    <span className="truncate">{item.title}</span>
-                  </button>
-                ) : (
-                  <span className="min-w-0 flex-1 truncate">{item.title}</span>
-                )}
-                {canStop && targetId ? (
-                  <div className="flex shrink-0 items-center gap-0.5">
-                    {canEdit ? (
-                      <button
-                        type="button"
-                        data-testid="queued-item-edit-button"
-                        disabled={isBusy}
-                        onClick={() => handleEditQueued(targetId, queuedText)}
-                        className="touch-target state-transition shrink-0 rounded-xl px-2 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)] disabled:opacity-40"
-                      >
-                        Edit
-                      </button>
-                    ) : null}
-                    {canPromote ? (
-                      <button
-                        type="button"
-                        data-testid="queued-item-steer-button"
-                        disabled={isBusy}
-                        onClick={() => handlePromoteQueuedToSteer(targetId, queuedText)}
-                        className="touch-target state-transition shrink-0 rounded-xl px-2 text-xs font-semibold text-[var(--accent)] hover:bg-[var(--accent-subtle)] disabled:opacity-40"
-                      >
-                        Steer
-                      </button>
-                    ) : null}
-                    <button
-                      type="button"
-                      data-testid="queued-item-cancel-button"
-                      aria-label="Cancel queued message"
-                      disabled={isBusy}
-                      onClick={() => handleStopTarget(targetId)}
-                      className="touch-target state-transition flex shrink-0 items-center justify-center rounded-xl text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)] disabled:opacity-40"
+                <ul className="flex flex-col gap-1">
+                  {batchFailures.map((item) => (
+                    <li
+                      key={item.approvalId}
+                      data-batch-result-id={item.approvalId}
+                      data-batch-result-status={item.status}
                     >
-                      <CloseIcon size={14} />
-                    </button>
+                      <span className="font-semibold">{item.title}:</span>{" "}
+                      {formatResolutionResultMessage(item.status)}
+                    </li>
+                  ))}
+                </ul>
+                <button
+                  type="button"
+                  aria-label="Dismiss batch results"
+                  onClick={() => setBatchFailures([])}
+                  className="shrink-0 px-1.5 text-[var(--attention-fg)] hover:opacity-75"
+                >
+                  <CloseIcon />
+                </button>
+              </div>
+            ) : null}
+
+            {batchError ? (
+              <div
+                role="alert"
+                className="flex items-center justify-between gap-2 rounded-xl border border-[var(--attention-border)] bg-[var(--attention-subtle)] px-3 py-2 text-xs text-[var(--attention-fg)]"
+              >
+                <span>{batchError}</span>
+                <button
+                  type="button"
+                  aria-label="Dismiss error"
+                  onClick={() => setBatchError(null)}
+                  className="shrink-0 px-1.5"
+                >
+                  <CloseIcon />
+                </button>
+              </div>
+            ) : null}
+
+            {/* 1. Needs You */}
+            {visibleNeedsYou.map((entry) => renderNeedsYouEntry(entry, false))}
+
+            {hasOverflow ? (
+              <button
+                type="button"
+                data-testid="dock-overflow-button"
+                data-dock-nav-item="true"
+                onClick={() => setOverflowSheetOpen(true)}
+                className="touch-target state-transition flex items-center justify-between rounded-xl border border-[var(--attention-border)] bg-[var(--surface-canvas)] px-3 text-sm font-medium text-[var(--attention-fg)] hover:bg-[var(--attention-subtle)]"
+              >
+                <span>+{hiddenNeedsYouCount} more needing you</span>
+                <span className="text-xs text-[var(--text-muted)]">View all</span>
+              </button>
+            ) : null}
+
+            {/* 2. Background work (active session plan + running subagents with stop controls) */}
+            {activePlan && planSummary ? (
+              <div
+                data-dock-group="background"
+                data-testid="dock-plan-row"
+                data-plan-id={activePlan.plan_id}
+                className="flex flex-col gap-1.5"
+              >
+                <button
+                  type="button"
+                  data-testid="dock-plan-toggle"
+                  data-dock-nav-item="true"
+                  aria-expanded={planExpanded}
+                  aria-controls={!isMobile && planExpanded ? "dock-plan-panel" : undefined}
+                  onClick={() => setPlanExpanded((prev) => !prev)}
+                  className="touch-target state-transition flex h-11 w-full items-center justify-between gap-2 overflow-hidden whitespace-nowrap rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-3 text-left text-sm text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
+                >
+                  <span className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
+                    <span
+                      aria-hidden="true"
+                      className={`inline-block h-2 w-2 shrink-0 rounded-full ${
+                        planSummary.isCompleted ? "bg-[var(--text-muted)]" : "bg-[var(--accent)]"
+                      }`}
+                    />
+                    <span
+                      data-testid="dock-plan-progress"
+                      className="shrink-0 font-medium tabular-nums text-[var(--text-primary)]"
+                    >
+                      {planSummary.progressLabel}
+                    </span>
+                    {planSummary.currentEntry ? (
+                      <>
+                        <span aria-hidden="true" className="shrink-0 text-[var(--text-muted)]">
+                          ·
+                        </span>
+                        <span
+                          data-testid="dock-plan-current"
+                          className="min-w-0 flex-1 truncate text-[var(--text-muted)]"
+                        >
+                          {planSummary.currentEntry.content}
+                        </span>
+                      </>
+                    ) : null}
+                  </span>
+                  <span aria-hidden="true" className="shrink-0 text-[var(--text-muted)]">
+                    {planExpanded ? <ChevronUpIcon size={15} /> : <ChevronDownIcon size={15} />}
+                  </span>
+                </button>
+
+                {!isMobile && planExpanded ? (
+                  <div
+                    id="dock-plan-panel"
+                    data-testid="dock-plan-panel"
+                    className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-3 py-2.5"
+                  >
+                    {activePlan.title ? (
+                      <div className="mb-2 text-xs font-semibold text-[var(--text-primary)]">
+                        {activePlan.title}
+                      </div>
+                    ) : null}
+                    <Suspense fallback={null}>
+                      <DockPlanList plan={activePlan} summary={planSummary} />
+                    </Suspense>
                   </div>
                 ) : null}
               </div>
-            );
-          })}
-        </div>
-      </section>
+            ) : null}
 
-      {mobileSheetApproval !== null || overflowSheetOpen || mobileSheetPlan !== null ? (
+            {backgroundItems.map((item) => {
+              const targetId = item.targetId;
+              return (
+                <div
+                  key={item.id}
+                  data-dock-group="background"
+                  data-target-id={targetId}
+                  className="touch-target flex items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-3 text-sm text-[var(--text-secondary)]"
+                >
+                  <span className="flex min-w-0 items-center gap-2">
+                    <span
+                      aria-hidden="true"
+                      className="inline-block h-2 w-2 shrink-0 rounded-full bg-[var(--accent)]"
+                    />
+                    <span className="truncate">{item.title}</span>
+                  </span>
+                  {canStop && targetId ? (
+                    <button
+                      type="button"
+                      data-testid="stop-background-button"
+                      aria-label={`Stop ${item.title}`}
+                      disabled={Boolean(stoppingIds[targetId])}
+                      onClick={() => handleStopTarget(targetId)}
+                      className="touch-target state-transition shrink-0 rounded-xl px-2.5 text-xs font-medium text-[var(--attention-fg)] hover:bg-[var(--attention-subtle)] disabled:opacity-40"
+                    >
+                      Stop
+                    </button>
+                  ) : null}
+                </div>
+              );
+            })}
+
+            {/* 3. Queued follow-ups (tap to edit in composer, promote to steer, or cancel) */}
+            {queuedItems.map((item) => {
+              const targetId = item.targetId;
+              const queuedText = (item.text ?? "").trim();
+              const isBusy = Boolean(targetId && stoppingIds[targetId]);
+              const canEdit = Boolean(canStop && canSend && targetId && queuedText.length > 0);
+              const canPromote = Boolean(canEdit && canSteer);
+              return (
+                <div
+                  key={item.id}
+                  data-dock-group="queued"
+                  data-target-id={targetId}
+                  className="touch-target flex items-center justify-between gap-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-canvas)] pl-3 pr-1 text-sm text-[var(--text-secondary)]"
+                >
+                  {canEdit && targetId ? (
+                    <button
+                      type="button"
+                      data-testid="queued-item-edit"
+                      aria-label={`Edit queued follow-up: ${item.title}`}
+                      disabled={isBusy}
+                      onClick={() => handleEditQueued(targetId, queuedText)}
+                      className="touch-target state-transition flex min-w-0 flex-1 items-center rounded-lg text-left text-sm text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-40"
+                    >
+                      <span className="truncate">{item.title}</span>
+                    </button>
+                  ) : (
+                    <span className="min-w-0 flex-1 truncate">{item.title}</span>
+                  )}
+                  {canStop && targetId ? (
+                    <div className="flex shrink-0 items-center gap-0.5">
+                      {canEdit ? (
+                        <button
+                          type="button"
+                          data-testid="queued-item-edit-button"
+                          disabled={isBusy}
+                          onClick={() => handleEditQueued(targetId, queuedText)}
+                          className="touch-target state-transition shrink-0 rounded-xl px-2 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)] disabled:opacity-40"
+                        >
+                          Edit
+                        </button>
+                      ) : null}
+                      {canPromote ? (
+                        <button
+                          type="button"
+                          data-testid="queued-item-steer-button"
+                          disabled={isBusy}
+                          onClick={() => handlePromoteQueuedToSteer(targetId, queuedText)}
+                          className="touch-target state-transition shrink-0 rounded-xl px-2 text-xs font-semibold text-[var(--accent)] hover:bg-[var(--accent-subtle)] disabled:opacity-40"
+                        >
+                          Steer
+                        </button>
+                      ) : null}
+                      <button
+                        type="button"
+                        data-testid="queued-item-cancel-button"
+                        aria-label="Cancel queued message"
+                        disabled={isBusy}
+                        onClick={() => handleStopTarget(targetId)}
+                        className="touch-target state-transition flex shrink-0 items-center justify-center rounded-xl text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)] disabled:opacity-40"
+                      >
+                        <CloseIcon size={14} />
+                      </button>
+                    </div>
+                  ) : null}
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      ) : null}
+
+      {dockSheetsPresence.mounted ? (
         <Suspense fallback={null}>
           <DockSheets
             approvalSheet={{
               open: mobileSheetApproval !== null,
-              title: mobileSheetApproval?.title ?? "Approval",
+              title: renderedApproval?.title ?? "Approval",
               onClose: () => setExpandedApprovalId(null),
               content:
-                mobileSheetApproval && mobileSheetApprovalEntry ? (
+                renderedApproval && renderedApprovalEntry ? (
                   <ApprovalCard
-                    origin={mobileSheetApprovalEntry.ownerBackend.origin}
-                    approval={mobileSheetApproval}
+                    origin={renderedApprovalEntry.ownerBackend.origin}
+                    approval={renderedApproval}
                     canApprove={
-                      mobileSheetApprovalEntry.ownerBackend.scopes.includes("approve") &&
+                      renderedApprovalEntry.ownerBackend.scopes.includes("approve") &&
                       resolveSessionCapabilities(
-                        mobileSheetApprovalEntry.ownerBackend.capabilities,
-                        mobileSheetApprovalEntry.ownerBackend.defaultBusyMode,
-                        mobileSheetApprovalEntry.ownerBackend.sessions[
-                          mobileSheetApproval.session_id
-                        ],
+                        renderedApprovalEntry.ownerBackend.capabilities,
+                        renderedApprovalEntry.ownerBackend.defaultBusyMode,
+                        renderedApprovalEntry.ownerBackend.sessions[renderedApproval.session_id],
                       ).approvals
                     }
-                    sessionTitle={mobileSheetSessionTitle}
+                    sessionTitle={renderedApprovalEntry.sessionTitle}
                     surface="dock"
-                    externalResult={batchResults[mobileSheetApproval.approval_id] ?? null}
+                    externalResult={batchResults[renderedApproval.approval_id] ?? null}
                     onHashStatusChange={handleHashStatusChange}
                     onHighRiskReviewed={handleHighRiskReviewed}
                     onUnauthorized={onUnauthorized}
@@ -1042,21 +1073,17 @@ export const Dock = memo(function Dock({
               onBatchApprove: handleBatchApprove,
               content: needsYouEntries.map((entry) => renderNeedsYouEntry(entry, true)),
             }}
-            planSheet={
-              mobileSheetPlan && planSummary
-                ? {
-                    open: true,
-                    title: mobileSheetPlan.title ?? "Plan",
-                    progressLabel: planSummary.progressLabel,
-                    onClose: () => setPlanExpanded(false),
-                    content: (
-                      <Suspense fallback={null}>
-                        <DockPlanList plan={mobileSheetPlan} summary={planSummary} />
-                      </Suspense>
-                    ),
-                  }
-                : undefined
-            }
+            planSheet={{
+              open: mobileSheetPlan !== null,
+              title: renderedPlanState?.plan.title ?? "Plan",
+              progressLabel: renderedPlanState?.summary.progressLabel ?? "",
+              onClose: () => setPlanExpanded(false),
+              content: renderedPlanState ? (
+                <Suspense fallback={null}>
+                  <DockPlanList plan={renderedPlanState.plan} summary={renderedPlanState.summary} />
+                </Suspense>
+              ) : null,
+            }}
           />
         </Suspense>
       ) : null}

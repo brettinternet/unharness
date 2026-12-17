@@ -9,6 +9,7 @@ import {
 } from "../lib/artifacts";
 import { formatByteSize } from "../lib/format";
 import { createInteractiveDragHandlers, readElementTransformOffset } from "../lib/gestures";
+import { useEnterTransition } from "../lib/motion";
 import type { ArtifactRef } from "../lib/timeline";
 import { useLightboxGestures } from "../lib/useLightboxGestures";
 import {
@@ -395,6 +396,8 @@ export const ArtifactViewer = memo(function ArtifactViewer({
     };
   }, [fullscreen, onClose]);
 
+  const effectiveVisualState = useEnterTransition(visualState);
+
   if (!artifact) {
     return null;
   }
@@ -417,9 +420,12 @@ export const ArtifactViewer = memo(function ArtifactViewer({
         aria-modal="true"
         aria-label={artifact.title}
         data-testid="artifact-lightbox"
+        data-state={effectiveVisualState}
         data-artifact-viewer={artifact.artifactId}
         data-artifact-kind={artifact.kind}
-        className="fixed inset-0 z-50 flex flex-col bg-black/92 text-white"
+        className={`fullscreen-panel fixed inset-0 z-50 flex flex-col bg-black/92 text-white${
+          effectiveVisualState === "closed" ? " pointer-events-none" : ""
+        }`}
       >
         <div
           aria-hidden="true"
@@ -558,8 +564,12 @@ export const ArtifactViewer = memo(function ArtifactViewer({
   }
 
   const asideClass = fullscreen
-    ? "state-transition fixed inset-0 z-50 flex h-[100dvh] w-screen max-w-none flex-col overflow-hidden rounded-none bg-[var(--surface-canvas)] text-[var(--text-primary)]"
-    : "sheet-panel fixed inset-x-0 bottom-0 z-50 flex max-h-[85dvh] w-full max-w-full flex-col overflow-hidden overflow-x-hidden overscroll-none rounded-t-2xl border-t border-[var(--border-subtle)] bg-[var(--surface-canvas)] text-[var(--text-primary)] shadow-2xl md:static md:inset-auto md:z-auto md:h-full md:max-h-none md:w-[min(36rem,45vw)] md:shrink-0 md:rounded-none md:border-l md:border-t-0 md:shadow-none";
+    ? `fullscreen-panel fixed inset-0 z-50 flex h-[100dvh] w-screen max-w-none flex-col overflow-hidden rounded-none bg-[var(--surface-canvas)] text-[var(--text-primary)]${
+        effectiveVisualState === "closed" ? " pointer-events-none" : ""
+      }`
+    : `sheet-panel fixed inset-x-0 bottom-0 z-50 flex max-h-[85dvh] w-full max-w-full flex-col overflow-hidden overflow-x-hidden overscroll-none rounded-t-2xl border-t border-[var(--border-subtle)] bg-[var(--surface-canvas)] text-[var(--text-primary)] shadow-2xl md:static md:inset-auto md:z-auto md:h-full md:max-h-none md:shrink-0 md:rounded-none md:border-l md:border-t-0 md:shadow-none${
+        effectiveVisualState === "closed" ? " pointer-events-none" : ""
+      }`;
 
   return (
     <>
@@ -569,11 +579,13 @@ export const ArtifactViewer = memo(function ArtifactViewer({
           ref={setBackdropRef}
           aria-hidden="true"
           data-testid="artifact-backdrop"
-          data-state={visualState}
+          data-state={effectiveVisualState}
           onClick={onClose}
           onTouchStart={(event) => event.stopPropagation()}
           onTouchMove={(event) => event.stopPropagation()}
-          className="sheet-backdrop fixed inset-0 z-40 touch-none overscroll-none bg-black/45 md:hidden"
+          className={`sheet-backdrop fixed inset-0 z-40 touch-none overscroll-none bg-black/45 md:hidden${
+            effectiveVisualState === "closed" ? " pointer-events-none" : ""
+          }`}
         />
       )}
 
@@ -587,7 +599,7 @@ export const ArtifactViewer = memo(function ArtifactViewer({
         aria-modal="true"
         aria-label={artifact.title}
         data-testid="artifact-viewer"
-        data-state={visualState}
+        data-state={effectiveVisualState}
         data-artifact-viewer={artifact.artifactId}
         data-artifact-kind={artifact.kind}
         data-artifact-source={result?.source ?? (loading ? "loading" : "idle")}

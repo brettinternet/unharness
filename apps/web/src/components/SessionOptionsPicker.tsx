@@ -2,11 +2,13 @@ import type { SessionOption, SessionOptionValue } from "@unharness/protocol";
 import { type KeyboardEvent, useEffect, useId, useMemo, useRef } from "react";
 import { useFocusTrap } from "../lib/a11y";
 import { createSwipeHandlers } from "../lib/gestures";
+import { useEnterTransition } from "../lib/motion";
 import { groupSessionOptions } from "../lib/session-options";
 import { CloseIcon } from "./Icons";
 
 export interface SessionOptionsPickerProps {
   open: boolean;
+  visualState?: "open" | "closed";
   options: readonly SessionOption[];
   isRunActive: boolean;
   canSend: boolean;
@@ -17,6 +19,7 @@ export interface SessionOptionsPickerProps {
 
 export function SessionOptionsPicker({
   open,
+  visualState,
   options,
   isRunActive,
   canSend,
@@ -69,7 +72,10 @@ export function SessionOptionsPicker({
     [onClose, triggerRef],
   );
 
-  if (!open || options.length === 0) return null;
+  const targetVisualState = visualState ?? (open ? "open" : "closed");
+  const effectiveVisualState = useEnterTransition(targetVisualState);
+
+  if ((visualState === undefined && !open) || options.length === 0) return null;
 
   const handleRadioKeyDown = (
     event: KeyboardEvent<HTMLButtonElement>,
@@ -97,29 +103,37 @@ export function SessionOptionsPicker({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center sm:static sm:inset-auto sm:z-40 sm:block">
+    <div
+      data-state={effectiveVisualState}
+      aria-hidden={!open || undefined}
+      className={`fixed inset-0 z-50 flex items-end justify-center sm:static sm:inset-auto sm:z-40 sm:block${
+        open ? "" : " pointer-events-none"
+      }`}
+    >
       {/* Mobile bottom-sheet backdrop */}
       <button
         type="button"
         tabIndex={-1}
         data-no-touch-press="true"
+        data-state={effectiveVisualState}
         aria-label="Close session options"
         onClick={() => {
           onClose();
           triggerRef?.current?.focus();
         }}
-        className="fixed inset-0 bg-black/40 sm:hidden"
+        className="sheet-backdrop fixed inset-0 bg-black/40 sm:hidden"
       />
 
       <div
         ref={panelRef}
         data-testid="session-options-picker"
+        data-state={effectiveVisualState}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
         tabIndex={-1}
         {...sheetSwipe}
-        className="relative z-10 flex max-h-[80dvh] w-full flex-col overflow-hidden rounded-t-2xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] [box-shadow:var(--shadow-float)] outline-none sm:absolute sm:bottom-full sm:left-0 sm:mb-2 sm:max-h-[26rem] sm:w-80 sm:rounded-2xl"
+        className="popover-sheet-panel relative z-10 flex max-h-[80dvh] w-full flex-col overflow-hidden rounded-t-2xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] [box-shadow:var(--shadow-float)] outline-none sm:absolute sm:bottom-full sm:left-0 sm:mb-2 sm:max-h-[26rem] sm:w-80 sm:rounded-2xl"
         style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
       >
         <div className="flex h-11 shrink-0 items-center justify-between border-b border-[var(--border-subtle)] px-4 sm:h-10 sm:px-3.5">
