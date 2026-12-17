@@ -204,6 +204,33 @@ assistive tech, and reverse-scroll virtualization is still unreliable on iOS Saf
 10. **iOS has no Web Share Target.**
     - _Mitigation:_ The iOS share-sheet and Action Button path is a Shortcut that posts a message
       with a `send`-scoped token. A Web Share Target for Android and desktop can follow.
+11. **iOS Safari & Home Screen PWA Live Voice audio limits (measured on physical iPhone, Safari
+    27.2 / iOS WebKit, both Safari tab and standalone Home Screen PWA).**
+    - _Measured behavior:_
+        - Same-origin `wss:` under `connect-src 'self'` succeeded with zero CSP violations in both
+          modes.
+        - `AudioContext({ sampleRate: 24000 })` gesture unlock, `AudioWorklet` 20 ms mono PCM16
+          capture, `getUserMedia` with `echoCancellation: true` (48 kHz hardware capture), and
+          barge-in flush (`ws_auto_barge_in` + control `flush`) all succeeded in both modes.
+          WebCodecs `AudioEncoder`/`AudioDecoder` report Opus support on iOS, but 24 kHz mono PCM16
+          streamed cleanly without extra codec complexity, so `usp/1` starts with `encoding:
+"pcm16"` and keeps encoding extensible.
+        - `navigator.audioSession.type = "play-and-record"` and `navigator.wakeLock.request("screen")`
+          worked in both modes; stopping all `MediaStreamTrack`s, closing the audio/peer context,
+          releasing Wake Lock, and resetting `navigator.audioSession.type = "auto"` cleanly tore
+          down HFP capture for AirPods A2DP restore.
+        - In the Home Screen PWA, backgrounding or locking released Wake Lock and WebKit muted the
+          microphone track (`mute` event on `visibilitychange: "hidden"`, unmuting ~0.9 s after
+          `visibilitychange: "visible"`). Microphone permission also reset to `"prompt"` across
+          reloads and Home Screen relaunches.
+        - WebRTC negotiated DTLS 1.3 (`tlsVersion: "FEFC"`, `dtlsCipher: "TLS_AES_128_GCM_SHA256"`)
+          and `SRTP_AES128_CM_HMAC_SHA1_80` (classical key exchange, 128-bit media encryption).
+    - _Mitigation:_ Hold Screen Wake Lock for the entire active call, acquire `getUserMedia` and
+      unlock `AudioContext` inside the explicit call-start gesture, treat `visibilitychange:
+"hidden"` / track `mute` as an explicit Paused state with one-tap Resume on return, always
+      tear down tracks and reset `audioSession.type = "auto"` on hang-up, and keep `webrtc` behind
+      an explicit operator opt-in. Continuous screen-locked / background calls remain a native
+      `AVAudioSession` capability (`UNH-16`).
 
 ## 6. Multi-Scenario Topologies
 

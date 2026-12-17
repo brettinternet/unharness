@@ -53,7 +53,10 @@ Primary threats considered in design:
       biometric confirmation.
     - _Documented operator opt-in (Live Voice WebRTC):_ Browser WebRTC (`transport: "webrtc"`)
       carries call audio directly to a third-party provider over classical DTLS-SRTP and reveals the
-      client IP address through ICE. Unlike push doorbells, call audio is private content, so this
+      client IP address through ICE. Measured on physical iPhone WebKit (Safari 27.2, both tab and
+      Home Screen PWA), `RTCPeerConnection` negotiates DTLS 1.3 (`0xFEFC`,
+      `TLS_AES_128_GCM_SHA256`) with `SRTP_AES128_CM_HMAC_SHA1_80`—classical key exchange and
+      128-bit SRTP media encryption. Unlike push doorbells, call audio is private content, so this
       is recorded as an **accepted risk**, not a mitigated one. Backends MUST advertise `"webrtc"`
       in `capabilities.live_voice.transports` only when the operator explicitly opts in.
       `transport: "websocket"` keeps the client-to-backend audio hop on hybrid post-quantum TLS
