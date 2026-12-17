@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { Browser } from "playwright";
@@ -7,6 +7,7 @@ import { startBridgeServer } from "../packages/bridge/src/server";
 import { launchE2EBrowser, WEB_DIST_DIR } from "./helpers";
 
 const FAKE_AGENT_SCRIPT = resolve(import.meta.dirname, "../packages/bridge/src/acp/fake-agent.ts");
+const FAKE_PI_PEER_SCRIPT = resolve(import.meta.dirname, "../packages/bridge/src/pi/fake-peer.ts");
 
 let browser: Browser;
 
@@ -126,6 +127,132 @@ describe("Bridge E2E in apps/web (zero bridge-specific client code)", () => {
       await context.close();
       await handle.stop();
       rmSync(tmpDir, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  test("works in apps/web with Pi RPC and text-only exec adapters with zero adapter-specific client code", async () => {
+    const tmpDir = mkdtempSync(join(tmpdir(), "unh-bridge-pi-exec-e2e-"));
+    const piSessionsDir = mkdtempSync(join(tmpdir(), "unh-bridge-pi-e2e-sess-"));
+    const execScript = join(tmpDir, "echo-exec.ts");
+    writeFileSync(
+      execScript,
+      `const text = await new Response(Bun.stdin.stream()).text(); process.stdout.write("Exec replied: " + text);`,
+      "utf8",
+    );
+
+    const handle = await startBridgeServer({
+      config: {
+        backend_id: "bridge-pi-exec-e2e",
+        backend_name: "Bridge Pi+Exec E2E",
+        db_path: ":memory:",
+        web_dist_dir: WEB_DIST_DIR,
+        roots: [{ id: "app", label: "acme/app", path: tmpDir }],
+        agents: [
+          {
+            id: "pi-rpc",
+            label: "Pi (RPC)",
+            tier: "pi_rpc",
+            argv: [process.execPath, "run", FAKE_PI_PEER_SCRIPT],
+            session_dir: piSessionsDir,
+            permission_policy: { mode: "safe", allow_unprompted_tools: true },
+          },
+          {
+            id: "exec-cli",
+            label: "Text CLI (exec)",
+            tier: "exec",
+            argv: [process.execPath, "run", execScript],
+          },
+        ],
+      },
+    });
+
+    const context = await browser.newContext({
+      viewport: { width: 1120, height: 760 },
+      reducedMotion: "reduce",
+    });
+    const page = await context.newPage();
+
+    try {
+      const apiPair = await handle.mintPairingCode({ scopes: ["read", "send", "approve"] });
+      const apiPairRes = await fetch(`${handle.url}/usp/v1/pair`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code: apiPair.code, device_name: "e2e-seed", credential: "bearer" }),
+      });
+      const { token } = (await apiPairRes.json()) as { token: string };
+
+      // Create one Pi RPC session and one exec session
+      await fetch(`${handle.url}/usp/v1/sessions`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          idempotency_key: "01945c90-7a10-7000-8000-000000000101",
+          agent_id: "pi-rpc",
+          context_id: "app",
+          title: "Pi E2E Session",
+        }),
+      });
+
+      await fetch(`${handle.url}/usp/v1/sessions`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          idempotency_key: "01945c90-7a10-7000-8000-000000000102",
+          agent_id: "exec-cli",
+          context_id: "app",
+          title: "Exec E2E Session",
+        }),
+      });
+
+      // Pair PWA and open Pi RPC session
+      const pairLink = await handle.mintPairingCode({ scopes: ["read", "send", "approve"] });
+      await page.goto(pairLink.url, { waitUntil: "domcontentloaded" });
+      await page.locator("#composer-input").waitFor({ state: "visible", timeout: 15_000 });
+
+      // Select Pi E2E Session via session palette (Ctrl+K)
+      await page.keyboard.press("Control+k");
+      await page
+        .locator('[data-testid="session-palette"]')
+        .getByText("Pi E2E Session")
+        .first()
+        .click();
+      await page.waitForFunction(
+        () => document.querySelector("header h1")?.textContent?.includes("Pi E2E Session"),
+        { timeout: 10_000 },
+      );
+
+      await page.locator("#composer-input").fill("Hello Pi [tool] [compaction]");
+      await page.locator("#composer-input").press("Enter");
+
+      await page
+        .locator('[data-testid="thread-items"]')
+        .getByText("Fake Pi reply to: Hello Pi [tool] [compaction]")
+        .waitFor({ state: "visible", timeout: 15_000 });
+
+      // Switch to Exec E2E Session via session palette (Ctrl+K) and send a prompt
+      await page.keyboard.press("Control+k");
+      await page
+        .locator('[data-testid="session-palette"]')
+        .getByText("Exec E2E Session")
+        .first()
+        .click();
+      await page.waitForFunction(
+        () => document.querySelector("header h1")?.textContent?.includes("Exec E2E Session"),
+        { timeout: 10_000 },
+      );
+
+      await page.locator("#composer-input").fill("Hello Exec");
+      await page.locator("#composer-input").press("Enter");
+
+      await page
+        .locator('[data-testid="thread-items"]')
+        .getByText("Exec replied: Hello Exec")
+        .waitFor({ state: "visible", timeout: 15_000 });
+    } finally {
+      await context.close();
+      await handle.stop();
+      rmSync(tmpDir, { recursive: true, force: true });
+      rmSync(piSessionsDir, { recursive: true, force: true });
     }
   }, 30_000);
 });

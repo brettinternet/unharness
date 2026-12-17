@@ -42,6 +42,26 @@
       "permission_policy": {
         "mode": "safe"
       }
+    },
+    {
+      "id": "pi-rpc",
+      "label": "Pi (RPC)",
+      "tier": "pi_rpc",
+      "argv": ["pi", "--mode", "rpc"],
+      "env_allowlist": ["PATH", "HOME", "USER", "LANG", "TMPDIR", "ANTHROPIC_API_KEY"],
+      "permission_policy": {
+        "mode": "safe",
+        "allow_unprompted_tools": true
+      }
+    },
+    {
+      "id": "llm-exec",
+      "label": "LLM CLI (exec)",
+      "tier": "exec",
+      "argv": ["llm", "-c", "-m", "claude-sonnet-4.6"],
+      "env_allowlist": ["PATH", "HOME", "USER", "LANG", "TMPDIR", "ANTHROPIC_API_KEY"],
+      "max_output_bytes": 262144,
+      "stop_grace_ms": 2000
     }
   ],
   "doorbell": {

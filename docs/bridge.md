@@ -6,8 +6,33 @@ Unharness Session Protocol (**USP**, `usp/1`). It is built directly on
 with terminal QR codes, content-free push doorbells with sealed previews, and an optional
 content-free attention webhook.
 
-One install covers any agent that speaks the **Agent Client Protocol (ACP)**—negotiating ACP v2
-with automatic fallback to ACP v1.
+One install covers three adapter tiers behind a single `AgentAdapter` contract:
+
+- **ACP (`tier: "acp"`)**: Any agent speaking the Agent Client Protocol—negotiating ACP v2 with
+  automatic fallback to ACP v1 (Claude Code, Codex, and other ACP agents).
+- **Pi RPC (`tier: "pi_rpc"`)**: Native `pi --mode rpc` over strict LF-only JSONL with mid-run
+  steering, native follow-up queueing, model/thinking options, compaction markers, retry waits,
+  and terminal session continuity.
+- **Text-only `exec` (`tier: "exec"`)**: Fallback for any CLI with no structured protocol—runs
+  only operator-configured `argv` (`shell: false`) with the prompt on `stdin` and bounded
+  ANSI-stripped `stdout`.
+
+## Adapter Tier Support Matrix
+
+| Capability                      | ACP v2             | ACP v1                | Pi RPC (`pi_rpc`)        | Text-Only (`exec`)            |
+| ------------------------------- | ------------------ | --------------------- | ------------------------ | ----------------------------- |
+| Streaming text & thinking       | Yes                | Yes                   | Yes                      | Text only (ANSI-stripped)     |
+| Tool events & diffs             | Yes                | Yes                   | Tool events              | No                            |
+| Content-bound approvals         | Yes                | Yes                   | No (`approvals: false`)  | No (`approvals: false`)       |
+| Interactive questions           | Yes (elicit)       | No                    | Yes (extension dialogs)  | No (`questions: false`)       |
+| Mid-run `steer`                 | No                 | No                    | Yes (native)             | No (`steer: false`)           |
+| `follow_up` queue & cancel      | Yes (bridge DB)    | Yes (bridge DB)       | Yes (native)             | Yes (bridge DB)               |
+| Stop / abort                    | `session/cancel`   | `session/cancel`      | `abort` / `abort_retry`  | `SIGINT` -> `SIGKILL`         |
+| Session options (model/effort)  | Yes                | Yes (`configOptions`) | Yes (model + thinking)   | No (`session_options: false`) |
+| Plans                           | Yes                | Yes                   | No (`plans: false`)      | No (`plans: false`)           |
+| Compaction markers & retry wait | Yes                | Quota/auth            | Yes                      | No                            |
+| Session list & terminal resume  | Yes (`replayFrom`) | Yes (deduped load)    | Yes (Pi JSONL files)     | No (CLI-managed memory)       |
+| Operator opt-in required        | Safe by default    | Safe by default       | `allow_unprompted_tools` | Safe by default (argv-only)   |
 
 ## Install & Build
 
@@ -30,8 +55,9 @@ All paths, agent commands, and policies live in one operator-owned JSON file:
 - **`roots`**: Explicit list of allowed workspace roots (`id`, `label`, absolute `path`). Every
   root and target directory is canonicalized via `realpath` at startup and before every child
   spawn. Clients select workspaces strictly by opaque `context_id` and never send filesystem paths.
-- **`agents`**: Operator-configured agents (`id`, `label`, `tier: "acp"`, explicit `argv` array,
-  `env_allowlist`, `permission_policy`, optional `default_options`).
+- **`agents`**: Operator-configured agents (`id`, `label`, `tier: "acp" | "pi_rpc" | "exec"`,
+  explicit `argv` array, `env_allowlist`, `permission_policy`, optional `default_options`,
+  `session_dir` for Pi RPC, `max_output_bytes` / `stop_grace_ms` for `exec`).
     - `argv` is spawned directly (`shell: false`); no shell interpolation ever occurs.
     - `env_allowlist` restricts which environment variables child processes inherit (defaulting to
       `PATH`, `HOME`, `USER`, `LANG`, `TMPDIR`) so ambient host secrets are not leaked.
@@ -39,6 +65,9 @@ All paths, agent commands, and policies live in one operator-owned JSON file:
       (`--dangerously-skip-permissions`, `--yolo`, `--permission-mode=auto`, etc.) are rejected
       fail-closed unless the operator explicitly sets `"mode": "allow_bypass"`. At session start,
       the bridge also enforces a safe permission mode when an agent defaults to an auto-approve mode.
+    - Pi RPC (`tier: "pi_rpc"`) executes tools without per-call permission prompts and advertises
+      `capabilities.approvals: false`; enabling it requires explicit
+      `permission_policy.allow_unprompted_tools: true` (rejected fail-closed otherwise).
 - **`bind` & `public_origin`**: Bind address (default `127.0.0.1:4175`) and public HTTPS origin
   (terminate TLS with Tailscale Serve, Traefik, or Caddy for remote access).
 - **`db_path`**: Path to the bridge's SQLite database (durable event log, `epoch`/`seq`, device
@@ -92,6 +121,78 @@ error in Unharness.
 
 Any stdio ACP v1 or v2 agent works with the same `"tier": "acp"` entry—point `argv` at its
 executable and allowlist only the environment variables it needs.
+
+## Per-Agent Setup (Pi RPC)
+
+Pi's native RPC mode (`pi --mode rpc`) maps directly onto USP: prompt dispositions (`started`,
+`queued`, `handled`), native `steer` and `follow_up`, `abort`, queued-message cancellation via
+`clear_queue`, model and thinking-level options, compaction markers, retry backoff waits, tool
+execution events, interactive extension UI dialogs, and Pi session JSONL list/resume over strict
+LF-only JSONL framing.
+
+Because Pi runs tools without per-call permission prompts, `permission_policy.allow_unprompted_tools: true`
+is required explicitly in configuration, and Pi sessions advertise `capabilities.approvals: false`:
+
+```json
+{
+    "id": "pi-rpc",
+    "label": "Pi (RPC)",
+    "tier": "pi_rpc",
+    "argv": ["pi", "--mode", "rpc"],
+    "env_allowlist": ["PATH", "HOME", "USER", "LANG", "TMPDIR", "ANTHROPIC_API_KEY"],
+    "permission_policy": {
+        "mode": "safe",
+        "allow_unprompted_tools": true
+    }
+}
+```
+
+Optionally set `"session_dir": "/path/to/sessions"` to override Pi's default
+`~/.pi/agent/sessions` directory. Sessions started in a terminal inside an allowed root are
+discovered by `--discover` and resumed in Unharness by native session ID without duplicating
+history; sessions started in Unharness can be resumed in a terminal with `pi --session <file>`.
+
+## Per-Agent Setup (`exec`, Text-Only Fallback)
+
+Use `"tier": "exec"` for any CLI with no structured protocol. Each prompt spawns only the
+operator-configured `argv` array (`shell: false`) with the prompt written to `stdin`, streams
+ANSI-stripped `stdout` bounded by `max_output_bytes` (default `262144` bytes), maps exit status to
+`completed` or `failed` (with a bounded `stderr` excerpt), and stops with `SIGINT` escalating to
+`SIGKILL` after `stop_grace_ms` (default `2000` ms). Follow-ups are queued by the bridge in SQLite;
+conversation memory is whatever the configured command maintains itself.
+
+### Example 1: Stateless stdin-to-stdout CLI (`llm`)
+
+Each prompt runs once with no cross-turn memory:
+
+```json
+{
+    "id": "llm-cli",
+    "label": "LLM CLI (stateless)",
+    "tier": "exec",
+    "argv": ["llm", "-m", "claude-sonnet-4.6"],
+    "env_allowlist": ["PATH", "HOME", "USER", "LANG", "TMPDIR", "ANTHROPIC_API_KEY"],
+    "max_output_bytes": 262144,
+    "stop_grace_ms": 2000
+}
+```
+
+### Example 2: CLI with self-managed conversation memory (`llm -c` / `claude -p --continue`)
+
+When the underlying CLI maintains its own per-workspace or rolling conversation state, pass its
+continue/resume flag in operator-configured `argv`:
+
+```json
+{
+    "id": "llm-continue",
+    "label": "LLM CLI (rolling conversation)",
+    "tier": "exec",
+    "argv": ["llm", "-c", "-m", "claude-sonnet-4.6"],
+    "env_allowlist": ["PATH", "HOME", "USER", "LANG", "TMPDIR", "ANTHROPIC_API_KEY"],
+    "max_output_bytes": 262144,
+    "stop_grace_ms": 2000
+}
+```
 
 ## Validate with `doctor`
 

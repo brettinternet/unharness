@@ -53,6 +53,24 @@ export {
   validateBridgeConfig,
 } from "./config";
 export { type DoctorCheckResult, type DoctorReport, runDoctor } from "./doctor";
+export {
+  DEFAULT_EXEC_MAX_OUTPUT_BYTES,
+  DEFAULT_EXEC_STOP_GRACE_MS,
+  ExecAdapter,
+  type ExecAdapterOptions,
+} from "./exec/adapter";
+export {
+  encodePiSessionDirName,
+  PI_RPC_CAPABILITIES,
+  PiRpcAdapter,
+  type PiRpcAdapterOptions,
+} from "./pi/adapter";
+export {
+  LfJsonlSplitter,
+  PiRpcClient,
+  type PiRpcClientOptions,
+  PiRpcError,
+} from "./pi/jsonl";
 export { renderTerminalQr } from "./qr";
 export {
   type BridgeServerHandle,

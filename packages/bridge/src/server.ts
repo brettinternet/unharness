@@ -50,13 +50,20 @@ import {
   validateCookieOrigin,
 } from "@unharness/protocol/server";
 import { AcpAdapter } from "./acp/adapter";
-import { AdapterRegistry, type AdapterSession, type ResolvedRoot } from "./adapter";
+import {
+  AdapterRegistry,
+  type AdapterSession,
+  type AdapterTier,
+  type ResolvedRoot,
+} from "./adapter";
 import {
   type BridgeConfig,
   DEFAULT_IDLE_TIMEOUT_MS,
   resolveAllowedRoots,
   validateBridgeConfig,
 } from "./config";
+import { ExecAdapter } from "./exec/adapter";
+import { PiRpcAdapter } from "./pi/adapter";
 import { BridgeStore, type StoredBridgeSession } from "./store";
 import { postAttentionWebhook } from "./webhook";
 
@@ -169,9 +176,13 @@ export async function startBridgeServer(
     if (!adapters.has(agentCfg.id)) {
       if (agentCfg.tier === "acp") {
         adapters.register(new AcpAdapter({ config: agentCfg, now }));
+      } else if (agentCfg.tier === "pi_rpc") {
+        adapters.register(new PiRpcAdapter({ config: agentCfg, now }));
+      } else if (agentCfg.tier === "exec") {
+        adapters.register(new ExecAdapter({ config: agentCfg }));
       } else {
         throw new Error(
-          `Adapter tier "${agentCfg.tier}" for agent "${agentCfg.id}" is not yet registered in this build`,
+          `Adapter tier "${String(agentCfg.tier)}" for agent "${agentCfg.id}" is not supported`,
         );
       }
     }
@@ -527,6 +538,15 @@ export async function startBridgeServer(
             },
             { nativeEventKey: ev.nativeEventKey },
           );
+          persistSessionRow(sessionId);
+          break;
+        }
+
+        case "message.updated": {
+          appendDurable(sessionId, "message.updated", {
+            message_id: ev.messageId,
+            status: ev.status,
+          });
           persistSessionRow(sessionId);
           break;
         }
@@ -922,6 +942,49 @@ export async function startBridgeServer(
     return closedCount;
   };
 
+  const defaultCapabilitiesForTier = (tier: AdapterTier) => {
+    if (tier === "pi_rpc") {
+      return {
+        steer: true,
+        follow_up: true,
+        stop: true,
+        approvals: false,
+        questions: true,
+        artifacts: true,
+        session_options: true,
+        plans: false,
+        rename_session: true,
+        archive_session: true,
+      };
+    }
+    if (tier === "exec") {
+      return {
+        steer: false,
+        follow_up: true,
+        stop: true,
+        approvals: false,
+        questions: false,
+        artifacts: false,
+        session_options: false,
+        plans: false,
+        rename_session: true,
+        archive_session: true,
+      };
+    }
+    return {
+      steer: false,
+      follow_up: true,
+      stop: true,
+      approvals: true,
+      questions: true,
+      artifacts: true,
+      session_options: true,
+      plans: true,
+      rename_session: true,
+      archive_session: true,
+    };
+  };
+
   const discoverExternalSessions = async (): Promise<number> => {
     let added = 0;
     for (const adapter of adapters.list()) {
@@ -940,18 +1003,7 @@ export async function startBridgeServer(
             status: "idle",
             agent: { id: adapter.id, label: adapter.label },
             context: defaultContextEntries(root),
-            capabilities: {
-              steer: false,
-              follow_up: true,
-              stop: true,
-              approvals: true,
-              questions: true,
-              artifacts: true,
-              session_options: true,
-              plans: true,
-              rename_session: true,
-              archive_session: true,
-            },
+            capabilities: defaultCapabilitiesForTier(adapter.tier),
           });
           const summary = log.getSummary();
           const row: StoredBridgeSession = {
@@ -1105,6 +1157,8 @@ export async function startBridgeServer(
       if (method === "GET" && subPath === "/info") {
         const auth = await authenticate(req, undefined, corsHeaders);
         if (!auth.ok) return auth.response;
+        const hasAcp = config.agents.some((a) => a.tier === "acp");
+        const hasPiRpc = config.agents.some((a) => a.tier === "pi_rpc");
         const info: InfoResponse = {
           protocol: USP_PROTOCOL_VERSION,
           backend_id: backendId,
@@ -1112,12 +1166,12 @@ export async function startBridgeServer(
           scopes: [...auth.device.scopes],
           capabilities: {
             default_busy_mode: "follow_up",
-            steer: false,
+            steer: hasPiRpc,
             follow_up: true,
             stop: true,
-            approvals: true,
-            batch_approvals: true,
-            questions: true,
+            approvals: hasAcp,
+            batch_approvals: hasAcp,
+            questions: hasAcp || hasPiRpc,
             artifacts: true,
             push:
               config.push?.vapid_public_key !== undefined
@@ -1139,8 +1193,8 @@ export async function startBridgeServer(
             },
             rename_session: true,
             archive_session: true,
-            session_options: true,
-            plans: true,
+            session_options: hasAcp || hasPiRpc,
+            plans: hasAcp,
             wait_status: true,
             device_admin: true,
           },
@@ -1715,6 +1769,17 @@ export async function startBridgeServer(
             corsHeaders,
           );
         }
+        if (log.getCapabilities()?.session_options === false) {
+          return problemResponse(
+            501,
+            "capability_unsupported",
+            {
+              title: "Session Options Unsupported",
+              detail: "This session's adapter does not support session options",
+            },
+            corsHeaders,
+          );
+        }
         let body: unknown;
         try {
           body = await req.json();
@@ -1819,6 +1884,17 @@ export async function startBridgeServer(
           if (!auth.ok) return auth.response;
           const s = requireSession();
           if (s instanceof Response) return s;
+          if (s.getCapabilities()?.session_options === false) {
+            return problemResponse(
+              501,
+              "capability_unsupported",
+              {
+                title: "Session Options Unsupported",
+                detail: "This session's adapter does not support session options",
+              },
+              corsHeaders,
+            );
+          }
           let opts = s.getSessionOptions();
           if (opts === undefined) {
             const live = await ensureLiveSession(sessionId);
@@ -2058,7 +2134,9 @@ export async function startBridgeServer(
                 }
               }
 
-              const hasActiveRun = s.getActiveRuns().length > 0;
+              const hasActiveRun =
+                s.getActiveRuns().length > 0 ||
+                (liveSessions.get(sessionId)?.runPrompts.size ?? 0) > 0;
               const messageId = `msg_${randomBase64Url(10)}`;
               const built = buildUserParts(messageId);
               for (const art of built.artifacts) {
@@ -2066,6 +2144,63 @@ export async function startBridgeServer(
               }
 
               if (hasActiveRun) {
+                const liveBusy = liveSessions.get(sessionId);
+                if (msgData.mode === "steer" && liveBusy?.adapterSession.steer !== undefined) {
+                  liveBusy.lastActivityMs = now();
+                  const activeRunId = s.getActiveRuns()[0]?.run_id ?? `run_${randomBase64Url(10)}`;
+                  const steerRes = await liveBusy.adapterSession.steer({
+                    runId: activeRunId,
+                    messageId,
+                    idempotencyKey: msgData.idempotency_key,
+                    text: msgText,
+                  });
+                  const disposition =
+                    steerRes.disposition === "handled"
+                      ? ("handled" as const)
+                      : ("steered" as const);
+                  appendDurable(sessionId, "message.created", {
+                    message_id: messageId,
+                    role: "user",
+                    origin: "user",
+                    idempotency_key: msgData.idempotency_key,
+                    disposition,
+                    parts: built.parts,
+                  });
+                  persistSessionRow(sessionId);
+                  return {
+                    status: 202,
+                    body: { message_id: messageId, disposition },
+                  };
+                }
+
+                if (liveBusy?.adapterSession.followUp !== undefined) {
+                  liveBusy.lastActivityMs = now();
+                  const activeRunId = s.getActiveRuns()[0]?.run_id ?? `run_${randomBase64Url(10)}`;
+                  const followRes = await liveBusy.adapterSession.followUp({
+                    runId: activeRunId,
+                    messageId,
+                    idempotencyKey: msgData.idempotency_key,
+                    text: msgText,
+                  });
+                  const disposition =
+                    followRes.disposition === "handled"
+                      ? ("handled" as const)
+                      : ("queued" as const);
+                  appendDurable(sessionId, "message.created", {
+                    message_id: messageId,
+                    role: "user",
+                    origin: "user",
+                    idempotency_key: msgData.idempotency_key,
+                    disposition,
+                    parts: built.parts,
+                  });
+                  persistSessionRow(sessionId);
+                  return {
+                    status: 202,
+                    body: { message_id: messageId, disposition },
+                  };
+                }
+
                 store.enqueueFollowUp({
                   session_id: sessionId,
                   message_id: messageId,
@@ -2092,6 +2227,42 @@ export async function startBridgeServer(
               const runId = `run_${randomBase64Url(10)}`;
               live.lastActivityMs = now();
               live.runPrompts.set(runId, msgText);
+
+              if (live.adapterSession.reportsPromptDisposition === true) {
+                const promptRes = await live.adapterSession.prompt({
+                  runId,
+                  messageId,
+                  idempotencyKey: msgData.idempotency_key,
+                  text: msgText,
+                });
+                const disposition =
+                  promptRes.disposition === "handled"
+                    ? ("handled" as const)
+                    : promptRes.disposition === "queued"
+                      ? ("queued" as const)
+                      : ("started" as const);
+                if (disposition !== "started") {
+                  live.runPrompts.delete(runId);
+                }
+                appendDurable(sessionId, "message.created", {
+                  message_id: messageId,
+                  ...(disposition === "started" ? { run_id: runId } : {}),
+                  role: "user",
+                  origin: "user",
+                  idempotency_key: msgData.idempotency_key,
+                  disposition,
+                  parts: built.parts,
+                });
+                persistSessionRow(sessionId);
+                return {
+                  status: 202,
+                  body: {
+                    message_id: messageId,
+                    ...(disposition === "started" ? { run_id: runId } : {}),
+                    disposition,
+                  },
+                };
+              }
 
               appendDurable(sessionId, "message.created", {
                 message_id: messageId,
@@ -2196,7 +2367,10 @@ export async function startBridgeServer(
             );
           }
           for (const activeRun of s.getActiveRuns()) {
-            if (!live?.runPrompts.has(activeRun.run_id)) {
+            if (
+              (targetId === undefined || activeRun.run_id === targetId) &&
+              !live?.runPrompts.has(activeRun.run_id)
+            ) {
               if (activeRun.wait !== undefined) {
                 s.setRunWait(activeRun.run_id, null);
               }
@@ -2206,7 +2380,7 @@ export async function startBridgeServer(
               });
             }
           }
-          if (s.getActiveRuns().length > 0) {
+          if (targetId === undefined && s.getActiveRuns().length > 0) {
             for (const appr of s.getPendingApprovals()) {
               await hub.approvals.withdrawApproval(appr.approval_id);
             }
