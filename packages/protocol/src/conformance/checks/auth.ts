@@ -43,6 +43,9 @@ export async function runFailClosedCheck(ctx: ConformanceContext): Promise<boole
       const unauthRoutes: Array<{ method: string; path: string; body?: unknown }> = [
         { method: "GET", path: "/info" },
         { method: "DELETE", path: "/devices/current" },
+        { method: "GET", path: "/devices" },
+        { method: "DELETE", path: "/devices/dev_unauth_probe" },
+        { method: "POST", path: "/devices/pairing-codes", body: {} },
         { method: "GET", path: "/sessions" },
         { method: "POST", path: "/sessions", body: { idempotency_key: generateUuidV7() } },
         { method: "GET", path: "/attention" },

@@ -1,6 +1,8 @@
 import { resolve } from "node:path";
 import {
   type BusyMode,
+  CreatePairingCodeRequestSchema,
+  type CreatePairingCodeResponse,
   type CreateSessionCapability,
   CreateSessionRequestSchema,
   DevicePresenceRequestSchema,
@@ -158,6 +160,8 @@ export interface ReferenceServerOptions {
   push?: ReferenceServerPushOptions | false;
   /** Optional capability overrides for testing backends with/without specific capabilities. */
   capabilities?: ReferenceServerCapabilitiesOverride;
+  /** Advertise and enable `device_admin` routes (`GET /devices`, `DELETE /devices/:id`, `POST /devices/pairing-codes`). Default: `true`. */
+  deviceAdmin?: boolean;
 }
 
 export const DEFAULT_WEB_DIST_DIR = resolve(import.meta.dirname, "../../../apps/web/dist");
@@ -328,9 +332,17 @@ export async function startReferenceServer(
     store.resetSessionState();
   }
 
+  const deviceAdminEnabled = options.deviceAdmin ?? true;
+  let hubRef: UspSessionHub | null = null;
   const registry = new DeviceRegistry({
     store: store.devices,
+    pairingStore: store.pairingCodes,
     cookie: cookieOptions,
+    onRevoke: (deviceId) => {
+      pushRegistry.deleteForDevice(deviceId);
+      presenceRegistry.delete(deviceId);
+      hubRef?.closeStreamsForDevice(deviceId);
+    },
     now,
   });
 
@@ -386,6 +398,7 @@ export async function startReferenceServer(
     defaultSnapshotEventLimit: options.snapshotEventLimit,
     defaultMaxRetainedEvents: options.maxRetainedEvents,
   });
+  hubRef = hub;
 
   simulator = new ReferenceSimulator({
     hub,
@@ -702,6 +715,7 @@ export async function startReferenceServer(
           voice_stt: options.capabilities?.voice_stt ?? true,
           delete_message: options.capabilities?.delete_message ?? true,
           message_feedback: options.capabilities?.message_feedback ?? true,
+          device_admin: deviceAdminEnabled,
           push:
             pushEnabled && vapidPublicKey !== null
               ? {
@@ -725,11 +739,135 @@ export async function startReferenceServer(
       if (!auth.ok) {
         return auth.response();
       }
-      pushRegistry.deleteForDevice(auth.device.device_id);
-      presenceRegistry.delete(auth.device.device_id);
       registry.revokeDevice(auth.device.device_id);
       const headers =
         auth.authMode === "cookie"
+          ? { "Set-Cookie": buildClearCookieHeader(cookieOptions) }
+          : undefined;
+      return new Response(null, { status: 204, headers });
+    }
+
+    // GET /usp/v1/devices (capability: device_admin, scope: admin)
+    if (method === "GET" && subPath === "/devices") {
+      const auth = await registry.authenticateRequest(request, {
+        requiredScope: "admin",
+        allowedOrigins: getAllowedOrigins(),
+      });
+      if (!auth.ok) {
+        return auth.response();
+      }
+      if (!deviceAdminEnabled) {
+        return problemResponse(501, "capability_unsupported", {
+          title: "Capability Unsupported",
+          detail: "This backend does not support device_admin",
+        });
+      }
+      return jsonResponse({ devices: registry.listDeviceSummaries(auth.device.device_id) }, 200);
+    }
+
+    // POST /usp/v1/devices/pairing-codes (capability: device_admin, scope: admin)
+    if (method === "POST" && subPath === "/devices/pairing-codes") {
+      const auth = await registry.authenticateRequest(request, {
+        requiredScope: "admin",
+        allowedOrigins: getAllowedOrigins(),
+      });
+      if (!auth.ok) {
+        return auth.response();
+      }
+      if (!deviceAdminEnabled) {
+        return problemResponse(501, "capability_unsupported", {
+          title: "Capability Unsupported",
+          detail: "This backend does not support device_admin",
+        });
+      }
+
+      let rawBody: unknown = {};
+      const contentLength = request.headers.get("content-length");
+      if (contentLength !== "0") {
+        const text = await request.text();
+        if (text.trim().length > 0) {
+          if (text.length > 16 * 1024) {
+            return problemResponse(413, "payload_too_large", {
+              detail: "Request body exceeds maximum size",
+            });
+          }
+          try {
+            rawBody = JSON.parse(text) as unknown;
+          } catch {
+            return problemResponse(400, "invalid_request", {
+              detail: "Request body must be valid JSON",
+            });
+          }
+        }
+      }
+
+      const parsed = CreatePairingCodeRequestSchema.safeParse(rawBody);
+      if (!parsed.success) {
+        return problemResponse(400, "invalid_request", {
+          detail: parsed.error.message,
+        });
+      }
+
+      const originHeader = request.headers.get("origin");
+      const normalizedOrigin =
+        originHeader !== null ? normalizeOriginCandidate(originHeader) : null;
+      const baseUrl =
+        normalizedOrigin !== null && allowedOriginsSet.has(normalizedOrigin)
+          ? normalizedOrigin
+          : serverUrl;
+
+      const mintedResult = await registry.mintPairingCodeForDevice(auth.device, {
+        scopes: parsed.data.scopes,
+        baseUrl,
+      });
+      if (!mintedResult.ok) {
+        return problemResponse(
+          mintedResult.status,
+          mintedResult.problem.code,
+          {
+            title: mintedResult.problem.title,
+            detail: mintedResult.problem.detail,
+          },
+          mintedResult.retryAfterSeconds !== undefined
+            ? { "Retry-After": String(mintedResult.retryAfterSeconds) }
+            : undefined,
+        );
+      }
+
+      const body: CreatePairingCodeResponse = {
+        code: mintedResult.minted.code,
+        pair_url: mintedResult.pair_url ?? formatPairingUrl(baseUrl, mintedResult.minted.code),
+        scopes: [...mintedResult.minted.scopes],
+        expires_at: mintedResult.minted.expires_at,
+      };
+      return jsonResponse(body, 201, { "Cache-Control": "no-store" });
+    }
+
+    // DELETE /usp/v1/devices/:device_id (capability: device_admin, scope: admin)
+    const deviceMatch = /^\/devices\/([^/]+)$/.exec(subPath);
+    if (method === "DELETE" && deviceMatch?.[1] !== undefined) {
+      const auth = await registry.authenticateRequest(request, {
+        requiredScope: "admin",
+        allowedOrigins: getAllowedOrigins(),
+      });
+      if (!auth.ok) {
+        return auth.response();
+      }
+      if (!deviceAdminEnabled) {
+        return problemResponse(501, "capability_unsupported", {
+          title: "Capability Unsupported",
+          detail: "This backend does not support device_admin",
+        });
+      }
+      const targetDeviceId = decodeURIComponent(deviceMatch[1]);
+      const revoked = registry.revokeDevice(targetDeviceId);
+      if (!revoked) {
+        return problemResponse(404, "not_found", {
+          detail: `Device "${targetDeviceId}" not found`,
+        });
+      }
+      const headers =
+        targetDeviceId === auth.device.device_id && auth.authMode === "cookie"
           ? { "Set-Cookie": buildClearCookieHeader(cookieOptions) }
           : undefined;
       return new Response(null, { status: 204, headers });
@@ -1018,6 +1156,7 @@ export async function startReferenceServer(
       return hub.openBackendStream({
         keepaliveIntervalMs: options.keepaliveIntervalMs,
         signal: request.signal,
+        deviceId: auth.device.device_id,
       });
     }
 
@@ -1447,6 +1586,7 @@ export async function startReferenceServer(
         await hub.approvals.expirePendingApprovals();
         const streamResponse = hub.openSessionStream(sessionId, request, {
           keepaliveIntervalMs: options.keepaliveIntervalMs,
+          deviceId: auth.device.device_id,
         });
         if (streamResponse === null) {
           return problemResponse(404, "not_found", {

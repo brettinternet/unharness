@@ -133,10 +133,20 @@ describe("USP request, response, and error schemas", () => {
         protocol: "usp/1",
         backend_id: "acme",
         display_name: "Acme",
-        scopes: ["admin"],
+        scopes: ["superuser"],
         capabilities: {},
       }).success,
     ).toBe(false);
+
+    expect(
+      InfoResponseSchema.safeParse({
+        protocol: "usp/1",
+        backend_id: "acme",
+        display_name: "Acme",
+        scopes: ["read", "send", "approve", "admin"],
+        capabilities: { device_admin: true },
+      }).success,
+    ).toBe(true);
 
     expect(
       InfoResponseSchema.safeParse({

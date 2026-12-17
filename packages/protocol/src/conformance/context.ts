@@ -106,6 +106,7 @@ export interface CollectedStream {
     label: string,
     timeoutMs?: number,
   ) => Promise<RawSseFrame>;
+  waitForClose: (timeoutMs?: number) => Promise<void>;
   close: () => void;
 }
 
@@ -138,6 +139,16 @@ export async function openCollectedStream(
     resolve: (frame: RawSseFrame) => void;
   }> = [];
 
+  let closed = false;
+  const closeWaiters: Array<() => void> = [];
+  const markClosed = (): void => {
+    if (closed) return;
+    closed = true;
+    while (closeWaiters.length > 0) {
+      closeWaiters.shift()?.();
+    }
+  };
+
   void parseSseStream(
     response.body,
     (frame) => {
@@ -152,9 +163,13 @@ export async function openCollectedStream(
     },
     undefined,
     controller.signal,
-  ).catch(() => {
-    // Stream aborted/closed cleanly.
-  });
+  )
+    .catch(() => {
+      // Stream aborted/closed cleanly.
+    })
+    .finally(() => {
+      markClosed();
+    });
 
   return {
     frames,
@@ -183,6 +198,25 @@ export async function openCollectedStream(
           );
         }, timeoutMs);
         waiters.push(entry);
+      });
+    },
+    waitForClose(timeoutMs = defaultTimeoutMs): Promise<void> {
+      if (closed) {
+        return Promise.resolve();
+      }
+      return new Promise<void>((resolve, reject) => {
+        const onClosed = (): void => {
+          clearTimeout(timer);
+          resolve();
+        };
+        const timer = setTimeout(() => {
+          const idx = closeWaiters.indexOf(onClosed);
+          if (idx !== -1) {
+            closeWaiters.splice(idx, 1);
+          }
+          reject(new Error(`Timed out after ${timeoutMs}ms waiting for SSE stream to close`));
+        }, timeoutMs);
+        closeWaiters.push(onClosed);
       });
     },
     close(): void {

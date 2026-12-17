@@ -22,6 +22,7 @@ function printUsage(io: ConformanceCliIo): void {
       "  --cookie-pair <link>        Optional pairing link for cookie Origin CSRF verification",
       "  --read-only-pair <link>     Optional read-only pairing link for 403 scope checks",
       "  --send-only-pair <link>     Optional send-only pairing link for 403 scope checks",
+      "  --admin-pair <link>         Optional admin-scoped pairing link for device_admin checks",
       "  --expired-pair <link>       Optional expired pairing link for expiry verification",
       "  --session <id>              Target session ID (defaults to backend default session)",
       "  --timeout <ms>              Per-request / stream timeout in ms (default: 5000)",
@@ -38,6 +39,7 @@ interface ParsedCliArgs {
   cookiePair?: string;
   readOnlyPair?: string;
   sendOnlyPair?: string;
+  adminPair?: string;
   expiredPair?: string;
   session?: string;
   timeoutMs?: number;
@@ -82,6 +84,10 @@ function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
       const value = argv[++i];
       if (value === undefined) throw new Error("Missing value for --send-only-pair");
       parsed.sendOnlyPair = value;
+    } else if (arg === "--admin-pair") {
+      const value = argv[++i];
+      if (value === undefined) throw new Error("Missing value for --admin-pair");
+      parsed.adminPair = value;
     } else if (arg === "--expired-pair") {
       const value = argv[++i];
       if (value === undefined) throw new Error("Missing value for --expired-pair");
@@ -156,6 +162,7 @@ export async function runConformanceCli(
     cookiePairingLink: args.cookiePair,
     readOnlyPairingLink: args.readOnlyPair,
     sendOnlyPairingLink: args.sendOnlyPair,
+    adminPairingLink: args.adminPair,
     expiredPairingLink: args.expiredPair,
     sessionId: args.session,
     timeoutMs: args.timeoutMs,

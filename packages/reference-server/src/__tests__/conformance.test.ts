@@ -96,7 +96,19 @@ describe("USP conformance suite against reference-server", () => {
       expect(report.checks.find((c) => c.id === "sessions.create_session")?.status).toBe("pass");
       expect(report.checks.find((c) => c.id === "sessions.rename_session")?.status).toBe("pass");
       expect(report.checks.find((c) => c.id === "sessions.archive_session")?.status).toBe("pass");
-      expect(report.summary.passed).toBe(27);
+      expect(report.checks.find((c) => c.id === "device_admin.scope_enforcement")?.status).toBe(
+        "pass",
+      );
+      expect(
+        report.checks.find((c) => c.id === "device_admin.list_devices_no_token_material")?.status,
+      ).toBe("pass");
+      expect(
+        report.checks.find((c) => c.id === "device_admin.mint_pairing_code_scope_ceiling")?.status,
+      ).toBe("pass");
+      expect(
+        report.checks.find((c) => c.id === "device_admin.revoke_closes_live_stream")?.status,
+      ).toBe("pass");
+      expect(report.summary.passed).toBe(31);
     } finally {
       handle.stop();
     }
@@ -119,6 +131,7 @@ describe("USP conformance suite against reference-server", () => {
       const cookie = await handle.mintPairingCode({ scopes: ["read", "send", "approve"] });
       const readOnly = await handle.mintPairingCode({ scopes: ["read"] });
       const sendOnly = await handle.mintPairingCode({ scopes: ["send"] });
+      const admin = await handle.mintPairingCode({ scopes: ["read", "send", "approve", "admin"] });
 
       const out: string[] = [];
       const err: string[] = [];
@@ -134,6 +147,8 @@ describe("USP conformance suite against reference-server", () => {
           readOnly.url,
           "--send-only-pair",
           sendOnly.url,
+          "--admin-pair",
+          admin.url,
           "--json",
         ],
         {
@@ -162,7 +177,19 @@ describe("USP conformance suite against reference-server", () => {
       expect(parsed.checks.find((c) => c.id === "sessions.create_session")?.status).toBe("pass");
       expect(parsed.checks.find((c) => c.id === "sessions.rename_session")?.status).toBe("pass");
       expect(parsed.checks.find((c) => c.id === "sessions.archive_session")?.status).toBe("pass");
-      expect(parsed.summary.passed).toBe(26);
+      expect(parsed.checks.find((c) => c.id === "device_admin.scope_enforcement")?.status).toBe(
+        "pass",
+      );
+      expect(
+        parsed.checks.find((c) => c.id === "device_admin.list_devices_no_token_material")?.status,
+      ).toBe("pass");
+      expect(
+        parsed.checks.find((c) => c.id === "device_admin.mint_pairing_code_scope_ceiling")?.status,
+      ).toBe("pass");
+      expect(
+        parsed.checks.find((c) => c.id === "device_admin.revoke_closes_live_stream")?.status,
+      ).toBe("pass");
+      expect(parsed.summary.passed).toBe(30);
     } finally {
       handle.stop();
     }

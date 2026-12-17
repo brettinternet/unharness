@@ -383,4 +383,114 @@ describe("cookie-authenticated Origin CSRF validation", () => {
     });
     expect(replay.ok).toBe(false);
   });
+
+  test("device_admin helpers enforce admin scope, scope ceiling, implicit non-admin default, rate limit, and onRevoke", async () => {
+    let nowMs = 1_700_000_000_000;
+    const revokedIds: string[] = [];
+    const registry = new DeviceRegistry({
+      now: () => nowMs,
+      pairingMintRateLimit: { maxRequests: 2, windowMs: 60_000 },
+      onRevoke: (deviceId) => revokedIds.push(deviceId),
+    });
+
+    // Default mintPairingCode omits admin unless requested explicitly
+    const defaultCode = await registry.mintPairingCode();
+    expect(defaultCode.scopes).toEqual(["read", "send", "approve"]);
+    expect(defaultCode.scopes).not.toContain("admin");
+
+    const regularPair = await registry.exchangePairingCode({
+      code: defaultCode.code,
+      device_name: "Regular Phone",
+      credential: "bearer",
+    });
+    expect(regularPair.ok).toBe(true);
+    if (!regularPair.ok) return;
+
+    // Non-admin caller cannot mint pairing codes
+    const forbiddenMint = await registry.mintPairingCodeForDevice(regularPair.device, {
+      baseUrl: "https://agent.example.ts.net",
+    });
+    expect(forbiddenMint.ok).toBe(false);
+    if (!forbiddenMint.ok) {
+      expect(forbiddenMint.status).toBe(403);
+      expect(forbiddenMint.problem.code).toBe("forbidden");
+    }
+
+    // Restricted admin (read + admin only) cannot escalate to send or approve
+    const restrictedAdminCode = await registry.mintPairingCode({ scopes: ["read", "admin"] });
+    const restrictedAdmin = await registry.exchangePairingCode({
+      code: restrictedAdminCode.code,
+      device_name: "Restricted Admin",
+      credential: "bearer",
+    });
+    expect(restrictedAdmin.ok).toBe(true);
+    if (!restrictedAdmin.ok) return;
+
+    const escalated = await registry.mintPairingCodeForDevice(restrictedAdmin.device, {
+      scopes: ["read", "send"],
+      baseUrl: "https://agent.example.ts.net",
+    });
+    expect(escalated.ok).toBe(false);
+    if (!escalated.ok) {
+      expect(escalated.status).toBe(403);
+      expect(escalated.problem.code).toBe("forbidden");
+    }
+
+    // Default scopes for restricted admin omit admin (yields ["read"])
+    const implicitOk = await registry.mintPairingCodeForDevice(restrictedAdmin.device, {
+      baseUrl: "https://agent.example.ts.net",
+    });
+    expect(implicitOk.ok).toBe(true);
+    if (implicitOk.ok) {
+      expect(implicitOk.minted.scopes).toEqual(["read"]);
+      expect(implicitOk.pair_url).toBe(
+        `https://agent.example.ts.net/#pair=${implicitOk.minted.code}`,
+      );
+    }
+
+    // Explicit admin request succeeds when caller holds admin
+    const explicitAdmin = await registry.mintPairingCodeForDevice(restrictedAdmin.device, {
+      scopes: ["read", "admin"],
+      baseUrl: "https://agent.example.ts.net",
+    });
+    expect(explicitAdmin.ok).toBe(true);
+    if (explicitAdmin.ok) {
+      expect(explicitAdmin.minted.scopes).toEqual(["read", "admin"]);
+    }
+
+    // 3rd mint within 60s window hits rate limit (429)
+    const rateLimited = await registry.mintPairingCodeForDevice(restrictedAdmin.device, {
+      baseUrl: "https://agent.example.ts.net",
+    });
+    expect(rateLimited.ok).toBe(false);
+    if (!rateLimited.ok) {
+      expect(rateLimited.status).toBe(429);
+      expect(rateLimited.problem.code).toBe("rate_limited");
+      expect(rateLimited.retryAfterSeconds).toBeGreaterThanOrEqual(1);
+    }
+
+    // Advance past window -> minting works again
+    nowMs += 61_000;
+    const afterWindow = await registry.mintPairingCodeForDevice(restrictedAdmin.device, {
+      baseUrl: "https://agent.example.ts.net",
+    });
+    expect(afterWindow.ok).toBe(true);
+
+    // listDeviceSummaries marks current device and never leaks token material
+    const summaries = registry.listDeviceSummaries(restrictedAdmin.device.device_id);
+    expect(summaries).toHaveLength(2);
+    expect(summaries.find((d) => d.device_id === restrictedAdmin.device.device_id)?.current).toBe(
+      true,
+    );
+    expect(summaries.find((d) => d.device_id === regularPair.device.device_id)?.current).toBe(
+      false,
+    );
+    expect(JSON.stringify(summaries)).not.toContain("token_hash");
+    expect(JSON.stringify(summaries)).not.toContain(regularPair.token);
+
+    // revokeDevice fires onRevoke exactly once
+    expect(registry.revokeDevice(regularPair.device.device_id)).toBe(true);
+    expect(registry.revokeDevice(regularPair.device.device_id)).toBe(false);
+    expect(revokedIds).toEqual([regularPair.device.device_id]);
+  });
 });
