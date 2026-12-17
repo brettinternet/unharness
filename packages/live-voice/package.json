@@ -1,0 +1,20 @@
+{
+  "name": "@unharness/live-voice",
+  "version": "0.0.0",
+  "private": true,
+  "sideEffects": false,
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "smoke:gpt-live": "bun run src/smoke/gpt-live.ts",
+    "smoke:realtime-ws": "bun run src/smoke/realtime-ws.ts",
+    "test": "bun test --pass-with-no-tests",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@unharness/protocol": "workspace:*"
+  }
+}

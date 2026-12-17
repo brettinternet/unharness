@@ -11,6 +11,7 @@ import {
 } from "./checks/auth";
 import { runDeleteMessageCheck } from "./checks/delete-message";
 import { runDeviceAdminChecks } from "./checks/device-admin";
+import { runLiveVoiceChecks } from "./checks/live-voice";
 import { runMessageFeedbackCheck } from "./checks/message-feedback";
 import { runMessageChecks } from "./checks/messages";
 import { runPlanChecks } from "./checks/plans";
@@ -115,6 +116,7 @@ export async function runConformanceSuite(
     await runSessionOptionsChecks(ctx);
     await runDeviceAdminChecks(ctx);
     await runApprovalChecks(ctx);
+    await runLiveVoiceChecks(ctx);
   } finally {
     await ctx.cleanupScopedCredentials();
   }

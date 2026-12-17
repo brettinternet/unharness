@@ -1,6 +1,19 @@
 import { resolve } from "node:path";
 import {
+  buildResumeInstructions,
+  FakeLiveVoiceProvider,
+  type LiveAudioRelay,
+  LiveAudioRelay as LiveAudioRelayClass,
+  type LiveAudioSink,
+  LiveCallController,
+  type LiveCallMemorySnapshot,
+  type LiveProviderSession,
+  type LiveVoiceProvider,
+} from "@unharness/live-voice";
+import {
   type BusyMode,
+  CreateLiveCallRequestSchema,
+  type CreateLiveCallResponse,
   CreatePairingCodeRequestSchema,
   type CreatePairingCodeResponse,
   type CreateSessionCapability,
@@ -11,6 +24,9 @@ import {
   HistoryQuerySchema,
   type InfoResponse,
   isAcceptedAttachmentType,
+  LIVE_VOICE_CHANNEL,
+  type LiveVoiceTransport,
+  type LiveVoiceVoice,
   MessageFeedbackRequestSchema,
   PairRequestSchema,
   type PairResponse,
@@ -22,6 +38,7 @@ import {
   SendMessageRequestSchema,
   type SessionCapabilitiesOverride,
   SetSessionOptionRequestSchema,
+  StageLiveCallContextRequestSchema,
   StopRequestSchema,
   UpdateSessionRequestSchema,
   USP_BASE_PATH,
@@ -45,6 +62,8 @@ import {
   handleCorsPreflight,
   IdempotencyStore,
   jsonResponse,
+  LiveAudioTicketManager,
+  LiveCallRegistry,
   type MintedPairingCode,
   type MintPairingCodeOptions,
   normalizeAllowedOrigin,
@@ -57,6 +76,7 @@ import {
   sha256Hex,
   UspSessionHub,
   validateCookieOrigin,
+  validateWebSocketOrigin,
 } from "@unharness/protocol/server";
 import {
   MULTI_AGENT_CREATE_CAPABILITY,
@@ -183,6 +203,18 @@ export interface ReferenceServerOptions {
   deviceAdmin?: boolean;
   /** Enable capability-gated SQLite FTS5 history search (default: `true`). */
   search?: boolean;
+  /** Live Voice configuration. Enabled by default using `FakeLiveVoiceProvider`; pass `false` to disable. */
+  liveVoice?: ReferenceServerLiveVoiceOptions | false;
+}
+
+export interface ReferenceServerLiveVoiceOptions {
+  transports?: readonly LiveVoiceTransport[];
+  voices?: readonly LiveVoiceVoice[];
+  defaultVoice?: string;
+  contextStaging?: boolean;
+  provider?: LiveVoiceProvider;
+  /** Unauthenticated WebSocket audio timeout in ms (default: 5,000 ms). */
+  authTimeoutMs?: number;
 }
 
 export const DEFAULT_WEB_DIST_DIR = resolve(import.meta.dirname, "../../../apps/web/dist");
@@ -207,6 +239,9 @@ export interface ReferenceServerHandle {
   readonly sentPushes: readonly PushSendInput[];
   readonly hub: UspSessionHub;
   readonly simulator: ReferenceSimulator;
+  readonly liveCallRegistry: LiveCallRegistry;
+  readonly liveAudioTickets: LiveAudioTicketManager;
+  readonly liveVoiceProvider: LiveVoiceProvider | null;
   mintPairingCode: (
     options?: MintPairingCodeOptions & { baseUrl?: string },
   ) => Promise<MintedPairingLink>;
@@ -395,6 +430,35 @@ export async function startReferenceServer(
   let pushDispatcher: PushDispatcher | null = null;
 
   const idempotency = new IdempotencyStore({ now });
+
+  const liveVoiceEnabled = options.liveVoice !== false;
+  const liveVoiceOpts = options.liveVoice === false ? undefined : options.liveVoice;
+  const liveVoiceTransports: readonly LiveVoiceTransport[] = liveVoiceOpts?.transports ?? [
+    "websocket",
+    "webrtc",
+  ];
+  const liveVoiceVoices: readonly LiveVoiceVoice[] = liveVoiceOpts?.voices ?? [
+    { id: "ash", label: "Ash" },
+    { id: "coral", label: "Coral" },
+  ];
+  const liveVoiceDefaultVoice = liveVoiceOpts?.defaultVoice ?? "ash";
+  const liveVoiceContextStaging = liveVoiceOpts?.contextStaging ?? true;
+  const liveVoiceAuthTimeoutMs = liveVoiceOpts?.authTimeoutMs;
+  const liveVoiceProvider: LiveVoiceProvider | null = liveVoiceEnabled
+    ? (liveVoiceOpts?.provider ?? new FakeLiveVoiceProvider({ transports: liveVoiceTransports }))
+    : null;
+  const liveCallRegistry = new LiveCallRegistry({ now });
+  const liveAudioTickets = new LiveAudioTicketManager({ now });
+
+  interface ActiveLiveCallEntry {
+    controller: LiveCallController;
+    providerSession: LiveProviderSession;
+    audioSink?: LiveAudioSink;
+    audioStream?: AsyncIterable<Uint8Array>;
+    sampleRate?: number;
+    relays: Set<LiveAudioRelay>;
+  }
+  const activeLiveCalls = new Map<string, ActiveLiveCallEntry>();
 
   // Wire ApprovalManager -> Hub -> Simulator + SQLite
   let simulator!: ReferenceSimulator;
@@ -720,6 +784,16 @@ export async function startReferenceServer(
           message_feedback: options.capabilities?.message_feedback ?? true,
           device_admin: deviceAdminEnabled,
           search: searchEnabled,
+          live_voice: liveVoiceEnabled
+            ? {
+                transports: [...liveVoiceTransports],
+                voices: [...liveVoiceVoices],
+                ...(liveVoiceDefaultVoice !== undefined
+                  ? { default_voice: liveVoiceDefaultVoice }
+                  : {}),
+                context_staging: liveVoiceContextStaging,
+              }
+            : false,
           push:
             pushEnabled && vapidPublicKey !== null
               ? {
@@ -1418,6 +1492,354 @@ export async function startReferenceServer(
       );
     }
 
+    // Live Voice HTTP routes:
+    // POST   /usp/v1/sessions/:id/live/calls
+    // POST   /usp/v1/sessions/:id/live/calls/:call_id/context
+    // DELETE /usp/v1/sessions/:id/live/calls/:call_id
+    const liveCallsMatch = /^\/sessions\/([^/]+)\/live\/calls$/.exec(subPath);
+    if (method === "POST" && liveCallsMatch?.[1] !== undefined) {
+      const auth = await registry.authenticateRequest(request, {
+        requiredScopes: ["read", "send"],
+        allowedOrigins: getAllowedOrigins(),
+      });
+      if (!auth.ok) {
+        return auth.response();
+      }
+      if (!liveVoiceEnabled || liveVoiceProvider === null) {
+        return problemResponse(501, "capability_unsupported", {
+          detail: "Live Voice is disabled on this backend",
+        });
+      }
+      const sessionId = decodeURIComponent(liveCallsMatch[1]);
+      const session = hub.getSession(sessionId);
+      if (session === null) {
+        return problemResponse(404, "not_found", {
+          detail: `Session "${sessionId}" not found`,
+        });
+      }
+      const bodyResult = await readBoundedJsonBody(request, 256 * 1024);
+      if (!bodyResult.ok) {
+        return bodyResult.response;
+      }
+      const parsed = CreateLiveCallRequestSchema.safeParse(bodyResult.data);
+      if (!parsed.success) {
+        return problemResponse(400, "invalid_request", {
+          detail: parsed.error.message,
+        });
+      }
+      const req = parsed.data;
+      if (!liveVoiceTransports.includes(req.transport)) {
+        return problemResponse(501, "capability_unsupported", {
+          detail: `Live Voice transport "${req.transport}" is not enabled on this backend`,
+        });
+      }
+
+      const execResult = await idempotency.execute(
+        {
+          deviceId: auth.device.device_id,
+          route: `POST /usp/v1/sessions/${sessionId}/live/calls`,
+          idempotencyKey: req.idempotency_key,
+        },
+        req,
+        async (): Promise<CreateLiveCallResponse> => {
+          const callId = `call_${randomBase64Url(12)}`;
+          const voice = req.voice ?? liveVoiceDefaultVoice;
+
+          // Single-call transfer if another call is currently active on this session
+          let transferredMemory: LiveCallMemorySnapshot | undefined;
+          const existingRecord = liveCallRegistry.getActive(sessionId);
+          if (existingRecord !== null) {
+            const existingEntry = activeLiveCalls.get(existingRecord.call_id);
+            if (existingEntry !== undefined) {
+              transferredMemory = existingEntry.controller.exportMemory();
+              for (const relay of existingEntry.relays) {
+                relay.close(1000, "transferred");
+              }
+              existingEntry.relays.clear();
+              liveAudioTickets.revokeForCall(existingRecord.call_id);
+              activeLiveCalls.delete(existingRecord.call_id);
+              await existingEntry.controller.end("transferred");
+            }
+          }
+
+          const baseInstructions =
+            "You are the Live Voice front-end for the Unharness reference server.";
+          const instructions = buildResumeInstructions(baseInstructions, transferredMemory);
+
+          let providerSession: LiveProviderSession;
+          let audioSink: LiveAudioSink | undefined;
+          let audioStream: AsyncIterable<Uint8Array> | undefined;
+          let sampleRate: number | undefined;
+          let responseBody: CreateLiveCallResponse;
+
+          if (req.transport === "webrtc") {
+            if (!liveVoiceProvider.startWebRtcCall) {
+              throw new Error("Configured Live Voice provider does not support webrtc");
+            }
+            const webrtc = await liveVoiceProvider.startWebRtcCall({
+              sdpOffer: req.sdp_offer,
+              instructions,
+              voice,
+              sessionId,
+            });
+            providerSession = webrtc.session;
+            responseBody = {
+              call_id: callId,
+              transport: "webrtc",
+              sdp_answer: webrtc.sdpAnswer,
+            };
+          } else {
+            if (!liveVoiceProvider.startWebSocketCall) {
+              throw new Error("Configured Live Voice provider does not support websocket");
+            }
+            const ws = await liveVoiceProvider.startWebSocketCall({
+              instructions,
+              voice,
+              sessionId,
+            });
+            providerSession = ws.session;
+            audioSink = ws.audioSink;
+            audioStream = ws.audioStream;
+            sampleRate = ws.sampleRate;
+            const issued = await liveAudioTickets.issue({
+              sessionId,
+              callId,
+              deviceId: auth.device.device_id,
+            });
+            responseBody = {
+              call_id: callId,
+              transport: "websocket",
+              audio_path: `${USP_BASE_PATH}/sessions/${encodeURIComponent(sessionId)}/live/calls/${encodeURIComponent(callId)}/audio`,
+              audio_ticket: issued.ticket,
+              sample_rate: ws.sampleRate,
+              encoding: ws.encoding,
+              expires_at: issued.expires_at,
+            };
+          }
+
+          liveCallRegistry.startOrTransfer({
+            callId,
+            sessionId,
+            deviceId: auth.device.device_id,
+            transport: req.transport,
+            voice,
+          });
+
+          const controller = new LiveCallController({
+            callId,
+            sessionId,
+            deviceId: auth.device.device_id,
+            transport: req.transport,
+            voice,
+            providerSession,
+            initialMemory: transferredMemory,
+            idleTimeoutMs: null,
+            maxDurationMs: null,
+            disconnectTimeoutMs: null,
+            meteringIntervalMs: null,
+            now,
+            backend: {
+              delegate: async (input) => {
+                const outcome = await simulator.handleSendMessage(
+                  session,
+                  {
+                    idempotency_key: `lv_${callId}_${input.turnId}_${randomBase64Url(6)}`,
+                    text: input.task,
+                    mode: input.mode,
+                  },
+                  auth.device.device_id,
+                );
+                if (outcome.ok) {
+                  return {
+                    messageId: outcome.body.message_id,
+                    disposition: outcome.body.disposition,
+                  };
+                }
+                return {};
+              },
+              cancelCurrent: async () => {
+                await simulator.handleStop(session);
+              },
+              cancelSubagent: async (subagentId) => {
+                await simulator.handleStop(session, subagentId);
+              },
+            },
+            events: {
+              onStarted: (ev) => session.emitLiveStarted(ev),
+              onStatus: (ev) => {
+                liveCallRegistry.updateStatus(callId, ev);
+                session.emitLiveStatus(ev);
+              },
+              onTranscript: (ev) => session.emitLiveTranscript(ev),
+              onEnded: (ev) => {
+                liveCallRegistry.end(callId);
+                session.emitLiveEnded(ev);
+              },
+            },
+            traceSink: {
+              appendDelegatedTurn: (input) => {
+                simulator.appendDurable(session, "message.created", {
+                  message_id: `msg_lv_${randomBase64Url(8)}`,
+                  role: "user",
+                  origin: "user",
+                  channel: LIVE_VOICE_CHANNEL,
+                  parts: [{ type: "text", text: input.task }],
+                });
+              },
+              appendCallSummary: async (input) => {
+                const artifact = await simulator.createArtifact(session, {
+                  artifact_id: `art_lv_${randomBase64Url(8)}`,
+                  kind: "markdown",
+                  title: input.title,
+                  mime_type: "text/markdown",
+                  body: input.markdown,
+                });
+                simulator.appendDurable(session, "message.created", {
+                  message_id: `msg_lv_end_${randomBase64Url(8)}`,
+                  role: "system",
+                  origin: "user",
+                  channel: LIVE_VOICE_CHANNEL,
+                  parts: [{ type: "artifact", artifact_id: artifact.artifact_id }],
+                });
+              },
+            },
+          });
+
+          activeLiveCalls.set(callId, {
+            controller,
+            providerSession,
+            audioSink,
+            audioStream,
+            sampleRate,
+            relays: new Set(),
+          });
+
+          controller.start();
+          return responseBody;
+        },
+      );
+
+      if (execResult.status === "conflict") {
+        return problemResponse(409, "invalid_request", {
+          title: execResult.problem.title,
+          detail: execResult.problem.detail,
+        });
+      }
+      return jsonResponse(execResult.value, 201);
+    }
+
+    const liveContextMatch = /^\/sessions\/([^/]+)\/live\/calls\/([^/]+)\/context$/.exec(subPath);
+    if (
+      method === "POST" &&
+      liveContextMatch?.[1] !== undefined &&
+      liveContextMatch[2] !== undefined
+    ) {
+      const auth = await registry.authenticateRequest(request, {
+        requiredScopes: ["read", "send"],
+        allowedOrigins: getAllowedOrigins(),
+      });
+      if (!auth.ok) {
+        return auth.response();
+      }
+      if (!liveVoiceEnabled || !liveVoiceContextStaging) {
+        return problemResponse(501, "capability_unsupported", {
+          detail: "Live Voice context staging is disabled on this backend",
+        });
+      }
+      const sessionId = decodeURIComponent(liveContextMatch[1]);
+      const callId = decodeURIComponent(liveContextMatch[2]);
+      const entry = activeLiveCalls.get(callId);
+      const activeRecord = liveCallRegistry.getByCallId(callId);
+      if (entry === undefined || activeRecord === null || activeRecord.session_id !== sessionId) {
+        return problemResponse(404, "not_found", {
+          detail: `Active Live Voice call "${callId}" not found on session "${sessionId}"`,
+        });
+      }
+      const bodyResult = await readBoundedJsonBody(request, maxRequestBytes);
+      if (!bodyResult.ok) {
+        return bodyResult.response;
+      }
+      const parsed = StageLiveCallContextRequestSchema.safeParse(bodyResult.data);
+      if (!parsed.success) {
+        return problemResponse(400, "invalid_request", {
+          detail: parsed.error.message,
+        });
+      }
+      const req = parsed.data;
+      if (req.attachments !== undefined) {
+        for (const attachment of req.attachments) {
+          const decodedSize = estimateDecodedBase64Bytes(attachment.data);
+          if (decodedSize > maxAttachmentBytes) {
+            return problemResponse(413, "payload_too_large", {
+              detail: `Attachment "${attachment.name}" exceeds max_attachment_bytes (${maxAttachmentBytes})`,
+            });
+          }
+        }
+      }
+
+      const execResult = await idempotency.execute(
+        {
+          deviceId: auth.device.device_id,
+          route: `POST /usp/v1/sessions/${sessionId}/live/calls/${callId}/context`,
+          idempotencyKey: req.idempotency_key,
+        },
+        req,
+        async () => {
+          const staged = await entry.controller.stageContext({
+            text: req.text,
+            attachments: req.attachments,
+          });
+          return { staged_id: staged.stagedId, call_id: callId };
+        },
+      );
+      if (execResult.status === "conflict") {
+        return problemResponse(409, "invalid_request", {
+          title: execResult.problem.title,
+          detail: execResult.problem.detail,
+        });
+      }
+      return jsonResponse(execResult.value, 202);
+    }
+
+    const liveCallItemMatch = /^\/sessions\/([^/]+)\/live\/calls\/([^/]+)$/.exec(subPath);
+    if (
+      method === "DELETE" &&
+      liveCallItemMatch?.[1] !== undefined &&
+      liveCallItemMatch[2] !== undefined
+    ) {
+      const auth = await registry.authenticateRequest(request, {
+        requiredScopes: ["read", "send"],
+        allowedOrigins: getAllowedOrigins(),
+      });
+      if (!auth.ok) {
+        return auth.response();
+      }
+      if (!liveVoiceEnabled) {
+        return problemResponse(501, "capability_unsupported", {
+          detail: "Live Voice is disabled on this backend",
+        });
+      }
+      const sessionId = decodeURIComponent(liveCallItemMatch[1]);
+      const callId = decodeURIComponent(liveCallItemMatch[2]);
+      const session = hub.getSession(sessionId);
+      if (session === null) {
+        return problemResponse(404, "not_found", {
+          detail: `Session "${sessionId}" not found`,
+        });
+      }
+      const entry = activeLiveCalls.get(callId);
+      if (entry !== undefined) {
+        for (const relay of entry.relays) {
+          relay.close(1000, "ended");
+        }
+        entry.relays.clear();
+        liveAudioTickets.revokeForCall(callId);
+        activeLiveCalls.delete(callId);
+        await entry.controller.end("ended");
+      }
+      return new Response(null, { status: 204 });
+    }
+
     // PUT /usp/v1/sessions/:id/messages/:message_id/feedback (scopes: read + send)
     const feedbackMatch = /^\/sessions\/([^/]+)\/messages\/([^/]+)\/feedback$/.exec(subPath);
     if (method === "PUT" && feedbackMatch?.[1] !== undefined && feedbackMatch[2] !== undefined) {
@@ -2006,12 +2428,125 @@ export async function startReferenceServer(
     });
   };
 
-  const server = Bun.serve({
+  interface LiveAudioWsData {
+    sessionId: string;
+    callId: string;
+    relay?: LiveAudioRelay;
+  }
+
+  const server = Bun.serve<LiveAudioWsData>({
     hostname,
     port,
-    async fetch(request) {
+    async fetch(request, srv) {
+      const url = new URL(request.url);
+      if (
+        request.method === "GET" &&
+        url.pathname.startsWith(USP_BASE_PATH) &&
+        request.headers.get("upgrade")?.toLowerCase() === "websocket"
+      ) {
+        const subPath = url.pathname.slice(USP_BASE_PATH.length) || "/";
+        const wsMatch = /^\/sessions\/([^/]+)\/live\/calls\/([^/]+)\/audio$/.exec(subPath);
+        if (wsMatch?.[1] !== undefined && wsMatch[2] !== undefined) {
+          if (!liveVoiceEnabled || !liveVoiceTransports.includes("websocket")) {
+            return problemResponse(501, "capability_unsupported", {
+              detail: "Live Voice WebSocket audio is disabled on this backend",
+            });
+          }
+          const originCheck = validateWebSocketOrigin(request, getAllowedOrigins());
+          if (!originCheck.ok) {
+            return problemResponse(403, "forbidden", {
+              title: originCheck.problem.title,
+              detail: originCheck.problem.detail,
+            });
+          }
+          const sessionId = decodeURIComponent(wsMatch[1]);
+          const callId = decodeURIComponent(wsMatch[2]);
+          const entry = activeLiveCalls.get(callId);
+          const record = liveCallRegistry.getByCallId(callId);
+          if (
+            entry === undefined ||
+            record === null ||
+            record.session_id !== sessionId ||
+            entry.audioSink === undefined ||
+            entry.audioStream === undefined
+          ) {
+            return problemResponse(404, "not_found", {
+              detail: `Active WebSocket Live Voice call "${callId}" not found`,
+            });
+          }
+          const upgraded = srv.upgrade(request, {
+            data: { sessionId, callId },
+          });
+          if (upgraded) {
+            return undefined;
+          }
+          return problemResponse(400, "invalid_request", {
+            detail: "WebSocket upgrade failed",
+          });
+        }
+      }
+
       const response = await handleRequest(request);
       return applyCorsHeaders(request, response);
+    },
+    websocket: {
+      open(ws) {
+        const entry = activeLiveCalls.get(ws.data.callId);
+        if (
+          entry === undefined ||
+          entry.audioSink === undefined ||
+          entry.audioStream === undefined
+        ) {
+          ws.close(4401, "call_not_found");
+          return;
+        }
+        const sampleRate = entry.sampleRate ?? 24_000;
+        const relay = new LiveAudioRelayClass({
+          socket: {
+            sendText: (text) => {
+              ws.sendText(text);
+            },
+            sendBinary: (bytes) => {
+              ws.sendBinary(bytes);
+            },
+            close: (code, reason) => {
+              ws.close(code, reason);
+            },
+          },
+          ticketManager: liveAudioTickets,
+          sessionId: ws.data.sessionId,
+          callId: ws.data.callId,
+          clientSampleRate: sampleRate,
+          providerSampleRate: sampleRate,
+          providerSession: entry.providerSession,
+          audioSink: entry.audioSink,
+          audioStream: entry.audioStream,
+          authTimeoutMs: liveVoiceAuthTimeoutMs,
+          onMuteChange: (muted) => {
+            void entry.controller.setMuted(muted);
+          },
+          onClose: () => {
+            entry.relays.delete(relay);
+          },
+        });
+        ws.data.relay = relay;
+        entry.relays.add(relay);
+        relay.start();
+      },
+      message(ws, message) {
+        const relay = ws.data.relay;
+        if (relay === undefined) {
+          return;
+        }
+        if (typeof message === "string") {
+          void relay.handleMessage(message);
+        } else {
+          void relay.handleMessage(new Uint8Array(message));
+        }
+      },
+      close(ws, code, reason) {
+        ws.data.relay?.handleSocketClosed(code, reason);
+      },
     },
   });
 
@@ -2061,6 +2596,9 @@ export async function startReferenceServer(
     sentPushes,
     hub,
     simulator,
+    liveCallRegistry,
+    liveAudioTickets,
+    liveVoiceProvider,
     async mintPairingCode(mintOptions = {}): Promise<MintedPairingLink> {
       const minted = await store.mintPairingCode(mintOptions);
       const baseUrl = mintOptions.baseUrl ?? serverUrl;
@@ -2074,6 +2612,14 @@ export async function startReferenceServer(
         return;
       }
       stopped = true;
+      for (const entry of activeLiveCalls.values()) {
+        for (const relay of entry.relays) {
+          relay.close(1000, "shutdown");
+        }
+        entry.relays.clear();
+        void entry.controller.end("disconnected", "server_shutdown");
+      }
+      activeLiveCalls.clear();
       pushDispatcher?.shutdown();
       simulator.shutdown();
       hub.closeAllStreams();

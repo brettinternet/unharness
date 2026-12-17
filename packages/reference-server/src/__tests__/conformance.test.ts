@@ -22,6 +22,7 @@ describe("USP conformance suite against reference-server", () => {
       keepaliveIntervalMs: 60_000,
       maxAttachmentBytes: 64 * 1024,
       acceptedAttachmentTypes: ["image/*", "text/*", "application/pdf", "application/json"],
+      liveVoice: { authTimeoutMs: 150 },
     });
 
     try {
@@ -91,6 +92,16 @@ describe("USP conformance suite against reference-server", () => {
           }
           return handle.simulator.startPlanAutoClearRun(session);
         },
+        createExpiredAudioTicket: async ({ sessionId, callId, deviceId }) => {
+          const issued = await handle.liveAudioTickets.issue({
+            sessionId,
+            callId,
+            deviceId,
+            ttlMs: 1_000,
+            now: Date.now() - 60_000,
+          });
+          return issued.ticket;
+        },
       });
 
       const failures = report.checks.filter((c) => c.status === "fail");
@@ -138,7 +149,14 @@ describe("USP conformance suite against reference-server", () => {
         "pass",
       );
       expect(report.checks.find((c) => c.id === "session_options.contract")?.status).toBe("skip");
-      expect(report.summary.passed).toBe(34);
+      expect(report.checks.find((c) => c.id === "live_voice.lifecycle_auth")?.status).toBe("pass");
+      expect(
+        report.checks.find((c) => c.id === "live_voice.websocket_audio_security")?.status,
+      ).toBe("pass");
+      expect(
+        report.checks.find((c) => c.id === "live_voice.transfer_reconnect_and_trace")?.status,
+      ).toBe("pass");
+      expect(report.summary.passed).toBe(37);
     } finally {
       handle.stop();
     }
@@ -154,6 +172,7 @@ describe("USP conformance suite against reference-server", () => {
       keepaliveIntervalMs: 60_000,
       maxAttachmentBytes: 64 * 1024,
       acceptedAttachmentTypes: ["image/*", "text/*", "application/pdf", "application/json"],
+      liveVoice: { authTimeoutMs: 150 },
     });
 
     try {
@@ -224,7 +243,8 @@ describe("USP conformance suite against reference-server", () => {
       expect(parsed.checks.find((c) => c.id === "session_options.capability_gating")?.status).toBe(
         "pass",
       );
-      expect(parsed.summary.passed).toBe(33);
+      expect(parsed.checks.find((c) => c.id === "live_voice.lifecycle_auth")?.status).toBe("pass");
+      expect(parsed.summary.passed).toBe(36);
     } finally {
       handle.stop();
     }
@@ -270,6 +290,7 @@ describe("USP conformance suite against reference-server", () => {
           info.capabilities.create_session = false;
           info.capabilities.rename_session = false;
           info.capabilities.archive_session = false;
+          info.capabilities.live_voice = false;
           return new Response(JSON.stringify(info), {
             status: 200,
             headers: { "Content-Type": "application/json" },
@@ -301,6 +322,13 @@ describe("USP conformance suite against reference-server", () => {
       expect(report.checks.find((c) => c.id === "sessions.create_session")?.status).toBe("skip");
       expect(report.checks.find((c) => c.id === "sessions.rename_session")?.status).toBe("skip");
       expect(report.checks.find((c) => c.id === "sessions.archive_session")?.status).toBe("skip");
+      expect(report.checks.find((c) => c.id === "live_voice.lifecycle_auth")?.status).toBe("skip");
+      expect(
+        report.checks.find((c) => c.id === "live_voice.websocket_audio_security")?.status,
+      ).toBe("skip");
+      expect(
+        report.checks.find((c) => c.id === "live_voice.transfer_reconnect_and_trace")?.status,
+      ).toBe("skip");
     } finally {
       proxy.stop(true);
       handle.stop();
@@ -315,6 +343,7 @@ describe("USP conformance suite against reference-server", () => {
       scenario: "multi-agent",
       stepDelayMs: 15,
       keepaliveIntervalMs: 60_000,
+      liveVoice: { authTimeoutMs: 150 },
     });
     try {
       const primary = await handle.mintPairingCode({ scopes: ["read", "send", "approve"] });
@@ -356,7 +385,7 @@ describe("USP conformance suite against reference-server", () => {
     }
   });
 
-  test("published golden JSONL streams match all 5 named scenarios with zero drift and valid USP schemas", async () => {
+  test("published golden JSONL streams match all 8 named scenarios with zero drift and valid USP schemas", async () => {
     const drift = await checkGoldenStreams();
     expect(drift.mismatches).toEqual([]);
     expect(drift.ok).toBe(true);

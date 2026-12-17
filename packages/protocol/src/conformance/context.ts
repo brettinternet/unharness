@@ -17,6 +17,10 @@ export const LIVE_EVENT_NAMES = new Set([
   "plan.updated",
   "plan.removed",
   "session.updated",
+  "live.started",
+  "live.transcript",
+  "live.status",
+  "live.ended",
   "replay.complete",
 ]);
 

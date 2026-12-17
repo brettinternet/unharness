@@ -1,10 +1,16 @@
-import type {
-  AgentIdentity,
-  CommandInfo,
-  CreateSessionCapability,
-  SessionCapabilitiesOverride,
-  SessionContextEntry,
-  SessionOption,
+import {
+  buildResumeInstructions,
+  FakeLiveVoiceProvider,
+  LiveCallController,
+} from "@unharness/live-voice";
+import {
+  type AgentIdentity,
+  type CommandInfo,
+  type CreateSessionCapability,
+  LIVE_VOICE_CHANNEL,
+  type SessionCapabilitiesOverride,
+  type SessionContextEntry,
+  type SessionOption,
 } from "@unharness/protocol";
 import type { SessionEventLog, UspSessionHub } from "@unharness/protocol/server";
 import { buildMultiAgentSessionOptions, extractSessionOptionValues } from "./session-options";
@@ -19,6 +25,7 @@ export const NAMED_SCENARIOS = [
   "offline-resume",
   "wait-and-errors",
   "multi-agent",
+  "live-voice",
 ] as const;
 
 export interface MultiAgentProfile {
@@ -1101,6 +1108,326 @@ async function seedMultiAgent(ctx: ScenarioSeedContext): Promise<void> {
   persistReadSeq(ctx, homelabSession, homelabSession.getLastSeq());
 }
 
+/**
+ * `live-voice`: Deterministic Live Voice scenario driven by `FakeLiveVoiceProvider` and
+ * `LiveCallController` exercising both `websocket` and `webrtc` transports with zero
+ * provider network access: call start, context staging, delegation, screen-only approval
+ * round-trip, cross-device transfer, and durable call-end transcript trace.
+ */
+async function seedLiveVoice(ctx: ScenarioSeedContext): Promise<void> {
+  const main = createPersistedSession(ctx, {
+    id: "main",
+    title: "Live Voice Session",
+    epoch: "ep_live_voice",
+    default: true,
+  });
+
+  const provider = new FakeLiveVoiceProvider();
+  let delegatedMsgCounter = 0;
+  let summaryArtifactCounter = 0;
+
+  const makeTraceSink = () => ({
+    appendDelegatedTurn(input: {
+      task: string;
+      userTranscript: string;
+      turnId: string;
+      mode: "steer" | "follow_up";
+    }) {
+      delegatedMsgCounter += 1;
+      ctx.simulator.appendDurable(
+        main,
+        "message.created",
+        {
+          message_id: `msg_lv_u_${String(delegatedMsgCounter).padStart(2, "0")}`,
+          role: "user",
+          origin: "user",
+          channel: LIVE_VOICE_CHANNEL,
+          disposition: input.mode === "steer" ? "steered" : "started",
+          parts: [{ type: "text", text: input.task }],
+        },
+        { ts: ctx.tick() },
+      );
+    },
+    async appendCallSummary(input: { title: string; markdown: string }) {
+      summaryArtifactCounter += 1;
+      const artifact = await ctx.simulator.createArtifact(main, {
+        artifact_id: `art_lv_tx_${String(summaryArtifactCounter).padStart(2, "0")}`,
+        kind: "markdown",
+        title: input.title,
+        mime_type: "text/markdown",
+        body: input.markdown,
+        ts: ctx.tick(),
+      });
+      ctx.simulator.appendDurable(
+        main,
+        "message.created",
+        {
+          message_id: `msg_lv_sys_${String(summaryArtifactCounter).padStart(2, "0")}`,
+          role: "system",
+          origin: "user",
+          channel: LIVE_VOICE_CHANNEL,
+          parts: [{ type: "artifact", artifact_id: artifact.artifact_id }],
+        },
+        { ts: ctx.tick() },
+      );
+    },
+  });
+
+  // 1. Start initial call on `websocket` transport (phone)
+  const wsCall = await provider.startWebSocketCall({
+    instructions: "You are the Live Voice front-end for the deterministic reference scenario.",
+    voice: "ash",
+    sessionId: main.id,
+  });
+  const wsFakeSession = provider.getLatestSession();
+  if (!wsFakeSession) throw new Error("Expected wsFakeSession");
+  let clockMs = Date.parse(ctx.tick(0));
+
+  const controller1 = new LiveCallController({
+    callId: "call_lv_01",
+    sessionId: main.id,
+    deviceId: "dev_phone_lv",
+    transport: "websocket",
+    voice: "ash",
+    providerSession: wsCall.session,
+    idleTimeoutMs: null,
+    maxDurationMs: null,
+    disconnectTimeoutMs: null,
+    meteringIntervalMs: null,
+    now: () => clockMs,
+    backend: {
+      delegate: () => ({ disposition: "started" }),
+      cancelCurrent: () => {},
+      cancelSubagent: () => {},
+    },
+    events: {
+      onStarted: (ev) => main.emitLiveStarted(ev),
+      onStatus: (ev) => main.emitLiveStatus(ev),
+      onTranscript: (ev) => main.emitLiveTranscript(ev),
+      onEnded: (ev) => main.emitLiveEnded(ev),
+    },
+    traceSink: makeTraceSink(),
+  });
+  controller1.start();
+
+  // 2. Stage silent reference context
+  await controller1.stageContext({
+    stagedId: "stg_lv_01",
+    text: "Use the Q4 launch checklist.",
+  });
+
+  // 3. Finalized user speech turn -> delegation
+  wsFakeSession.emit({
+    type: "input_transcript",
+    text: "Draft the Q4 launch update email and ask me on screen before sending.",
+    finalized: true,
+    turnId: "turn_lv_01",
+  });
+  wsFakeSession.emit({
+    type: "action",
+    action: {
+      kind: "delegate",
+      task: "Draft the Q4 launch update email using the staged checklist and request approval before sending.",
+      mode: "steer",
+    },
+    turnId: "turn_lv_01",
+  });
+  wsFakeSession.emit({
+    type: "output_transcript",
+    text: "On it. I delegated that to your agent with your Q4 launch checklist.",
+    finalized: true,
+    turnId: "turn_lv_01",
+  });
+  wsFakeSession.emit({ type: "turn_done", turnId: "turn_lv_01" });
+
+  // 4. Durable run + tool + screen-only approval round-trip
+  ctx.simulator.appendDurable(
+    main,
+    "run.started",
+    {
+      run_id: "run_lv_01",
+      trigger: "user",
+      model: "reference-live-voice-v0",
+    },
+    { ts: ctx.tick() },
+  );
+
+  const toolStart = ctx.simulator.appendDurable(
+    main,
+    "tool.started",
+    {
+      tool_call_id: "tool_lv_01",
+      run_id: "run_lv_01",
+      name: "email_send",
+      label: "Prepare Q4 launch update email",
+      args_preview: '{"to":"team@example.com","subject":"Q4 Launch Update"}',
+    },
+    { ts: ctx.tick() },
+  );
+  await controller1.handleDurableEvent({ event: "tool.started", data: toolStart.data });
+
+  const approval = await ctx.simulator.requestApproval(
+    {
+      approval_id: "appr_lv_01",
+      session_id: main.id,
+      run_id: "run_lv_01",
+      tool_name: "email_send",
+      args: {
+        to: "team@example.com",
+        subject: "Q4 Launch Update",
+        body: "All Q4 launch checklist items are verified and ready.",
+      },
+      title: "Send Q4 Launch Update email",
+      risk: "normal",
+      warnings: [],
+      expires_at: FUTURE_APPROVAL_EXPIRES_AT,
+      options: [
+        { id: "allow", label: "Send Email", kind: "allow_once" },
+        { id: "deny", label: "Cancel", kind: "reject_once" },
+      ],
+    },
+    "direct_host",
+  );
+  await controller1.handleDurableEvent({
+    event: "approval.requested",
+    data: { ...approval, seq: main.getLastSeq(), ts: ctx.tick(0) },
+  });
+
+  // Resolve on screen via normal action_hash verification
+  ctx.tick();
+  const resolveOutcome = await ctx.hub.approvals.resolveOne(
+    {
+      approval_id: approval.approval_id,
+      option_id: "allow",
+      action_hash: approval.action_hash,
+    },
+    { resolvedBy: "dev_phone_lv" },
+  );
+  if (resolveOutcome.status !== "resolved") {
+    throw new Error(`Failed to resolve approval in live-voice scenario: ${resolveOutcome.status}`);
+  }
+  await controller1.handleDurableEvent({
+    event: "approval.resolved",
+    data: {
+      seq: main.getLastSeq(),
+      ts: ctx.tick(0),
+      session_id: main.id,
+      approval_id: approval.approval_id,
+      option_id: "allow",
+      status: "resolved",
+      resolved_by: "dev_phone_lv",
+      resolved_at: ctx.tick(0),
+    },
+  });
+
+  ctx.simulator.appendDurable(
+    main,
+    "tool.completed",
+    {
+      tool_call_id: "tool_lv_01",
+      run_id: "run_lv_01",
+      approval_id: approval.approval_id,
+      status: "ok",
+      summary: "Sent Q4 Launch Update email to team@example.com",
+    },
+    { ts: ctx.tick() },
+  );
+
+  const reply = ctx.simulator.appendDurable(
+    main,
+    "message.created",
+    {
+      message_id: "msg_lv_a_01",
+      role: "assistant",
+      origin: "user",
+      parts: [
+        {
+          type: "text",
+          text: "Sent the Q4 Launch Update email to team@example.com after your on-screen approval.",
+        },
+      ],
+    },
+    { ts: ctx.tick() },
+  );
+  await controller1.handleDurableEvent({ event: "message.created", data: reply.data });
+
+  ctx.simulator.appendDurable(
+    main,
+    "run.finished",
+    {
+      run_id: "run_lv_01",
+      status: "completed",
+      usage: { input_tokens: 96, output_tokens: 48 },
+    },
+    { ts: ctx.tick() },
+  );
+
+  // 5. Transfer call from `websocket` (phone) to `webrtc` (desktop) carrying bounded memory
+  clockMs = Date.parse(ctx.tick(15_000));
+  const transferredMemory = controller1.exportMemory();
+  await controller1.end("transferred");
+
+  const webrtcCall = await provider.startWebRtcCall({
+    sdpOffer: "v=0\r\no=- 0 2 IN IP4 127.0.0.1\r\ns=desktop\r\nt=0 0\r\n",
+    instructions: buildResumeInstructions(
+      "You are the Live Voice front-end for the deterministic reference scenario.",
+      transferredMemory,
+    ),
+    voice: "ash",
+    sessionId: main.id,
+  });
+  const webrtcFakeSession = provider.getLatestSession();
+  if (!webrtcFakeSession) throw new Error("Expected webrtcFakeSession");
+
+  const controller2 = new LiveCallController({
+    callId: "call_lv_02",
+    sessionId: main.id,
+    deviceId: "dev_desktop_lv",
+    transport: "webrtc",
+    voice: "ash",
+    providerSession: webrtcCall.session,
+    initialMemory: transferredMemory,
+    idleTimeoutMs: null,
+    maxDurationMs: null,
+    disconnectTimeoutMs: null,
+    meteringIntervalMs: null,
+    now: () => clockMs,
+    backend: {
+      delegate: () => ({ disposition: "started" }),
+      cancelCurrent: () => {},
+      cancelSubagent: () => {},
+    },
+    events: {
+      onStarted: (ev) => main.emitLiveStarted(ev),
+      onStatus: (ev) => main.emitLiveStatus(ev),
+      onTranscript: (ev) => main.emitLiveTranscript(ev),
+      onEnded: (ev) => main.emitLiveEnded(ev),
+    },
+    traceSink: makeTraceSink(),
+  });
+  controller2.start();
+
+  webrtcFakeSession.emit({
+    type: "input_transcript",
+    text: "Great, that is all for now.",
+    finalized: true,
+    turnId: "turn_lv_02",
+  });
+  webrtcFakeSession.emit({
+    type: "output_transcript",
+    text: "Talk soon.",
+    finalized: true,
+    turnId: "turn_lv_02",
+  });
+  webrtcFakeSession.emit({ type: "turn_done", turnId: "turn_lv_02" });
+
+  // 6. End transferred call -> appends durable Markdown transcript artifact + system message
+  clockMs = Date.parse(ctx.tick(30_000));
+  await controller2.end("ended");
+
+  persistReadSeq(ctx, main, main.getLastSeq());
+}
+
 export async function seedScenario(
   scenario: ScenarioName | undefined,
   options: {
@@ -1146,6 +1473,9 @@ export async function seedScenario(
         break;
       case "multi-agent":
         await seedMultiAgent(ctx);
+        break;
+      case "live-voice":
+        await seedLiveVoice(ctx);
         break;
       case undefined:
         await seedDefaultSession(ctx);

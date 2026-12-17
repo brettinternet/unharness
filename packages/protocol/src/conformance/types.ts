@@ -84,6 +84,12 @@ export interface ConformanceRunnerOptions {
   removePlan?: (sessionId: string, filter?: PlanRemovedEvent) => Promise<void>;
   /** Optional programmatic helper to start a run with a run-scoped plan that finishes without `plan.removed`. */
   triggerPlanAutoClearRun?: (sessionId: string) => Promise<string>;
+  /** Optional programmatic helper to mint an already-expired `audio_ticket` for Live Voice expiry checks. */
+  createExpiredAudioTicket?: (input: {
+    sessionId: string;
+    callId: string;
+    deviceId: string;
+  }) => Promise<string>;
   /** Optional explicit session ID to test (defaults to the `default: true` session or first session). */
   sessionId?: string;
   /** Per-request / stream wait timeout in milliseconds (default: 5_000). */
