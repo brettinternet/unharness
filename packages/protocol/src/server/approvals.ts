@@ -254,7 +254,13 @@ export class ApprovalManager {
    */
   async resolveBatch(
     input: ResolveApprovalsRequest | unknown,
-    options: { allowBatch?: boolean; resolvedBy?: string; now?: number } = {},
+    options: {
+      allowBatch?: boolean;
+      rejectAllowAlwaysInBatch?: boolean;
+      rejectHighRiskInBatch?: boolean;
+      resolvedBy?: string;
+      now?: number;
+    } = {},
   ): Promise<BatchApprovalResolveResult> {
     const parsed = ResolveApprovalsRequestSchema.safeParse(input);
     if (!parsed.success) {
@@ -278,6 +284,38 @@ export class ApprovalManager {
           detail: "This backend does not support resolving multiple approvals in one request",
         }),
       };
+    }
+
+    if (req.resolutions.length > 1) {
+      for (const item of req.resolutions) {
+        const record = this.records.get(item.approval_id);
+        if (record === undefined || record.state !== "pending") {
+          continue;
+        }
+        if (options.rejectHighRiskInBatch === true && record.request.risk === "high") {
+          return {
+            ok: false,
+            status: 400,
+            problem: problemDetails(400, "invalid_request", {
+              title: "High-Risk Approval Cannot Be Batch-Resolved",
+              detail: `Approval "${item.approval_id}" is high-risk and must be reviewed and resolved individually`,
+            }),
+          };
+        }
+        if (options.rejectAllowAlwaysInBatch === true) {
+          const matchingOption = record.request.options.find((opt) => opt.id === item.option_id);
+          if (matchingOption?.kind === "allow_always") {
+            return {
+              ok: false,
+              status: 400,
+              problem: problemDetails(400, "invalid_request", {
+                title: "Persistent Approval Option Disallowed in Batch",
+                detail: `Batch approval resolution may not select allow_always option "${item.option_id}"`,
+              }),
+            };
+          }
+        }
+      }
     }
 
     const outcomes: SingleApprovalResolveOutcome[] = [];

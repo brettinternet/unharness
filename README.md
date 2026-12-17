@@ -112,7 +112,26 @@ bun run --cwd packages/reference-server pair --scopes send --url https://agent.e
 Full Apple Shortcut steps (Share Sheet + Action Button) are in
 [`docs/ios-shortcut.md`](docs/ios-shortcut.md).
 
-### 4. Verify any backend with one command
+### 4. Bridge local coding agents (ACP)
+
+Expose headless coding agents (Claude Code, Codex, or any ACP v1/v2 agent) over USP with
+`packages/bridge`—either as a standalone home backend serving the PWA same-origin with terminal QR
+pairing and push doorbells, or alongside a personal assistant via the content-free attention
+webhook:
+
+```sh
+# Copy and edit the example config (allowed roots, agent argv, env allowlist)
+cp packages/bridge/examples/bridge.example.json ./bridge.json
+bun run --cwd packages/bridge doctor -- --config ./bridge.json
+
+# Start the bridge and print a pairing link + terminal QR
+bun run --cwd packages/bridge serve -- --config ./bridge.json --pair
+```
+
+See [`docs/bridge.md`](docs/bridge.md) for install, per-agent setup, pairing, `doctor`, and
+security invariants.
+
+### 5. Verify any backend with one command
 
 Run the executable `usp/1` conformance suite against any backend (includes a native TCP TLS 1.3
 `X25519MLKEM768` post-quantum handshake probe on `https://` targets):
@@ -139,6 +158,7 @@ adapter authors in any language.
 
 | Doc                                                      | Covers                                                                                |
 | -------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| [`docs/bridge.md`](docs/bridge.md)                       | Standalone ACP coding-agent bridge: config, per-agent setup, pairing QR, and `doctor` |
 | [`docs/deployment.md`](docs/deployment.md)               | Hardened household containers, Traefik/Tailscale, PQ TLS/SSH, iPhone PWA + push       |
 | [`docs/agent-integration.md`](docs/agent-integration.md) | Wiring a durable personal agent onto USP, same-origin serving, Mac host MCP bridge    |
 | [`docs/protocol.md`](docs/protocol.md)                   | Pre-release `usp/1` wire contract (normative schemas in `packages/protocol/schemas/`) |

@@ -1,0 +1,710 @@
+import { Database } from "bun:sqlite";
+import { mkdirSync } from "node:fs";
+import { dirname } from "node:path";
+import type {
+  AgentIdentity,
+  ArtifactMetadata,
+  CommandInfo,
+  DurableEventEnvelope,
+  DurableEventType,
+  Scope,
+  SessionCapabilitiesOverride,
+  SessionContextEntry,
+  SessionOption,
+  SessionStatus,
+} from "@unharness/protocol";
+import {
+  ALL_SCOPES,
+  constantTimeEqual,
+  type DeviceRecord,
+  type DeviceStore,
+  type PairingCodeRecord,
+  type PairingCodeStore,
+  type PushSubscriptionRecord,
+  type PushSubscriptionStore,
+} from "@unharness/protocol/server";
+
+const VALID_SCOPES = new Set<string>(ALL_SCOPES);
+
+export interface StoredBridgeSession {
+  id: string;
+  title: string;
+  status: SessionStatus;
+  archived: boolean;
+  archived_at: string | null;
+  agent: AgentIdentity;
+  root_id: string;
+  cwd: string;
+  native_session_id: string | null;
+  native_cursor_id: string | null;
+  context: SessionContextEntry[];
+  capabilities: SessionCapabilitiesOverride | null;
+  commands: CommandInfo[];
+  options: SessionOption[];
+  epoch: string;
+  last_seq: number;
+  read_seq: number;
+  updated_at: string;
+}
+
+export interface StoredArtifact {
+  metadata: ArtifactMetadata;
+  body: Uint8Array;
+  etag: string;
+}
+
+export interface QueuedFollowUp {
+  id: number;
+  session_id: string;
+  message_id: string;
+  idempotency_key: string;
+  text: string;
+  status: "queued" | "dispatched" | "canceled";
+  created_at: string;
+}
+
+function parseScopes(raw: string): Scope[] {
+  const parsed = JSON.parse(raw) as unknown;
+  if (!Array.isArray(parsed)) {
+    return [];
+  }
+  return parsed.filter((item): item is Scope => typeof item === "string" && VALID_SCOPES.has(item));
+}
+
+function parseJson<T>(raw: string | null, fallback: T): T {
+  if (raw === null || raw.length === 0) {
+    return fallback;
+  }
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+export class BridgeStore {
+  readonly db: Database;
+
+  constructor(dbPath: string) {
+    if (dbPath !== ":memory:") {
+      mkdirSync(dirname(dbPath), { recursive: true });
+    }
+    this.db = new Database(dbPath, { create: true });
+    this.db.run("PRAGMA journal_mode = WAL;");
+    this.db.run("PRAGMA foreign_keys = ON;");
+    this.migrate();
+  }
+
+  private migrate(): void {
+    this.db.run(`
+      CREATE TABLE IF NOT EXISTS sessions (
+        id TEXT PRIMARY KEY,
+        title TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'idle',
+        archived INTEGER NOT NULL DEFAULT 0,
+        archived_at TEXT,
+        agent_id TEXT NOT NULL,
+        agent_label TEXT NOT NULL,
+        root_id TEXT NOT NULL,
+        cwd TEXT NOT NULL,
+        native_session_id TEXT,
+        native_cursor_id TEXT,
+        context_json TEXT NOT NULL DEFAULT '[]',
+        capabilities_json TEXT,
+        commands_json TEXT NOT NULL DEFAULT '[]',
+        options_json TEXT NOT NULL DEFAULT '[]',
+        epoch TEXT NOT NULL,
+        last_seq INTEGER NOT NULL DEFAULT 0,
+        read_seq INTEGER NOT NULL DEFAULT 0,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_sessions_native
+        ON sessions (agent_id, native_session_id);
+
+      CREATE TABLE IF NOT EXISTS events (
+        session_id TEXT NOT NULL,
+        seq INTEGER NOT NULL,
+        event_type TEXT NOT NULL,
+        ts TEXT NOT NULL,
+        data_json TEXT NOT NULL,
+        native_event_key TEXT,
+        PRIMARY KEY (session_id, seq),
+        FOREIGN KEY (session_id) REFERENCES sessions (id) ON DELETE CASCADE
+      );
+
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_events_native_key
+        ON events (session_id, native_event_key)
+        WHERE native_event_key IS NOT NULL;
+
+      CREATE TABLE IF NOT EXISTS artifacts (
+        artifact_id TEXT PRIMARY KEY,
+        session_id TEXT NOT NULL,
+        metadata_json TEXT NOT NULL,
+        body BLOB NOT NULL,
+        etag TEXT NOT NULL,
+        FOREIGN KEY (session_id) REFERENCES sessions (id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS follow_up_queue (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        session_id TEXT NOT NULL,
+        message_id TEXT NOT NULL UNIQUE,
+        idempotency_key TEXT NOT NULL,
+        text TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'queued',
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (session_id) REFERENCES sessions (id) ON DELETE CASCADE
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_follow_up_session_status
+        ON follow_up_queue (session_id, status, id);
+
+      CREATE TABLE IF NOT EXISTS devices (
+        device_id TEXT PRIMARY KEY,
+        device_name TEXT NOT NULL,
+        token_hash TEXT NOT NULL,
+        scopes_json TEXT NOT NULL,
+        credential TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        last_seen_at TEXT NOT NULL,
+        revoked_at TEXT
+      );
+
+      CREATE TABLE IF NOT EXISTS pairing_codes (
+        code_hash TEXT PRIMARY KEY,
+        scopes_json TEXT NOT NULL,
+        expires_at_ms INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS push_subscriptions (
+        subscription_id TEXT PRIMARY KEY,
+        device_id TEXT NOT NULL,
+        endpoint TEXT NOT NULL,
+        p256dh TEXT NOT NULL,
+        auth TEXT NOT NULL,
+        expiration_time INTEGER,
+        preview_key TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        UNIQUE (device_id, endpoint)
+      );
+    `);
+  }
+
+  close(): void {
+    this.db.close();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Sessions
+  // ---------------------------------------------------------------------------
+
+  saveSession(session: StoredBridgeSession): void {
+    this.db
+      .query(
+        `
+      INSERT INTO sessions (
+        id, title, status, archived, archived_at,
+        agent_id, agent_label, root_id, cwd,
+        native_session_id, native_cursor_id,
+        context_json, capabilities_json, commands_json, options_json,
+        epoch, last_seq, read_seq, updated_at
+      ) VALUES (
+        $id, $title, $status, $archived, $archived_at,
+        $agent_id, $agent_label, $root_id, $cwd,
+        $native_session_id, $native_cursor_id,
+        $context_json, $capabilities_json, $commands_json, $options_json,
+        $epoch, $last_seq, $read_seq, $updated_at
+      )
+      ON CONFLICT(id) DO UPDATE SET
+        title = excluded.title,
+        status = excluded.status,
+        archived = excluded.archived,
+        archived_at = excluded.archived_at,
+        agent_id = excluded.agent_id,
+        agent_label = excluded.agent_label,
+        root_id = excluded.root_id,
+        cwd = excluded.cwd,
+        native_session_id = excluded.native_session_id,
+        native_cursor_id = excluded.native_cursor_id,
+        context_json = excluded.context_json,
+        capabilities_json = excluded.capabilities_json,
+        commands_json = excluded.commands_json,
+        options_json = excluded.options_json,
+        epoch = excluded.epoch,
+        last_seq = excluded.last_seq,
+        read_seq = excluded.read_seq,
+        updated_at = excluded.updated_at
+    `,
+      )
+      .run({
+        $id: session.id,
+        $title: session.title,
+        $status: session.status,
+        $archived: session.archived ? 1 : 0,
+        $archived_at: session.archived_at,
+        $agent_id: session.agent.id,
+        $agent_label: session.agent.label,
+        $root_id: session.root_id,
+        $cwd: session.cwd,
+        $native_session_id: session.native_session_id,
+        $native_cursor_id: session.native_cursor_id,
+        $context_json: JSON.stringify(session.context),
+        $capabilities_json:
+          session.capabilities !== null ? JSON.stringify(session.capabilities) : null,
+        $commands_json: JSON.stringify(session.commands),
+        $options_json: JSON.stringify(session.options),
+        $epoch: session.epoch,
+        $last_seq: session.last_seq,
+        $read_seq: session.read_seq,
+        $updated_at: session.updated_at,
+      });
+  }
+
+  private mapSessionRow(row: Record<string, unknown>): StoredBridgeSession {
+    return {
+      id: String(row.id),
+      title: String(row.title),
+      status: String(row.status) as SessionStatus,
+      archived: Number(row.archived) === 1,
+      archived_at: row.archived_at === null ? null : String(row.archived_at),
+      agent: {
+        id: String(row.agent_id),
+        label: String(row.agent_label),
+      },
+      root_id: String(row.root_id),
+      cwd: String(row.cwd),
+      native_session_id: row.native_session_id === null ? null : String(row.native_session_id),
+      native_cursor_id: row.native_cursor_id === null ? null : String(row.native_cursor_id),
+      context: parseJson<SessionContextEntry[]>(String(row.context_json ?? "[]"), []),
+      capabilities: parseJson<SessionCapabilitiesOverride | null>(
+        row.capabilities_json === null ? null : String(row.capabilities_json),
+        null,
+      ),
+      commands: parseJson<CommandInfo[]>(String(row.commands_json ?? "[]"), []),
+      options: parseJson<SessionOption[]>(String(row.options_json ?? "[]"), []),
+      epoch: String(row.epoch),
+      last_seq: Number(row.last_seq),
+      read_seq: Number(row.read_seq),
+      updated_at: String(row.updated_at),
+    };
+  }
+
+  getSession(sessionId: string): StoredBridgeSession | null {
+    const row = this.db.query("SELECT * FROM sessions WHERE id = ?").get(sessionId) as Record<
+      string,
+      unknown
+    > | null;
+    return row === null ? null : this.mapSessionRow(row);
+  }
+
+  findSessionByNativeId(agentId: string, nativeSessionId: string): StoredBridgeSession | null {
+    const row = this.db
+      .query("SELECT * FROM sessions WHERE agent_id = ? AND native_session_id = ?")
+      .get(agentId, nativeSessionId) as Record<string, unknown> | null;
+    return row === null ? null : this.mapSessionRow(row);
+  }
+
+  listSessions(): StoredBridgeSession[] {
+    const rows = this.db.query("SELECT * FROM sessions ORDER BY updated_at DESC").all() as Array<
+      Record<string, unknown>
+    >;
+    return rows.map((row) => this.mapSessionRow(row));
+  }
+
+  updateSessionCursor(sessionId: string, nativeCursorId: string): void {
+    this.db
+      .query("UPDATE sessions SET native_cursor_id = ? WHERE id = ?")
+      .run(nativeCursorId, sessionId);
+  }
+
+  updateReadSeq(sessionId: string, readSeq: number): void {
+    this.db
+      .query("UPDATE sessions SET read_seq = MAX(read_seq, ?) WHERE id = ?")
+      .run(readSeq, sessionId);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Durable Events & Replay Deduplication
+  // ---------------------------------------------------------------------------
+
+  hasNativeEventKey(sessionId: string, nativeEventKey: string): boolean {
+    const row = this.db
+      .query("SELECT 1 FROM events WHERE session_id = ? AND native_event_key = ? LIMIT 1")
+      .get(sessionId, nativeEventKey);
+    return row !== null;
+  }
+
+  listNativeEventKeys(sessionId: string): Set<string> {
+    const rows = this.db
+      .query(
+        "SELECT native_event_key FROM events WHERE session_id = ? AND native_event_key IS NOT NULL",
+      )
+      .all(sessionId) as Array<{ native_event_key: string }>;
+    return new Set(rows.map((r) => r.native_event_key));
+  }
+
+  appendEvent(
+    sessionId: string,
+    seq: number,
+    eventType: DurableEventType,
+    ts: string,
+    data: unknown,
+    nativeEventKey?: string,
+  ): void {
+    this.db
+      .query(
+        `
+      INSERT INTO events (session_id, seq, event_type, ts, data_json, native_event_key)
+      VALUES ($session_id, $seq, $event_type, $ts, $data_json, $native_event_key)
+    `,
+      )
+      .run({
+        $session_id: sessionId,
+        $seq: seq,
+        $event_type: eventType,
+        $ts: ts,
+        $data_json: JSON.stringify(data),
+        $native_event_key: nativeEventKey ?? null,
+      });
+
+    this.db
+      .query("UPDATE sessions SET last_seq = MAX(last_seq, ?), updated_at = ? WHERE id = ?")
+      .run(seq, ts, sessionId);
+  }
+
+  listEvents(sessionId: string): DurableEventEnvelope[] {
+    const rows = this.db
+      .query("SELECT event_type, data_json FROM events WHERE session_id = ? ORDER BY seq ASC")
+      .all(sessionId) as Array<{ event_type: string; data_json: string }>;
+    return rows.map((row) => ({
+      event: row.event_type,
+      data: JSON.parse(row.data_json),
+    })) as DurableEventEnvelope[];
+  }
+
+  // ---------------------------------------------------------------------------
+  // Artifacts
+  // ---------------------------------------------------------------------------
+
+  saveArtifact(sessionId: string, artifact: StoredArtifact): void {
+    this.db
+      .query(
+        `
+      INSERT INTO artifacts (artifact_id, session_id, metadata_json, body, etag)
+      VALUES ($artifact_id, $session_id, $metadata_json, $body, $etag)
+      ON CONFLICT(artifact_id) DO UPDATE SET
+        metadata_json = excluded.metadata_json,
+        body = excluded.body,
+        etag = excluded.etag
+    `,
+      )
+      .run({
+        $artifact_id: artifact.metadata.artifact_id,
+        $session_id: sessionId,
+        $metadata_json: JSON.stringify(artifact.metadata),
+        $body: artifact.body,
+        $etag: artifact.etag,
+      });
+  }
+
+  getArtifact(artifactId: string): StoredArtifact | null {
+    const row = this.db
+      .query("SELECT metadata_json, body, etag FROM artifacts WHERE artifact_id = ?")
+      .get(artifactId) as { metadata_json: string; body: Uint8Array; etag: string } | null;
+    if (row === null) {
+      return null;
+    }
+    return {
+      metadata: JSON.parse(row.metadata_json) as ArtifactMetadata,
+      body: new Uint8Array(row.body),
+      etag: row.etag,
+    };
+  }
+
+  // ---------------------------------------------------------------------------
+  // Follow-Up Queue
+  // ---------------------------------------------------------------------------
+
+  enqueueFollowUp(item: {
+    session_id: string;
+    message_id: string;
+    idempotency_key: string;
+    text: string;
+    created_at: string;
+  }): QueuedFollowUp {
+    const res = this.db
+      .query(
+        `
+      INSERT INTO follow_up_queue (session_id, message_id, idempotency_key, text, status, created_at)
+      VALUES ($session_id, $message_id, $idempotency_key, $text, 'queued', $created_at)
+    `,
+      )
+      .run({
+        $session_id: item.session_id,
+        $message_id: item.message_id,
+        $idempotency_key: item.idempotency_key,
+        $text: item.text,
+        $created_at: item.created_at,
+      });
+    return {
+      id: Number(res.lastInsertRowid),
+      session_id: item.session_id,
+      message_id: item.message_id,
+      idempotency_key: item.idempotency_key,
+      text: item.text,
+      status: "queued",
+      created_at: item.created_at,
+    };
+  }
+
+  dequeueNextFollowUp(sessionId: string): QueuedFollowUp | null {
+    const row = this.db
+      .query(
+        "SELECT * FROM follow_up_queue WHERE session_id = ? AND status = 'queued' ORDER BY id ASC LIMIT 1",
+      )
+      .get(sessionId) as QueuedFollowUp | null;
+    if (row === null) {
+      return null;
+    }
+    this.db.query("UPDATE follow_up_queue SET status = 'dispatched' WHERE id = ?").run(row.id);
+    return { ...row, status: "dispatched" };
+  }
+
+  cancelFollowUp(sessionId: string, messageId: string): boolean {
+    const res = this.db
+      .query(
+        "UPDATE follow_up_queue SET status = 'canceled' WHERE session_id = ? AND message_id = ? AND status = 'queued'",
+      )
+      .run(sessionId, messageId);
+    return res.changes > 0;
+  }
+
+  listQueuedFollowUps(sessionId: string): QueuedFollowUp[] {
+    return this.db
+      .query(
+        "SELECT * FROM follow_up_queue WHERE session_id = ? AND status = 'queued' ORDER BY id ASC",
+      )
+      .all(sessionId) as QueuedFollowUp[];
+  }
+
+  // ---------------------------------------------------------------------------
+  // Protocol Server Store Adapters (DeviceStore, PairingCodeStore, PushSubscriptionStore)
+  // ---------------------------------------------------------------------------
+
+  createDeviceStore(): DeviceStore {
+    const db = this.db;
+    return {
+      save(record: DeviceRecord): void {
+        db.query(
+          `
+          INSERT INTO devices (
+            device_id, device_name, token_hash, scopes_json,
+            credential, created_at, last_seen_at, revoked_at
+          ) VALUES (
+            $device_id, $device_name, $token_hash, $scopes_json,
+            $credential, $created_at, $last_seen_at, $revoked_at
+          )
+          ON CONFLICT(device_id) DO UPDATE SET
+            device_name = excluded.device_name,
+            token_hash = excluded.token_hash,
+            scopes_json = excluded.scopes_json,
+            credential = excluded.credential,
+            last_seen_at = excluded.last_seen_at,
+            revoked_at = excluded.revoked_at
+        `,
+        ).run({
+          $device_id: record.device_id,
+          $device_name: record.device_name,
+          $token_hash: record.token_hash,
+          $scopes_json: JSON.stringify(record.scopes),
+          $credential: record.credential,
+          $created_at: record.created_at,
+          $last_seen_at: record.last_seen_at ?? record.created_at,
+          $revoked_at: record.revoked_at,
+        });
+      },
+      get(deviceId: string): DeviceRecord | null {
+        const row = db.query("SELECT * FROM devices WHERE device_id = ?").get(deviceId) as Record<
+          string,
+          unknown
+        > | null;
+        if (row === null) {
+          return null;
+        }
+        return {
+          device_id: String(row.device_id),
+          device_name: String(row.device_name),
+          token_hash: String(row.token_hash),
+          scopes: parseScopes(String(row.scopes_json)),
+          credential: String(row.credential) as DeviceRecord["credential"],
+          created_at: String(row.created_at),
+          last_seen_at: String(row.last_seen_at),
+          revoked_at: row.revoked_at === null ? null : String(row.revoked_at),
+        };
+      },
+      list(includeRevoked = false): DeviceRecord[] {
+        const sql = includeRevoked
+          ? "SELECT * FROM devices ORDER BY created_at ASC"
+          : "SELECT * FROM devices WHERE revoked_at IS NULL ORDER BY created_at ASC";
+        const rows = db.query(sql).all() as Array<Record<string, unknown>>;
+        return rows.map((row) => ({
+          device_id: String(row.device_id),
+          device_name: String(row.device_name),
+          token_hash: String(row.token_hash),
+          scopes: parseScopes(String(row.scopes_json)),
+          credential: String(row.credential) as DeviceRecord["credential"],
+          created_at: String(row.created_at),
+          last_seen_at: String(row.last_seen_at),
+          revoked_at: row.revoked_at === null ? null : String(row.revoked_at),
+        }));
+      },
+      revoke(deviceId: string, revokedAt: string): boolean {
+        const res = db
+          .query("UPDATE devices SET revoked_at = ? WHERE device_id = ? AND revoked_at IS NULL")
+          .run(revokedAt, deviceId);
+        return res.changes > 0;
+      },
+      touchLastSeen(deviceId: string, lastSeenAt: string): void {
+        db.query("UPDATE devices SET last_seen_at = ? WHERE device_id = ?").run(
+          lastSeenAt,
+          deviceId,
+        );
+      },
+    };
+  }
+
+  createPairingCodeStore(): PairingCodeStore {
+    const db = this.db;
+    return {
+      save(record: PairingCodeRecord): void {
+        db.query(
+          `
+          INSERT INTO pairing_codes (code_hash, scopes_json, expires_at_ms)
+          VALUES ($code_hash, $scopes_json, $expires_at_ms)
+          ON CONFLICT(code_hash) DO UPDATE SET
+            scopes_json = excluded.scopes_json,
+            expires_at_ms = excluded.expires_at_ms
+        `,
+        ).run({
+          $code_hash: record.code_hash,
+          $scopes_json: JSON.stringify(record.scopes),
+          $expires_at_ms: record.expires_at_ms,
+        });
+      },
+      consume(codeHash: string): PairingCodeRecord | null {
+        const rows = db
+          .query("SELECT code_hash, scopes_json, expires_at_ms FROM pairing_codes")
+          .all() as Array<{ code_hash: string; scopes_json: string; expires_at_ms: number }>;
+        let matched: { code_hash: string; scopes_json: string; expires_at_ms: number } | null =
+          null;
+        for (const row of rows) {
+          if (constantTimeEqual(row.code_hash, codeHash)) {
+            matched = row;
+          }
+        }
+        if (matched === null) {
+          return null;
+        }
+        const del = db
+          .query("DELETE FROM pairing_codes WHERE code_hash = ?")
+          .run(matched.code_hash);
+        if (del.changes === 0) {
+          return null;
+        }
+        return {
+          code_hash: matched.code_hash,
+          scopes: parseScopes(matched.scopes_json),
+          expires_at_ms: matched.expires_at_ms,
+        };
+      },
+      pruneExpired(nowMs: number): number {
+        const res = db.query("DELETE FROM pairing_codes WHERE expires_at_ms <= ?").run(nowMs);
+        return res.changes;
+      },
+    };
+  }
+
+  createPushSubscriptionStore(): PushSubscriptionStore {
+    const db = this.db;
+    const mapRow = (row: Record<string, unknown>): PushSubscriptionRecord => ({
+      subscription_id: String(row.subscription_id),
+      device_id: String(row.device_id),
+      endpoint: String(row.endpoint),
+      keys: {
+        p256dh: String(row.p256dh),
+        auth: String(row.auth),
+      },
+      expirationTime: row.expiration_time === null ? null : Number(row.expiration_time),
+      preview_key: row.preview_key === null ? null : String(row.preview_key),
+      created_at: String(row.created_at),
+      updated_at: String(row.updated_at),
+    });
+
+    return {
+      save(record: PushSubscriptionRecord): void {
+        db.query(
+          `
+          INSERT INTO push_subscriptions (
+            subscription_id, device_id, endpoint, p256dh, auth, expiration_time, preview_key, created_at, updated_at
+          ) VALUES (
+            $subscription_id, $device_id, $endpoint, $p256dh, $auth, $expiration_time, $preview_key, $created_at, $updated_at
+          )
+          ON CONFLICT(device_id, endpoint) DO UPDATE SET
+            subscription_id = excluded.subscription_id,
+            p256dh = excluded.p256dh,
+            auth = excluded.auth,
+            expiration_time = excluded.expiration_time,
+            preview_key = excluded.preview_key,
+            updated_at = excluded.updated_at
+        `,
+        ).run({
+          $subscription_id: record.subscription_id,
+          $device_id: record.device_id,
+          $endpoint: record.endpoint,
+          $p256dh: record.keys.p256dh,
+          $auth: record.keys.auth,
+          $expiration_time: record.expirationTime,
+          $preview_key: record.preview_key,
+          $created_at: record.created_at,
+          $updated_at: record.updated_at,
+        });
+      },
+      get(subscriptionId: string): PushSubscriptionRecord | null {
+        const row = db
+          .query("SELECT * FROM push_subscriptions WHERE subscription_id = ?")
+          .get(subscriptionId) as Record<string, unknown> | null;
+        return row === null ? null : mapRow(row);
+      },
+      getByDeviceAndEndpoint(deviceId: string, endpoint: string): PushSubscriptionRecord | null {
+        const row = db
+          .query("SELECT * FROM push_subscriptions WHERE device_id = ? AND endpoint = ?")
+          .get(deviceId, endpoint) as Record<string, unknown> | null;
+        return row === null ? null : mapRow(row);
+      },
+      list(deviceId?: string): PushSubscriptionRecord[] {
+        const rows = (
+          deviceId !== undefined
+            ? db
+                .query(
+                  "SELECT * FROM push_subscriptions WHERE device_id = ? ORDER BY created_at ASC",
+                )
+                .all(deviceId)
+            : db.query("SELECT * FROM push_subscriptions ORDER BY created_at ASC").all()
+        ) as Array<Record<string, unknown>>;
+        return rows.map(mapRow);
+      },
+      delete(subscriptionId: string): boolean {
+        const res = db
+          .query("DELETE FROM push_subscriptions WHERE subscription_id = ?")
+          .run(subscriptionId);
+        return res.changes > 0;
+      },
+      deleteByDevice(deviceId: string): number {
+        const res = db.query("DELETE FROM push_subscriptions WHERE device_id = ?").run(deviceId);
+        return res.changes;
+      },
+    };
+  }
+}

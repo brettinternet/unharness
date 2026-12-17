@@ -1,0 +1,154 @@
+# Coding-Agent Bridge (`packages/bridge`)
+
+`packages/bridge` is a standalone Bun CLI and daemon that exposes headless coding agents over the
+Unharness Session Protocol (**USP**, `usp/1`). It is built directly on
+`@unharness/protocol/server` with a SQLite durable log, same-origin PWA serving, pairing links
+with terminal QR codes, content-free push doorbells with sealed previews, and an optional
+content-free attention webhook.
+
+One install covers any agent that speaks the **Agent Client Protocol (ACP)**—negotiating ACP v2
+with automatic fallback to ACP v1.
+
+## Install & Build
+
+```sh
+bun install
+bun run --cwd apps/web build
+```
+
+Run the CLI from the workspace with:
+
+```sh
+bun run --cwd packages/bridge start -- <command> [options]
+```
+
+## Configuration
+
+Start from [`packages/bridge/examples/bridge.example.json`](../packages/bridge/examples/bridge.example.json).
+All paths, agent commands, and policies live in one operator-owned JSON file:
+
+- **`roots`**: Explicit list of allowed workspace roots (`id`, `label`, absolute `path`). Every
+  root and target directory is canonicalized via `realpath` at startup and before every child
+  spawn. Clients select workspaces strictly by opaque `context_id` and never send filesystem paths.
+- **`agents`**: Operator-configured agents (`id`, `label`, `tier: "acp"`, explicit `argv` array,
+  `env_allowlist`, `permission_policy`, optional `default_options`).
+    - `argv` is spawned directly (`shell: false`); no shell interpolation ever occurs.
+    - `env_allowlist` restricts which environment variables child processes inherit (defaulting to
+      `PATH`, `HOME`, `USER`, `LANG`, `TMPDIR`) so ambient host secrets are not leaked.
+    - `permission_policy.mode` defaults to `"safe"`. Permission-bypass flags in `argv`
+      (`--dangerously-skip-permissions`, `--yolo`, `--permission-mode=auto`, etc.) are rejected
+      fail-closed unless the operator explicitly sets `"mode": "allow_bypass"`. At session start,
+      the bridge also enforces a safe permission mode when an agent defaults to an auto-approve mode.
+- **`bind` & `public_origin`**: Bind address (default `127.0.0.1:4175`) and public HTTPS origin
+  (terminate TLS with Tailscale Serve, Traefik, or Caddy for remote access).
+- **`db_path`**: Path to the bridge's SQLite database (durable event log, `epoch`/`seq`, device
+  registry, pairing codes, push subscriptions, diff artifacts, and follow-up queue).
+- **`doorbell`**: Controls which events ring (`on_approval`, `on_question`, `on_run_completed`,
+  `on_run_failed`). Short retry backoffs, live deltas, plan updates, and archived sessions never
+  ring, and focused devices are suppressed via `POST /usp/v1/presence`.
+- **`attention_webhook`** _(optional)_: When running as a secondary backend beside a personal
+  assistant home backend, POSTs a strictly content-free JSON payload (`kind`, `backend_id`,
+  `session_id`, `target_id`, `urgency`, `expires_at`, `badge`) signed with HMAC-SHA256
+  (`X-Unharness-Signature-256`) or authenticated with a bearer token.
+
+## Per-Agent Setup (ACP)
+
+### Claude Code (`@agentclientprotocol/claude-agent-acp`)
+
+```json
+{
+    "id": "claude-acp",
+    "label": "Claude Code (ACP)",
+    "tier": "acp",
+    "argv": ["bunx", "@agentclientprotocol/claude-agent-acp"],
+    "env_allowlist": ["PATH", "HOME", "USER", "LANG", "TMPDIR", "ANTHROPIC_API_KEY"],
+    "permission_policy": {
+        "mode": "safe",
+        "safe_mode_value": "default"
+    }
+}
+```
+
+Ensure Claude Code is signed in on the bridge host (or `ANTHROPIC_API_KEY` is present in the
+environment). If the agent signs out, the bridge surfaces an actionable `auth_required` session
+error in Unharness.
+
+### Codex (`@agentclientprotocol/codex-acp`)
+
+```json
+{
+    "id": "codex-acp",
+    "label": "Codex (ACP)",
+    "tier": "acp",
+    "argv": ["bunx", "@agentclientprotocol/codex-acp"],
+    "env_allowlist": ["PATH", "HOME", "USER", "LANG", "TMPDIR", "OPENAI_API_KEY"],
+    "permission_policy": {
+        "mode": "safe"
+    }
+}
+```
+
+### Any Other ACP Agent
+
+Any stdio ACP v1 or v2 agent works with the same `"tier": "acp"` entry—point `argv` at its
+executable and allowlist only the environment variables it needs.
+
+## Validate with `doctor`
+
+Before starting the daemon, validate your configuration, workspace roots, agent binaries, web
+bundle, and TLS setup:
+
+```sh
+bun run --cwd packages/bridge doctor -- --config ./bridge.json
+```
+
+Pass `--json` for machine-readable output. `doctor` exits `0` when all checks pass (warnings are
+allowed for loopback HTTP during local development) and `1` if any check fails.
+
+## Start the Bridge & Pair a Device
+
+Start the bridge in home-backend + daemon mode (serving the PWA same-origin at `/` beside
+`/usp/v1/*`):
+
+```sh
+bun run --cwd packages/bridge serve -- --config ./bridge.json --pair
+```
+
+Or mint a fresh 90-second single-use pairing link and terminal QR code at any time:
+
+```sh
+bun run --cwd packages/bridge pair -- --config ./bridge.json
+```
+
+Options for `pair`:
+
+- `--scopes read,send,approve,admin` — mint least-privilege or admin-scoped credentials.
+- `--ttl 90` — override code TTL in seconds.
+- `--url https://bridge.acme.example.test` — override the public origin in the printed link.
+- `--no-qr` — print only the `#pair=` link without the terminal QR code.
+
+## Session Continuity, Queueing & Crash Recovery
+
+- **Daemon session creation**: `GET /usp/v1/info` advertises `capabilities.create_session` with
+  your configured agents and allowed roots so you can start new sessions from `apps/web`.
+- **On-disk discovery & deduplicated resume**: Start with `--discover` (or call
+  `discoverExternalSessions()`) to list sessions an agent already has on disk inside allowed roots.
+  Resuming uses ACP v2 `replayFrom` (or ACP v1 `native_event_key` deduplication) so history is
+  never duplicated across restarts or terminal handoffs.
+- **Follow-up queue**: While an ACP run is active, additional messages are queued in SQLite
+  (`disposition: "queued"`), dispatched automatically when the active run finishes, and individually
+  cancelable via `POST /usp/v1/sessions/:id/stop` (`target_id: message_id`).
+- **Idle shutdown & crash recovery**: Idle child processes close cleanly after `idle_timeout_ms`
+  and lazily resume on the next message. If an agent process crashes mid-run, the run is marked
+  failed with a recoverable `agent_crashed` session error and the next message resumes it without
+  losing durable events. Archiving a session closes its agent process (`session/close`).
+
+## Security Model
+
+Every bridge security invariant is enforced in code (never UI hiding or prompt instructions):
+content-bound raw-input approval hashing (`SHA-256(tool_name || 0x00 || JCS(raw_input))`),
+batch approval rejection of `allow_always` and `risk: "high"` requests, fail-closed permission
+modes, `realpath` root confinement against `..` and symlink escapes, argv-only spawns with
+environment allowlists, and zero terminal or file-browsing endpoints (`fs/*` and `terminal/*` ACP
+client capabilities are never advertised and are rejected with JSON-RPC `-32601`). See
+[`docs/security.md`](./security.md) §8 for the full threat model.

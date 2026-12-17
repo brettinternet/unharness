@@ -1,0 +1,284 @@
+import type {
+  ApprovalOption,
+  ApprovalRisk,
+  CommandInfo,
+  MessagePart,
+  RunUsage,
+  RunWait,
+  SessionCapabilitiesOverride,
+  SessionContextEntry,
+  SessionError,
+  SessionOption,
+  SessionOptionValue,
+  SessionPlan,
+  ToolCompletedStatus,
+} from "@unharness/protocol";
+
+export type AdapterTier = "acp" | "pi_rpc" | "exec";
+
+export interface ResolvedRoot {
+  readonly id: string;
+  readonly label: string;
+  readonly configuredPath: string;
+  readonly realPath: string;
+}
+
+export interface DiscoveredSession {
+  readonly nativeSessionId: string;
+  readonly title?: string;
+  readonly updatedAt?: string;
+  readonly cwd: string;
+  readonly rootId: string;
+  readonly agentId: string;
+}
+
+export interface StartSessionInput {
+  readonly sessionId: string;
+  readonly root: ResolvedRoot;
+  readonly title?: string;
+  readonly initialOptions?: Record<string, SessionOptionValue>;
+}
+
+export interface ResumeSessionInput {
+  readonly sessionId: string;
+  readonly nativeSessionId: string;
+  readonly root: ResolvedRoot;
+  /** Last recorded ACP v2 message/cursor ID for incremental `replayFrom`. */
+  readonly replayFrom?: string;
+  /** Known native event keys already stored in SQLite (used for ACP v1 deduplication). */
+  readonly knownNativeEventKeys?: ReadonlySet<string>;
+}
+
+export interface AdapterPromptInput {
+  readonly runId: string;
+  readonly messageId: string;
+  readonly idempotencyKey: string;
+  readonly text: string;
+}
+
+export interface AdapterPromptResult {
+  readonly accepted: boolean;
+  readonly runId: string;
+}
+
+export type AdapterEvent =
+  | {
+      type: "run.started";
+      runId: string;
+      trigger: "user" | "scheduled" | "system";
+      model?: string;
+    }
+  | {
+      type: "run.finished";
+      runId: string;
+      status: "completed" | "stopped" | "failed";
+      usage?: RunUsage;
+      error?: string;
+    }
+  | {
+      type: "text.delta";
+      runId: string;
+      messageId: string;
+      delta: string;
+    }
+  | {
+      type: "thinking.delta";
+      runId: string;
+      messageId: string;
+      delta: string;
+    }
+  | {
+      type: "message.created";
+      messageId: string;
+      runId?: string;
+      role: "user" | "assistant" | "system";
+      parts: MessagePart[];
+      /** Deterministic key for deduplicating replayed history across restarts/resumes. */
+      nativeEventKey?: string;
+      /** ACP v2 native message/cursor ID for incremental `replayFrom`. */
+      nativeCursorId?: string;
+      /** True when emitted during session/load or session/resume replay. */
+      replayed?: boolean;
+    }
+  | {
+      type: "tool.started";
+      runId?: string;
+      toolCallId: string;
+      name: string;
+      label: string;
+      argsPreview?: string;
+      nativeEventKey?: string;
+      replayed?: boolean;
+    }
+  | {
+      type: "tool.progress";
+      runId?: string;
+      toolCallId: string;
+      status: string;
+      output?: string;
+    }
+  | {
+      type: "tool.completed";
+      runId?: string;
+      toolCallId: string;
+      status: ToolCompletedStatus;
+      summary: string;
+      durationMs?: number;
+      nativeEventKey?: string;
+      replayed?: boolean;
+    }
+  | {
+      type: "artifact.diff";
+      runId?: string;
+      toolCallId?: string;
+      messageId?: string;
+      title: string;
+      path?: string;
+      diff: string;
+      nativeEventKey?: string;
+      replayed?: boolean;
+    }
+  | {
+      type: "permission.requested";
+      requestId: string;
+      runId?: string;
+      toolCallId?: string;
+      toolName: string;
+      rawInput: Record<string, unknown>;
+      title: string;
+      risk: ApprovalRisk;
+      warnings: string[];
+      options: ApprovalOption[];
+      expiresAt?: string;
+    }
+  | {
+      type: "question.requested";
+      requestId: string;
+      runId?: string;
+      prompt: string;
+      options: Array<{ id: string; label: string }>;
+      allowFreeText: boolean;
+    }
+  | {
+      type: "question.resolved";
+      requestId: string;
+      status: "answered" | "expired" | "withdrawn";
+    }
+  | {
+      type: "plan.updated";
+      plan: SessionPlan;
+    }
+  | {
+      type: "plan.removed";
+      planId?: string;
+      runId?: string;
+    }
+  | {
+      type: "options.updated";
+      options: SessionOption[];
+      changedBy?: "user" | "backend";
+      reason?: string;
+    }
+  | {
+      type: "commands.updated";
+      commands: CommandInfo[];
+    }
+  | {
+      type: "title.updated";
+      title: string;
+    }
+  | {
+      type: "compaction";
+      summary: string;
+      nativeEventKey?: string;
+    }
+  | {
+      type: "subagent.started";
+      runId?: string;
+      subagentId: string;
+      label: string;
+      task?: string;
+      nativeEventKey?: string;
+    }
+  | {
+      type: "subagent.completed";
+      runId?: string;
+      subagentId: string;
+      status: "ok" | "error" | "stopped";
+      summary: string;
+      nativeEventKey?: string;
+    }
+  | {
+      type: "wait.updated";
+      runId?: string;
+      wait: RunWait | null;
+    }
+  | {
+      type: "error.updated";
+      error: SessionError | null;
+    }
+  | {
+      type: "replay.complete";
+      cursorId?: string;
+    }
+  | {
+      type: "process.exited";
+      code: number | null;
+      signal: string | null;
+      unexpected: boolean;
+      stderrExcerpt?: string;
+    };
+
+export interface AdapterSession {
+  readonly nativeSessionId: string;
+  readonly protocolVersion?: number;
+  readonly capabilities: SessionCapabilitiesOverride;
+  readonly commands: CommandInfo[];
+  readonly options: SessionOption[];
+  readonly context?: SessionContextEntry[];
+
+  prompt(input: AdapterPromptInput): Promise<AdapterPromptResult>;
+  steer?(input: AdapterPromptInput): Promise<AdapterPromptResult>;
+  followUp?(input: AdapterPromptInput): Promise<AdapterPromptResult>;
+  cancel(target?: { toolCallId?: string; messageId?: string }): Promise<void>;
+  resolvePermission?(requestId: string, optionId: string): Promise<void>;
+  resolveQuestion?(requestId: string, answer: string): Promise<void>;
+  setOption?(optionId: string, value: SessionOptionValue): Promise<SessionOption[]>;
+  setTitle?(title: string): Promise<void>;
+  close(): Promise<void>;
+
+  events(): AsyncIterable<AdapterEvent>;
+}
+
+export interface AgentAdapter {
+  readonly id: string;
+  readonly label: string;
+  readonly tier: AdapterTier;
+
+  listSessions(root: ResolvedRoot): Promise<DiscoveredSession[]>;
+  startSession(input: StartSessionInput): Promise<AdapterSession>;
+  resumeSession(input: ResumeSessionInput): Promise<AdapterSession>;
+}
+
+export class AdapterRegistry {
+  private readonly adapters = new Map<string, AgentAdapter>();
+
+  register(adapter: AgentAdapter): void {
+    if (this.adapters.has(adapter.id)) {
+      throw new Error(`Adapter "${adapter.id}" is already registered`);
+    }
+    this.adapters.set(adapter.id, adapter);
+  }
+
+  get(id: string): AgentAdapter | null {
+    return this.adapters.get(id) ?? null;
+  }
+
+  list(): AgentAdapter[] {
+    return Array.from(this.adapters.values());
+  }
+
+  has(id: string): boolean {
+    return this.adapters.has(id);
+  }
+}
