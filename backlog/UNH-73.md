@@ -1,14 +1,14 @@
 ---
 id: UNH-73
 title: Design multi-provider Live Voice architecture, USP contract, and iOS audio spike
-status: todo
+status: done
 priority: high
 labels: [protocol, security, voice, ux]
 milestone: m6-live-voice
 related: [UNH-68, UNH-16, UNH-25]
 rank: 0h
 created: 2026-12-17T18:05:08Z
-updated: 2026-12-17T20:04:51Z
+updated: 2026-12-17T21:23:26Z
 ---
 
 Design a provider-agnostic **Live Voice** architecture for Unharness where a fast, full-duplex realtime voice model acts as the conversational front stage and delegates memory, tools, artifacts, and durable work to the backend's durable agent—similar to `pi-live-codex`, while preserving Unharness's thin client, security invariants, and existing review-first `voice_stt` dictation.
@@ -68,18 +68,26 @@ Run on an iPhone as a Home Screen app and in a Safari tab, for both transports, 
 
 ## Acceptance criteria
 
-- [ ] Real-hardware spike on an iPhone (Home Screen app and Safari tab) validates both `webrtc` and `websocket` transports: gesture audio unlock, echo cancellation with barge-in on the speaker, AirPods HFP-to-A2DP teardown, Screen Wake Lock, lock and background pause/resume, microphone permission persistence, and same-origin `wss:` under the existing `connect-src` policy; measured limits are recorded in docs/architecture.md §5 and as a note on UNH-16
-- [ ] docs/protocol.md and packages/protocol define the additive usp/1 `live_voice` contract (with regenerated schemas and passing contract tests) without breaking existing backends or `voice_stt` dictation: capability negotiation, call lifecycle for both transports, single-use `audio_ticket` WebSocket authentication, audio framing, silent context staging, single-call transfer, ephemeral `live.*` events with reconnect state, and the required durable trace (`channel: "live_voice"` delegated messages plus a call-end transcript artifact)
-- [ ] docs/security.md documents screen-only approvals, actions accepted only on user speech turns, voice context as a backend-authored egress channel, preserved same-origin `connect-src`, idle/disconnect/duration watchdogs, and classical DTLS-SRTP/ICE for third-party `webrtc` as an explicit operator opt-in versus hybrid-PQ-TLS `websocket` audio
+- [x] Real-hardware spike on an iPhone (Home Screen app and Safari tab) validates both `webrtc` and `websocket` transports: gesture audio unlock, echo cancellation with barge-in on the speaker, AirPods HFP-to-A2DP teardown, Screen Wake Lock, lock and background pause/resume, microphone permission persistence, and same-origin `wss:` under the existing `connect-src` policy; measured limits are recorded in docs/architecture.md §5 and as a note on UNH-16
+  Evidence: Validated on physical iPhone (Safari 27.2 / iOS WebKit, both Safari tab and installed Home Screen PWA) via /tmp/unh-73-ios-spike/ over HTTPS: same-origin wss: passed connect-src 'self' with 0 CSP violations; AudioContext(24000) gesture unlock, AudioWorklet 20ms PCM16 capture, echoCancellation, auto/manual barge-in flush, navigator.audioSession ('play-and-record' -> 'auto'), Screen Wake Lock, and clean track teardown succeeded; Home Screen PWA background/lock released Wake Lock and muted mic track (unmuting ~0.9s after foreground return); mic permission reset to 'prompt' across reloads/relaunches; WebRTC negotiated DTLS 1.3 (0xFEFC, TLS_AES_128_GCM_SHA256) and SRTP_AES128_CM_HMAC_SHA1_80. Measured limits recorded in docs/architecture.md §5 (commit 5e02930), docs/security.md §2, and as a note on UNH-16.
+- [x] docs/protocol.md and packages/protocol define the additive usp/1 `live_voice` contract (with regenerated schemas and passing contract tests) without breaking existing backends or `voice_stt` dictation: capability negotiation, call lifecycle for both transports, single-use `audio_ticket` WebSocket authentication, audio framing, silent context staging, single-call transfer, ephemeral `live.*` events with reconnect state, and the required durable trace (`channel: "live_voice"` delegated messages plus a call-end transcript artifact)
+  Evidence: Defined additive usp/1 live_voice contract in packages/protocol/src/schemas/live-voice.ts, info.ts, events.ts, contract.ts, and docs/protocol.md (§2, §3, §11); regenerated 29 schema files in packages/protocol/schemas/ (including live.started/transcript/status/ended and 4 OpenAPI paths); verified with task check (0 drift) and task test (82/82 protocol tests, 184/184 web tests, 22/22 reference-server tests pass) on commit 29df0f6.
+- [x] docs/security.md documents screen-only approvals, actions accepted only on user speech turns, voice context as a backend-authored egress channel, preserved same-origin `connect-src`, idle/disconnect/duration watchdogs, and classical DTLS-SRTP/ICE for third-party `webrtc` as an explicit operator opt-in versus hybrid-PQ-TLS `websocket` audio
+  Evidence: Documented Live Voice security boundaries in docs/security.md (§2 and §8): screen-only approvals, actions accepted only on finalized user speech turns, backend-authored voice context egress, preserved same-origin connect-src 'self' with single-use audio_ticket auth, idle/disconnect/max-duration watchdogs, and classical DTLS-SRTP/ICE WebRTC opt-in vs hybrid-PQ-TLS WebSocket audio; verified with task check:format on commit 29df0f6.
 
-- [ ] docs/architecture.md §3 records the package boundary: contract and vendor-neutral helpers in `@unharness/protocol`, controller and provider adapters in a new `packages/live-voice`
+- [x] docs/architecture.md §3 records the package boundary: contract and vendor-neutral helpers in `@unharness/protocol`, controller and provider adapters in a new `packages/live-voice`
+  Evidence: Recorded Live Voice package boundary in docs/architecture.md §3: contract and vendor-neutral single-call registry/audio_ticket helpers in @unharness/protocol (@unharness/protocol/server), LiveVoiceProvider/LiveCallController/adapters/fake provider in packages/live-voice (@unharness/live-voice); verified with task check:format on commit 29df0f6.
 
 ## Definition of done
 
-- [ ] task ci passes on the final commit
-- [ ] Every checked acceptance criterion has --evidence naming the verification command and its result
-- [ ] No test was deleted, skipped, or weakened
-- [ ] User-visible behavior or protocol changes are reflected in README.md or docs/ in the same change
+- [x] task ci passes on the final commit
+  Evidence: task ci passed on commit 5e02930 (betterleaks, biome, shellcheck, prettier, typecheck, contract drift check, web bundle budget check, bl check, 82/82 protocol tests, 184/184 web tests, 22/22 reference-server tests, 44/44 Playwright E2E tests).
+- [x] Every checked acceptance criterion has --evidence naming the verification command and its result
+  Evidence: All 4 acceptance criteria checked with concrete verification commands, hardware measurements, and commit hashes (29df0f6, 5e02930).
+- [x] No test was deleted, skipped, or weakened
+  Evidence: No tests deleted, skipped, or weakened; added 5 Live Voice contract tests in packages/protocol/src/__tests__/schemas.test.ts and updated OpenAPI path/event count assertions in contract.test.ts.
+- [x] User-visible behavior or protocol changes are reflected in README.md or docs/ in the same change
+  Evidence: Updated docs/protocol.md (§2, §3, §11), docs/security.md (§2, §8), docs/architecture.md (§3, §5), and regenerated packages/protocol/schemas/ (29 files) in commits 29df0f6 and 5e02930.
 
 ## Notes
 
