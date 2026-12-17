@@ -264,7 +264,6 @@ export function Composer({
         useAppStore.getState().backends[backend.backendId]?.composerDrafts[sessionId] ?? "";
       updateDraft(mergeTranscriptIntoDraft(latestDraft, transcript));
       setDraftInput("voice");
-      requestAnimationFrame(() => textareaRef.current?.focus());
     },
     [backend.backendId, sessionId, updateDraft],
   );

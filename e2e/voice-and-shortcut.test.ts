@@ -182,6 +182,11 @@ describe("E2E: voice recording and send-scoped Shortcut", () => {
         const reviewedDraft = await textarea.inputValue();
         expect(reviewedDraft).toContain("Check this afternoon's calendar conflicts");
 
+        // Voice transcription should not auto-focus the composer when the keyboard was closed.
+        expect(await page.evaluate(() => document.activeElement?.id === "composer-input")).toBe(
+          false,
+        );
+
         // User sends the reviewed transcript; client_context.input = "voice" is sent.
         const messageRequestPromise = page.waitForRequest(
           (req) => req.url().includes("/messages") && req.method() === "POST",
@@ -193,6 +198,11 @@ describe("E2E: voice recording and send-scoped Shortcut", () => {
           client_context?: { input?: string };
         };
         expect(messagePayload.client_context?.input).toBe("voice");
+
+        // Sending an unfocused voice draft keeps the composer unfocused (mobile keyboard closed).
+        expect(await page.evaluate(() => document.activeElement?.id === "composer-input")).toBe(
+          false,
+        );
 
         await page.waitForFunction(
           () =>
