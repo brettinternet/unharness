@@ -24,6 +24,7 @@ export * from "./schemas/messages";
 export * from "./schemas/pairing";
 export * from "./schemas/push";
 export * from "./schemas/questions";
+export * from "./schemas/search";
 export * from "./schemas/session-model";
 export * from "./schemas/sessions";
 export {

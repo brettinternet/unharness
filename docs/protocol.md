@@ -79,6 +79,8 @@ Design lineage:
 | `GET /events`                                     | Yes                | Backend stream: session summaries + attention events                   |
 | `GET /sessions/:id/events`                        | Yes                | Session stream: resumable replay + live events                         |
 | `GET /sessions/:id/history`                       | Yes                | Page older durable events (`before_seq`, `limit`)                      |
+| `POST /sessions/:id/search`                       | `search`           | Search durable history within one session (query in JSON body)         |
+| `POST /search`                                    | `search`           | Search durable history across all sessions (query in JSON body)        |
 | `POST /sessions/:id/messages`                     | Yes                | Send; steer or queue while a run is active; answer a question          |
 | `DELETE /sessions/:id/messages/:message_id`       | `delete_message`   | Permanently remove a settled message from the session timeline         |
 | `PUT /sessions/:id/messages/:message_id/feedback` | `message_feedback` | Rate (or clear the rating of) a proactive assistant message with +1/-1 |
@@ -137,6 +139,7 @@ Backends declare what they support; the client hides controls for anything absen
         "delete_message": true,
         "message_feedback": true,
         "device_admin": true,
+        "search": true,
         "live_voice": {
             "transports": ["websocket", "webrtc"],
             "voices": [{ "id": "ash", "label": "Ash" }],
@@ -239,7 +242,7 @@ approve an action, or manage devices.
 
 | Scope     | Grants                                                                                                                      |
 | --------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `read`    | Sessions, session options (`GET`), attention, both streams, history, artifacts, the read cursor, presence, and push subs    |
+| `read`    | Sessions, session options (`GET`), attention, both streams, history, search, artifacts, read cursor, presence, push subs    |
 | `send`    | Messages (including question answers and commands), stop, retry, transcription, session create/rename/archive/restore, opts |
 | `approve` | `POST /approvals/resolve`                                                                                                   |
 | `admin`   | `GET /devices`, `DELETE /devices/:device_id`, and `POST /devices/pairing-codes` (when `device_admin` is advertised)         |
@@ -284,7 +287,7 @@ credential.
     - `archived` / `archived_at`: lifecycle state when `archive_session` is supported.
     - `capabilities`: partial per-session capability override (`default_busy_mode`, `steer`,
       `follow_up`, `stop`, `approvals`, `questions`, `artifacts`, `delete_message`,
-      `message_feedback`, `session_options`, `plans`, `rename_session`, `archive_session`) that wins
+      `message_feedback`, `search`, `session_options`, `plans`, `rename_session`, `archive_session`) that wins
       over `GET /info` for this session. For example, an ACP v1 session sets `steer: false` while a
       Pi RPC session sets `steer: true, follow_up: true, approvals: false`.
     - `commands[]`: per-session command list that replaces `GET /info`'s `commands[]` when present
@@ -353,6 +356,25 @@ replaced in place by its `message.created`. Older history loads with
 entry in `events[]` (both here and in `session.snapshot`) is an envelope
 `{"event": "<event_type>", "data": { ... }}` whose `data` matches the corresponding SSE event
 payload.
+
+### History Search (`POST /search`, `POST /sessions/:id/search`)
+
+When a backend advertises `capabilities.search: true`, callers with the `read` scope can search
+durable message text, artifact titles, and activity summaries within one session
+(`POST /sessions/:id/search`) or across all sessions on the backend (`POST /search`).
+
+- **Query in body only:** Both endpoints accept `{"query": "...", "limit"?: 20, "cursor"?: "..."}`
+  in a JSON request body—private search queries MUST NEVER appear in a URL query string. Blank
+  queries, queries longer than 500 characters, `limit` outside `1..50`, and invalid cursors return
+  `400 invalid_request`; unknown sessions return `404 not_found`; backends without the capability
+  return `501 capability_unsupported`.
+- **Matches & paging:** Responses return
+  `{"matches": [...], "has_more": false, "next_cursor"?: "..."}`. Each match carries `session_id`,
+  optional `session_title`, `seq`, `ts`, `kind` (`message | artifact | activity`), optional
+  `message_id`, `role`, `artifact_id`, and a bounded plain-text `snippet` (<= 300 characters; no
+  HTML or Markdown). Clients render snippets strictly as plain untrusted text.
+- **Deleted-message exclusion:** Deleted messages (and artifacts attached exclusively to them) MUST
+  NEVER match search queries.
 
 ### Event Catalog
 

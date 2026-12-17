@@ -127,6 +127,9 @@
             "message_feedback": {
               "type": "boolean"
             },
+            "search": {
+              "type": "boolean"
+            },
             "session_options": {
               "type": "boolean"
             },

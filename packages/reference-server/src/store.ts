@@ -8,12 +8,21 @@ import type {
   CommandInfo,
   DurableEventEnvelope,
   DurableEventType,
+  MessageRole,
   QuestionRequest,
   Scope,
+  SearchMatch,
+  SearchMatchKind,
+  SearchResponse,
   SessionCapabilitiesOverride,
   SessionContextEntry,
   SessionOptionValue,
   SessionStatus,
+} from "@unharness/protocol";
+import {
+  SEARCH_LIMIT_DEFAULT,
+  SEARCH_LIMIT_MAX,
+  SEARCH_SNIPPET_MAX_LENGTH,
 } from "@unharness/protocol";
 import {
   ALL_SCOPES,
@@ -91,6 +100,181 @@ export interface ConsumedPairingCode {
 }
 
 const VALID_SCOPES = new Set<string>(ALL_SCOPES);
+const SEARCH_SNIPPET_DISPLAY_MAX = Math.min(240, SEARCH_SNIPPET_MAX_LENGTH);
+
+interface SearchCursorPayload {
+  ts: string;
+  session_id: string;
+  seq: number;
+  doc_id: number;
+}
+
+export class InvalidSearchCursorError extends Error {
+  constructor(message = "Invalid search cursor") {
+    super(message);
+    this.name = "InvalidSearchCursorError";
+  }
+}
+
+function encodeSearchCursor(cursor: SearchCursorPayload): string {
+  return Buffer.from(JSON.stringify(cursor), "utf8").toString("base64url");
+}
+
+function decodeSearchCursor(raw: string): SearchCursorPayload | null {
+  try {
+    const json = Buffer.from(raw, "base64url").toString("utf8");
+    const parsed = JSON.parse(json) as unknown;
+    if (typeof parsed !== "object" || parsed === null) {
+      return null;
+    }
+    const candidate = parsed as Record<string, unknown>;
+    if (
+      typeof candidate.ts !== "string" ||
+      candidate.ts.length === 0 ||
+      typeof candidate.session_id !== "string" ||
+      candidate.session_id.length === 0 ||
+      typeof candidate.seq !== "number" ||
+      !Number.isInteger(candidate.seq) ||
+      candidate.seq < 1 ||
+      typeof candidate.doc_id !== "number" ||
+      !Number.isInteger(candidate.doc_id) ||
+      candidate.doc_id < 1
+    ) {
+      return null;
+    }
+    return {
+      ts: candidate.ts,
+      session_id: candidate.session_id,
+      seq: candidate.seq,
+      doc_id: candidate.doc_id,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function buildFts5Query(rawQuery: string): string | null {
+  const tokens = rawQuery.match(/[\p{L}\p{N}_]+/gu);
+  if (tokens === null || tokens.length === 0) {
+    return null;
+  }
+  return tokens.map((token) => `"${token.replaceAll('"', '""')}"`).join(" ");
+}
+
+function boundPlainSnippet(raw: string): string {
+  const collapsed = raw.replace(/\s+/g, " ").trim();
+  if (collapsed.length <= SEARCH_SNIPPET_DISPLAY_MAX) {
+    return collapsed;
+  }
+  return `${collapsed.slice(0, SEARCH_SNIPPET_DISPLAY_MAX - 1).trimEnd()}…`;
+}
+
+interface ExtractedSearchDoc {
+  kind: SearchMatchKind;
+  message_id: string | null;
+  role: MessageRole | null;
+  artifact_id: string | null;
+  body: string;
+}
+
+function extractSearchDoc(eventType: DurableEventType, data: unknown): ExtractedSearchDoc | null {
+  if (typeof data !== "object" || data === null) {
+    return null;
+  }
+  const record = data as Record<string, unknown>;
+
+  if (eventType === "message.created") {
+    const parts = Array.isArray(record.parts) ? record.parts : [];
+    const texts: string[] = [];
+    for (const part of parts) {
+      if (
+        typeof part === "object" &&
+        part !== null &&
+        (part as Record<string, unknown>).type === "text" &&
+        typeof (part as Record<string, unknown>).text === "string"
+      ) {
+        const text = ((part as Record<string, unknown>).text as string).trim();
+        if (text.length > 0) {
+          texts.push(text);
+        }
+      }
+    }
+    if (texts.length === 0) {
+      return null;
+    }
+    const role =
+      record.role === "user" || record.role === "assistant" || record.role === "system"
+        ? record.role
+        : null;
+    return {
+      kind: "message",
+      message_id: typeof record.message_id === "string" ? record.message_id : null,
+      role,
+      artifact_id: null,
+      body: texts.join("\n"),
+    };
+  }
+
+  if (eventType === "artifact.created") {
+    const title = typeof record.title === "string" ? record.title.trim() : "";
+    if (title.length === 0) {
+      return null;
+    }
+    return {
+      kind: "artifact",
+      message_id: typeof record.message_id === "string" ? record.message_id : null,
+      role: null,
+      artifact_id: typeof record.artifact_id === "string" ? record.artifact_id : null,
+      body: title,
+    };
+  }
+
+  if (eventType === "tool.started") {
+    const fields = [record.label, record.name, record.args_preview]
+      .filter((v): v is string => typeof v === "string" && v.trim().length > 0)
+      .map((v) => v.trim());
+    if (fields.length === 0) {
+      return null;
+    }
+    return {
+      kind: "activity",
+      message_id: null,
+      role: null,
+      artifact_id: null,
+      body: fields.join(" — "),
+    };
+  }
+
+  if (eventType === "tool.completed" || eventType === "subagent.completed") {
+    const summary = typeof record.summary === "string" ? record.summary.trim() : "";
+    if (summary.length === 0) {
+      return null;
+    }
+    return {
+      kind: "activity",
+      message_id: null,
+      role: null,
+      artifact_id: null,
+      body: summary,
+    };
+  }
+
+  if (eventType === "subagent.started") {
+    const label = typeof record.label === "string" ? record.label.trim() : "";
+    if (label.length === 0) {
+      return null;
+    }
+    return {
+      kind: "activity",
+      message_id: null,
+      role: null,
+      artifact_id: null,
+      body: label,
+    };
+  }
+
+  return null;
+}
 
 function parseScopesJson(raw: string): Scope[] {
   const parsed = JSON.parse(raw) as unknown;
@@ -564,8 +748,44 @@ export class ReferenceStore {
         UNIQUE(device_id, endpoint),
         FOREIGN KEY (device_id) REFERENCES devices(device_id) ON DELETE CASCADE
       );
-    `);
 
+      CREATE TABLE IF NOT EXISTS search_docs (
+        doc_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        session_id TEXT NOT NULL,
+        seq INTEGER NOT NULL,
+        ts TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        message_id TEXT,
+        role TEXT,
+        artifact_id TEXT,
+        body TEXT NOT NULL,
+        UNIQUE(session_id, seq, kind),
+        FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_search_docs_session_msg
+        ON search_docs(session_id, message_id);
+
+      CREATE VIRTUAL TABLE IF NOT EXISTS search_fts USING fts5(
+        body,
+        content='search_docs',
+        content_rowid='doc_id',
+        tokenize='unicode61'
+      );
+
+      CREATE TRIGGER IF NOT EXISTS search_docs_ai AFTER INSERT ON search_docs BEGIN
+        INSERT INTO search_fts(rowid, body) VALUES (new.doc_id, new.body);
+      END;
+
+      CREATE TRIGGER IF NOT EXISTS search_docs_ad AFTER DELETE ON search_docs BEGIN
+        INSERT INTO search_fts(search_fts, rowid, body) VALUES ('delete', old.doc_id, old.body);
+      END;
+
+      CREATE TRIGGER IF NOT EXISTS search_docs_au AFTER UPDATE ON search_docs BEGIN
+        INSERT INTO search_fts(search_fts, rowid, body) VALUES ('delete', old.doc_id, old.body);
+        INSERT INTO search_fts(rowid, body) VALUES (new.doc_id, new.body);
+      END;
+    `);
     const existingCols = new Set(
       (this.db.query("PRAGMA table_info(sessions)").all() as Array<{ name: string }>).map(
         (c) => c.name,
@@ -585,6 +805,71 @@ export class ReferenceStore {
         this.db.exec(sql);
       }
     }
+    this.backfillSearchIndexIfEmpty();
+  }
+
+  private backfillSearchIndexIfEmpty(): void {
+    const docCount = (
+      this.db.query("SELECT COUNT(*) AS count FROM search_docs").get() as { count: number }
+    ).count;
+    if (docCount > 0) {
+      return;
+    }
+    const eventCount = (
+      this.db.query("SELECT COUNT(*) AS count FROM events").get() as { count: number }
+    ).count;
+    if (eventCount === 0) {
+      return;
+    }
+
+    const deletedRows = this.db
+      .query("SELECT session_id, data_json FROM events WHERE event_type = 'message.deleted'")
+      .all() as Array<{ session_id: string; data_json: string }>;
+    const deletedKeys = new Set<string>();
+    for (const row of deletedRows) {
+      const parsed = JSON.parse(row.data_json) as Record<string, unknown>;
+      if (typeof parsed.message_id === "string") {
+        deletedKeys.add(`${row.session_id}:${parsed.message_id}`);
+      }
+    }
+
+    const rows = this.db
+      .query("SELECT session_id, seq, event_type, ts, data_json FROM events ORDER BY seq ASC")
+      .all() as Array<{
+      session_id: string;
+      seq: number;
+      event_type: DurableEventType;
+      ts: string;
+      data_json: string;
+    }>;
+
+    const insertDoc = this.db.query(
+      `INSERT OR IGNORE INTO search_docs (
+         session_id, seq, ts, kind, message_id, role, artifact_id, body
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+
+    const txn = this.db.transaction(() => {
+      for (const row of rows) {
+        const data = JSON.parse(row.data_json) as unknown;
+        const doc = extractSearchDoc(row.event_type, data);
+        if (doc === null) continue;
+        if (doc.message_id !== null && deletedKeys.has(`${row.session_id}:${doc.message_id}`)) {
+          continue;
+        }
+        insertDoc.run(
+          row.session_id,
+          row.seq,
+          row.ts,
+          doc.kind,
+          doc.message_id,
+          doc.role,
+          doc.artifact_id,
+          doc.body,
+        );
+      }
+    });
+    txn();
   }
 
   close(): void {
@@ -594,6 +879,7 @@ export class ReferenceStore {
   /** Clear all session/event/artifact/approval/question state (used by `--reset` or scenario re-seed). */
   resetSessionState(): void {
     this.db.exec(`
+      DELETE FROM search_docs;
       DELETE FROM single_use_grants;
       DELETE FROM questions;
       DELETE FROM approvals;
@@ -854,8 +1140,152 @@ export class ReferenceStore {
       this.db
         .query("UPDATE sessions SET last_seq = ?, updated_at = ?, status = ? WHERE id = ?")
         .run(seq, ts, status, sessionId);
+
+      if (eventType === "message.deleted") {
+        const messageId =
+          typeof data === "object" &&
+          data !== null &&
+          typeof (data as Record<string, unknown>).message_id === "string"
+            ? ((data as Record<string, unknown>).message_id as string)
+            : null;
+        if (messageId !== null) {
+          this.db
+            .query("DELETE FROM search_docs WHERE session_id = ? AND message_id = ?")
+            .run(sessionId, messageId);
+        }
+      } else {
+        const doc = extractSearchDoc(eventType, data);
+        if (doc !== null) {
+          this.db
+            .query(
+              `INSERT OR REPLACE INTO search_docs (
+                 session_id, seq, ts, kind, message_id, role, artifact_id, body
+               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+            )
+            .run(sessionId, seq, ts, doc.kind, doc.message_id, doc.role, doc.artifact_id, doc.body);
+        }
+      }
     });
     txn();
+  }
+
+  /**
+   * Search indexed durable message text, artifact titles, and activity summaries via SQLite FTS5.
+   * Deleted messages (and their exclusive artifacts) are removed from `search_docs` on delete and
+   * never match. Results page deterministically newest-first with an opaque cursor.
+   */
+  searchHistory(options: {
+    query: string;
+    sessionId?: string;
+    limit?: number;
+    cursor?: string;
+  }): SearchResponse {
+    const limit = Math.max(1, Math.min(SEARCH_LIMIT_MAX, options.limit ?? SEARCH_LIMIT_DEFAULT));
+    const decodedCursor =
+      options.cursor !== undefined ? decodeSearchCursor(options.cursor) : undefined;
+    if (options.cursor !== undefined && decodedCursor === null) {
+      throw new InvalidSearchCursorError();
+    }
+
+    const ftsQuery = buildFts5Query(options.query);
+    if (ftsQuery === null) {
+      return { matches: [], has_more: false };
+    }
+
+    const sessionId = options.sessionId ?? null;
+    const cursorTs = decodedCursor?.ts ?? null;
+    const cursorSessionId = decodedCursor?.session_id ?? null;
+    const cursorSeq = decodedCursor?.seq ?? null;
+    const cursorDocId = decodedCursor?.doc_id ?? null;
+
+    const rows = this.db
+      .query(
+        `SELECT
+           d.doc_id,
+           d.session_id,
+           s.title AS session_title,
+           d.seq,
+           d.ts,
+           d.kind,
+           d.message_id,
+           d.role,
+           d.artifact_id,
+           snippet(search_fts, 0, '', '', '…', 28) AS raw_snippet
+         FROM search_fts
+         JOIN search_docs d ON d.doc_id = search_fts.rowid
+         JOIN sessions s ON s.id = d.session_id
+         WHERE search_fts MATCH ?
+           AND (? IS NULL OR d.session_id = ?)
+           AND (
+             ? IS NULL OR (
+               d.ts < ?
+               OR (d.ts = ? AND d.session_id > ?)
+               OR (d.ts = ? AND d.session_id = ? AND d.seq < ?)
+               OR (d.ts = ? AND d.session_id = ? AND d.seq = ? AND d.doc_id < ?)
+             )
+           )
+         ORDER BY d.ts DESC, d.session_id ASC, d.seq DESC, d.doc_id DESC
+         LIMIT ?`,
+      )
+      .all(
+        ftsQuery,
+        sessionId,
+        sessionId,
+        cursorTs,
+        cursorTs,
+        cursorTs,
+        cursorSessionId,
+        cursorTs,
+        cursorSessionId,
+        cursorSeq,
+        cursorTs,
+        cursorSessionId,
+        cursorSeq,
+        cursorDocId,
+        limit + 1,
+      ) as Array<{
+      doc_id: number;
+      session_id: string;
+      session_title: string;
+      seq: number;
+      ts: string;
+      kind: SearchMatchKind;
+      message_id: string | null;
+      role: MessageRole | null;
+      artifact_id: string | null;
+      raw_snippet: string;
+    }>;
+
+    const hasMore = rows.length > limit;
+    const pageRows = hasMore ? rows.slice(0, limit) : rows;
+
+    const matches: SearchMatch[] = pageRows.map((row) => ({
+      session_id: row.session_id,
+      session_title: row.session_title,
+      seq: row.seq,
+      ts: row.ts,
+      kind: row.kind,
+      ...(row.message_id !== null ? { message_id: row.message_id } : {}),
+      ...(row.role !== null ? { role: row.role } : {}),
+      ...(row.artifact_id !== null ? { artifact_id: row.artifact_id } : {}),
+      snippet: boundPlainSnippet(row.raw_snippet),
+    }));
+
+    const lastRow = pageRows.at(-1);
+    return {
+      matches,
+      has_more: hasMore,
+      ...(hasMore && lastRow !== undefined
+        ? {
+            next_cursor: encodeSearchCursor({
+              ts: lastRow.ts,
+              session_id: lastRow.session_id,
+              seq: lastRow.seq,
+              doc_id: lastRow.doc_id,
+            }),
+          }
+        : {}),
+    };
   }
 
   listEvents(sessionId: string): DurableEventEnvelope[] {

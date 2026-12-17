@@ -3,6 +3,7 @@ import {
   generateUuidV7,
   type MessageFeedbackRequest,
   type QuestionRequest,
+  type SearchMatch,
   type SessionSummary,
 } from "@unharness/protocol";
 import {
@@ -27,7 +28,7 @@ import {
   orderSessions,
 } from "../lib/sessions";
 import { savePersistedBackend, savePersistedDraft } from "../lib/storage";
-import { insertQuoteIntoDraft } from "../lib/thread-ergonomics";
+import { formatFullTimestamp, insertQuoteIntoDraft } from "../lib/thread-ergonomics";
 import { buildSettledTimeline } from "../lib/timeline";
 import { focusComposerAtEnd, useArtifactCardActions } from "../lib/useArtifactCardActions";
 import { useArtifactNavigation } from "../lib/useArtifactNavigation";
@@ -300,6 +301,9 @@ export function Shell({
   const canRetryWait = canSend && backend.capabilities.wait_status === true;
   const canDeleteMessage = activeSessionCaps.deleteMessage && canRead && canSend;
   const canFeedbackMessage = activeSessionCaps.messageFeedback && canRead && canSend;
+  const canSearchBackend = backend.capabilities.search === true && canRead;
+  const canSearchSession =
+    (activeSession?.capabilities?.search ?? backend.capabilities.search) === true && canRead;
 
   const totalNeedsYouCount =
     Object.keys(backend.pendingApprovals).length + Object.keys(backend.openQuestions).length;
@@ -357,7 +361,38 @@ export function Shell({
     sessionId,
     settledResult,
     hasMoreHistory: activeThread?.hasMoreHistory === true,
+    canServerSearch: canSearchSession,
   });
+
+  useEffect(() => {
+    if (sendScrollSeq > 0 && search.historyWindow !== null) {
+      search.exitHistoryWindow();
+    }
+  }, [search.exitHistoryWindow, search.historyWindow, sendScrollSeq]);
+
+  const [pendingCrossSessionMatch, setPendingCrossSessionMatch] = useState<SearchMatch | null>(
+    null,
+  );
+
+  const handleSelectPaletteSearchMatch = useCallback(
+    (match: SearchMatch) => {
+      if (match.session_id !== sessionId) {
+        setPendingCrossSessionMatch(match);
+        handleSelectSession(match.session_id);
+      } else {
+        void search.jumpToMatch(match);
+      }
+    },
+    [handleSelectSession, search.jumpToMatch, sessionId],
+  );
+
+  useEffect(() => {
+    if (pendingCrossSessionMatch !== null && pendingCrossSessionMatch.session_id === sessionId) {
+      const match = pendingCrossSessionMatch;
+      setPendingCrossSessionMatch(null);
+      void search.jumpToMatch(match);
+    }
+  }, [pendingCrossSessionMatch, search.jumpToMatch, sessionId]);
 
   const effectiveThreadJumpTarget = search.activeTarget ?? artifacts.jumpTarget;
   const anyOverlayOpen =
@@ -897,15 +932,79 @@ export function Shell({
               loadingOlder={search.loadingOlder}
               focusSeq={search.focusSeq}
               suspendGlobalEscape={anyOverlayOpen}
+              canServerSearch={canSearchSession}
+              serverMatches={search.serverMatches}
+              serverHasMore={search.serverHasMore}
+              serverLoading={search.serverLoading}
+              serverLoadingMore={search.serverLoadingMore}
+              serverResultsExpanded={search.serverResultsExpanded}
+              jumpingToMatch={search.jumpingToMatch}
               onQueryChange={search.setQuery}
               onPrev={search.prev}
               onNext={search.next}
               onLoadOlder={() => {
                 void search.loadOlder();
               }}
+              onSelectServerMatch={(match) => {
+                void search.jumpToMatch(match);
+              }}
+              onLoadMoreServerMatches={() => {
+                void search.loadMoreServerMatches();
+              }}
+              onToggleServerResults={search.setServerResultsExpanded}
               onClose={search.close}
             />
           </Suspense>
+        ) : null}
+
+        {search.historyWindow !== null ? (
+          <div
+            data-testid="history-window-banner"
+            className="shrink-0 border-b border-[var(--border-subtle)] bg-[var(--surface-elevated)]"
+          >
+            <div className="mx-auto flex w-full max-w-[var(--column-max-width)] items-center justify-between gap-3 px-3 py-1.5 sm:px-4">
+              <span className="truncate text-xs font-medium text-[var(--text-secondary)]">
+                Earlier history
+              </span>
+              <button
+                type="button"
+                data-testid="history-window-return"
+                onClick={search.exitHistoryWindow}
+                className="touch-target state-transition shrink-0 rounded-xl px-2.5 text-xs font-medium text-[var(--accent)] hover:bg-[var(--accent-subtle)]"
+              >
+                Back to latest
+              </button>
+            </div>
+          </div>
+        ) : null}
+
+        {search.snippetFallback !== null ? (
+          <div
+            data-testid="search-snippet-fallback"
+            className="shrink-0 border-b border-[var(--border-subtle)] bg-[var(--surface-elevated)]"
+          >
+            <div className="mx-auto flex w-full max-w-[var(--column-max-width)] items-start justify-between gap-3 px-3 py-2 sm:px-4">
+              <div className="min-w-0 flex-1">
+                <p className="whitespace-pre-wrap break-words text-sm text-[var(--text-primary)]">
+                  {search.snippetFallback.snippet}
+                </p>
+                {formatFullTimestamp(search.snippetFallback.ts) ? (
+                  <p className="mt-0.5 text-xs text-[var(--text-muted)]">
+                    {formatFullTimestamp(search.snippetFallback.ts)}
+                  </p>
+                ) : null}
+              </div>
+              <button
+                type="button"
+                data-testid="search-snippet-fallback-close"
+                aria-label="Dismiss match preview"
+                onClick={search.dismissSnippetFallback}
+                className="touch-target state-transition shrink-0 rounded-xl px-2.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)]"
+              >
+                Dismiss
+              </button>
+            </div>
+          </div>
         ) : null}
 
         {/* Region 1: Thread (fills viewport above dock & composer; empty thread carries no copy) */}
@@ -936,7 +1035,10 @@ export function Shell({
                 sessionId={sessionId}
                 session={activeSession}
                 thread={activeThread}
-                settledResult={settledResult}
+                settledResult={
+                  search.historyWindow ? search.historyWindow.settledResult : settledResult
+                }
+                detachedHistory={search.historyWindow !== null}
                 searchQuery={search.open ? search.query : ""}
                 searchTarget={effectiveThreadJumpTarget}
                 pendingApprovals={backend.pendingApprovals}
@@ -1125,9 +1227,12 @@ export function Shell({
             onCreateSession={handleStartNewSession}
             artifactCount={artifacts.entries.length}
             linkCount={artifacts.links.length}
+            canSearchBackend={canSearchBackend}
+            origin={backend.origin}
             onOpenArtifactIndex={() => artifacts.setIndexOpen(true)}
             onOpenSearch={search.openSearch}
             onOpenSettings={handleOpenSettings}
+            onSelectSearchMatch={handleSelectPaletteSearchMatch}
             onSelect={handleSelectSession}
             onClose={() => setPaletteOpen(false)}
           />

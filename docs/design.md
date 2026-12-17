@@ -212,16 +212,21 @@ briefing`) so unsolicited content is never mistaken for a reply. Messages that a
   `mailto:` / `sms:` link), Copy (raw text), and Ask agent to revise (pre-filling the composer with
   a reference to the draft, inline and in `ArtifactViewer`) sit in the footer.
 - **Older history pages in on scroll** with no jump in position.
-- **In-thread search:** `Cmd+F` on desktop or the header search button on desktop and mobile opens a
-  compact privacy-local search bar directly under the header. Queries match user and assistant
-  messages, artifact titles, and activity summaries case-insensitively with a match count and
-  previous/next stepping (`Shift+Enter` / `Enter`). Matched substrings highlight across visible rows
-  via the CSS Custom Highlight API without mutating memoized Markdown DOM. Jumping to a match
-  scrolls the target row into view—loading older paginated history on demand when needed—and
-  highlights it briefly without breaking pin-to-end when dismissed. `Esc` closes search without
-  stopping an active run. On mobile, opening search hides the composer to maximize match space above
-  the soft keyboard and restores it when closed; on desktop, focusing the composer closes open
-  search.
+- **In-thread & cross-session search:** `Cmd+F` on desktop or the header search button on desktop
+  and mobile opens a compact search bar directly under the header. Queries match loaded user and
+  assistant messages, artifact titles, and activity summaries case-insensitively with a match count
+  and previous/next stepping (`Shift+Enter` / `Enter`), highlighting matched substrings via the CSS
+  Custom Highlight API without mutating memoized Markdown DOM. When the backend advertises the
+  `search` capability, the search bar also lists paginated server matches beyond loaded history
+  (sending the query strictly in a JSON `POST` body, never in a URL) and jumps to older matches via
+  a single bounded around-`seq` history window fetch without unbounded history loads—falling back to
+  an in-place plain-text snippet card when a match lies outside USP log retention—while `Cmd+K`
+  searches across all sessions on the backend and opens the selected match in its session. Server
+  snippets are untrusted text and render strictly as plain text (no Markdown, no links, no HTML).
+  When the `search` capability is absent, search remains privacy-local and pages older history on
+  demand as before. `Esc` closes search without stopping an active run. On mobile, opening search
+  hides the composer to maximize match space above the soft keyboard and restores it when closed; on
+  desktop, focusing the composer closes open search.
 
 ## 4. Dock
 

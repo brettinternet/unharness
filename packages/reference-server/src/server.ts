@@ -18,6 +18,7 @@ import {
   ReadCursorRequestSchema,
   ResolveApprovalsRequestSchema,
   RetryWaitRequestSchema,
+  SearchRequestSchema,
   SendMessageRequestSchema,
   StopRequestSchema,
   UpdateSessionRequestSchema,
@@ -58,7 +59,7 @@ import {
   seedScenario,
 } from "./scenarios";
 import { REFERENCE_COMMANDS, ReferenceSimulator } from "./simulator";
-import { ReferenceStore } from "./store";
+import { InvalidSearchCursorError, ReferenceStore } from "./store";
 
 export const DEFAULT_MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
 export const DEFAULT_BACKEND_ID = "unharness-reference";
@@ -162,6 +163,8 @@ export interface ReferenceServerOptions {
   capabilities?: ReferenceServerCapabilitiesOverride;
   /** Advertise and enable `device_admin` routes (`GET /devices`, `DELETE /devices/:id`, `POST /devices/pairing-codes`). Default: `true`. */
   deviceAdmin?: boolean;
+  /** Enable capability-gated SQLite FTS5 history search (default: `true`). */
+  search?: boolean;
 }
 
 export const DEFAULT_WEB_DIST_DIR = resolve(import.meta.dirname, "../../../apps/web/dist");
@@ -351,6 +354,7 @@ export async function startReferenceServer(
     now,
   });
   const pushEnabled = options.push !== false;
+  const searchEnabled = options.search !== false;
   const pushOpts = options.push === false ? undefined : options.push;
   const presenceRegistry = new DevicePresenceRegistry({
     ttlMs: pushOpts?.presenceTtlMs,
@@ -716,6 +720,7 @@ export async function startReferenceServer(
           delete_message: options.capabilities?.delete_message ?? true,
           message_feedback: options.capabilities?.message_feedback ?? true,
           device_admin: deviceAdminEnabled,
+          search: searchEnabled,
           push:
             pushEnabled && vapidPublicKey !== null
               ? {
@@ -1130,6 +1135,45 @@ export async function startReferenceServer(
       return jsonResponse({ session: summary }, 200);
     }
 
+    // POST /usp/v1/search (scope: read, capability: search)
+    if (method === "POST" && subPath === "/search") {
+      const auth = await registry.authenticateRequest(request, {
+        requiredScope: "read",
+        allowedOrigins: getAllowedOrigins(),
+      });
+      if (!auth.ok) {
+        return auth.response();
+      }
+      if (!searchEnabled) {
+        return problemResponse(501, "capability_unsupported", {
+          detail: "History search is not enabled on this backend",
+        });
+      }
+      const bodyResult = await readBoundedJsonBody(request, 64 * 1024);
+      if (!bodyResult.ok) {
+        return bodyResult.response;
+      }
+      const parsed = SearchRequestSchema.safeParse(bodyResult.data);
+      if (!parsed.success || parsed.data.query.trim().length === 0) {
+        return problemResponse(400, "invalid_request", {
+          detail: parsed.success ? "Search query must not be blank" : parsed.error.message,
+        });
+      }
+      try {
+        const response = store.searchHistory({
+          query: parsed.data.query.trim(),
+          limit: parsed.data.limit,
+          cursor: parsed.data.cursor,
+        });
+        return jsonResponse(response, 200);
+      } catch (err) {
+        if (err instanceof InvalidSearchCursorError) {
+          return problemResponse(400, "invalid_request", { detail: err.message });
+        }
+        throw err;
+      }
+    }
+
     // GET /usp/v1/attention (scope: read)
     if (method === "GET" && subPath === "/attention") {
       const auth = await registry.authenticateRequest(request, {
@@ -1455,9 +1499,9 @@ export async function startReferenceServer(
       return new Response(null, { status: 204 });
     }
 
-    // Session-scoped routes: /sessions/:id/{events,history,messages,read,stop,retry,archive,restore}
+    // Session-scoped routes: /sessions/:id/{events,history,search,messages,read,stop,retry,archive,restore}
     const sessionMatch =
-      /^\/sessions\/([^/]+)\/(events|history|messages|read|stop|retry|archive|restore)$/.exec(
+      /^\/sessions\/([^/]+)\/(events|history|search|messages|read|stop|retry|archive|restore)$/.exec(
         subPath,
       );
     if (sessionMatch?.[1] !== undefined && sessionMatch[2] !== undefined) {
@@ -1626,6 +1670,51 @@ export async function startReferenceServer(
           });
         }
         return jsonResponse(session.getHistory(parsedQuery.data), 200);
+      }
+
+      if (method === "POST" && action === "search") {
+        const auth = await registry.authenticateRequest(request, {
+          requiredScope: "read",
+          allowedOrigins: getAllowedOrigins(),
+        });
+        if (!auth.ok) {
+          return auth.response();
+        }
+        if (!searchEnabled) {
+          return problemResponse(501, "capability_unsupported", {
+            detail: "History search is not enabled on this backend",
+          });
+        }
+        const session = hub.getSession(sessionId);
+        if (session === null) {
+          return problemResponse(404, "not_found", {
+            detail: `Session "${sessionId}" not found`,
+          });
+        }
+        const bodyResult = await readBoundedJsonBody(request, 64 * 1024);
+        if (!bodyResult.ok) {
+          return bodyResult.response;
+        }
+        const parsed = SearchRequestSchema.safeParse(bodyResult.data);
+        if (!parsed.success || parsed.data.query.trim().length === 0) {
+          return problemResponse(400, "invalid_request", {
+            detail: parsed.success ? "Search query must not be blank" : parsed.error.message,
+          });
+        }
+        try {
+          const response = store.searchHistory({
+            query: parsed.data.query.trim(),
+            sessionId,
+            limit: parsed.data.limit,
+            cursor: parsed.data.cursor,
+          });
+          return jsonResponse(response, 200);
+        } catch (err) {
+          if (err instanceof InvalidSearchCursorError) {
+            return problemResponse(400, "invalid_request", { detail: err.message });
+          }
+          throw err;
+        }
       }
 
       if (method === "POST" && action === "messages") {

@@ -1470,6 +1470,156 @@ describe("DELETE /sessions/:id/messages/:message_id (UNH-55)", () => {
       200,
     );
   });
+
+  test("SQLite FTS5 history search indexes messages, artifact titles, and activity summaries, scopes per session, handles punctuation, excludes deleted messages, and respects search: false", async () => {
+    const handle = trackServer(
+      await startReferenceServer({
+        port: 0,
+        dbPath: ":memory:",
+        scenario: "long-thread",
+        stepDelayMs: 5,
+        webDistDir: false,
+      }),
+    );
+
+    const user = await pairBearer(handle, "Phone", ["read", "send", "approve"]);
+    const authHeaders = {
+      Authorization: `Bearer ${user.token}`,
+      "Content-Type": "application/json",
+    };
+
+    // Create a second session so we can verify session-scoped vs cross-session search.
+    const createRes = await fetch(`${handle.url}${USP_BASE_PATH}/sessions`, {
+      method: "POST",
+      headers: authHeaders,
+      body: JSON.stringify({ idempotency_key: Bun.randomUUIDv7(), title: "Work Ops" }),
+    });
+    expect(createRes.status).toBe(201);
+    const created = (await createRes.json()) as { session: { id: string } };
+    const workSession = handle.hub.getSession(created.session.id);
+    if (!workSession) throw new Error("Expected work session");
+
+    handle.simulator.appendDurable(workSession, "message.created", {
+      message_id: "msg_work_1",
+      role: "assistant",
+      origin: "user",
+      parts: [{ type: "text", text: "Quarterly aurora-telemetry rollout complete." }],
+    });
+    handle.simulator.appendDurable(workSession, "artifact.created", {
+      artifact_id: "art_work_1",
+      message_id: "msg_work_1",
+      kind: "markdown",
+      title: "Nebula Audit Report",
+      mime_type: "text/markdown",
+      byte_size: 42,
+    });
+    handle.simulator.appendDurable(workSession, "tool.completed", {
+      tool_call_id: "tc_work_1",
+      status: "ok",
+      summary: "Indexed zephyr-cluster metrics across 4 nodes",
+    });
+
+    // Search old match in long-thread (item #5 is far older than the 100-event snapshot)
+    const oldRes = await fetch(`${handle.url}${USP_BASE_PATH}/sessions/main/search`, {
+      method: "POST",
+      headers: authHeaders,
+      body: JSON.stringify({ query: "item #5" }),
+    });
+    expect(oldRes.status).toBe(200);
+    const oldBody = (await oldRes.json()) as {
+      matches: Array<{ session_id: string; seq: number; kind: string; snippet: string }>;
+    };
+    expect(oldBody.matches.length).toBeGreaterThanOrEqual(1);
+    expect(oldBody.matches.every((m) => m.session_id === "main")).toBe(true);
+    expect(oldBody.matches.some((m) => m.seq <= 50)).toBe(true);
+
+    // Artifact title + activity summary + hyphenated query safety
+    const artRes = await fetch(`${handle.url}${USP_BASE_PATH}/search`, {
+      method: "POST",
+      headers: authHeaders,
+      body: JSON.stringify({ query: "Nebula Audit" }),
+    });
+    expect(artRes.status).toBe(200);
+    const artBody = (await artRes.json()) as {
+      matches: Array<{ session_id: string; kind: string; artifact_id?: string }>;
+    };
+    expect(
+      artBody.matches.some(
+        (m) =>
+          m.session_id === workSession.id &&
+          m.kind === "artifact" &&
+          m.artifact_id === "art_work_1",
+      ),
+    ).toBe(true);
+
+    const actRes = await fetch(`${handle.url}${USP_BASE_PATH}/search`, {
+      method: "POST",
+      headers: authHeaders,
+      body: JSON.stringify({ query: "zephyr-cluster" }),
+    });
+    expect(actRes.status).toBe(200);
+    const actBody = (await actRes.json()) as {
+      matches: Array<{ session_id: string; kind: string }>;
+    };
+    expect(
+      actBody.matches.some((m) => m.session_id === workSession.id && m.kind === "activity"),
+    ).toBe(true);
+
+    // Punctuation-only query does not 500
+    const punctRes = await fetch(`${handle.url}${USP_BASE_PATH}/search`, {
+      method: "POST",
+      headers: authHeaders,
+      body: JSON.stringify({ query: "!!!" }),
+    });
+    expect(punctRes.status).toBe(200);
+    expect(((await punctRes.json()) as { matches: unknown[] }).matches).toEqual([]);
+
+    // Deleting msg_work_1 removes both the message and its attached artifact from search
+    const delRes = await fetch(
+      `${handle.url}${USP_BASE_PATH}/sessions/${encodeURIComponent(workSession.id)}/messages/msg_work_1`,
+      { method: "DELETE", headers: { Authorization: `Bearer ${user.token}` } },
+    );
+    expect(delRes.status).toBe(204);
+    const afterDelMsg = await fetch(`${handle.url}${USP_BASE_PATH}/search`, {
+      method: "POST",
+      headers: authHeaders,
+      body: JSON.stringify({ query: "aurora-telemetry" }),
+    });
+    expect(((await afterDelMsg.json()) as { matches: unknown[] }).matches).toEqual([]);
+    const afterDelArt = await fetch(`${handle.url}${USP_BASE_PATH}/search`, {
+      method: "POST",
+      headers: authHeaders,
+      body: JSON.stringify({ query: "Nebula Audit" }),
+    });
+    expect(((await afterDelArt.json()) as { matches: unknown[] }).matches).toEqual([]);
+
+    // Capability disabled -> capabilities.search === false and 501 capability_unsupported
+    const disabled = trackServer(
+      await startReferenceServer({
+        port: 0,
+        dbPath: ":memory:",
+        search: false,
+        webDistDir: false,
+      }),
+    );
+    const disabledUser = await pairBearer(disabled, "Phone", ["read"]);
+    const disabledInfo = (await (
+      await fetch(`${disabled.url}${USP_BASE_PATH}/info`, {
+        headers: { Authorization: `Bearer ${disabledUser.token}` },
+      })
+    ).json()) as InfoResponse;
+    expect(disabledInfo.capabilities.search).toBe(false);
+
+    const unsupportedRes = await fetch(`${disabled.url}${USP_BASE_PATH}/search`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${disabledUser.token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ query: "hello" }),
+    });
+    expect(unsupportedRes.status).toBe(501);
+  });
 });
 
 describe("Session lifecycle and multi-agent scenario (UNH-77)", () => {
