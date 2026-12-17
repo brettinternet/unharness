@@ -1,6 +1,7 @@
 import type { SearchMatch, SessionOption, SessionOptionValue } from "@unharness/protocol";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useFocusTrap } from "../lib/a11y";
+import { useEnterTransition } from "../lib/motion";
 import {
   filterOptionSearchEntries,
   formatOptionsButtonSummary,
@@ -32,6 +33,7 @@ export function shouldAutofocusPaletteInput(): boolean {
 
 export interface SessionPaletteProps {
   open: boolean;
+  visualState?: "open" | "closed";
   hasMultipleSessions: boolean;
   ordered: OrderedSessions;
   activeSessionId: string;
@@ -85,6 +87,7 @@ type PaletteEntry =
 
 export function SessionPalette({
   open,
+  visualState,
   hasMultipleSessions,
   ordered,
   activeSessionId,
@@ -307,7 +310,10 @@ export function SessionPalette({
     setSelectedIndex((prev) => (entries.length === 0 ? 0 : Math.min(prev, entries.length - 1)));
   }, [entries.length]);
 
-  if (!open) return null;
+  const targetVisualState = visualState ?? (open ? "open" : "closed");
+  const effectiveVisualState = useEnterTransition(targetVisualState);
+
+  if (visualState === undefined && !open) return null;
 
   const commitSelection = (index: number) => {
     const target = entries[index];
@@ -328,9 +334,11 @@ export function SessionPalette({
   return (
     <div
       data-testid="session-palette"
+      data-state={effectiveVisualState}
       role="dialog"
       aria-modal="true"
       aria-label={hasMultipleSessions ? "Switch session or action" : "Command palette"}
+      aria-hidden={!open || undefined}
       onKeyDown={(event) => {
         if (event.key === "Escape") {
           event.preventDefault();
@@ -358,19 +366,23 @@ export function SessionPalette({
           commitSelection(selectedIndex);
         }
       }}
-      className="fixed inset-0 z-50 flex items-start justify-center px-4 pt-[15vh]"
+      className={`fixed inset-0 z-50 flex items-start justify-center px-4 pt-[15vh]${
+        open ? "" : " pointer-events-none"
+      }`}
     >
       <button
         type="button"
         data-no-touch-press="true"
+        data-state={effectiveVisualState}
         aria-label="Close command palette"
         onClick={onClose}
-        className="fixed inset-0 bg-black/40"
+        className="sheet-backdrop fixed inset-0 bg-black/40"
       />
       <div
         ref={dialogRef}
         tabIndex={-1}
-        className="relative z-10 w-full max-w-md overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] shadow-2xl outline-none"
+        data-state={effectiveVisualState}
+        className="modal-panel relative z-10 w-full max-w-md overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] shadow-2xl outline-none"
       >
         <input
           ref={inputRef}

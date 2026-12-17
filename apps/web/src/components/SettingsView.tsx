@@ -13,6 +13,7 @@ import {
   getEdgeSwipeGuardPx,
   readElementTransformOffset,
 } from "../lib/gestures";
+import { useEnterTransition } from "../lib/motion";
 import {
   disablePushNotifications,
   enablePushNotifications,
@@ -38,6 +39,7 @@ import {
   type ThinkingVisibilityPreference,
   transitionThemeChange,
 } from "../lib/theme";
+import { CLIENT_VERSION } from "../lib/version";
 import type { BackendState } from "../state/store";
 import { DeviceManagementSection } from "./DeviceManagementSection";
 import { ChevronLeftIcon, CloseIcon } from "./Icons";
@@ -373,17 +375,21 @@ export function SettingsView({
     [confirmOpen, onClose],
   );
 
+  const effectiveVisualState = useEnterTransition(visualState);
+
   return (
     <div
       ref={settingsDialogRef}
       tabIndex={-1}
       data-region="settings"
-      data-state={visualState}
+      data-state={effectiveVisualState}
       role="dialog"
       aria-modal="true"
       aria-label="Settings"
       {...swipeHandlers}
-      className="settings-panel fixed inset-0 z-40 flex flex-col bg-[var(--surface-grouped)] text-[var(--text-primary)]"
+      className={`settings-panel fixed inset-0 z-40 flex flex-col bg-[var(--surface-grouped)] text-[var(--text-primary)]${
+        effectiveVisualState === "closed" ? " pointer-events-none" : ""
+      }`}
       style={{
         paddingTop: "env(safe-area-inset-top)",
         paddingBottom: "env(safe-area-inset-bottom)",
@@ -616,6 +622,14 @@ export function SettingsView({
                 <kbd className="font-mono text-xs">{keys}</kbd>
               </Row>
             ))}
+          </Section>
+
+          <Section title="About">
+            <Row label="Version">
+              <span data-testid="settings-client-version" className="font-mono text-xs">
+                {CLIENT_VERSION}
+              </span>
+            </Row>
           </Section>
 
           <Section title="Danger Zone">

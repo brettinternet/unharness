@@ -180,6 +180,12 @@ export function Shell({
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(
     () => readStoredSidebarOpen() ?? hasMultipleSessions,
   );
+  const sidebarInitialOpenRef = useRef(sidebarOpen);
+  if (!sidebarOpen) {
+    sidebarInitialOpenRef.current = false;
+  }
+  const sidebarPresence = useAnimatedPresence(sidebarOpen);
+  const palettePresence = useAnimatedPresence(paletteOpen);
   const [optionsOpen, setOptionsOpen] = useState(false);
   const seenOptionsUpdateIdRef = useRef<number>(0);
   const pendingLocalOptionPutRef = useRef<{
@@ -753,6 +759,7 @@ export function Shell({
   );
 
   const settingsPresence = useAnimatedPresence(settingsOpen);
+  const newSessionPresence = useAnimatedPresence(newSessionOpen && Boolean(createSessionSpec.spec));
 
   const { handleReviseDraft: handleReviseDraftFromViewer, cardActions: viewerCardActions } =
     useArtifactCardActions({
@@ -1102,16 +1109,23 @@ export function Shell({
       >
         Skip to composer
       </a>
-      {sidebarOpen ? (
+      {sidebarPresence.mounted ? (
         <Suspense
           fallback={
-            <aside
-              aria-hidden="true"
-              className="hidden md:flex md:w-60 md:shrink-0 md:flex-col border-r border-[var(--border-subtle)] bg-[var(--surface-canvas)]"
-            />
+            sidebarInitialOpenRef.current ? (
+              <aside
+                aria-hidden="true"
+                className="hidden md:flex md:w-60 md:shrink-0 md:flex-col border-r border-[var(--border-subtle)] bg-[var(--surface-canvas)]"
+              />
+            ) : null
           }
         >
-          <SessionSidebar {...navProps} onCollapseSidebar={handleToggleDesktopSidebar} />
+          <SessionSidebar
+            {...navProps}
+            visualState={sidebarOpen && sidebarPresence.visible ? "open" : "closed"}
+            skipInitialEnter={sidebarInitialOpenRef.current}
+            onCollapseSidebar={handleToggleDesktopSidebar}
+          />
         </Suspense>
       ) : null}
 
@@ -1435,10 +1449,11 @@ export function Shell({
           />
         </Suspense>
       ) : null}
-      {paletteOpen ? (
+      {palettePresence.mounted ? (
         <Suspense fallback={null}>
           <SessionPalette
             open={paletteOpen}
+            visualState={paletteOpen && palettePresence.visible ? "open" : "closed"}
             hasMultipleSessions={hasMultipleSessions}
             ordered={unfilteredOrderedSessions}
             activeSessionId={sessionId}
@@ -1465,10 +1480,11 @@ export function Shell({
           />
         </Suspense>
       ) : null}
-      {newSessionOpen && createSessionSpec.spec ? (
+      {newSessionPresence.mounted && createSessionSpec.spec ? (
         <Suspense fallback={null}>
           <NewSessionSheet
             open={newSessionOpen}
+            visualState={newSessionOpen && newSessionPresence.visible ? "open" : "closed"}
             spec={createSessionSpec.spec}
             disabled={backend.connectionState === "unreachable"}
             busy={creatingSession}

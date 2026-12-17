@@ -87,7 +87,8 @@ Mobile                               Desktop (>1 session + artifact open)
   tool-output overflow artifacts referenced only by activity/tool steps stay out of the default
   Artifacts list and remain openable from their expanded activity step. Settings lives in the
   drawer/sidebar footer and opens a dedicated grouped Settings view (Appearance, Notifications with
-  Message previews, Connection, Shortcuts on desktop, and confirmed device unpairing).
+  Message previews, Connection, Shortcuts on desktop, About with client build version, and confirmed
+  device unpairing).
 - **Empty and loading states carry no copy.** An empty thread is the composer. A cached thread
   renders at once and reconciles underneath; there are no skeletons or full-screen spinners.
 - **Path-based deep linking:** `/` opens the `default` (or last-opened) session, `/s/<session_id>`
@@ -428,9 +429,10 @@ backend's sessions, dock, or sends while its own cached sessions stay readable.
   attention hue is reserved for Needs You items and approval cards, so color always means "act".
 - **Shape follows role:** Assistant prose has no bubble; user messages are compact bubbles; activity
   lines and dock rows are single quiet lines.
-- **Motion only for state change** (drawer/sheet/Settings transitions, jump-to-latest pill,
-  activity line expand, card collapse on resolve), compositor-only (`transform`/`opacity`) at most
-  150 ms, and none under `prefers-reduced-motion`. Light and dark follow the system by default, with
+- **Motion only for state change** (drawer/sidebar/sheet/modal/popover/Settings transitions,
+  jump-to-latest pill, activity line expand, card collapse on resolve), at most 150 ms
+  (compositor-only `transform`/`opacity` on overlays and sheets, with docked desktop sidebar and
+  artifact drawer sliding smoothly in place), and none under `prefers-reduced-motion`. Light and dark follow the system by default, with
   an optional explicit Light or Dark override (using a reduced-motion-safe circular
   `document.startViewTransition` reveal from the tap point), an optional Warm dark reading surface
   variant, rem/token-backed Text size (`Small` / `Default` / `Large`) and Density (`Comfortable`

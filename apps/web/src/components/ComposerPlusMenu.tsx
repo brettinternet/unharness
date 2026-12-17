@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { useAnimatedPresence } from "../lib/motion";
 import { CameraIcon, PaperclipIcon, PlusIcon, SlashIcon, SlidersIcon } from "./Icons";
 
 export interface ComposerPlusMenuProps {
@@ -33,6 +34,8 @@ export function ComposerPlusMenu({
 }: ComposerPlusMenuProps) {
   const menuWrapRef = useRef<HTMLDivElement | null>(null);
   const plusButtonRef = useRef<HTMLButtonElement | null>(null);
+  const menuPresence = useAnimatedPresence(open);
+  const menuVisualState = open && menuPresence.visible ? "open" : "closed";
 
   // `+` menu: Esc and outside press close it (Esc never stops a run); focus lands on the first item.
   useEffect(() => {
@@ -73,12 +76,16 @@ export function ComposerPlusMenu({
       >
         <PlusIcon size={22} />
       </button>
-      {open ? (
+      {menuPresence.mounted ? (
         <div
           role="menu"
           aria-label="Add to message"
+          aria-hidden={!open || undefined}
           data-testid="composer-plus-menu"
-          className="absolute bottom-full left-0 z-30 mb-2 w-60 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-composer)] p-1.5 [box-shadow:var(--shadow-float)]"
+          data-state={menuVisualState}
+          className={`popover-panel absolute bottom-full left-0 z-30 mb-2 w-60 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-composer)] p-1.5 [box-shadow:var(--shadow-float)]${
+            open ? "" : " pointer-events-none"
+          }`}
         >
           <button
             type="button"

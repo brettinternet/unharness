@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { useEnterTransition } from "../lib/motion";
 import {
   formatSessionContext,
   type OrderedSessions,
@@ -783,15 +784,28 @@ export function NavContent({
   );
 }
 
-export interface SessionSidebarProps extends Omit<NavContentProps, "onClose"> {}
+export interface SessionSidebarProps extends Omit<NavContentProps, "onClose"> {
+  visualState?: "open" | "closed";
+  skipInitialEnter?: boolean;
+}
 
-/** Collapsible desktop sidebar; the caller renders it only while open. */
-export function SessionSidebar(props: SessionSidebarProps) {
+/** Collapsible desktop sidebar with horizontal slide/fade transition. */
+export function SessionSidebar({
+  visualState = "open",
+  skipInitialEnter = false,
+  ...props
+}: SessionSidebarProps) {
+  const effectiveVisualState = useEnterTransition(visualState, skipInitialEnter);
+
   return (
     <aside
       data-region="session-sidebar"
+      data-state={effectiveVisualState}
       aria-label="Navigation"
-      className="hidden md:flex md:w-60 md:shrink-0 md:flex-col border-r border-[var(--border-subtle)] bg-[var(--surface-canvas)]"
+      aria-hidden={effectiveVisualState === "closed" || undefined}
+      className={`sidebar-panel hidden md:flex md:shrink-0 md:flex-col border-r border-[var(--border-subtle)] bg-[var(--surface-canvas)]${
+        effectiveVisualState === "closed" ? " pointer-events-none" : ""
+      }`}
     >
       <NavContent {...props} />
     </aside>

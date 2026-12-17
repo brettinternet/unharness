@@ -54,3 +54,45 @@ export function useAnimatedPresence(
 
   return { mounted: open || mounted, visible };
 }
+
+/**
+ * Ensures lazy-loaded panels always paint at least one closed frame before
+ * transitioning to `data-state="open"`, even when the chunk resolves after the
+ * parent's `useAnimatedPresence` has already flipped `visible` to `true`.
+ *
+ * Pass `skipInitialEnter: true` when a panel is already open on initial page
+ * load (such as the desktop sidebar restored from localStorage) so it renders
+ * immediately without animating in on cold load.
+ */
+export function useEnterTransition(
+  visualState: "open" | "closed",
+  skipInitialEnter = false,
+): "open" | "closed" {
+  const [entered, setEntered] = useState(
+    () =>
+      skipInitialEnter ||
+      visualState === "closed" ||
+      typeof window === "undefined" ||
+      prefersReducedMotion(),
+  );
+
+  useEffect(() => {
+    if (entered || visualState !== "open") return;
+    if (prefersReducedMotion()) {
+      setEntered(true);
+      return;
+    }
+    let raf2 = 0;
+    const raf1 = window.requestAnimationFrame(() => {
+      raf2 = window.requestAnimationFrame(() => {
+        setEntered(true);
+      });
+    });
+    return () => {
+      window.cancelAnimationFrame(raf1);
+      if (raf2) window.cancelAnimationFrame(raf2);
+    };
+  }, [entered, visualState]);
+
+  return visualState === "open" && entered ? "open" : "closed";
+}

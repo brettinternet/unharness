@@ -35,6 +35,26 @@ describe("E2E: multi-session switcher, pins, Cmd+K, mobile drawer, and single ba
         await page.locator('[data-testid="nav-drawer-button"]').click();
         const sidebar = page.locator('[data-region="session-sidebar"]');
         await sidebar.waitFor({ state: "visible", timeout: 5000 });
+        await page.waitForFunction(() => {
+          const el = document.querySelector<HTMLElement>('[data-region="session-sidebar"]');
+          return (
+            el?.getAttribute("data-state") === "open" &&
+            Number.parseFloat(getComputedStyle(el).marginLeft) === 0
+          );
+        });
+        const sidebarMotion = await page.evaluate(() => {
+          const el = document.querySelector<HTMLElement>('[data-region="session-sidebar"]');
+          if (!el) return null;
+          const style = getComputedStyle(el);
+          return {
+            transitionProperty: style.transitionProperty,
+            transitionDuration: style.transitionDuration,
+            marginLeft: style.marginLeft,
+          };
+        });
+        expect(sidebarMotion?.transitionProperty).toContain("margin-left");
+        expect(sidebarMotion?.transitionDuration).not.toBe("0s");
+        expect(sidebarMotion?.marginLeft).toBe("0px");
 
         // Sidebar header and main chat header share the exact 3rem (48px) border-box height with 0px bottom-border offset.
         const headerAlignment = await page.evaluate(() => {
@@ -63,6 +83,12 @@ describe("E2E: multi-session switcher, pins, Cmd+K, mobile drawer, and single ba
         await sidebar.locator('[data-testid="open-settings-button"]').click();
         const settings = page.locator('[data-region="settings"]');
         await settings.waitFor({ state: "visible", timeout: 5000 });
+
+        // Settings → About renders the built client version (short git SHA).
+        const versionText = (
+          await settings.locator('[data-testid="settings-client-version"]').textContent()
+        )?.trim();
+        expect(versionText).toMatch(/^[0-9a-f]{7,12}$/);
 
         // Theme override and desktop sidebar open state persist across reload.
         await settings.locator('[data-theme-option="dark"]').click();

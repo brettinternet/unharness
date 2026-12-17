@@ -19,7 +19,7 @@ import {
 } from "../lib/artifact-index";
 import { formatByteSize } from "../lib/format";
 import { readElementTransformOffset } from "../lib/gestures";
-import { prefersReducedMotion } from "../lib/motion";
+import { useEnterTransition } from "../lib/motion";
 import {
   attachNonPassiveTouchMoveGuard,
   attachScrollableSheetDragGuard,
@@ -101,9 +101,6 @@ export const ArtifactIndexSheet = memo(function ArtifactIndexSheet({
   const [query, setQuery] = useState("");
   const [detent, setDetent] = useState<SheetDetent>("default");
   const [showOlderLinks, setShowOlderLinks] = useState(false);
-  const [entered, setEntered] = useState(
-    () => typeof window === "undefined" || prefersReducedMotion(),
-  );
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const backdropRef = useRef<HTMLButtonElement | null>(null);
@@ -330,25 +327,6 @@ export const ArtifactIndexSheet = memo(function ArtifactIndexSheet({
 
   useFocusTrap(containerRef, { active: open, focusKey: open ? "open" : "closed" });
 
-  // Ensure the very first lazy-loaded mount still animates cleanly from closed -> open.
-  useEffect(() => {
-    if (!open || entered) return;
-    if (prefersReducedMotion()) {
-      setEntered(true);
-      return;
-    }
-    let raf2 = 0;
-    const raf1 = window.requestAnimationFrame(() => {
-      raf2 = window.requestAnimationFrame(() => {
-        setEntered(true);
-      });
-    });
-    return () => {
-      window.cancelAnimationFrame(raf1);
-      if (raf2) window.cancelAnimationFrame(raf2);
-    };
-  }, [entered, open]);
-
   useEffect(() => {
     if (!open) {
       wasOpenRef.current = false;
@@ -376,10 +354,10 @@ export const ArtifactIndexSheet = memo(function ArtifactIndexSheet({
     return () => window.removeEventListener("keydown", onKeyDown, true);
   }, [clearDragStyles, handleClose, hasArtifacts, open]);
 
-  if (visualState === undefined && !open) return null;
-
   const targetVisualState = visualState ?? (open ? "open" : "closed");
-  const effectiveVisualState = targetVisualState === "open" && entered ? "open" : "closed";
+  const effectiveVisualState = useEnterTransition(targetVisualState);
+
+  if (visualState === undefined && !open) return null;
 
   const dialogLabel = hasBoth
     ? "Session artifacts and links"

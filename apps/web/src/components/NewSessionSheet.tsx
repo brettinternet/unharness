@@ -6,10 +6,12 @@ import type {
 import { generateUuidV7 } from "@unharness/protocol";
 import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 import { useFocusTrap } from "../lib/a11y";
+import { useEnterTransition } from "../lib/motion";
 import { CloseIcon } from "./Icons";
 
 export interface NewSessionSheetProps {
   open: boolean;
+  visualState?: "open" | "closed";
   spec: CreateSessionCapability;
   disabled?: boolean;
   busy?: boolean;
@@ -28,6 +30,7 @@ function buildInitialOptions(spec: CreateSessionCapability): Record<string, Sess
 
 export function NewSessionSheet({
   open,
+  visualState,
   spec,
   disabled = false,
   busy = false,
@@ -63,7 +66,10 @@ export function NewSessionSheet({
     setOptionValues(buildInitialOptions(spec));
   }, [open, spec]);
 
-  if (!open) return null;
+  const targetVisualState = visualState ?? (open ? "open" : "closed");
+  const effectiveVisualState = useEnterTransition(targetVisualState);
+
+  if (visualState === undefined && !open) return null;
 
   const submitForm = () => {
     if (disabled || busy) return;
@@ -96,9 +102,11 @@ export function NewSessionSheet({
   return (
     <div
       data-testid="new-session-sheet"
+      data-state={effectiveVisualState}
       role="dialog"
       aria-modal="true"
       aria-labelledby={titleId}
+      aria-hidden={!open || undefined}
       onKeyDown={(event) => {
         if (event.key === "Escape") {
           event.preventDefault();
@@ -106,19 +114,23 @@ export function NewSessionSheet({
           onClose();
         }
       }}
-      className="fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-4"
+      className={`fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-4${
+        open ? "" : " pointer-events-none"
+      }`}
     >
       <button
         type="button"
         data-no-touch-press="true"
+        data-state={effectiveVisualState}
         aria-label="Close new session"
         onClick={onClose}
-        className="fixed inset-0 bg-black/40"
+        className="sheet-backdrop fixed inset-0 bg-black/40"
       />
       <div
         ref={dialogRef}
         tabIndex={-1}
-        className="relative z-10 flex max-h-[85dvh] w-full flex-col overflow-hidden rounded-t-2xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] shadow-2xl outline-none sm:max-w-md sm:rounded-2xl"
+        data-state={effectiveVisualState}
+        className="responsive-sheet-panel relative z-10 flex max-h-[85dvh] w-full flex-col overflow-hidden rounded-t-2xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] shadow-2xl outline-none sm:max-w-md sm:rounded-2xl"
         style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
       >
         <div className="flex h-12 shrink-0 items-center justify-between border-b border-[var(--border-subtle)] px-4">

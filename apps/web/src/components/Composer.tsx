@@ -30,6 +30,7 @@ import {
   validateAttachmentsType,
 } from "../lib/attachment-helpers";
 import { createSwipeHandlers } from "../lib/gestures";
+import { useAnimatedPresence } from "../lib/motion";
 import type { RecoveredQueuedMessage } from "../lib/queued-followups";
 import { resolveSessionCapabilities, resolveSessionCommands } from "../lib/session-capabilities";
 import { formatOptionsButtonSummary } from "../lib/session-options";
@@ -156,6 +157,9 @@ export function Composer({
     ? (activeThread?.options ?? EMPTY_OPTIONS)
     : EMPTY_OPTIONS;
   const hasSessionOptions = sessionOptions.length > 0;
+  const optionsPresence = useAnimatedPresence(
+    optionsOpen && hasSessionOptions && Boolean(onChangeSessionOption),
+  );
   const optionsSummary = useMemo(
     () => (hasSessionOptions ? formatOptionsButtonSummary(sessionOptions) : ""),
     [hasSessionOptions, sessionOptions],
@@ -782,10 +786,11 @@ export function Composer({
           data-expanded={expanded ? "true" : "false"}
           className="state-transition relative rounded-[1.625rem] border border-[var(--border-strong)] bg-[var(--surface-composer)] px-2 py-1.5 [box-shadow:var(--shadow-composer)] focus-within:border-[var(--border-composer-focus)]"
         >
-          {optionsOpen && hasSessionOptions && onChangeSessionOption ? (
+          {optionsPresence.mounted && hasSessionOptions && onChangeSessionOption ? (
             <Suspense fallback={null}>
               <SessionOptionsPicker
                 open={optionsOpen}
+                visualState={optionsOpen && optionsPresence.visible ? "open" : "closed"}
                 options={sessionOptions}
                 isRunActive={isRunActive}
                 canSend={canSend}

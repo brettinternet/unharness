@@ -676,10 +676,37 @@
 }
 
 @media (min-width: 768px) {
+  .sidebar-panel {
+    width: 15rem;
+    margin-left: -15rem;
+    opacity: 0;
+    transition:
+      margin-left var(--duration-state) var(--ease-state),
+      opacity var(--duration-state) var(--ease-state);
+    will-change: margin-left, opacity;
+  }
+
+  .sidebar-panel[data-state="open"] {
+    margin-left: 0;
+    opacity: 1;
+  }
+
   .sheet-panel {
+    --artifact-drawer-width: min(36rem, 45vw);
+    width: var(--artifact-drawer-width);
+    margin-right: calc(var(--artifact-drawer-width) * -1);
+    opacity: 0;
     transform: none;
-    transition: none;
-    will-change: auto;
+    transition:
+      margin-right var(--duration-state) var(--ease-state),
+      opacity var(--duration-state) var(--ease-state);
+    will-change: margin-right, opacity;
+  }
+
+  .sheet-panel[data-state="open"] {
+    margin-right: 0;
+    opacity: 1;
+    transform: none;
   }
 
   .detent-sheet-overlay {
@@ -751,6 +778,102 @@
   .settings-panel[data-state="open"] {
     transform: translate3d(0, 0, 0);
   }
+}
+
+.fullscreen-panel {
+  opacity: 0;
+  transform: scale(0.985);
+  transition:
+    opacity var(--duration-state) var(--ease-state),
+    transform var(--duration-state) var(--ease-state);
+  will-change: opacity, transform;
+}
+
+.fullscreen-panel[data-state="open"] {
+  opacity: 1;
+  transform: scale(1);
+}
+
+.modal-panel {
+  opacity: 0;
+  transform: translate3d(0, -8px, 0) scale(0.985);
+  transition:
+    opacity var(--duration-state) var(--ease-state),
+    transform var(--duration-state) var(--ease-state);
+  will-change: opacity, transform;
+}
+
+.modal-panel[data-state="open"] {
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+}
+
+.responsive-sheet-panel {
+  transform: translate3d(0, 100%, 0);
+  transition: transform var(--duration-state) var(--ease-state);
+  will-change: transform;
+}
+
+.responsive-sheet-panel[data-state="open"] {
+  transform: translate3d(0, 0, 0);
+}
+
+@media (min-width: 640px) {
+  .responsive-sheet-panel {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0) scale(0.985);
+    transition:
+      opacity var(--duration-state) var(--ease-state),
+      transform var(--duration-state) var(--ease-state);
+    will-change: opacity, transform;
+  }
+
+  .responsive-sheet-panel[data-state="open"] {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.popover-sheet-panel {
+  transform: translate3d(0, 100%, 0);
+  transition: transform var(--duration-state) var(--ease-state);
+  will-change: transform;
+}
+
+.popover-sheet-panel[data-state="open"] {
+  transform: translate3d(0, 0, 0);
+}
+
+@media (min-width: 640px) {
+  .popover-sheet-panel {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0) scale(0.98);
+    transform-origin: bottom left;
+    transition:
+      opacity var(--duration-state) var(--ease-state),
+      transform var(--duration-state) var(--ease-state);
+    will-change: opacity, transform;
+  }
+
+  .popover-sheet-panel[data-state="open"] {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.popover-panel {
+  opacity: 0;
+  transform: translate3d(0, 6px, 0) scale(0.98);
+  transform-origin: bottom left;
+  transition:
+    opacity var(--duration-state) var(--ease-state),
+    transform var(--duration-state) var(--ease-state);
+  will-change: opacity, transform;
+}
+
+.popover-panel[data-state="open"] {
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
 }
 
 [data-dragging="true"] {
