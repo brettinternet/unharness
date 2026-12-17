@@ -18,6 +18,11 @@ import {
 
 export type ConnectionState = "live" | "reconnecting" | "unreachable";
 
+/** Maximum durable events persisted per thread in IndexedDB (older events page from `/history`). */
+export const MAX_PERSISTED_THREAD_EVENTS = 300;
+/** High-water mark for in-memory durable events before trimming back to the recent tail at live tail. */
+export const MAX_IN_MEMORY_TAIL_EVENTS = 600;
+
 export interface DockItem {
   id: string;
   group: "needs_you" | "background" | "queued";
@@ -229,6 +234,26 @@ export function prependHistoryToThread(
     events: merged,
     messageStatuses,
     hasMoreHistory: hasMore && oldestSeq > 1,
+  };
+}
+
+/**
+ * Trim oldest durable events from an over-grown thread while keeping the newest `maxEvents` tail
+ * and preserving `hasMoreHistory` so trimmed history remains pageable via `/history`.
+ */
+export function trimThreadEventsToTail(
+  thread: ThreadState,
+  maxEvents = MAX_PERSISTED_THREAD_EVENTS,
+): ThreadState {
+  if (maxEvents <= 0 || thread.events.length <= maxEvents) {
+    return thread;
+  }
+  const trimmed = thread.events.slice(-maxEvents);
+  const oldestSeq = trimmed[0]?.data.seq ?? 1;
+  return {
+    ...thread,
+    events: trimmed,
+    hasMoreHistory: thread.hasMoreHistory || oldestSeq > 1,
   };
 }
 

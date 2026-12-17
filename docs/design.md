@@ -61,7 +61,12 @@ Mobile                               Desktop (>1 session + artifact open)
   A compact session Artifacts & Links index (accessible from the header, drawer/sidebar, or
   `Cmd+K`) lists user-facing artifacts/drafts and deduplicated safe `http:`/`https:` links from
   settled messages behind segmented `Artifacts` / `Links` tabs when both exist (or directly when
-  only one has items), with per-tab filtering, direct open, and jump-to-row navigation. Raw
+  only one has items), with per-tab filtering, direct open, and jump-to-row navigation. On mobile it
+  opens to a fixed default bottom-sheet detent (`58dvh`) with a top drag handle to expand to `90dvh`
+  or pull down to dismiss so switching tabs or filtering never causes vertical jump (desktop uses a
+  fixed modal height for the same stability). Links default to the last 30 days with an explicit
+  `Show N older` control (filtering always searches all loaded links), and Artifacts group by
+  recency (`Today`, `Last 7 days`, `Last 30 days`, `Older`) when spanning multiple periods. Raw
   tool-output overflow artifacts referenced only by activity/tool steps stay out of the default
   Artifacts list and remain openable from their expanded activity step. Settings lives in the
   drawer/sidebar footer and opens a dedicated grouped Settings view (Appearance, Notifications with

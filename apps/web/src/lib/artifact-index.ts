@@ -14,6 +14,8 @@ export interface SessionArtifactEntry {
   rowKey: string | null;
   /** Sequence order in the session timeline (higher = newer). */
   seq: number;
+  /** ISO-8601 timestamp from the referencing message row, when available. */
+  timestamp?: string;
 }
 
 export interface SessionLinkEntry {
@@ -23,6 +25,61 @@ export interface SessionLinkEntry {
   label: string;
   rowKey: string;
   seq: number;
+  /** ISO-8601 timestamp from the referencing message row, when available. */
+  timestamp?: string;
+}
+
+export type RecencyBucket = "today" | "week" | "month" | "older";
+
+export interface RecencyGroup<T> {
+  bucket: RecencyBucket;
+  label: string;
+  items: T[];
+}
+
+export const DEFAULT_RECENT_LINKS_DAYS = 30;
+const DAY_MS = 24 * 60 * 60 * 1000;
+const MAX_LINK_CACHE_ENTRIES = 1000;
+
+interface ExtractedLink {
+  href: string;
+  host: string;
+  displayHost: string;
+  label: string;
+}
+
+const messageLinkCache = new Map<string, { text: string; links: readonly ExtractedLink[] }>();
+
+function extractLinksFromMessage(rowKey: string, text: string): readonly ExtractedLink[] {
+  const cached = messageLinkCache.get(rowKey);
+  if (cached && cached.text === text) {
+    return cached.links;
+  }
+
+  const extracted: ExtractedLink[] = [];
+  if (text.length > 0 && /https?:/i.test(text)) {
+    const blocks = splitMarkdownBlocks(text);
+    for (const blockText of blocks) {
+      const parsed = parseMarkdownBlock(blockText);
+      collectLinksFromBlock(parsed, (href, host, label) => {
+        extracted.push({
+          href,
+          host,
+          displayHost: formatDisplayHost(host),
+          label,
+        });
+      });
+    }
+  }
+
+  if (messageLinkCache.size >= MAX_LINK_CACHE_ENTRIES) {
+    const oldestKey = messageLinkCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      messageLinkCache.delete(oldestKey);
+    }
+  }
+  messageLinkCache.set(rowKey, { text, links: extracted });
+  return extracted;
 }
 
 /**
@@ -47,6 +104,7 @@ export function buildSessionArtifactIndex(
           artifact: canonical,
           rowKey: row.key,
           seq: row.endSeq,
+          timestamp: row.timestamp,
         });
       }
     } else if (row.kind === "activity") {
@@ -177,34 +235,105 @@ export function buildSessionLinkIndex(rows: readonly TimelineRow[]): SessionLink
 
   for (const row of rows) {
     if (row.kind !== "message" || row.live || row.text.length === 0) continue;
-    if (!/https?:/i.test(row.text)) continue;
 
-    const blocks = splitMarkdownBlocks(row.text);
-    for (const blockText of blocks) {
-      const parsed = parseMarkdownBlock(blockText);
-      collectLinksFromBlock(parsed, (href, host, label) => {
-        order += 1;
-        const existing = byHref.get(href);
-        if (!existing || row.endSeq >= existing.entry.seq) {
-          byHref.set(href, {
-            entry: {
-              href,
-              host,
-              displayHost: formatDisplayHost(host),
-              label,
-              rowKey: row.key,
-              seq: row.endSeq,
-            },
-            order,
-          });
-        }
-      });
+    const links = extractLinksFromMessage(row.key, row.text);
+    for (const link of links) {
+      order += 1;
+      const existing = byHref.get(link.href);
+      if (!existing || row.endSeq >= existing.entry.seq) {
+        byHref.set(link.href, {
+          entry: {
+            href: link.href,
+            host: link.host,
+            displayHost: link.displayHost,
+            label: link.label,
+            rowKey: row.key,
+            seq: row.endSeq,
+            timestamp: row.timestamp,
+          },
+          order,
+        });
+      }
     }
   }
 
   return Array.from(byHref.values())
     .sort((a, b) => b.entry.seq - a.entry.seq || b.order - a.order)
     .map((item) => item.entry);
+}
+
+/**
+ * Split session links into those within the last `maxAgeDays` days and a count of older links.
+ * Entries without a valid timestamp are treated as recent so they are never silently hidden.
+ */
+export function splitLinksByRecency(
+  entries: readonly SessionLinkEntry[],
+  nowMs = Date.now(),
+  maxAgeDays = DEFAULT_RECENT_LINKS_DAYS,
+): { recent: SessionLinkEntry[]; olderCount: number } {
+  const cutoffMs = nowMs - maxAgeDays * DAY_MS;
+  const recent: SessionLinkEntry[] = [];
+  let olderCount = 0;
+  for (const entry of entries) {
+    const parsed = entry.timestamp ? Date.parse(entry.timestamp) : Number.NaN;
+    if (Number.isNaN(parsed) || parsed >= cutoffMs) {
+      recent.push(entry);
+    } else {
+      olderCount += 1;
+    }
+  }
+  return { recent, olderCount };
+}
+
+const RECENCY_BUCKET_LABELS: Record<RecencyBucket, string> = {
+  today: "Today",
+  week: "Last 7 days",
+  month: "Last 30 days",
+  older: "Older",
+};
+
+function classifyRecencyBucket(timestamp: string | undefined, nowMs: number): RecencyBucket {
+  const parsed = timestamp ? Date.parse(timestamp) : Number.NaN;
+  if (Number.isNaN(parsed)) return "today";
+  const nowDate = new Date(nowMs);
+  const startOfTodayMs = new Date(
+    nowDate.getFullYear(),
+    nowDate.getMonth(),
+    nowDate.getDate(),
+  ).getTime();
+  if (parsed >= startOfTodayMs) return "today";
+  if (parsed >= nowMs - 7 * DAY_MS) return "week";
+  if (parsed >= nowMs - 30 * DAY_MS) return "month";
+  return "older";
+}
+
+/**
+ * Group newest-first index entries into recency buckets (`Today`, `Last 7 days`, `Last 30 days`, `Older`),
+ * preserving entry order within each bucket.
+ */
+export function groupEntriesByRecency<T extends { timestamp?: string }>(
+  entries: readonly T[],
+  nowMs = Date.now(),
+): RecencyGroup<T>[] {
+  const groups = new Map<RecencyBucket, T[]>();
+  const order: RecencyBucket[] = ["today", "week", "month", "older"];
+  for (const entry of entries) {
+    const bucket = classifyRecencyBucket(entry.timestamp, nowMs);
+    let list = groups.get(bucket);
+    if (!list) {
+      list = [];
+      groups.set(bucket, list);
+    }
+    list.push(entry);
+  }
+  const result: RecencyGroup<T>[] = [];
+  for (const bucket of order) {
+    const items = groups.get(bucket);
+    if (items && items.length > 0) {
+      result.push({ bucket, label: RECENCY_BUCKET_LABELS[bucket], items });
+    }
+  }
+  return result;
 }
 
 export function filterSessionLinks(

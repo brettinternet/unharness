@@ -327,6 +327,569 @@ function toArtifactRef(artifactId: string, event?: ArtifactCreatedEvent): Artifa
   };
 }
 
+interface TimelineBuilderState {
+  rows: TimelineRow[];
+  artifactsById: Map<string, ArtifactCreatedEvent>;
+  artifacts: Record<string, ArtifactRef>;
+  messageRowIndexById: Map<string, number>;
+  approvalRowIndexById: Map<string, number>;
+  toolCallApprovalIds: Map<string, string>;
+  questionRowIndexById: Map<string, number>;
+  messageStatuses: Map<string, MessageQueueStatus>;
+  deletedMessageIds: Set<string>;
+  activeArtifactIds: Set<string>;
+  deletedCandidateArtifactIds: Set<string>;
+  pending: PendingActivityBuilder | null;
+}
+
+interface TimelineCacheEntry {
+  eventsRef: readonly DurableEventEnvelope[];
+  eventsLen: number;
+  firstEvent: DurableEventEnvelope | undefined;
+  lastEvent: DurableEventEnvelope | undefined;
+  externalMessageStatuses: Readonly<Record<string, MessageQueueStatus>> | undefined;
+  state: TimelineBuilderState;
+  result: SettledTimelineResult;
+}
+
+const TIMELINE_CACHE_LIMIT = 4;
+const timelineCache: TimelineCacheEntry[] = [];
+
+function clonePendingActivity(
+  pending: PendingActivityBuilder | null,
+): PendingActivityBuilder | null {
+  if (!pending) return null;
+  return {
+    startSeq: pending.startSeq,
+    endSeq: pending.endSeq,
+    steps: pending.steps.slice(),
+    byToolId: new Map(pending.byToolId),
+    bySubagentId: new Map(pending.bySubagentId),
+  };
+}
+
+function cloneBuilderState(state: TimelineBuilderState): TimelineBuilderState {
+  return {
+    rows: state.rows.slice(),
+    artifactsById: new Map(state.artifactsById),
+    artifacts: state.artifacts,
+    messageRowIndexById: new Map(state.messageRowIndexById),
+    approvalRowIndexById: new Map(state.approvalRowIndexById),
+    toolCallApprovalIds: new Map(state.toolCallApprovalIds),
+    questionRowIndexById: new Map(state.questionRowIndexById),
+    messageStatuses: new Map(state.messageStatuses),
+    deletedMessageIds: new Set(state.deletedMessageIds),
+    activeArtifactIds: new Set(state.activeArtifactIds),
+    deletedCandidateArtifactIds: new Set(state.deletedCandidateArtifactIds),
+    pending: clonePendingActivity(state.pending),
+  };
+}
+
+function ensurePending(state: TimelineBuilderState, seq: number): PendingActivityBuilder {
+  if (!state.pending) {
+    state.pending = createPendingActivity(seq);
+  }
+  if (seq > state.pending.endSeq) {
+    state.pending.endSeq = seq;
+  }
+  return state.pending;
+}
+
+function flushPending(state: TimelineBuilderState): void {
+  if (!state.pending) return;
+  if (state.pending.steps.length > 0) {
+    state.rows.push(finalizeActivity(state.pending));
+  }
+  state.pending = null;
+}
+
+function extendLastRowSeq(state: TimelineBuilderState, seq: number): void {
+  if (state.pending) {
+    if (seq > state.pending.endSeq) state.pending.endSeq = seq;
+    return;
+  }
+  const lastIdx = state.rows.length - 1;
+  const last = lastIdx >= 0 ? state.rows[lastIdx] : undefined;
+  if (last && seq > last.endSeq) {
+    state.rows[lastIdx] = { ...last, endSeq: seq };
+  }
+}
+
+function applyTimelineEvent(
+  state: TimelineBuilderState,
+  env: DurableEventEnvelope,
+  incrementalTail: boolean,
+): void {
+  if (!isKnownDurableEnvelope(env)) {
+    extendLastRowSeq(state, env.data.seq);
+    return;
+  }
+
+  switch (env.event) {
+    case "artifact.created": {
+      state.artifactsById.set(env.data.artifact_id, env.data);
+      if (incrementalTail) {
+        if (env.data.message_id && state.deletedMessageIds.has(env.data.message_id)) {
+          state.deletedCandidateArtifactIds.add(env.data.artifact_id);
+        }
+        if (
+          !state.deletedCandidateArtifactIds.has(env.data.artifact_id) ||
+          state.activeArtifactIds.has(env.data.artifact_id)
+        ) {
+          state.artifacts = {
+            ...state.artifacts,
+            [env.data.artifact_id]: toArtifactRef(env.data.artifact_id, env.data),
+          };
+        }
+      }
+      extendLastRowSeq(state, env.data.seq);
+      break;
+    }
+
+    case "tool.started": {
+      const act = ensurePending(state, env.data.seq);
+      if (env.data.approval_id) {
+        state.toolCallApprovalIds.set(env.data.tool_call_id, env.data.approval_id);
+      }
+      const existingIdx = act.byToolId.get(env.data.tool_call_id);
+      const step: ActivityStep = {
+        id: `tool:${env.data.tool_call_id}`,
+        kind: "tool",
+        label: env.data.label || env.data.name,
+        status: "running",
+        subagentId: env.data.subagent_id,
+        startedAt: env.data.ts,
+        detail: {
+          name: env.data.name,
+          argsPreview: env.data.args_preview,
+          approvalId: env.data.approval_id,
+        },
+      };
+      if (existingIdx !== undefined) {
+        act.steps[existingIdx] = step;
+      } else {
+        act.byToolId.set(env.data.tool_call_id, act.steps.length);
+        act.steps.push(step);
+      }
+      break;
+    }
+
+    case "tool.completed": {
+      if (incrementalTail && env.data.artifact_id) {
+        state.activeArtifactIds.add(env.data.artifact_id);
+        const existingArt = state.artifactsById.get(env.data.artifact_id);
+        if (existingArt && !(env.data.artifact_id in state.artifacts)) {
+          state.artifacts = {
+            ...state.artifacts,
+            [env.data.artifact_id]: toArtifactRef(env.data.artifact_id, existingArt),
+          };
+        }
+      }
+      const act = ensurePending(state, env.data.seq);
+      const existingIdx = act.byToolId.get(env.data.tool_call_id);
+      const linkedApprovalId =
+        env.data.approval_id ??
+        (existingIdx !== undefined ? act.steps[existingIdx]?.detail?.approvalId : undefined) ??
+        state.toolCallApprovalIds.get(env.data.tool_call_id);
+      const completedSubagentId =
+        typeof env.data.subagent_id === "string" && env.data.subagent_id.length > 0
+          ? env.data.subagent_id
+          : undefined;
+      if (existingIdx !== undefined) {
+        const prev = act.steps[existingIdx];
+        if (prev) {
+          act.steps[existingIdx] = {
+            ...prev,
+            status: env.data.status,
+            subagentId: prev.subagentId ?? completedSubagentId,
+            completedAt: env.data.ts,
+            detail: {
+              ...prev.detail,
+              summary: env.data.summary,
+              artifactId: env.data.artifact_id,
+              approvalId: linkedApprovalId,
+            },
+          };
+        }
+      } else {
+        act.byToolId.set(env.data.tool_call_id, act.steps.length);
+        act.steps.push({
+          id: `tool:${env.data.tool_call_id}`,
+          kind: "tool",
+          label: env.data.summary || env.data.tool_call_id,
+          status: env.data.status,
+          subagentId: completedSubagentId,
+          startedAt: env.data.ts,
+          completedAt: env.data.ts,
+          detail: {
+            summary: env.data.summary,
+            artifactId: env.data.artifact_id,
+            approvalId: linkedApprovalId,
+          },
+        });
+      }
+      if (linkedApprovalId) {
+        const approvalIdx = state.approvalRowIndexById.get(linkedApprovalId);
+        if (approvalIdx !== undefined) {
+          const approvalRow = state.rows[approvalIdx];
+          if (approvalRow?.kind === "approval") {
+            state.rows[approvalIdx] = {
+              ...approvalRow,
+              toolOutcome: {
+                toolCallId: env.data.tool_call_id,
+                status: env.data.status,
+                summary: env.data.summary || undefined,
+                artifactId: env.data.artifact_id,
+              },
+            };
+          }
+        }
+      }
+      break;
+    }
+
+    case "subagent.started": {
+      const act = ensurePending(state, env.data.seq);
+      const existingIdx = act.bySubagentId.get(env.data.subagent_id);
+      const step: ActivityStep = {
+        id: `subagent:${env.data.subagent_id}`,
+        kind: "subagent",
+        label: env.data.label || env.data.subagent_id,
+        status: "running",
+        startedAt: env.data.ts,
+        detail: {
+          tier: env.data.tier,
+          model: env.data.model,
+        },
+      };
+      if (existingIdx !== undefined) {
+        act.steps[existingIdx] = step;
+      } else {
+        act.bySubagentId.set(env.data.subagent_id, act.steps.length);
+        act.steps.push(step);
+      }
+      break;
+    }
+
+    case "subagent.completed": {
+      if (incrementalTail && env.data.artifact_id) {
+        state.activeArtifactIds.add(env.data.artifact_id);
+        const existingArt = state.artifactsById.get(env.data.artifact_id);
+        if (existingArt && !(env.data.artifact_id in state.artifacts)) {
+          state.artifacts = {
+            ...state.artifacts,
+            [env.data.artifact_id]: toArtifactRef(env.data.artifact_id, existingArt),
+          };
+        }
+      }
+      const act = ensurePending(state, env.data.seq);
+      const existingIdx = act.bySubagentId.get(env.data.subagent_id);
+      if (existingIdx !== undefined) {
+        const prev = act.steps[existingIdx];
+        if (prev) {
+          act.steps[existingIdx] = {
+            ...prev,
+            status: env.data.status,
+            completedAt: env.data.ts,
+            detail: {
+              ...prev.detail,
+              summary: env.data.summary,
+              artifactId: env.data.artifact_id,
+            },
+          };
+        }
+      } else {
+        act.bySubagentId.set(env.data.subagent_id, act.steps.length);
+        act.steps.push({
+          id: `subagent:${env.data.subagent_id}`,
+          kind: "subagent",
+          label: env.data.summary || env.data.subagent_id,
+          status: env.data.status,
+          startedAt: env.data.ts,
+          completedAt: env.data.ts,
+          detail: {
+            summary: env.data.summary,
+            artifactId: env.data.artifact_id,
+          },
+        });
+      }
+      break;
+    }
+
+    case "message.created": {
+      if (state.deletedMessageIds.has(env.data.message_id)) {
+        extendLastRowSeq(state, env.data.seq);
+        break;
+      }
+      const thinkingChunks = extractThinkingFromParts(env.data.parts);
+      if (thinkingChunks.length > 0) {
+        const act = ensurePending(state, env.data.seq);
+        for (let idx = 0; idx < thinkingChunks.length; idx += 1) {
+          const chunk = thinkingChunks[idx];
+          if (!chunk) continue;
+          act.steps.push({
+            id: `thinking:${env.data.message_id}:${idx}`,
+            kind: "thinking",
+            label: "Thinking",
+            status: "ok",
+            startedAt: env.data.ts,
+            completedAt: env.data.ts,
+            detail: { thinkingText: chunk },
+          });
+        }
+      }
+
+      const text = extractTextFromParts(env.data.parts);
+      const artifactIds = extractArtifactIdsFromParts(env.data.parts);
+      if (incrementalTail && artifactIds.length > 0) {
+        for (const id of artifactIds) {
+          state.activeArtifactIds.add(id);
+          const existingArt = state.artifactsById.get(id);
+          if (existingArt && !(id in state.artifacts)) {
+            state.artifacts = {
+              ...state.artifacts,
+              [id]: toArtifactRef(id, existingArt),
+            };
+          }
+        }
+      }
+      const artifactRefs = artifactIds.map((id) => toArtifactRef(id, state.artifactsById.get(id)));
+
+      flushPending(state);
+
+      if (text.length > 0 || artifactRefs.length > 0) {
+        const msgRow: MessageRow = {
+          kind: "message",
+          key: `msg:${env.data.message_id}:${env.data.seq}`,
+          messageId: env.data.message_id,
+          idempotencyKey: env.data.idempotency_key,
+          startSeq: env.data.seq,
+          endSeq: env.data.seq,
+          role: env.data.role,
+          origin: env.data.origin,
+          channel: env.data.channel,
+          disposition: env.data.disposition,
+          queueStatus: state.messageStatuses.get(env.data.message_id),
+          text,
+          timestamp: env.data.ts,
+          artifactRefs,
+        };
+        state.messageRowIndexById.set(env.data.message_id, state.rows.length);
+        state.rows.push(msgRow);
+      } else {
+        extendLastRowSeq(state, env.data.seq);
+      }
+      break;
+    }
+
+    case "message.updated": {
+      state.messageStatuses.set(env.data.message_id, env.data.status);
+      const existingIdx = state.messageRowIndexById.get(env.data.message_id);
+      if (existingIdx !== undefined) {
+        const prev = state.rows[existingIdx];
+        if (prev?.kind === "message") {
+          state.rows[existingIdx] = {
+            ...prev,
+            queueStatus: env.data.status,
+          };
+        }
+      }
+      extendLastRowSeq(state, env.data.seq);
+      break;
+    }
+
+    case "message.deleted": {
+      extendLastRowSeq(state, env.data.seq);
+      break;
+    }
+
+    case "message.feedback": {
+      const existingIdx = state.messageRowIndexById.get(env.data.message_id);
+      const prev = existingIdx === undefined ? undefined : state.rows[existingIdx];
+      if (existingIdx !== undefined && prev?.kind === "message") {
+        const { feedback: _previous, ...rest } = prev;
+        state.rows[existingIdx] =
+          env.data.rating === null
+            ? rest
+            : {
+                ...rest,
+                feedback: {
+                  rating: env.data.rating,
+                  ...(env.data.note ? { note: env.data.note } : {}),
+                  updatedAt: env.data.ts,
+                },
+              };
+      }
+      extendLastRowSeq(state, env.data.seq);
+      break;
+    }
+
+    case "marker.created": {
+      flushPending(state);
+      state.rows.push({
+        kind: "marker",
+        key: `marker:${env.data.marker_id}:${env.data.seq}`,
+        startSeq: env.data.seq,
+        endSeq: env.data.seq,
+        markerKind: env.data.kind,
+        label: env.data.label && env.data.label.trim().length > 0 ? env.data.label : "New context",
+        timestamp: env.data.ts,
+      });
+      break;
+    }
+
+    case "approval.requested": {
+      flushPending(state);
+      const existingIdx = state.approvalRowIndexById.get(env.data.approval_id);
+      const approvalRow: ApprovalRow = {
+        kind: "approval",
+        key: `approval:${env.data.approval_id}:${env.data.seq}`,
+        startSeq: env.data.seq,
+        endSeq: env.data.seq,
+        timestamp: env.data.ts,
+        approval: env.data,
+      };
+      if (existingIdx !== undefined) {
+        state.rows[existingIdx] = approvalRow;
+      } else {
+        state.approvalRowIndexById.set(env.data.approval_id, state.rows.length);
+        state.rows.push(approvalRow);
+      }
+      break;
+    }
+
+    case "approval.resolved": {
+      const existingIdx = state.approvalRowIndexById.get(env.data.approval_id);
+      if (existingIdx !== undefined) {
+        const prev = state.rows[existingIdx];
+        if (prev?.kind === "approval") {
+          const matchedOpt =
+            env.data.option_id !== undefined
+              ? prev.approval.options.find((opt) => opt.id === env.data.option_id)
+              : undefined;
+          state.rows[existingIdx] = {
+            ...prev,
+            resolution: {
+              status: env.data.status,
+              optionId: env.data.option_id,
+              optionLabel: matchedOpt?.label,
+              optionKind: matchedOpt?.kind,
+              resolvedBy: env.data.resolved_by,
+              resolvedAt: env.data.resolved_at,
+            },
+          };
+        }
+      }
+      extendLastRowSeq(state, env.data.seq);
+      break;
+    }
+
+    case "question.requested": {
+      flushPending(state);
+      const existingIdx = state.questionRowIndexById.get(env.data.question_id);
+      const questionRow: QuestionRow = {
+        kind: "question",
+        key: `question:${env.data.question_id}:${env.data.seq}`,
+        startSeq: env.data.seq,
+        endSeq: env.data.seq,
+        timestamp: env.data.ts,
+        question: env.data,
+      };
+      if (existingIdx !== undefined) {
+        state.rows[existingIdx] = questionRow;
+      } else {
+        state.questionRowIndexById.set(env.data.question_id, state.rows.length);
+        state.rows.push(questionRow);
+      }
+      break;
+    }
+
+    case "question.resolved": {
+      const existingIdx = state.questionRowIndexById.get(env.data.question_id);
+      if (existingIdx !== undefined) {
+        const prev = state.rows[existingIdx];
+        if (prev?.kind === "question") {
+          state.rows[existingIdx] = {
+            ...prev,
+            resolution: {
+              status: env.data.status,
+              answerMessageId: env.data.answer_message_id,
+              resolvedBy: env.data.resolved_by,
+            },
+          };
+        }
+      }
+      extendLastRowSeq(state, env.data.seq);
+      break;
+    }
+
+    default: {
+      // run.started, run.finished, etc.
+      extendLastRowSeq(state, env.data.seq);
+      break;
+    }
+  }
+}
+
+function finalizeResult(state: TimelineBuilderState): SettledTimelineResult {
+  const trailingOpenActivity = state.pending !== null && state.pending.steps.length > 0;
+  const rows =
+    trailingOpenActivity && state.pending
+      ? [...state.rows, finalizeActivity(state.pending)]
+      : state.rows;
+  return { rows, trailingOpenActivity, artifacts: state.artifacts };
+}
+
+function canApplyIncrementalTail(
+  entry: TimelineCacheEntry,
+  events: readonly DurableEventEnvelope[],
+  externalMessageStatuses: Readonly<Record<string, MessageQueueStatus>> | undefined,
+): boolean {
+  if (entry.externalMessageStatuses !== externalMessageStatuses) return false;
+  if (entry.eventsLen === 0 || events.length <= entry.eventsLen) return false;
+  if (events[0] !== entry.firstEvent || events[entry.eventsLen - 1] !== entry.lastEvent) {
+    return false;
+  }
+  const tailCount = events.length - entry.eventsLen;
+  if (tailCount > entry.eventsLen) return false;
+
+  let prevSeq = entry.lastEvent?.data.seq ?? -1;
+  for (let i = entry.eventsLen; i < events.length; i += 1) {
+    const env = events[i];
+    if (!env || env.data.seq <= prevSeq) return false;
+    prevSeq = env.data.seq;
+    if (!isKnownDurableEnvelope(env)) continue;
+    if (env.event === "message.deleted") {
+      // Deleting a message can retroactively hide an earlier row and its unshared artifacts.
+      return false;
+    }
+    if (
+      env.event === "artifact.created" &&
+      !entry.state.artifactsById.has(env.data.artifact_id) &&
+      entry.state.activeArtifactIds.has(env.data.artifact_id)
+    ) {
+      // Late artifact metadata for an earlier placeholder row requires rebuilding that row.
+      return false;
+    }
+  }
+  return true;
+}
+
+function cacheTimelineEntry(entry: TimelineCacheEntry): void {
+  const existingIdx = timelineCache.findIndex(
+    (item) =>
+      item.eventsRef === entry.eventsRef &&
+      item.externalMessageStatuses === entry.externalMessageStatuses,
+  );
+  if (existingIdx >= 0) {
+    timelineCache.splice(existingIdx, 1);
+  }
+  timelineCache.unshift(entry);
+  if (timelineCache.length > TIMELINE_CACHE_LIMIT) {
+    timelineCache.pop();
+  }
+}
+
 /**
  * Build settled timeline rows from durable events only (memoizable independent of live deltas).
  *
@@ -335,469 +898,125 @@ function toArtifactRef(artifactId: string, event?: ArtifactCreatedEvent): Artifa
  * - Each row's `endSeq` covers immediately following non-visual durable events (`run.finished`,
  *   `run.started`, `message.updated`, etc.) so scrolling the last visible row into view advances
  *   `read_seq` cleanly to `last_seq`.
+ * - Monotonic tail appends reuse the cached prefix state in O(delta) instead of re-walking history.
  */
 export function buildSettledTimeline(
   events: readonly DurableEventEnvelope[],
   externalMessageStatuses?: Readonly<Record<string, MessageQueueStatus>>,
 ): SettledTimelineResult {
-  const rows: TimelineRow[] = [];
-  const artifactsById = new Map<string, ArtifactCreatedEvent>();
-  const artifacts: Record<string, ArtifactRef> = {};
-  const messageRowIndexById = new Map<string, number>();
-  const approvalRowIndexById = new Map<string, number>();
-  const toolCallApprovalIds = new Map<string, string>();
-  const questionRowIndexById = new Map<string, number>();
-  const messageStatuses = new Map<string, MessageQueueStatus>();
-  if (externalMessageStatuses) {
-    for (const [id, status] of Object.entries(externalMessageStatuses)) {
-      messageStatuses.set(id, status);
+  // 1. Exact cache hit.
+  for (const entry of timelineCache) {
+    if (
+      entry.eventsRef === events &&
+      entry.eventsLen === events.length &&
+      entry.externalMessageStatuses === externalMessageStatuses
+    ) {
+      return entry.result;
     }
   }
 
-  const deletedMessageIds = new Set<string>();
-  const activeArtifactIds = new Set<string>();
-  const deletedCandidateArtifactIds = new Set<string>();
+  // 2. Incremental tail-append fast path.
+  for (const entry of timelineCache) {
+    if (canApplyIncrementalTail(entry, events, externalMessageStatuses)) {
+      const nextState = cloneBuilderState(entry.state);
+      for (let i = entry.eventsLen; i < events.length; i += 1) {
+        const env = events[i];
+        if (env) {
+          applyTimelineEvent(nextState, env, true);
+        }
+      }
+      const result = finalizeResult(nextState);
+      cacheTimelineEntry({
+        eventsRef: events,
+        eventsLen: events.length,
+        firstEvent: events[0],
+        lastEvent: events.at(-1),
+        externalMessageStatuses,
+        state: nextState,
+        result,
+      });
+      return result;
+    }
+  }
+
+  // 3. Full build.
+  const state: TimelineBuilderState = {
+    rows: [],
+    artifactsById: new Map(),
+    artifacts: {},
+    messageRowIndexById: new Map(),
+    approvalRowIndexById: new Map(),
+    toolCallApprovalIds: new Map(),
+    questionRowIndexById: new Map(),
+    messageStatuses: new Map(),
+    deletedMessageIds: new Set(),
+    activeArtifactIds: new Set(),
+    deletedCandidateArtifactIds: new Set(),
+    pending: null,
+  };
+  if (externalMessageStatuses) {
+    for (const [id, status] of Object.entries(externalMessageStatuses)) {
+      state.messageStatuses.set(id, status);
+    }
+  }
 
   for (const env of events) {
     if (isKnownDurableEnvelope(env) && env.event === "message.deleted") {
-      deletedMessageIds.add(env.data.message_id);
+      state.deletedMessageIds.add(env.data.message_id);
     }
   }
 
   for (const env of events) {
     if (!isKnownDurableEnvelope(env)) continue;
     if (env.event === "artifact.created") {
-      artifactsById.set(env.data.artifact_id, env.data);
-      if (env.data.message_id && deletedMessageIds.has(env.data.message_id)) {
-        deletedCandidateArtifactIds.add(env.data.artifact_id);
+      state.artifactsById.set(env.data.artifact_id, env.data);
+      if (env.data.message_id && state.deletedMessageIds.has(env.data.message_id)) {
+        state.deletedCandidateArtifactIds.add(env.data.artifact_id);
       }
     } else if (env.event === "message.created") {
       const ids = extractArtifactIdsFromParts(env.data.parts);
-      if (deletedMessageIds.has(env.data.message_id)) {
+      if (state.deletedMessageIds.has(env.data.message_id)) {
         for (const id of ids) {
-          deletedCandidateArtifactIds.add(id);
+          state.deletedCandidateArtifactIds.add(id);
         }
       } else {
         for (const id of ids) {
-          activeArtifactIds.add(id);
+          state.activeArtifactIds.add(id);
         }
       }
     } else if (
       (env.event === "tool.completed" || env.event === "subagent.completed") &&
       env.data.artifact_id
     ) {
-      activeArtifactIds.add(env.data.artifact_id);
+      state.activeArtifactIds.add(env.data.artifact_id);
     }
   }
 
-  for (const [artifactId, artifactEvent] of artifactsById) {
-    if (deletedCandidateArtifactIds.has(artifactId) && !activeArtifactIds.has(artifactId)) {
+  for (const [artifactId, artifactEvent] of state.artifactsById) {
+    if (
+      state.deletedCandidateArtifactIds.has(artifactId) &&
+      !state.activeArtifactIds.has(artifactId)
+    ) {
       continue;
     }
-    artifacts[artifactId] = toArtifactRef(artifactId, artifactEvent);
+    state.artifacts[artifactId] = toArtifactRef(artifactId, artifactEvent);
   }
-  let pending: PendingActivityBuilder | null = null as PendingActivityBuilder | null;
-
-  const ensurePending = (seq: number): PendingActivityBuilder => {
-    if (!pending) {
-      pending = createPendingActivity(seq);
-    }
-    if (seq > pending.endSeq) {
-      pending.endSeq = seq;
-    }
-    return pending;
-  };
-
-  const flushPending = () => {
-    if (!pending) return;
-    if (pending.steps.length > 0) {
-      rows.push(finalizeActivity(pending));
-    }
-    pending = null;
-  };
-
-  const extendLastRowSeq = (seq: number) => {
-    if (pending) {
-      if (seq > pending.endSeq) pending.endSeq = seq;
-      return;
-    }
-    const last = rows.at(-1);
-    if (last && seq > last.endSeq) {
-      last.endSeq = seq;
-    }
-  };
 
   for (const env of events) {
-    if (!isKnownDurableEnvelope(env)) {
-      extendLastRowSeq(env.data.seq);
-      continue;
-    }
-
-    switch (env.event) {
-      case "artifact.created": {
-        artifactsById.set(env.data.artifact_id, env.data);
-        extendLastRowSeq(env.data.seq);
-        break;
-      }
-
-      case "tool.started": {
-        const act = ensurePending(env.data.seq);
-        if (env.data.approval_id) {
-          toolCallApprovalIds.set(env.data.tool_call_id, env.data.approval_id);
-        }
-        const existingIdx = act.byToolId.get(env.data.tool_call_id);
-        const step: ActivityStep = {
-          id: `tool:${env.data.tool_call_id}`,
-          kind: "tool",
-          label: env.data.label || env.data.name,
-          status: "running",
-          subagentId: env.data.subagent_id,
-          startedAt: env.data.ts,
-          detail: {
-            name: env.data.name,
-            argsPreview: env.data.args_preview,
-            approvalId: env.data.approval_id,
-          },
-        };
-        if (existingIdx !== undefined) {
-          act.steps[existingIdx] = step;
-        } else {
-          act.byToolId.set(env.data.tool_call_id, act.steps.length);
-          act.steps.push(step);
-        }
-        break;
-      }
-
-      case "tool.completed": {
-        const act = ensurePending(env.data.seq);
-        const existingIdx = act.byToolId.get(env.data.tool_call_id);
-        const linkedApprovalId =
-          env.data.approval_id ??
-          (existingIdx !== undefined ? act.steps[existingIdx]?.detail?.approvalId : undefined) ??
-          toolCallApprovalIds.get(env.data.tool_call_id);
-        const completedSubagentId =
-          typeof env.data.subagent_id === "string" && env.data.subagent_id.length > 0
-            ? env.data.subagent_id
-            : undefined;
-        if (existingIdx !== undefined) {
-          const prev = act.steps[existingIdx];
-          if (prev) {
-            act.steps[existingIdx] = {
-              ...prev,
-              status: env.data.status,
-              subagentId: prev.subagentId ?? completedSubagentId,
-              completedAt: env.data.ts,
-              detail: {
-                ...prev.detail,
-                summary: env.data.summary,
-                artifactId: env.data.artifact_id,
-                approvalId: linkedApprovalId,
-              },
-            };
-          }
-        } else {
-          act.byToolId.set(env.data.tool_call_id, act.steps.length);
-          act.steps.push({
-            id: `tool:${env.data.tool_call_id}`,
-            kind: "tool",
-            label: env.data.summary || env.data.tool_call_id,
-            status: env.data.status,
-            subagentId: completedSubagentId,
-            startedAt: env.data.ts,
-            completedAt: env.data.ts,
-            detail: {
-              summary: env.data.summary,
-              artifactId: env.data.artifact_id,
-              approvalId: linkedApprovalId,
-            },
-          });
-        }
-        if (linkedApprovalId) {
-          const approvalIdx = approvalRowIndexById.get(linkedApprovalId);
-          if (approvalIdx !== undefined) {
-            const approvalRow = rows[approvalIdx];
-            if (approvalRow?.kind === "approval") {
-              rows[approvalIdx] = {
-                ...approvalRow,
-                toolOutcome: {
-                  toolCallId: env.data.tool_call_id,
-                  status: env.data.status,
-                  summary: env.data.summary || undefined,
-                  artifactId: env.data.artifact_id,
-                },
-              };
-            }
-          }
-        }
-        break;
-      }
-
-      case "subagent.started": {
-        const act = ensurePending(env.data.seq);
-        const existingIdx = act.bySubagentId.get(env.data.subagent_id);
-        const step: ActivityStep = {
-          id: `subagent:${env.data.subagent_id}`,
-          kind: "subagent",
-          label: env.data.label || env.data.subagent_id,
-          status: "running",
-          startedAt: env.data.ts,
-          detail: {
-            tier: env.data.tier,
-            model: env.data.model,
-          },
-        };
-        if (existingIdx !== undefined) {
-          act.steps[existingIdx] = step;
-        } else {
-          act.bySubagentId.set(env.data.subagent_id, act.steps.length);
-          act.steps.push(step);
-        }
-        break;
-      }
-
-      case "subagent.completed": {
-        const act = ensurePending(env.data.seq);
-        const existingIdx = act.bySubagentId.get(env.data.subagent_id);
-        if (existingIdx !== undefined) {
-          const prev = act.steps[existingIdx];
-          if (prev) {
-            act.steps[existingIdx] = {
-              ...prev,
-              status: env.data.status,
-              completedAt: env.data.ts,
-              detail: {
-                ...prev.detail,
-                summary: env.data.summary,
-                artifactId: env.data.artifact_id,
-              },
-            };
-          }
-        } else {
-          act.bySubagentId.set(env.data.subagent_id, act.steps.length);
-          act.steps.push({
-            id: `subagent:${env.data.subagent_id}`,
-            kind: "subagent",
-            label: env.data.summary || env.data.subagent_id,
-            status: env.data.status,
-            startedAt: env.data.ts,
-            completedAt: env.data.ts,
-            detail: {
-              summary: env.data.summary,
-              artifactId: env.data.artifact_id,
-            },
-          });
-        }
-        break;
-      }
-
-      case "message.created": {
-        if (deletedMessageIds.has(env.data.message_id)) {
-          extendLastRowSeq(env.data.seq);
-          break;
-        }
-        const thinkingChunks = extractThinkingFromParts(env.data.parts);
-        if (thinkingChunks.length > 0) {
-          const act = ensurePending(env.data.seq);
-          for (let idx = 0; idx < thinkingChunks.length; idx += 1) {
-            const chunk = thinkingChunks[idx];
-            if (!chunk) continue;
-            act.steps.push({
-              id: `thinking:${env.data.message_id}:${idx}`,
-              kind: "thinking",
-              label: "Thinking",
-              status: "ok",
-              startedAt: env.data.ts,
-              completedAt: env.data.ts,
-              detail: { thinkingText: chunk },
-            });
-          }
-        }
-
-        const text = extractTextFromParts(env.data.parts);
-        const artifactIds = extractArtifactIdsFromParts(env.data.parts);
-        const artifactRefs = artifactIds.map((id) => toArtifactRef(id, artifactsById.get(id)));
-
-        flushPending();
-
-        if (text.length > 0 || artifactRefs.length > 0) {
-          const msgRow: MessageRow = {
-            kind: "message",
-            key: `msg:${env.data.message_id}:${env.data.seq}`,
-            messageId: env.data.message_id,
-            idempotencyKey: env.data.idempotency_key,
-            startSeq: env.data.seq,
-            endSeq: env.data.seq,
-            role: env.data.role,
-            origin: env.data.origin,
-            channel: env.data.channel,
-            disposition: env.data.disposition,
-            queueStatus: messageStatuses.get(env.data.message_id),
-            text,
-            timestamp: env.data.ts,
-            artifactRefs,
-          };
-          messageRowIndexById.set(env.data.message_id, rows.length);
-          rows.push(msgRow);
-        } else {
-          extendLastRowSeq(env.data.seq);
-        }
-        break;
-      }
-
-      case "message.updated": {
-        messageStatuses.set(env.data.message_id, env.data.status);
-        const existingIdx = messageRowIndexById.get(env.data.message_id);
-        if (existingIdx !== undefined) {
-          const prev = rows[existingIdx];
-          if (prev?.kind === "message") {
-            rows[existingIdx] = {
-              ...prev,
-              queueStatus: env.data.status,
-            };
-          }
-        }
-        extendLastRowSeq(env.data.seq);
-        break;
-      }
-
-      case "message.deleted": {
-        extendLastRowSeq(env.data.seq);
-        break;
-      }
-
-      case "message.feedback": {
-        const existingIdx = messageRowIndexById.get(env.data.message_id);
-        const prev = existingIdx === undefined ? undefined : rows[existingIdx];
-        if (existingIdx !== undefined && prev?.kind === "message") {
-          const { feedback: _previous, ...rest } = prev;
-          rows[existingIdx] =
-            env.data.rating === null
-              ? rest
-              : {
-                  ...rest,
-                  feedback: {
-                    rating: env.data.rating,
-                    ...(env.data.note ? { note: env.data.note } : {}),
-                    updatedAt: env.data.ts,
-                  },
-                };
-        }
-        extendLastRowSeq(env.data.seq);
-        break;
-      }
-
-      case "marker.created": {
-        flushPending();
-        rows.push({
-          kind: "marker",
-          key: `marker:${env.data.marker_id}:${env.data.seq}`,
-          startSeq: env.data.seq,
-          endSeq: env.data.seq,
-          markerKind: env.data.kind,
-          label:
-            env.data.label && env.data.label.trim().length > 0 ? env.data.label : "New context",
-          timestamp: env.data.ts,
-        });
-        break;
-      }
-
-      case "approval.requested": {
-        flushPending();
-        const existingIdx = approvalRowIndexById.get(env.data.approval_id);
-        const approvalRow: ApprovalRow = {
-          kind: "approval",
-          key: `approval:${env.data.approval_id}:${env.data.seq}`,
-          startSeq: env.data.seq,
-          endSeq: env.data.seq,
-          timestamp: env.data.ts,
-          approval: env.data,
-        };
-        if (existingIdx !== undefined) {
-          rows[existingIdx] = approvalRow;
-        } else {
-          approvalRowIndexById.set(env.data.approval_id, rows.length);
-          rows.push(approvalRow);
-        }
-        break;
-      }
-
-      case "approval.resolved": {
-        const existingIdx = approvalRowIndexById.get(env.data.approval_id);
-        if (existingIdx !== undefined) {
-          const prev = rows[existingIdx];
-          if (prev?.kind === "approval") {
-            const matchedOpt =
-              env.data.option_id !== undefined
-                ? prev.approval.options.find((opt) => opt.id === env.data.option_id)
-                : undefined;
-            rows[existingIdx] = {
-              ...prev,
-              resolution: {
-                status: env.data.status,
-                optionId: env.data.option_id,
-                optionLabel: matchedOpt?.label,
-                optionKind: matchedOpt?.kind,
-                resolvedBy: env.data.resolved_by,
-                resolvedAt: env.data.resolved_at,
-              },
-            };
-          }
-        }
-        extendLastRowSeq(env.data.seq);
-        break;
-      }
-
-      case "question.requested": {
-        flushPending();
-        const existingIdx = questionRowIndexById.get(env.data.question_id);
-        const questionRow: QuestionRow = {
-          kind: "question",
-          key: `question:${env.data.question_id}:${env.data.seq}`,
-          startSeq: env.data.seq,
-          endSeq: env.data.seq,
-          timestamp: env.data.ts,
-          question: env.data,
-        };
-        if (existingIdx !== undefined) {
-          rows[existingIdx] = questionRow;
-        } else {
-          questionRowIndexById.set(env.data.question_id, rows.length);
-          rows.push(questionRow);
-        }
-        break;
-      }
-
-      case "question.resolved": {
-        const existingIdx = questionRowIndexById.get(env.data.question_id);
-        if (existingIdx !== undefined) {
-          const prev = rows[existingIdx];
-          if (prev?.kind === "question") {
-            rows[existingIdx] = {
-              ...prev,
-              resolution: {
-                status: env.data.status,
-                answerMessageId: env.data.answer_message_id,
-                resolvedBy: env.data.resolved_by,
-              },
-            };
-          }
-        }
-        extendLastRowSeq(env.data.seq);
-        break;
-      }
-
-      default: {
-        // run.started, run.finished, etc.
-        extendLastRowSeq(env.data.seq);
-        break;
-      }
-    }
+    applyTimelineEvent(state, env, false);
   }
 
-  const trailingOpenActivity = pending !== null && pending.steps.length > 0;
-  flushPending();
-
-  return { rows, trailingOpenActivity, artifacts };
+  const result = finalizeResult(state);
+  cacheTimelineEntry({
+    eventsRef: events,
+    eventsLen: events.length,
+    firstEvent: events[0],
+    lastEvent: events.at(-1),
+    externalMessageStatuses,
+    state,
+    result,
+  });
+  return result;
 }
 
 export interface LiveTailResult {

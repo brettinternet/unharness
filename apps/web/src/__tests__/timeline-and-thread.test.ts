@@ -25,10 +25,13 @@ import {
   applyDurableEventToThread,
   applyLiveDeltaBatchToThread,
   createEmptyThreadState,
+  MAX_PERSISTED_THREAD_EVENTS,
   prependHistoryToThread,
   type ReducibleBackendState,
   reduceBackendEvent,
+  trimThreadEventsToTail,
 } from "../state/reducer";
+import { toPersistedThreadRecord } from "../state/store";
 
 function makeBackendState(): ReducibleBackendState {
   return {
@@ -313,6 +316,132 @@ describe("timeline builder and activity line collapsing", () => {
     );
     expect(earliest.events.map((e) => e.data.seq)).toEqual([1, 50, 101]);
     expect(earliest.hasMoreHistory).toBe(false);
+  });
+
+  test("caps persisted thread events and trims over-grown threads while preserving hasMoreHistory", () => {
+    let thread = createEmptyThreadState("main");
+    const total = MAX_PERSISTED_THREAD_EVENTS + 50;
+    for (let seq = 1; seq <= total; seq += 1) {
+      thread = applyDurableEventToThread(
+        thread,
+        {
+          event: "message.created",
+          data: {
+            seq,
+            ts: `2026-12-16T00:00:${String(seq % 60).padStart(2, "0")}.000Z`,
+            message_id: `msg_${seq}`,
+            role: seq % 2 === 0 ? "assistant" : "user",
+            origin: "user",
+            parts: [{ type: "text", text: `Message ${seq}` }],
+          },
+        },
+        "ep_cap",
+      );
+    }
+
+    const persisted = toPersistedThreadRecord("home", thread);
+    expect(persisted.events).toHaveLength(MAX_PERSISTED_THREAD_EVENTS);
+    expect(persisted.events[0]?.data.seq).toBe(51);
+    expect(persisted.events.at(-1)?.data.seq).toBe(total);
+
+    const trimmed = trimThreadEventsToTail(thread, MAX_PERSISTED_THREAD_EVENTS);
+    expect(trimmed.events).toHaveLength(MAX_PERSISTED_THREAD_EVENTS);
+    expect(trimmed.events[0]?.data.seq).toBe(51);
+    expect(trimmed.hasMoreHistory).toBe(true);
+    // Already bounded threads return the exact same object reference.
+    expect(trimThreadEventsToTail(trimmed, MAX_PERSISTED_THREAD_EVENTS)).toBe(trimmed);
+  });
+
+  test("incremental buildSettledTimeline matches full rebuild across live tail appends and message.deleted", () => {
+    const stream: DurableEventEnvelope[] = [
+      {
+        event: "message.created",
+        data: {
+          seq: 1,
+          ts: "2026-12-16T01:00:00.000Z",
+          message_id: "m1",
+          role: "user",
+          origin: "user",
+          parts: [{ type: "text", text: "Check https://example.com/a" }],
+        },
+      },
+      {
+        event: "tool.started",
+        data: {
+          seq: 2,
+          ts: "2026-12-16T01:00:01.000Z",
+          run_id: "r1",
+          tool_call_id: "tc1",
+          name: "read_file",
+          label: "Read notes",
+        },
+      },
+      {
+        event: "artifact.created",
+        data: {
+          seq: 3,
+          ts: "2026-12-16T01:00:02.000Z",
+          artifact_id: "art_inc",
+          kind: "markdown",
+          title: "Notes.md",
+          mime_type: "text/markdown",
+          byte_size: 128,
+        },
+      },
+      {
+        event: "tool.completed",
+        data: {
+          seq: 4,
+          ts: "2026-12-16T01:00:03.000Z",
+          run_id: "r1",
+          tool_call_id: "tc1",
+          status: "ok",
+          summary: "Done",
+        },
+      },
+      {
+        event: "message.created",
+        data: {
+          seq: 5,
+          ts: "2026-12-16T01:00:04.000Z",
+          message_id: "m2",
+          role: "assistant",
+          origin: "proactive",
+          parts: [
+            { type: "text", text: "Here are the notes." },
+            { type: "artifact", artifact_id: "art_inc" },
+          ],
+        },
+      },
+      {
+        event: "message.feedback",
+        data: {
+          seq: 6,
+          ts: "2026-12-16T01:00:05.000Z",
+          message_id: "m2",
+          rating: "up",
+        },
+      },
+      {
+        event: "message.deleted",
+        data: {
+          seq: 7,
+          ts: "2026-12-16T01:00:06.000Z",
+          message_id: "m2",
+        },
+      },
+    ];
+
+    let growing: DurableEventEnvelope[] = [];
+    for (const env of stream) {
+      growing = [...growing, env];
+      const incremental = buildSettledTimeline(growing);
+      // Compare against a fresh array of cloned envelopes to force a full non-cached build.
+      const freshFull = buildSettledTimeline(
+        growing.map((e) => ({ ...e })) as DurableEventEnvelope[],
+      );
+      expect(incremental).toEqual(freshFull);
+    }
   });
 
   test("applies coalesced live delta batches in a single pass", () => {

@@ -30,11 +30,13 @@ import {
   deriveDockItems,
   hasDurableMessageByKey,
   type LiveDeltaItem,
+  MAX_PERSISTED_THREAD_EVENTS,
   type OptimisticMessage,
   prependHistoryToThread,
   reduceBackendEvent,
   type StreamReducerAction,
   type ThreadState,
+  trimThreadEventsToTail,
 } from "./reducer";
 
 export type {
@@ -138,6 +140,7 @@ export interface AppStoreState {
     events: readonly DurableEventEnvelope[],
     hasMore: boolean,
   ) => void;
+  trimThreadToTail: (backendId: string, sessionId: string, maxEvents?: number) => void;
   setActiveSession: (backendId: string, sessionId: string) => void;
   togglePinnedSession: (backendId: string, sessionId: string) => void;
   setConnectionState: (backendId: string, connectionState: ConnectionState) => void;
@@ -465,6 +468,28 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       const currentThread = existing.threads[sessionId];
       if (!currentThread) return state;
       const nextThread = prependHistoryToThread(currentThread, events, hasMore);
+      if (nextThread === currentThread) return state;
+      return {
+        backends: {
+          ...state.backends,
+          [backendId]: {
+            ...existing,
+            threads: {
+              ...existing.threads,
+              [sessionId]: nextThread,
+            },
+          },
+        },
+      };
+    }),
+
+  trimThreadToTail: (backendId, sessionId, maxEvents) =>
+    set((state) => {
+      const existing = state.backends[backendId];
+      if (!existing) return state;
+      const currentThread = existing.threads[sessionId];
+      if (!currentThread) return state;
+      const nextThread = trimThreadEventsToTail(currentThread, maxEvents);
       if (nextThread === currentThread) return state;
       return {
         backends: {
@@ -831,13 +856,17 @@ export function toPersistedThreadRecord(
   backendId: string,
   thread: ThreadState,
 ): PersistedThreadRecord {
+  const persistedEvents =
+    thread.events.length > MAX_PERSISTED_THREAD_EVENTS
+      ? thread.events.slice(-MAX_PERSISTED_THREAD_EVENTS)
+      : thread.events;
   return {
     backendId,
     sessionId: thread.sessionId,
     epoch: thread.epoch,
     lastSeq: thread.lastSeq,
     lastEventId: thread.lastEventId,
-    events: thread.events,
+    events: persistedEvents,
     activeRuns: Object.values(thread.activeRuns),
     messageStatuses: thread.messageStatuses,
     updatedAt: new Date().toISOString(),

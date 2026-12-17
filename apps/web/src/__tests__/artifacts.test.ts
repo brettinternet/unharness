@@ -17,6 +17,8 @@ import {
   buildSessionLinkIndex,
   filterSessionArtifacts,
   filterSessionLinks,
+  groupEntriesByRecency,
+  splitLinksByRecency,
 } from "../lib/artifact-index";
 import {
   buildSplitDiffRows,
@@ -906,6 +908,7 @@ describe("ArtifactViewer rich renderers (JSON tree, CSV/TSV table, enhanced diff
         label: "Updated Docs",
         rowKey: "msg:m2:2",
         seq: 2,
+        timestamp: "2026-12-16T03:01:00.000Z",
       },
       {
         href: "http://status.example.test/incident",
@@ -914,6 +917,7 @@ describe("ArtifactViewer rich renderers (JSON tree, CSV/TSV table, enhanced diff
         label: "http://status.example.test/incident",
         rowKey: "msg:m2:2",
         seq: 2,
+        timestamp: "2026-12-16T03:01:00.000Z",
       },
     ]);
 
@@ -963,6 +967,9 @@ describe("ArtifactViewer rich renderers (JSON tree, CSV/TSV table, enhanced diff
     expect(bothHtml).toContain('data-testid="artifact-index-tab-artifacts"');
     expect(bothHtml).toContain('data-testid="artifact-index-tab-links"');
     expect(bothHtml).toContain('data-active-tab="artifacts"');
+    expect(bothHtml).toContain('data-sheet-detent="default"');
+    expect(bothHtml).toContain('data-testid="artifact-index-handle"');
+    expect(bothHtml).toContain("detent-sheet-panel");
     expect(bothHtml).toContain("Report.md");
     expect(bothHtml).toContain('data-testid="artifact-index-filter"');
     expect(bothHtml).toContain("text-base");
@@ -988,6 +995,67 @@ describe("ArtifactViewer rich renderers (JSON tree, CSV/TSV table, enhanced diff
     expect(linksOnlyHtml).toContain(">example.com<");
     expect(linksOnlyHtml).toContain('data-testid="artifact-index-jump"');
     expect(linksOnlyHtml).toContain('aria-label="Jump to User Guide in thread"');
+
+    // Recency splitting and grouping: links >30 days old fold behind "Show N older", artifacts group only when spanning buckets.
+    const nowMs = Date.now();
+    const recentTs = new Date(nowMs - 2 * 60 * 60 * 1000).toISOString();
+    const weekTs = new Date(nowMs - 4 * 24 * 60 * 60 * 1000).toISOString();
+    const oldTs = new Date(nowMs - 45 * 24 * 60 * 60 * 1000).toISOString();
+    const baseLink = linkEntries[0];
+    if (!baseLink) throw new Error("Expected base link");
+    const mixedLinks = [
+      {
+        ...baseLink,
+        href: "https://example.com/recent",
+        label: "Recent",
+        timestamp: recentTs,
+      },
+      {
+        ...baseLink,
+        href: "https://example.com/old",
+        label: "Old",
+        timestamp: oldTs,
+        seq: 1,
+      },
+    ];
+    const split = splitLinksByRecency(mixedLinks, nowMs);
+    expect(split.recent.map((l) => l.href)).toEqual(["https://example.com/recent"]);
+    expect(split.olderCount).toBe(1);
+
+    const mixedLinksHtml = renderToStaticMarkup(
+      createElement(ArtifactIndexSheet, {
+        open: true,
+        entries: [],
+        links: mixedLinks,
+        onOpenArtifact: () => {},
+        onJumpToRow: () => {},
+        onClose: () => {},
+      }),
+    );
+    expect(mixedLinksHtml).toContain("https://example.com/recent");
+    expect(mixedLinksHtml).not.toContain("https://example.com/old");
+    expect(mixedLinksHtml).toContain('data-testid="artifact-index-show-older-links"');
+    expect(mixedLinksHtml).toContain("Show 1 older");
+
+    const grouped = groupEntriesByRecency(
+      [
+        { artifact: sampleArtifact, rowKey: "msg:m3:3", seq: 3, timestamp: recentTs },
+        {
+          artifact: { ...sampleArtifact, artifactId: "art_2" },
+          rowKey: "msg:m2:2",
+          seq: 2,
+          timestamp: weekTs,
+        },
+        {
+          artifact: { ...sampleArtifact, artifactId: "art_3" },
+          rowKey: "msg:m1:1",
+          seq: 1,
+          timestamp: oldTs,
+        },
+      ],
+      nowMs,
+    );
+    expect(grouped.map((g) => g.label)).toEqual(["Today", "Last 7 days", "Older"]);
   });
 
   test("binary and non-text MIME types render a safe metadata + Download card instead of UTF-8 text", () => {

@@ -8,7 +8,12 @@ import {
   useRef,
   useState,
 } from "react";
-import type { OptimisticMessage, ThreadState } from "../state/reducer";
+import {
+  MAX_IN_MEMORY_TAIL_EVENTS,
+  MAX_PERSISTED_THREAD_EVENTS,
+  type OptimisticMessage,
+  type ThreadState,
+} from "../state/reducer";
 import { useAppStore } from "../state/store";
 import { advanceSessionReadCursor } from "./api";
 import type { LiveTailResult, TimelineRow } from "./timeline";
@@ -162,6 +167,7 @@ export function useThreadScrollWindow({
   onSessionReset,
 }: UseThreadScrollWindowOptions): UseThreadScrollWindowResult {
   const prependThreadHistory = useAppStore((s) => s.prependThreadHistory);
+  const trimThreadToTail = useAppStore((s) => s.trimThreadToTail);
 
   const [windowRange, setWindowRange] = useState<{ start: number; end: number } | null>(null);
   const [unreadDividerAfterSeq, setUnreadDividerAfterSeq] = useState<number | null>(null);
@@ -959,10 +965,39 @@ export function useThreadScrollWindow({
     totalSettled,
   ]);
 
+  // Trim accumulated head events once back at the live tail so forever-sessions stay bounded in RAM.
+  const loadedEventCount = thread?.events.length ?? 0;
+  useEffect(() => {
+    if (
+      !atLiveTail ||
+      !pinnedToBottomRef.current ||
+      searchTarget !== null ||
+      pendingOpenTarget !== null ||
+      landedSessionKeyRef.current !== sessionKey ||
+      loadedEventCount <= MAX_IN_MEMORY_TAIL_EVENTS
+    ) {
+      return;
+    }
+    setWindowRange(null);
+    trimThreadToTail(backendId, sessionId, MAX_PERSISTED_THREAD_EVENTS);
+  }, [
+    atLiveTail,
+    backendId,
+    loadedEventCount,
+    pendingOpenTarget,
+    searchTarget,
+    sessionId,
+    sessionKey,
+    trimThreadToTail,
+  ]);
+
   const handleJumpToLatest = useCallback(() => {
     setWindowRange(null);
     pinnedToBottomRef.current = true;
     setShowJumpToLatest(false);
+    if (loadedEventCount > MAX_IN_MEMORY_TAIL_EVENTS) {
+      trimThreadToTail(backendId, sessionId, MAX_PERSISTED_THREAD_EVENTS);
+    }
 
     requestAnimationFrame(() => {
       const container = scrollContainerRef.current;
@@ -970,7 +1005,15 @@ export function useThreadScrollWindow({
       pinContainerToBottom(container);
       scheduleReadCursorCheck();
     });
-  }, [pinContainerToBottom, scheduleReadCursorCheck, scrollContainerRef]);
+  }, [
+    backendId,
+    loadedEventCount,
+    pinContainerToBottom,
+    scheduleReadCursorCheck,
+    scrollContainerRef,
+    sessionId,
+    trimThreadToTail,
+  ]);
 
   useEffect(() => {
     onJumpToLatestChange?.(showJumpToLatest ? handleJumpToLatest : null);

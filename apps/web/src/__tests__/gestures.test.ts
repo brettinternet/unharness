@@ -11,8 +11,10 @@ import {
 import {
   attachNonPassiveTouchMoveGuard,
   attachScrollableSheetDragGuard,
+  computeSheetDetentDragFrame,
   createIsolatedSheetDragHandlers,
   readSheetTransformOffset,
+  resolveSheetDetentOutcome,
 } from "../lib/sheet-touch";
 import { installTouchFeedback, TOUCH_PRESS_SLOP_PX } from "../lib/touch-feedback";
 
@@ -302,6 +304,86 @@ describe("mobile sheet non-passive touchmove guards", () => {
 
     detach();
     expect(el.getListeners("touchstart")).toHaveLength(0);
+  });
+
+  it("computeSheetDetentDragFrame and resolveSheetDetentOutcome handle expand, collapse, and dismiss detents", () => {
+    const metrics = { defaultPx: 490, expandedPx: 760 };
+
+    // Dragging up resizes height linearly between default and expanded, clamping overshoot above expanded.
+    expect(computeSheetDetentDragFrame({ startHeightPx: 490, dy: -150, metrics })).toEqual({
+      heightPx: 640,
+      translateYPx: 0,
+      backdropOpacity: 1,
+    });
+    const over = computeSheetDetentDragFrame({ startHeightPx: 760, dy: -300, metrics });
+    expect(over.heightPx).toBe(788);
+    expect(over.translateYPx).toBe(0);
+
+    // Dragging below default translates downward and fades backdrop.
+    const pullingDown = computeSheetDetentDragFrame({ startHeightPx: 490, dy: 245, metrics });
+    expect(pullingDown.heightPx).toBe(490);
+    expect(pullingDown.translateYPx).toBe(245);
+    expect(pullingDown.backdropOpacity).toBeCloseTo(0.5, 2);
+
+    // Fast flick up expands; fast flick down from expanded steps down to default rather than dismissing.
+    expect(
+      resolveSheetDetentOutcome({
+        startDetent: "default",
+        startHeightPx: 490,
+        dy: -40,
+        velocityY: -0.7,
+        metrics,
+      }),
+    ).toBe("expanded");
+    expect(
+      resolveSheetDetentOutcome({
+        startDetent: "expanded",
+        startHeightPx: 760,
+        dy: 80,
+        velocityY: 0.7,
+        metrics,
+      }),
+    ).toBe("default");
+
+    // Flick down or deep drag from default dismisses.
+    expect(
+      resolveSheetDetentOutcome({
+        startDetent: "default",
+        startHeightPx: 490,
+        dy: 60,
+        velocityY: 0.6,
+        metrics,
+      }),
+    ).toBe("dismiss");
+    expect(
+      resolveSheetDetentOutcome({
+        startDetent: "default",
+        startHeightPx: 490,
+        dy: 180,
+        velocityY: 0.1,
+        metrics,
+      }),
+    ).toBe("dismiss");
+
+    // Slow drag past midpoint snaps to expanded; short drag stays at default.
+    expect(
+      resolveSheetDetentOutcome({
+        startDetent: "default",
+        startHeightPx: 490,
+        dy: -150,
+        velocityY: -0.05,
+        metrics,
+      }),
+    ).toBe("expanded");
+    expect(
+      resolveSheetDetentOutcome({
+        startDetent: "default",
+        startHeightPx: 490,
+        dy: -40,
+        velocityY: -0.05,
+        metrics,
+      }),
+    ).toBe("default");
   });
 });
 

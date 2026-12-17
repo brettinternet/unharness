@@ -147,3 +147,98 @@ export function attachScrollableSheetDragGuard(
     element.removeEventListener("touchcancel", onTouchEnd);
   };
 }
+
+export type SheetDetent = "default" | "expanded";
+export type SheetDetentOutcome = SheetDetent | "dismiss";
+
+export interface SheetDetentMetrics {
+  defaultPx: number;
+  expandedPx: number;
+}
+
+export interface SheetDetentDragFrame {
+  heightPx: number;
+  translateYPx: number;
+  backdropOpacity: number;
+}
+
+const DETENT_FLICK_VELOCITY_PX_PER_MS = 0.45;
+const DETENT_FLICK_MIN_DISTANCE_PX = 24;
+const DETENT_MIN_DISMISS_DRAG_PX = 72;
+const DETENT_DISMISS_RATIO = 0.28;
+const DETENT_MAX_OVERSHOOT_PX = 28;
+
+/**
+ * Compute live mobile sheet geometry during a vertical detent drag (`dy < 0` drags up to expand,
+ * `dy > 0` drags down to collapse or pull-to-dismiss).
+ */
+export function computeSheetDetentDragFrame(input: {
+  startHeightPx: number;
+  dy: number;
+  metrics: SheetDetentMetrics;
+}): SheetDetentDragFrame {
+  const { startHeightPx, dy, metrics } = input;
+  const rawHeight = startHeightPx - dy;
+
+  if (rawHeight >= metrics.defaultPx) {
+    if (rawHeight <= metrics.expandedPx) {
+      return { heightPx: rawHeight, translateYPx: 0, backdropOpacity: 1 };
+    }
+    const overshoot = rawHeight - metrics.expandedPx;
+    return {
+      heightPx: metrics.expandedPx + Math.min(DETENT_MAX_OVERSHOOT_PX, overshoot * 0.2),
+      translateYPx: 0,
+      backdropOpacity: 1,
+    };
+  }
+
+  const translateYPx = metrics.defaultPx - rawHeight;
+  const backdropOpacity = Math.max(
+    0,
+    Math.min(1, 1 - translateYPx / Math.max(1, metrics.defaultPx)),
+  );
+  return {
+    heightPx: metrics.defaultPx,
+    translateYPx,
+    backdropOpacity,
+  };
+}
+
+/**
+ * Resolve final snap target (`"expanded"`, `"default"`, or `"dismiss"`) when a 2-detent mobile
+ * bottom sheet drag ends.
+ */
+export function resolveSheetDetentOutcome(input: {
+  startDetent: SheetDetent;
+  startHeightPx: number;
+  dy: number;
+  velocityY: number;
+  metrics: SheetDetentMetrics;
+}): SheetDetentOutcome {
+  const { startDetent, startHeightPx, dy, velocityY, metrics } = input;
+
+  if (velocityY <= -DETENT_FLICK_VELOCITY_PX_PER_MS && dy <= -DETENT_FLICK_MIN_DISTANCE_PX) {
+    return "expanded";
+  }
+
+  if (velocityY >= DETENT_FLICK_VELOCITY_PX_PER_MS && dy >= DETENT_FLICK_MIN_DISTANCE_PX) {
+    if (startDetent === "expanded" && startHeightPx - dy > metrics.defaultPx * 0.72) {
+      return "default";
+    }
+    return "dismiss";
+  }
+
+  const endHeight = startHeightPx - dy;
+  const expandMidpoint = (metrics.defaultPx + metrics.expandedPx) / 2;
+  const dismissThreshold =
+    metrics.defaultPx -
+    Math.max(DETENT_MIN_DISMISS_DRAG_PX, metrics.defaultPx * DETENT_DISMISS_RATIO);
+
+  if (endHeight >= expandMidpoint) {
+    return "expanded";
+  }
+  if (endHeight <= dismissThreshold) {
+    return "dismiss";
+  }
+  return "default";
+}

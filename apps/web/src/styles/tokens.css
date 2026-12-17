@@ -606,6 +606,13 @@
   transform: translate3d(0, 0, 0);
 }
 
+.detent-sheet-panel {
+  height: var(--sheet-height, 58dvh);
+  transition:
+    height var(--duration-state) var(--ease-state),
+    transform var(--duration-state) var(--ease-state);
+}
+
 /* Base UI Dialog sheets (`data-starting-style` / `data-ending-style`) */
 .dialog-sheet-backdrop {
   opacity: 1;
@@ -634,6 +641,11 @@
     transform: none;
     transition: none;
     will-change: auto;
+  }
+
+  .detent-sheet-panel {
+    height: min(65dvh, 32rem);
+    transition: none;
   }
 
   .dialog-sheet-panel--centered {

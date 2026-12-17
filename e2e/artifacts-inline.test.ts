@@ -703,6 +703,58 @@ describe("E2E: inline rich artifact previews and full-screen viewer", () => {
         expect(indexMetrics?.docScrollWidth).toBeLessThanOrEqual(indexMetrics?.innerWidth ?? 0);
         expect(indexMetrics?.panelRight).toBeLessThanOrEqual(indexMetrics?.innerWidth ?? 0);
 
+        // Mobile ArtifactIndexSheet opens at a stable default detent (~58dvh), expands to ~90dvh
+        // via its top drag handle, and never shrinks to content height when filtering to 0 rows.
+        const initialHeight = await page.evaluate(
+          () =>
+            document
+              .querySelector<HTMLElement>('[data-testid="artifact-index"] > div')
+              ?.getBoundingClientRect().height ?? 0,
+        );
+        expect(initialHeight).toBeGreaterThan(450);
+        expect(initialHeight).toBeLessThan(530);
+        expect(await indexSheet.getAttribute("data-sheet-detent")).toBe("default");
+
+        // Tapping the top drag handle expands to ~90dvh and tapping again collapses to ~58dvh.
+        const handleBtn = indexSheet.locator('[data-testid="artifact-index-handle"]');
+        await handleBtn.click();
+        expect(await indexSheet.getAttribute("data-sheet-detent")).toBe("expanded");
+        await page.waitForFunction(
+          () =>
+            (document
+              .querySelector<HTMLElement>('[data-testid="artifact-index"] > div')
+              ?.getBoundingClientRect().height ?? 0) > 700,
+          { timeout: 3000 },
+        );
+        await handleBtn.click();
+        expect(await indexSheet.getAttribute("data-sheet-detent")).toBe("default");
+        await page.waitForFunction(
+          () =>
+            (document
+              .querySelector<HTMLElement>('[data-testid="artifact-index"] > div')
+              ?.getBoundingClientRect().height ?? 0) < 540,
+          { timeout: 3000 },
+        );
+
+        // Focusing/filtering on coarse pointer auto-expands; collapsing back to default while
+        // filtered to 0 rows keeps the exact same default height (zero vertical jump).
+        const filterInput = indexSheet.locator('[data-testid="artifact-index-filter"]');
+        await filterInput.fill("zzzz-no-match");
+        expect(await indexSheet.getAttribute("data-sheet-detent")).toBe("expanded");
+        await handleBtn.click();
+        expect(await indexSheet.getAttribute("data-sheet-detent")).toBe("default");
+        await page.waitForFunction(
+          (target) =>
+            Math.abs(
+              (document
+                .querySelector<HTMLElement>('[data-testid="artifact-index"] > div')
+                ?.getBoundingClientRect().height ?? 0) - target,
+            ) < 4,
+          initialHeight,
+          { timeout: 3000 },
+        );
+        await filterInput.fill("");
+
         // Open JSON artifact from index into mobile bottom sheet.
         await indexSheet.locator('[data-testid="artifact-index-open"]').click();
         await indexSheet.waitFor({ state: "detached" });
