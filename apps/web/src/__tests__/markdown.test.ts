@@ -119,6 +119,58 @@ describe("Markdown lists, task lists, callouts, and tables", () => {
     expect(html).toContain("Deep bullet");
   });
 
+  test("splits tight lists, blockquotes, and tables adjacent to paragraphs without blank lines", () => {
+    const tightBullets = [
+      "Pick option A when:",
+      "* First reason.",
+      "* Second reason.",
+      "Closing line.",
+    ].join("\n");
+    const bulletBlocks = splitMarkdownBlocks(tightBullets).map(parseMarkdownBlock);
+    expect(bulletBlocks.map((b) => b.type)).toEqual(["paragraph", "list", "paragraph"]);
+    if (bulletBlocks[1]?.type === "list") {
+      expect(bulletBlocks[1].ordered).toBe(false);
+      expect(bulletBlocks[1].items).toHaveLength(2);
+    }
+    const bulletHtml = renderMd(tightBullets);
+    expect(bulletHtml).toContain("<ul");
+    expect(bulletHtml).toContain("<li");
+    expect(bulletHtml).not.toContain("* First reason.");
+
+    // Ordered list starting at 1 interrupts a paragraph; non-1 year/number does not.
+    const tightOrdered = "Steps:\n1. First\n2. Second";
+    expect(splitMarkdownBlocks(tightOrdered).map((b) => parseMarkdownBlock(b).type)).toEqual([
+      "paragraph",
+      "list",
+    ]);
+    const yearWrap = "Released in\n1999. Still works.";
+    expect(splitMarkdownBlocks(yearWrap).map((b) => parseMarkdownBlock(b).type)).toEqual([
+      "paragraph",
+    ]);
+
+    // Switching list type, blockquote, and pipe table without blank lines.
+    const mixed = [
+      "- Bullet A",
+      "1. Numbered 1",
+      "Note:",
+      "> Quoted line",
+      "After quote",
+      "| Col A | Col B |",
+      "| --- | --- |",
+      "| 1 | 2 |",
+      "After table",
+    ].join("\n");
+    expect(splitMarkdownBlocks(mixed).map((b) => parseMarkdownBlock(b).type)).toEqual([
+      "list",
+      "list",
+      "paragraph",
+      "blockquote",
+      "paragraph",
+      "table",
+      "paragraph",
+    ]);
+  });
+
   test("parses and renders GFM task lists and enforces HTML/image sanitization inside items", () => {
     const md = [
       "- [ ] Open task <script>alert(1)</script>",

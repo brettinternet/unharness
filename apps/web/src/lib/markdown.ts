@@ -233,7 +233,8 @@ export function splitMarkdownBlocks(markdown: string): string[] {
     current = [];
   };
 
-  for (const line of lines) {
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i] ?? "";
     if (detailsDepth > 0) {
       current.push(line);
       if (fenceChar !== null) {
@@ -325,6 +326,48 @@ export function splitMarkdownBlocks(markdown: string): string[] {
       flush();
       blocks.push(line.trim());
       continue;
+    }
+
+    if (current.length > 0) {
+      const currentFirst = current[0] ?? "";
+      const currentIsQuote = /^ {0,3}>/.test(currentFirst);
+      const currentListMarker = currentIsQuote ? null : parseListMarker(currentFirst);
+      const currentIsList = currentListMarker !== null && currentListMarker.indent <= 3;
+      const currentIsTable =
+        current.length >= 2 && currentFirst.includes("|") && isTableSeparator(current[1] ?? "");
+
+      if (currentIsQuote) {
+        if (!/^ {0,3}>/.test(line)) {
+          flush();
+        }
+      } else if (currentIsList && currentListMarker) {
+        const lineMarker = parseListMarker(line);
+        const continuesList = lineMarker
+          ? lineMarker.indent > currentListMarker.indent ||
+            (lineMarker.indent === currentListMarker.indent &&
+              lineMarker.ordered === currentListMarker.ordered)
+          : countIndent(/^[ \t]*/.exec(line)?.[0] ?? "") > currentListMarker.indent;
+        if (!continuesList) {
+          flush();
+        }
+      } else if (currentIsTable) {
+        if (!line.includes("|")) {
+          flush();
+        }
+      } else {
+        const lineMarker = parseListMarker(line);
+        const startsList =
+          lineMarker !== null &&
+          lineMarker.indent <= 3 &&
+          lineMarker.content.trim().length > 0 &&
+          (!lineMarker.ordered || lineMarker.start === 1);
+        const startsQuote = /^ {0,3}>/.test(line);
+        const startsTable =
+          line.includes("|") && i + 1 < lines.length && isTableSeparator(lines[i + 1] ?? "");
+        if (startsList || startsQuote || startsTable) {
+          flush();
+        }
+      }
     }
 
     current.push(line);
