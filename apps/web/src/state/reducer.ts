@@ -15,6 +15,8 @@ import {
   type SessionSnapshotEvent,
   type SessionSummary,
 } from "@unharness/protocol";
+import { seedLocalArtifact } from "../lib/artifact-helpers";
+import { base64ToBytes } from "../lib/attachment-helpers";
 
 export type ConnectionState = "live" | "reconnecting" | "unreachable";
 
@@ -97,6 +99,7 @@ export type LiveDeltaItem =
   | { kind: "tool_progress"; tool_call_id: string; run_id?: string; text: string };
 
 export interface ReducibleBackendState {
+  backendId?: string;
   activeSessionId: string;
   sessionsLoaded?: boolean;
   sessions: Record<string, SessionSummary>;
@@ -357,6 +360,7 @@ export function applyDurableEventToThread(
   thread: ThreadState,
   envelope: DurableEventEnvelope,
   epoch: string | null = thread.epoch,
+  backendId?: string,
 ): ThreadState {
   let base = thread;
 
@@ -396,13 +400,72 @@ export function applyDurableEventToThread(
         drafts = omitKey(drafts, msgId);
       }
       if (optimisticMessages.length > 0 && (idemKey !== undefined || msgId !== undefined)) {
-        const filtered = optimisticMessages.filter(
-          (opt) =>
-            (idemKey === undefined || opt.idempotencyKey !== idemKey) &&
-            (msgId === undefined || opt.messageId !== msgId),
-        );
-        if (filtered.length !== optimisticMessages.length) {
+        const matched: OptimisticMessage[] = [];
+        const filtered: OptimisticMessage[] = [];
+        for (const opt of optimisticMessages) {
+          const isMatch =
+            (idemKey !== undefined && opt.idempotencyKey === idemKey) ||
+            (msgId !== undefined && opt.messageId === msgId);
+          if (isMatch) {
+            matched.push(opt);
+          } else {
+            filtered.push(opt);
+          }
+        }
+        if (matched.length > 0) {
           optimisticMessages = filtered;
+          if (backendId !== undefined && "parts" in data && Array.isArray(data.parts)) {
+            const artifactIds = data.parts
+              .filter(
+                (p): p is { type: "artifact"; artifact_id: string } =>
+                  typeof p === "object" &&
+                  p !== null &&
+                  p.type === "artifact" &&
+                  "artifact_id" in p &&
+                  typeof p.artifact_id === "string",
+              )
+              .map((p) => p.artifact_id);
+            const localAttachments = matched.flatMap((opt) => opt.attachments ?? []);
+            if (artifactIds.length > 0 && localAttachments.length > 0) {
+              const titleByArtifactId = new Map<string, string>();
+              for (const ev of base.events) {
+                if (
+                  ev.event === "artifact.created" &&
+                  "artifact_id" in ev.data &&
+                  typeof ev.data.artifact_id === "string" &&
+                  "title" in ev.data &&
+                  typeof ev.data.title === "string"
+                ) {
+                  titleByArtifactId.set(ev.data.artifact_id, ev.data.title);
+                }
+              }
+              const used = new Set<number>();
+              for (let idx = 0; idx < artifactIds.length; idx += 1) {
+                const artifactId = artifactIds[idx];
+                if (!artifactId) continue;
+                const expectedTitle = titleByArtifactId.get(artifactId);
+                let attIdx = -1;
+                if (expectedTitle !== undefined) {
+                  attIdx = localAttachments.findIndex(
+                    (att, i) => !used.has(i) && att.name === expectedTitle,
+                  );
+                }
+                if (attIdx === -1 && idx < localAttachments.length && !used.has(idx)) {
+                  attIdx = idx;
+                }
+                if (attIdx === -1) continue;
+                used.add(attIdx);
+                const att = localAttachments[attIdx];
+                if (!att) continue;
+                try {
+                  const bytes = base64ToBytes(att.data);
+                  seedLocalArtifact(backendId, artifactId, bytes, att.mime_type);
+                } catch {
+                  // Ignore malformed base64; viewer will fall back to network fetch.
+                }
+              }
+            }
+          }
         }
       }
       break;
@@ -644,7 +707,7 @@ function applySessionSnapshot<T extends ReducibleBackendState>(
         };
 
   for (const envelope of snapshot.events) {
-    nextThread = applyDurableEventToThread(nextThread, envelope, snapshot.epoch);
+    nextThread = applyDurableEventToThread(nextThread, envelope, snapshot.epoch, backend.backendId);
   }
 
   const authoritativeLastSeq = Math.max(nextThread.lastSeq, snapshot.last_seq);
@@ -720,6 +783,7 @@ function applySessionStreamEvent<T extends ReducibleBackendState>(
       existing,
       { event: event.event, data: event.data } as DurableEventEnvelope,
       epoch ?? existing.epoch,
+      backend.backendId,
     );
 
     // Deduplicated no-op.

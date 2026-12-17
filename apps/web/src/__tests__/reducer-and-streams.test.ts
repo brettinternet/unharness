@@ -38,6 +38,7 @@ function makeBackendState(overrides: Partial<BackendState> = {}): BackendState {
     commands: [],
     defaultBusyMode: "steer",
     maxAttachmentBytes: null,
+    acceptedAttachmentTypes: null,
     connectionState: "live",
     activeSessionId: "main",
     pinnedSessionIds: [],

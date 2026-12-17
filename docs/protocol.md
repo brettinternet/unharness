@@ -57,7 +57,8 @@ Design lineage:
   duplicate messages or approvals. `POST /push/subscriptions` is idempotent by `(device_id, endpoint)`.
 - **Errors:** RFC 9457 Problem Details (`application/problem+json`) with a stable `code`:
   `unauthorized`, `forbidden`, `not_found`, `invalid_request`, `pairing_invalid`, `run_active`,
-  `question_closed`, `capability_unsupported`, `payload_too_large`, `rate_limited`.
+  `question_closed`, `capability_unsupported`, `payload_too_large`, `unsupported_media_type`,
+  `rate_limited`.
 - **Time and IDs:** Timestamps are RFC 3339 UTC. IDs are opaque strings.
 - **Forward compatibility:** Clients MUST ignore event types and fields they do not recognize, and
   servers MUST ignore unrecognized request fields. Anything a client must understand to stay correct
@@ -109,6 +110,7 @@ Backends declare what they support; the client hides controls for anything absen
     "display_name": "Personal Assistant",
     "default_busy_mode": "steer",
     "max_attachment_bytes": 10485760,
+    "accepted_attachment_types": ["image/*", "application/pdf", "text/*"],
     "scopes": ["read", "send", "approve"],
     "commands": [
         { "name": "status", "description": "Show agent status" },
@@ -143,6 +145,10 @@ Backends declare what they support; the client hides controls for anything absen
 ```
 
 `scopes` are those of the calling credential (§2.1). `commands` are optional (§4).
+`accepted_attachment_types` is optional: when present, it lists the MIME types or wildcard patterns
+(such as `image/*`, `application/pdf`, `text/*`, or `*/*`) that the backend accepts on message
+attachments; when absent, the backend accepts any type. An empty array `[]` indicates no
+attachments are accepted.
 
 All multi-agent session capabilities (`create_session` options object, `rename_session`,
 `archive_session`, `session_options`, `plans`, `wait_status`) are additive and optional: a backend
@@ -407,7 +413,15 @@ another way (for example `telegram` during a cutover).
   bypass busy `mode` checks and MUST NOT fail with `409 run_active` even when `steer: false` and
   `follow_up: false`.
 - `attachments` are inline base64, bounded by `max_attachment_bytes` (decoded binary size per
-  attachment; servers enforce a bounded total request size and return `413 payload_too_large`).
+  attachment; servers enforce a bounded total request size and return `413 payload_too_large`). If
+  a backend cannot use an attachment's MIME type (for example when it does not match
+  `accepted_attachment_types`), it MUST reject the message with `415 unsupported_media_type`
+  instead of silently dropping the file.
+- For each accepted attachment, the backend stores the decoded bytes as a session artifact (with
+  `title` set to the original file `name`, `message_id` set to the echoed user `message_id`, and
+  `kind` mapped from `mime_type` per §7), emits a durable `artifact.created` event before the user
+  `message.created`, and includes `{"type": "artifact", "artifact_id": "..."}` in the echoed user
+  `message.created` `parts[]` so every connected device and reload sees the sent attachments.
 - `client_context` is advisory so agents can adapt: shorter answers on mobile or after voice input,
   the user's local time, and whether content arrived through a share sheet (`input: "share"`).
 
@@ -635,6 +649,19 @@ the session stream and `GET /events`; later answers return `409 question_closed`
 the user will send elsewhere; its optional `draft` field (`{"channel": "email" | "sms" | "other",
 "to"?: "...", "subject"?: "..."}`) lets the client offer a prefilled hand-off. `inline_preview` is
 at most 4 KiB.
+
+When storing user message attachments as artifacts, backends map the normalized `mime_type` (lower-
+cased, without parameters) to `ArtifactKind` as follows:
+
+- `image/svg+xml` → `svg`
+- other `image/*` → `image`
+- `text/markdown`, `text/x-markdown` → `markdown`
+- `text/html`, `application/xhtml+xml` → `html`
+- `text/x-diff`, `text/x-patch` → `diff`
+- `application/json`, `*/*+json` → `json`
+- all other types (including `text/plain`, `text/csv`, `application/pdf`, archives, audio/video,
+  and `application/octet-stream`) → `text` (non-text/binary MIME types omit `inline_preview` and
+  render in clients via a safe binary metadata and Blob download card rather than UTF-8 decoding).
 
 A `card` artifact carries structured, declarative UI JSON (`mime_type:
 "application/vnd.unharness.card+json"`, validated by `CardArtifactSchema` with `version: 1`,

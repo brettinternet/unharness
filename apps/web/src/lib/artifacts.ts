@@ -7,7 +7,7 @@ import {
   USP_BASE_PATH,
 } from "@unharness/protocol";
 import { type FetchLike, UspApiError } from "./api";
-import { registerArtifactCachePurger } from "./artifact-helpers";
+import { getLocalSeededArtifact, registerArtifactCachePurger } from "./artifact-helpers";
 import type { ArtifactRef } from "./timeline";
 
 export {
@@ -262,6 +262,24 @@ export async function fetchArtifactBody(
       existing.immutable || (existing.expiresAt !== null && nowMs < existing.expiresAt);
     if (isFresh) {
       return { entry: existing, source: "cache" };
+    }
+  }
+
+  if (!existing && !options.forceRevalidate) {
+    const localSeeded = getLocalSeededArtifact(backendId, artifactId);
+    if (localSeeded) {
+      const entry: CachedArtifactBody = {
+        backendId,
+        artifactId,
+        etag: null,
+        mimeType: localSeeded.mimeType,
+        bytes: localSeeded.bytes,
+        fetchedAt: localSeeded.seededAt,
+        expiresAt: null,
+        immutable: true,
+        noCache: false,
+      };
+      return { entry, source: "cache" };
     }
   }
 

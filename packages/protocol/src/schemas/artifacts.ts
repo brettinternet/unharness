@@ -54,4 +54,53 @@ export const TranscribeResponseSchema = z.looseObject({
 });
 export type TranscribeResponse = z.infer<typeof TranscribeResponseSchema>;
 
+function normalizeMimeType(mimeType: string): string {
+  return mimeType.split(";")[0]?.trim().toLowerCase() ?? "";
+}
+
+/**
+ * Canonical MIME-to-`ArtifactKind` mapping for user message attachments stored as artifacts.
+ * Non-image binary attachments (such as PDFs and archives) map to `"text"` and rely on
+ * `mime_type` for client binary metadata/download rendering (`BinaryArtifactCard`).
+ */
+export function attachmentMimeToArtifactKind(mimeType: string): ArtifactKind {
+  const normalized = normalizeMimeType(mimeType);
+  if (normalized === "image/svg+xml") return "svg";
+  if (normalized.startsWith("image/")) return "image";
+  if (normalized === "text/markdown" || normalized === "text/x-markdown") return "markdown";
+  if (normalized === "text/html" || normalized === "application/xhtml+xml") return "html";
+  if (normalized === "text/x-diff" || normalized === "text/x-patch") return "diff";
+  if (normalized === "application/json" || normalized.endsWith("+json")) return "json";
+  return "text";
+}
+
+/**
+ * Check whether an attachment MIME type matches a backend's `accepted_attachment_types` list.
+ * When `acceptedTypes` is absent (`undefined` or `null`), every MIME type is accepted.
+ */
+export function isAcceptedAttachmentType(
+  mimeType: string,
+  acceptedTypes: readonly string[] | null | undefined,
+): boolean {
+  if (acceptedTypes === undefined || acceptedTypes === null) {
+    return true;
+  }
+  const normalized = normalizeMimeType(mimeType);
+  const slashIdx = normalized.indexOf("/");
+  if (slashIdx <= 0 || slashIdx === normalized.length - 1) {
+    return false;
+  }
+  const type = normalized.slice(0, slashIdx);
+  for (const rawPattern of acceptedTypes) {
+    const pattern = normalizeMimeType(rawPattern);
+    if (pattern === "*/*") return true;
+    if (pattern.endsWith("/*")) {
+      if (type === pattern.slice(0, -2)) return true;
+    } else if (pattern === normalized) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export * from "./card";

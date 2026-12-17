@@ -8,6 +8,7 @@ import {
   generateUuidV7,
   HistoryQuerySchema,
   type InfoResponse,
+  isAcceptedAttachmentType,
   MessageFeedbackRequestSchema,
   PairRequestSchema,
   type PairResponse,
@@ -132,6 +133,8 @@ export interface ReferenceServerOptions {
   displayName?: string;
   defaultBusyMode?: BusyMode;
   maxAttachmentBytes?: number;
+  /** Optional list of accepted attachment MIME patterns advertised in `GET /info`. Absent means any type. */
+  acceptedAttachmentTypes?: readonly string[];
   /** Additional exact allowed origins for cookie-auth CSRF checks and CORS. */
   allowedOrigins?: readonly string[];
   /** Cookie options (defaults to `HttpOnly; Secure; SameSite=Strict`). */
@@ -297,6 +300,10 @@ export async function startReferenceServer(
   const displayName = options.displayName ?? DEFAULT_DISPLAY_NAME;
   const defaultBusyMode: BusyMode = options.defaultBusyMode ?? "steer";
   const maxAttachmentBytes = options.maxAttachmentBytes ?? DEFAULT_MAX_ATTACHMENT_BYTES;
+  const acceptedAttachmentTypes =
+    options.acceptedAttachmentTypes !== undefined
+      ? [...options.acceptedAttachmentTypes]
+      : undefined;
   const maxRequestBytes = Math.max(maxAttachmentBytes * 2, 1024 * 1024);
   const cookieOptions: CookieOptions = options.cookie ?? {};
   const webDistDir =
@@ -675,6 +682,9 @@ export async function startReferenceServer(
         display_name: displayName,
         default_busy_mode: defaultBusyMode,
         max_attachment_bytes: maxAttachmentBytes,
+        ...(acceptedAttachmentTypes !== undefined
+          ? { accepted_attachment_types: [...acceptedAttachmentTypes] }
+          : {}),
         scopes: [...auth.device.scopes],
         commands: [...REFERENCE_COMMANDS],
         capabilities: {
@@ -852,7 +862,7 @@ export async function startReferenceServer(
           idempotencyKey: req.idempotency_key,
         },
         req,
-        () => {
+        async () => {
           const sessionId = `sess_${randomBase64Url(9)}`;
           const defaultTitle =
             selectedAgent && selectedContextLabel
@@ -895,7 +905,7 @@ export async function startReferenceServer(
           });
 
           if (trimmedInitialMessage.length > 0) {
-            simulator.handleSendMessage(
+            await simulator.handleSendMessage(
               log,
               {
                 idempotency_key: generateUuidV7(),
@@ -1515,6 +1525,11 @@ export async function startReferenceServer(
             if (decodedSize > maxAttachmentBytes) {
               return problemResponse(413, "payload_too_large", {
                 detail: `Attachment "${attachment.name}" exceeds max_attachment_bytes (${maxAttachmentBytes})`,
+              });
+            }
+            if (!isAcceptedAttachmentType(attachment.mime_type, acceptedAttachmentTypes)) {
+              return problemResponse(415, "unsupported_media_type", {
+                detail: `Attachment "${attachment.name}" (${attachment.mime_type}) is not an accepted attachment type`,
               });
             }
           }

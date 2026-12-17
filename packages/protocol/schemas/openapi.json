@@ -1725,6 +1725,16 @@
                 }
               }
             }
+          },
+          "415": {
+            "description": "Attachment MIME type is not accepted by this backend",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
           }
         }
       }
@@ -2281,6 +2291,16 @@
           },
           "413": {
             "description": "Attachment or request payload too large",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Attachment MIME type is not accepted by this backend",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2905,6 +2925,7 @@
               "question_closed",
               "capability_unsupported",
               "payload_too_large",
+              "unsupported_media_type",
               "rate_limited"
             ]
           }
@@ -4372,6 +4393,13 @@
             "minimum": 0,
             "maximum": 9007199254740991
           },
+          "accepted_attachment_types": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^(\\*\\/\\*|[a-z0-9!#$&^_.+-]+\\/(\\*|[a-z0-9!#$&^_.+-]+))$"
+            }
+          },
           "scopes": {
             "type": "array",
             "items": {
@@ -5109,6 +5137,7 @@
                   "question_closed",
                   "capability_unsupported",
                   "payload_too_large",
+                  "unsupported_media_type",
                   "rate_limited"
                 ]
               },

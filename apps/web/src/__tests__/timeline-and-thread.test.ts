@@ -1637,6 +1637,7 @@ describe("activity outcome chips and thinking visibility", () => {
           commands: [],
           defaultBusyMode: "steer",
           maxAttachmentBytes: null,
+          acceptedAttachmentTypes: null,
           activeSessionId: "main",
           connectionState: "live",
           pinnedSessionIds: [],

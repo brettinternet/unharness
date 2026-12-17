@@ -25,6 +25,7 @@ import {
   extractFilesFromDataTransfer,
   toProtocolAttachments,
   validateAttachmentsLimit,
+  validateAttachmentsType,
 } from "../lib/attachment-helpers";
 import { createSwipeHandlers } from "../lib/gestures";
 import type { RecoveredQueuedMessage } from "../lib/queued-followups";
@@ -211,7 +212,11 @@ export function Composer({
       if (!canSend || files.length === 0) return;
       return enqueueAttachmentWork(backend.backendId, sessionId, async () => {
         const { processAttachmentFiles } = await import("../lib/attachments");
-        const result = await processAttachmentFiles(files, backend.maxAttachmentBytes);
+        const result = await processAttachmentFiles(
+          files,
+          backend.maxAttachmentBytes,
+          backend.acceptedAttachmentTypes,
+        );
         if (result.accepted.length > 0) {
           addComposerAttachments(backend.backendId, sessionId, result.accepted);
         }
@@ -228,6 +233,7 @@ export function Composer({
     },
     [
       addComposerAttachments,
+      backend.acceptedAttachmentTypes,
       backend.backendId,
       backend.maxAttachmentBytes,
       canSend,
@@ -294,6 +300,18 @@ export function Composer({
       if (!canSend) return;
 
       if (outgoingAttachments.length > 0) {
+        const unacceptedTypes = validateAttachmentsType(
+          outgoingAttachments,
+          backend.acceptedAttachmentTypes,
+        );
+        if (unacceptedTypes.length > 0) {
+          setComposerError(
+            backend.backendId,
+            sessionId,
+            unacceptedTypes.map((r) => r.reason).join("; "),
+          );
+          return;
+        }
         const overLimit = validateAttachmentsLimit(outgoingAttachments, backend.maxAttachmentBytes);
         if (overLimit.length > 0) {
           setComposerError(backend.backendId, sessionId, overLimit.map((r) => r.reason).join("; "));
@@ -358,6 +376,7 @@ export function Composer({
     [
       applyDraft,
       attachments,
+      backend.acceptedAttachmentTypes,
       backend.backendId,
       backend.maxAttachmentBytes,
       backend.origin,
@@ -604,6 +623,11 @@ export function Composer({
           ref={fileInputRef}
           type="file"
           multiple
+          accept={
+            backend.acceptedAttachmentTypes && backend.acceptedAttachmentTypes.length > 0
+              ? backend.acceptedAttachmentTypes.join(",")
+              : undefined
+          }
           aria-hidden="true"
           tabIndex={-1}
           data-testid="attachment-file-input"

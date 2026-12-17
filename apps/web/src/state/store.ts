@@ -67,6 +67,7 @@ export interface BackendState {
   commands: CommandInfo[];
   defaultBusyMode: BusyMode;
   maxAttachmentBytes: number | null;
+  acceptedAttachmentTypes: string[] | null;
   connectionState: ConnectionState;
   activeSessionId: string;
   sessionsLoaded?: boolean;
@@ -313,6 +314,10 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         commands: record.commands,
         defaultBusyMode: record.defaultBusyMode,
         maxAttachmentBytes: record.maxAttachmentBytes ?? existing?.maxAttachmentBytes ?? null,
+        acceptedAttachmentTypes:
+          record.acceptedAttachmentTypes !== undefined
+            ? record.acceptedAttachmentTypes
+            : (existing?.acceptedAttachmentTypes ?? null),
         connectionState,
         activeSessionId,
         sessionsLoaded: existing?.sessionsLoaded ?? false,
@@ -382,6 +387,8 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       commands: info.commands ?? [],
       defaultBusyMode: info.default_busy_mode ?? "steer",
       maxAttachmentBytes: info.max_attachment_bytes ?? null,
+      acceptedAttachmentTypes:
+        info.accepted_attachment_types !== undefined ? [...info.accepted_attachment_types] : null,
       connectionState: options?.connectionState ?? existing?.connectionState ?? "live",
       activeSessionId: routeSessionId ?? existing?.activeSessionId ?? DEFAULT_SESSION_ID,
       sessionsLoaded: existing?.sessionsLoaded ?? false,
@@ -836,6 +843,7 @@ export function toPersistedBackendRecord(backend: BackendState): PersistedBacken
     commands: backend.commands,
     defaultBusyMode: backend.defaultBusyMode,
     maxAttachmentBytes: backend.maxAttachmentBytes,
+    acceptedAttachmentTypes: backend.acceptedAttachmentTypes,
     activeSessionId: backend.activeSessionId,
     pinnedSessionIds: backend.pinnedSessionIds,
     updatedAt: new Date().toISOString(),

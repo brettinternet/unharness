@@ -13,6 +13,7 @@ const DEFAULT_TITLES: Record<ErrorCode, string> = {
   question_closed: "Question Closed",
   capability_unsupported: "Capability Unsupported",
   payload_too_large: "Payload Too Large",
+  unsupported_media_type: "Unsupported Media Type",
   rate_limited: "Rate Limited",
 };
 

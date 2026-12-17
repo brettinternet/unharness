@@ -72,8 +72,13 @@ export function buildClientContext(input: ClientContext["input"] = "text"): Clie
   return ctx;
 }
 
-function isPayloadTooLargeError(err: UspApiError): boolean {
-  return err.status === 413 || err.code === "payload_too_large";
+function isRestorableAttachmentError(err: UspApiError): boolean {
+  return (
+    err.status === 413 ||
+    err.code === "payload_too_large" ||
+    err.status === 415 ||
+    err.code === "unsupported_media_type"
+  );
 }
 
 function isPermanentClientError(err: UspApiError): boolean {
@@ -143,7 +148,7 @@ async function deliverOutboxRecord(
         options.onUnauthorized?.();
         return "unauthorized";
       }
-      if (isPayloadTooLargeError(err)) {
+      if (isRestorableAttachmentError(err)) {
         inMemoryOutbox.delete(key);
         await deletePersistedOutboxItem(record.backendId, record.idempotencyKey);
         const latest = useAppStore.getState();
@@ -161,11 +166,11 @@ async function deliverOutboxRecord(
             restoreComposerAttachments(record.attachments),
           );
         }
-        latest.setComposerError(
-          record.backendId,
-          record.sessionId,
-          err.message || "Attachments exceed the server payload limit",
-        );
+        const fallbackMessage =
+          err.status === 415 || err.code === "unsupported_media_type"
+            ? "Attachment type is not accepted by this backend"
+            : "Attachments exceed the server payload limit";
+        latest.setComposerError(record.backendId, record.sessionId, err.message || fallbackMessage);
         return "failed";
       }
       if (isPermanentClientError(err)) {
@@ -378,6 +383,7 @@ export function flushOutboxForBackend(
                     sessionId: thread.sessionId,
                     idempotencyKey: opt.idempotencyKey,
                     text: opt.text,
+                    attachments: opt.attachments,
                     mode: opt.mode,
                     replyTo: opt.replyTo,
                     optionId: opt.optionId,
@@ -414,6 +420,7 @@ export function flushOutboxForBackend(
             sessionId: rec.sessionId,
             text: rec.text,
             attachmentNames: rec.attachments?.map((a) => a.name),
+            attachments: rec.attachments,
             mode: rec.mode,
             replyTo: rec.replyTo,
             optionId: rec.optionId,

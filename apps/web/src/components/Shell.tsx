@@ -330,6 +330,7 @@ export function Shell({
     canRead,
     canSend,
     maxAttachmentBytes: backend.maxAttachmentBytes,
+    acceptedAttachmentTypes: backend.acceptedAttachmentTypes,
     settingsOpen,
     totalNeedsYouCount,
     totalUnreadCount,
