@@ -183,3 +183,27 @@ export function hasFilesInDataTransfer(dt: DataTransfer | null | undefined): boo
   }
   return false;
 }
+
+const attachmentQueueBySession = new Map<string, Promise<void>>();
+
+/**
+ * Serializes async attachment processing per `(backendId, sessionId)` across
+ * picker, camera, clipboard paste, drag-and-drop, and Web Share Target so
+ * concurrent file additions always land in input order.
+ */
+export function enqueueAttachmentWork(
+  backendId: string,
+  sessionId: string,
+  task: () => Promise<void>,
+): Promise<void> {
+  const key = `${backendId}\0${sessionId}`;
+  const prev = attachmentQueueBySession.get(key) ?? Promise.resolve();
+  const next = prev.then(task, task);
+  const cleanup = next.finally(() => {
+    if (attachmentQueueBySession.get(key) === cleanup) {
+      attachmentQueueBySession.delete(key);
+    }
+  });
+  attachmentQueueBySession.set(key, cleanup);
+  return next;
+}

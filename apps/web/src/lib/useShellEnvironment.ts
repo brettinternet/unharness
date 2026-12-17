@@ -1,7 +1,11 @@
 import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { DrawerDragHandle } from "../components/SessionDrawer";
 import { useAppStore } from "../state/store";
-import { extractFilesFromDataTransfer, hasFilesInDataTransfer } from "./attachment-helpers";
+import {
+  enqueueAttachmentWork,
+  extractFilesFromDataTransfer,
+  hasFilesInDataTransfer,
+} from "./attachment-helpers";
 import type { DesktopAttentionBadgeManager } from "./attention";
 import {
   attachStandaloneEdgeSwipeGuard,
@@ -216,23 +220,25 @@ export function useShellEnvironment({
   }, []);
 
   const handleAttachDroppedFiles = useCallback(
-    async (files: File[]) => {
+    (files: File[]) => {
       if (!canSend || files.length === 0) return;
-      const store = useAppStore.getState();
-      const { processAttachmentFiles } = await import("./attachments");
-      const result = await processAttachmentFiles(files, maxAttachmentBytes);
-      if (result.accepted.length > 0) {
-        store.addComposerAttachments(backendId, sessionId, result.accepted);
-      }
-      if (result.rejected.length > 0) {
-        store.setComposerError(
-          backendId,
-          sessionId,
-          result.rejected.map((r) => r.reason).join("; "),
-        );
-      } else if (result.accepted.length > 0) {
-        store.setComposerError(backendId, sessionId, null);
-      }
+      return enqueueAttachmentWork(backendId, sessionId, async () => {
+        const store = useAppStore.getState();
+        const { processAttachmentFiles } = await import("./attachments");
+        const result = await processAttachmentFiles(files, maxAttachmentBytes);
+        if (result.accepted.length > 0) {
+          store.addComposerAttachments(backendId, sessionId, result.accepted);
+        }
+        if (result.rejected.length > 0) {
+          store.setComposerError(
+            backendId,
+            sessionId,
+            result.rejected.map((r) => r.reason).join("; "),
+          );
+        } else if (result.accepted.length > 0) {
+          store.setComposerError(backendId, sessionId, null);
+        }
+      });
     },
     [backendId, canSend, maxAttachmentBytes, sessionId],
   );

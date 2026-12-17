@@ -21,6 +21,7 @@ import {
 import { UspApiError } from "../lib/api";
 import {
   type ComposerAttachment,
+  enqueueAttachmentWork,
   extractFilesFromDataTransfer,
   toProtocolAttachments,
   validateAttachmentsLimit,
@@ -98,7 +99,6 @@ export function Composer({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const stopBusyRef = useRef(false);
-  const fileQueueRef = useRef<Promise<void>>(Promise.resolve());
 
   const [stopBusy, setStopBusy] = useState(false);
   const [paletteDismissed, setPaletteDismissed] = useState(false);
@@ -201,7 +201,7 @@ export function Composer({
   const handleFiles = useCallback(
     (files: File[]) => {
       if (!canSend || files.length === 0) return;
-      const run = async () => {
+      return enqueueAttachmentWork(backend.backendId, sessionId, async () => {
         const { processAttachmentFiles } = await import("../lib/attachments");
         const result = await processAttachmentFiles(files, backend.maxAttachmentBytes);
         if (result.accepted.length > 0) {
@@ -216,9 +216,7 @@ export function Composer({
         } else if (result.accepted.length > 0) {
           setComposerError(backend.backendId, sessionId, null);
         }
-      };
-      fileQueueRef.current = fileQueueRef.current.then(run, run);
-      return fileQueueRef.current;
+      });
     },
     [
       addComposerAttachments,

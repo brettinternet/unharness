@@ -99,6 +99,7 @@ export async function withScenario<T>(
 
   const context = await browser.newContext({
     viewport: options.viewport ?? { width: 1024, height: 700 },
+    timezoneId: Intl.DateTimeFormat().resolvedOptions().timeZone,
   });
   const page = await context.newPage();
 

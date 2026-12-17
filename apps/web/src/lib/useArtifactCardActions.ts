@@ -9,9 +9,15 @@ export function focusComposerAtEnd(deferFocus = false): void {
   const focusAndPlaceCaret = () => {
     const input = document.getElementById("composer-input");
     if (input instanceof HTMLTextAreaElement) {
-      input.focus();
-      const len = input.value.length;
-      input.setSelectionRange(len, len);
+      const alreadyFocused = document.activeElement === input;
+      if (!alreadyFocused) {
+        input.focus();
+      }
+      // Preserve an active range selection (e.g. select-all before typing or deleting).
+      if (!alreadyFocused || input.selectionStart === input.selectionEnd) {
+        const len = input.value.length;
+        input.setSelectionRange(len, len);
+      }
     }
   };
 
