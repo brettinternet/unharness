@@ -1,6 +1,7 @@
 import * as z from "zod/mini";
 import {
   BusyModeSchema,
+  MimeTypePatternSchema,
   NonEmptyStringSchema,
   NonNegativeIntSchema,
   ScopeSchema,
@@ -50,6 +51,7 @@ export const InfoResponseSchema = z.looseObject({
   display_name: NonEmptyStringSchema,
   default_busy_mode: z.optional(BusyModeSchema),
   max_attachment_bytes: z.optional(NonNegativeIntSchema),
+  accepted_attachment_types: z.optional(z.array(MimeTypePatternSchema)),
   scopes: z.array(ScopeSchema),
   commands: z.optional(z.array(CommandInfoSchema)),
   capabilities: CapabilitiesSchema,

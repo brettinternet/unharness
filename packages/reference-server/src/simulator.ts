@@ -4,6 +4,7 @@ import type {
   ArtifactDraft,
   ArtifactKind,
   ArtifactMetadata,
+  Attachment,
   BusyMode,
   CardArtifact,
   CommandInfo,
@@ -23,7 +24,11 @@ import type {
   SessionError,
   StopResponse,
 } from "@unharness/protocol";
-import { CARD_ARTIFACT_MIME_TYPE, MAX_INLINE_PREVIEW_BYTES } from "@unharness/protocol";
+import {
+  attachmentMimeToArtifactKind,
+  CARD_ARTIFACT_MIME_TYPE,
+  MAX_INLINE_PREVIEW_BYTES,
+} from "@unharness/protocol";
 import {
   type CreateApprovalInput,
   type DurableEventPayload,
@@ -401,15 +406,39 @@ export class ReferenceSimulator {
     return request;
   }
 
+  private async storeAttachmentsAsArtifacts(
+    session: SessionEventLog,
+    messageId: string,
+    attachments: readonly Attachment[] | undefined,
+  ): Promise<MessagePart[]> {
+    if (!attachments || attachments.length === 0) {
+      return [];
+    }
+    const artifactParts: MessagePart[] = [];
+    for (const attachment of attachments) {
+      const bytes = Uint8Array.from(Buffer.from(attachment.data, "base64"));
+      const kind = attachmentMimeToArtifactKind(attachment.mime_type);
+      const created = await this.createArtifact(session, {
+        message_id: messageId,
+        kind,
+        title: attachment.name,
+        mime_type: attachment.mime_type,
+        body: bytes,
+      });
+      artifactParts.push({ type: "artifact", artifact_id: created.artifact_id });
+    }
+    return artifactParts;
+  }
+
   /**
    * Handle `POST /usp/v1/sessions/:id/messages`.
    * Supports commands, question answers, idle starts, mid-run `steer`, and `follow_up` queuing.
    */
-  handleSendMessage(
+  async handleSendMessage(
     session: SessionEventLog,
     req: SendMessageRequest,
     deviceId: string,
-  ): SimulatorMessageResult {
+  ): Promise<SimulatorMessageResult> {
     const text = req.text ?? "";
 
     // 1. Intercept listed slash commands regardless of run state (USP §4).
@@ -427,7 +456,7 @@ export class ReferenceSimulator {
 
     // 2. Question answer (bypasses busy mode checks per USP §4 & §6).
     if (req.reply_to !== undefined) {
-      return this.handleQuestionAnswer(session, req, deviceId);
+      return await this.handleQuestionAnswer(session, req, deviceId);
     }
 
     // 3. Normal message: start immediately if idle, else steer or queue.
@@ -437,9 +466,12 @@ export class ReferenceSimulator {
       parts.push({ type: "text", text });
     }
     const attachmentsCount = req.attachments?.length ?? 0;
-    if (parts.length === 0 && attachmentsCount > 0) {
-      parts.push({ type: "text", text: `[Attached ${attachmentsCount} file(s)]` });
-    }
+    const attachmentParts = await this.storeAttachmentsAsArtifacts(
+      session,
+      messageId,
+      req.attachments,
+    );
+    parts.push(...attachmentParts);
 
     const active = this.activeRuns.get(session.id);
     if (active === undefined) {
@@ -598,11 +630,11 @@ export class ReferenceSimulator {
     };
   }
 
-  private handleQuestionAnswer(
+  private async handleQuestionAnswer(
     session: SessionEventLog,
     req: SendMessageRequest,
     deviceId: string,
-  ): SimulatorMessageResult {
+  ): Promise<SimulatorMessageResult> {
     const questionId = req.reply_to;
     if (questionId === undefined) {
       return {
@@ -688,6 +720,17 @@ export class ReferenceSimulator {
     stored.resolved_at = this.nowIso();
     this.store.saveQuestion(stored);
 
+    const answerParts: MessagePart[] = [];
+    if (answerText.length > 0) {
+      answerParts.push({ type: "text", text: answerText });
+    }
+    const attachmentParts = await this.storeAttachmentsAsArtifacts(
+      session,
+      messageId,
+      req.attachments,
+    );
+    answerParts.push(...attachmentParts);
+
     this.appendDurable(session, "message.created", {
       message_id: messageId,
       role: "user",
@@ -696,7 +739,7 @@ export class ReferenceSimulator {
       disposition,
       reply_to: questionId,
       ...(matchedOption !== undefined ? { option_id: matchedOption.id } : {}),
-      parts: [{ type: "text", text: answerText }],
+      parts: answerParts,
     });
 
     this.appendDurable(session, "question.resolved", {

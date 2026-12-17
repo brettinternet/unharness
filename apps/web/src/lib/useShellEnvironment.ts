@@ -32,6 +32,7 @@ export interface UseShellEnvironmentOptions {
   canRead: boolean;
   canSend: boolean;
   maxAttachmentBytes: number | null;
+  acceptedAttachmentTypes: readonly string[] | null;
   settingsOpen: boolean;
   totalNeedsYouCount: number;
   totalUnreadCount: number;
@@ -57,6 +58,7 @@ export function useShellEnvironment({
   canRead,
   canSend,
   maxAttachmentBytes,
+  acceptedAttachmentTypes,
   settingsOpen,
   totalNeedsYouCount,
   totalUnreadCount,
@@ -225,7 +227,11 @@ export function useShellEnvironment({
       return enqueueAttachmentWork(backendId, sessionId, async () => {
         const store = useAppStore.getState();
         const { processAttachmentFiles } = await import("./attachments");
-        const result = await processAttachmentFiles(files, maxAttachmentBytes);
+        const result = await processAttachmentFiles(
+          files,
+          maxAttachmentBytes,
+          acceptedAttachmentTypes,
+        );
         if (result.accepted.length > 0) {
           store.addComposerAttachments(backendId, sessionId, result.accepted);
         }
@@ -240,7 +246,7 @@ export function useShellEnvironment({
         }
       });
     },
-    [backendId, canSend, maxAttachmentBytes, sessionId],
+    [acceptedAttachmentTypes, backendId, canSend, maxAttachmentBytes, sessionId],
   );
 
   // Full-window file drag-and-drop attaches files to the active session composer.

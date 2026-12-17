@@ -1,4 +1,4 @@
-import type { Attachment } from "@unharness/protocol";
+import { type Attachment, isAcceptedAttachmentType } from "@unharness/protocol";
 import { formatByteSize } from "./format";
 
 export interface ComposerAttachment {
@@ -90,6 +90,37 @@ export function formatLimitRejection(
   maxAttachmentBytes: number,
 ): string {
   return `"${name}" (${formatByteSize(byteSize)}) exceeds the ${formatByteSize(maxAttachmentBytes)} limit`;
+}
+
+export function formatTypeRejection(
+  name: string,
+  mimeType: string,
+  acceptedAttachmentTypes: readonly string[],
+): string {
+  if (acceptedAttachmentTypes.length === 0) {
+    return `"${name}" cannot be attached because this backend does not accept file attachments`;
+  }
+  return `"${name}" (${mimeType}) is not an accepted file type (accepted: ${acceptedAttachmentTypes.join(", ")})`;
+}
+
+export function validateAttachmentsType(
+  items: readonly ComposerAttachment[],
+  acceptedAttachmentTypes: readonly string[] | null | undefined,
+): AttachmentRejection[] {
+  if (acceptedAttachmentTypes === null || acceptedAttachmentTypes === undefined) {
+    return [];
+  }
+  const rejected: AttachmentRejection[] = [];
+  for (const item of items) {
+    if (!isAcceptedAttachmentType(item.mimeType, acceptedAttachmentTypes)) {
+      rejected.push({
+        name: item.name,
+        byteSize: item.byteSize,
+        reason: formatTypeRejection(item.name, item.mimeType, acceptedAttachmentTypes),
+      });
+    }
+  }
+  return rejected;
 }
 
 export function validateAttachmentsLimit(

@@ -1,5 +1,12 @@
 import type { RunWait, SessionError } from "@unharness/protocol";
-import { memo, useEffect, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
+import {
+  base64ToBytes,
+  createBlobPreviewUrl,
+  estimateDecodedBase64Bytes,
+  isImageMimeType,
+} from "../lib/attachment-helpers";
+import { formatByteSize } from "../lib/format";
 import {
   formatElapsedSeconds,
   formatSessionErrorLabel,
@@ -236,6 +243,57 @@ export const OptimisticMessageRowView = memo(function OptimisticMessageRowView({
           ? item.disposition
           : null;
 
+  const optimisticAttachments = useMemo(() => {
+    if (!item.attachments || item.attachments.length === 0) {
+      return [];
+    }
+    return item.attachments.map((att, idx) => {
+      const isImage = isImageMimeType(att.mime_type);
+      let previewUrl: string | null = null;
+      let byteSize = estimateDecodedBase64Bytes(att.data);
+      if (isImage) {
+        try {
+          const bytes = base64ToBytes(att.data);
+          byteSize = bytes.byteLength;
+          previewUrl = createBlobPreviewUrl(bytes, att.mime_type);
+        } catch {
+          previewUrl = null;
+        }
+      }
+      return {
+        key: `${att.name}-${idx}`,
+        name: att.name,
+        isImage,
+        previewUrl,
+        byteSize,
+      };
+    });
+  }, [item.attachments]);
+
+  useEffect(() => {
+    return () => {
+      if (typeof URL === "undefined" || typeof URL.revokeObjectURL !== "function") {
+        return;
+      }
+      for (const att of optimisticAttachments) {
+        if (att.previewUrl) {
+          try {
+            URL.revokeObjectURL(att.previewUrl);
+          } catch {
+            // Ignore revoke errors.
+          }
+        }
+      }
+    };
+  }, [optimisticAttachments]);
+
+  const optimisticMedia = optimisticAttachments.filter((att) => att.isImage && att.previewUrl);
+  const optimisticFiles = optimisticAttachments.filter((att) => !(att.isImage && att.previewUrl));
+  const fallbackNames =
+    optimisticAttachments.length === 0 && item.attachmentNames && item.attachmentNames.length > 0
+      ? item.attachmentNames
+      : [];
+
   return (
     <div
       data-row-kind="message"
@@ -247,30 +305,71 @@ export const OptimisticMessageRowView = memo(function OptimisticMessageRowView({
       data-row-key={`opt:${item.idempotencyKey}`}
       className="flex flex-col items-end gap-1"
     >
-      <div
-        className={`max-w-[85%] whitespace-pre-wrap break-words rounded-[1.25rem] rounded-br-[0.375rem] bg-[var(--surface-user-bubble)] px-3.5 py-2 text-base leading-[var(--leading-prose)] text-[var(--text-primary)] ${
-          item.status === "waiting" ? "opacity-75" : ""
-        }`}
-      >
-        {item.text.length > 0 ? <div>{item.text}</div> : null}
-        {item.attachmentNames && item.attachmentNames.length > 0 ? (
-          <div
-            data-testid="optimistic-attachments"
-            className={`flex flex-wrap gap-1.5 text-xs text-[var(--text-secondary)] ${
-              item.text.length > 0 ? "mt-1.5" : ""
-            }`}
-          >
-            {item.attachmentNames.map((name, idx) => (
-              <span
-                key={`${name}-${idx}`}
-                className="rounded-lg bg-[var(--surface-subtle)] px-2 py-0.5 font-medium"
-              >
-                {name}
-              </span>
-            ))}
-          </div>
-        ) : null}
-      </div>
+      {item.text.length > 0 ? (
+        <div
+          className={`max-w-[85%] whitespace-pre-wrap break-words rounded-[1.25rem] rounded-br-[0.375rem] bg-[var(--surface-user-bubble)] px-3.5 py-2 text-base leading-[var(--leading-prose)] text-[var(--text-primary)] ${
+            item.status === "waiting" ? "opacity-75" : ""
+          }`}
+        >
+          <div>{item.text}</div>
+        </div>
+      ) : null}
+      {optimisticAttachments.length > 0 || fallbackNames.length > 0 ? (
+        <div
+          data-testid="optimistic-attachments"
+          className={`flex max-w-[85%] flex-col items-end gap-1.5 ${
+            item.status === "waiting" ? "opacity-75" : ""
+          }`}
+        >
+          {optimisticMedia.length > 0 ? (
+            <div className="flex flex-wrap justify-end gap-1.5">
+              {optimisticMedia.map((att) => (
+                <div
+                  key={att.key}
+                  className="h-28 w-28 shrink-0 overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)]"
+                >
+                  <img
+                    src={att.previewUrl ?? undefined}
+                    alt={att.name}
+                    data-optimistic-thumbnail="true"
+                    className="block h-full w-full object-cover"
+                  />
+                  <span className="sr-only">{att.name}</span>
+                </div>
+              ))}
+            </div>
+          ) : null}
+          {optimisticFiles.length > 0 ? (
+            <div className="flex flex-wrap justify-end gap-1.5">
+              {optimisticFiles.map((att) => (
+                <span
+                  key={att.key}
+                  className="inline-flex max-w-full items-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] px-3 py-1.5 text-sm text-[var(--text-primary)]"
+                >
+                  <span className="truncate font-medium">{att.name}</span>
+                  {att.byteSize > 0 ? (
+                    <span className="shrink-0 font-mono text-xs text-[var(--text-muted)]">
+                      {formatByteSize(att.byteSize)}
+                    </span>
+                  ) : null}
+                </span>
+              ))}
+            </div>
+          ) : null}
+          {fallbackNames.length > 0 ? (
+            <div className="flex flex-wrap justify-end gap-1.5">
+              {fallbackNames.map((name, idx) => (
+                <span
+                  key={`${name}-${idx}`}
+                  className="inline-flex max-w-full items-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] px-3 py-1.5 text-sm font-medium text-[var(--text-primary)]"
+                >
+                  {name}
+                </span>
+              ))}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
       {label ? (
         <div className="flex flex-wrap items-center justify-end gap-x-2.5 gap-y-1 text-xs">
           <span

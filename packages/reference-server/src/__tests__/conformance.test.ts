@@ -20,6 +20,8 @@ describe("USP conformance suite against reference-server", () => {
       scenario: "approval-race",
       stepDelayMs: 15,
       keepaliveIntervalMs: 60_000,
+      maxAttachmentBytes: 64 * 1024,
+      acceptedAttachmentTypes: ["image/*", "text/*", "application/pdf", "application/json"],
     });
 
     try {
@@ -81,13 +83,20 @@ describe("USP conformance suite against reference-server", () => {
       expect(nonTlsSkipped).toEqual([]);
       expect(report.checks.find((c) => c.id === "messages.delete_message")?.status).toBe("pass");
       expect(report.checks.find((c) => c.id === "messages.message_feedback")?.status).toBe("pass");
+      expect(report.checks.find((c) => c.id === "messages.attachments_echo")?.status).toBe("pass");
+      expect(report.checks.find((c) => c.id === "messages.attachments_type_refusal")?.status).toBe(
+        "pass",
+      );
+      expect(report.checks.find((c) => c.id === "messages.attachments_size_refusal")?.status).toBe(
+        "pass",
+      );
       expect(report.checks.find((c) => c.id === "presence.device_presence")?.status).toBe("pass");
       expect(report.checks.find((c) => c.id === "wait_status.wait_lifecycle")?.status).toBe("pass");
       expect(report.checks.find((c) => c.id === "wait_status.session_error")?.status).toBe("pass");
       expect(report.checks.find((c) => c.id === "sessions.create_session")?.status).toBe("pass");
       expect(report.checks.find((c) => c.id === "sessions.rename_session")?.status).toBe("pass");
       expect(report.checks.find((c) => c.id === "sessions.archive_session")?.status).toBe("pass");
-      expect(report.summary.passed).toBe(24);
+      expect(report.summary.passed).toBe(27);
     } finally {
       handle.stop();
     }
@@ -101,6 +110,8 @@ describe("USP conformance suite against reference-server", () => {
       scenario: "approval-race",
       stepDelayMs: 15,
       keepaliveIntervalMs: 60_000,
+      maxAttachmentBytes: 64 * 1024,
+      acceptedAttachmentTypes: ["image/*", "text/*", "application/pdf", "application/json"],
     });
 
     try {
@@ -139,12 +150,19 @@ describe("USP conformance suite against reference-server", () => {
       expect(parsed.summary.failed).toBe(0);
       expect(parsed.checks.find((c) => c.id === "messages.delete_message")?.status).toBe("pass");
       expect(parsed.checks.find((c) => c.id === "messages.message_feedback")?.status).toBe("pass");
+      expect(parsed.checks.find((c) => c.id === "messages.attachments_echo")?.status).toBe("pass");
+      expect(parsed.checks.find((c) => c.id === "messages.attachments_type_refusal")?.status).toBe(
+        "pass",
+      );
+      expect(parsed.checks.find((c) => c.id === "messages.attachments_size_refusal")?.status).toBe(
+        "pass",
+      );
       expect(parsed.checks.find((c) => c.id === "presence.device_presence")?.status).toBe("pass");
       expect(parsed.checks.find((c) => c.id === "wait_status.wait_lifecycle")?.status).toBe("pass");
       expect(parsed.checks.find((c) => c.id === "sessions.create_session")?.status).toBe("pass");
       expect(parsed.checks.find((c) => c.id === "sessions.rename_session")?.status).toBe("pass");
       expect(parsed.checks.find((c) => c.id === "sessions.archive_session")?.status).toBe("pass");
-      expect(parsed.summary.passed).toBe(23);
+      expect(parsed.summary.passed).toBe(26);
     } finally {
       handle.stop();
     }
@@ -209,6 +227,10 @@ describe("USP conformance suite against reference-server", () => {
       expect(report.summary.failed).toBe(0);
       expect(report.checks.find((c) => c.id === "messages.delete_message")?.status).toBe("skip");
       expect(report.checks.find((c) => c.id === "messages.message_feedback")?.status).toBe("skip");
+      expect(report.checks.find((c) => c.id === "messages.attachments_type_refusal")?.status).toBe(
+        "skip",
+      );
+      expect(report.checks.find((c) => c.id === "messages.attachments_echo")?.status).toBe("pass");
       expect(report.checks.find((c) => c.id === "presence.device_presence")?.status).toBe("skip");
       expect(report.checks.find((c) => c.id === "wait_status.wait_lifecycle")?.status).toBe("skip");
       expect(report.checks.find((c) => c.id === "wait_status.session_error")?.status).toBe("skip");

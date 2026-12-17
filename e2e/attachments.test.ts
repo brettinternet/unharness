@@ -336,4 +336,404 @@ describe("E2E: composer attachments (picker, camera, paste, drop, 413, offline o
       },
     );
   }, 45000);
+
+  test("round-trips sent images and files into user bubbles across reload and second device without refetching local bytes, and works with Artifacts index and Remove from thread", async () => {
+    await withScenario(
+      browser,
+      {
+        serverOptions: {
+          maxAttachmentBytes: 64 * 1024,
+          stepDelayMs: 5,
+        },
+        viewport: { width: 1024, height: 700 },
+      },
+      async ({ page, server }) => {
+        const composerInput = page.locator("#composer-input");
+        const sendButton = page.locator('[data-testid="composer-action-button"]');
+        const fileInput = page.locator('[data-testid="attachment-file-input"]');
+
+        const artifactFetchUrls: string[] = [];
+        page.on("request", (req) => {
+          if (req.method() === "GET" && req.url().includes("/usp/v1/artifacts/")) {
+            artifactFetchUrls.push(req.url());
+          }
+        });
+
+        // Attach an image, a binary PDF, and a text file
+        await fileInput.setInputFiles([
+          {
+            name: "photo.png",
+            mimeType: "image/png",
+            buffer: Buffer.from(TINY_PNG_BYTES),
+          },
+          {
+            name: "report.pdf",
+            mimeType: "application/pdf",
+            buffer: Buffer.from("%PDF-1.4\n1 0 obj<<>>endobj\n%%EOF\n"),
+          },
+          {
+            name: "notes.txt",
+            mimeType: "text/plain",
+            buffer: Buffer.from("quarterly notes"),
+          },
+        ]);
+
+        await composerInput.fill("Review these files");
+        await sendButton.click();
+
+        // Wait for echo reconciliation into a durable user bubble with thumbnail + file chips
+        const userRow = page
+          .locator('[data-row-kind="message"][data-role="user"]:not([data-optimistic="true"])')
+          .filter({ hasText: "Review these files" });
+        await userRow.waitFor({ state: "visible", timeout: 15000 });
+
+        const thumbImg = userRow.locator('[data-user-attachment-thumbnail="true"] img');
+        await thumbImg.waitFor({ state: "visible", timeout: 10000 });
+        expect((await thumbImg.getAttribute("src"))?.startsWith("blob:")).toBe(true);
+
+        const fileChips = userRow.locator('[data-testid="user-attachment-files"] button');
+        expect(await fileChips.count()).toBe(2);
+        const chipTexts = await fileChips.allTextContents();
+        expect(chipTexts.some((t) => t.includes("report.pdf"))).toBe(true);
+        expect(chipTexts.some((t) => t.includes("notes.txt"))).toBe(true);
+
+        // Open image thumbnail in full-screen lightbox without refetching local bytes
+        await userRow.locator('[data-user-attachment-thumbnail="true"]').click();
+        const lightboxDialog = page.locator('[role="dialog"]');
+        await lightboxDialog.waitFor({ state: "visible", timeout: 10000 });
+        expect(
+          (await lightboxDialog.locator("img").first().getAttribute("src"))?.startsWith("blob:"),
+        ).toBe(true);
+        await page.keyboard.press("Escape");
+        await lightboxDialog.waitFor({ state: "detached", timeout: 10000 });
+
+        // Open binary PDF chip in ArtifactViewer -> renders BinaryArtifactCard without refetching
+        await fileChips.filter({ hasText: "report.pdf" }).click();
+        await page
+          .locator('[data-artifact-binary="true"]')
+          .waitFor({ state: "visible", timeout: 10000 });
+        expect(
+          await page.locator('[data-artifact-binary="true"]').getAttribute("data-artifact-mime"),
+        ).toBe("application/pdf");
+        await page.keyboard.press("Escape");
+        await page
+          .locator('[data-artifact-binary="true"]')
+          .waitFor({ state: "detached", timeout: 10000 });
+
+        // Zero GET /artifacts/:id requests were made for locally sent bytes!
+        expect(artifactFetchUrls).toEqual([]);
+
+        // Artifacts index lists the sent attachments
+        await page.locator('[data-testid="artifact-index-button"]').click();
+        const indexSheet = page.locator('[data-testid="artifact-index"]');
+        await indexSheet.waitFor({ state: "visible", timeout: 10000 });
+        const indexText = await indexSheet.textContent();
+        expect(indexText).toContain("photo.png");
+        expect(indexText).toContain("report.pdf");
+        expect(indexText).toContain("notes.txt");
+        await page.keyboard.press("Escape");
+        await indexSheet.waitFor({ state: "detached", timeout: 10000 });
+
+        // Reload sender page -> thumbnail and file chips still render and open cleanly
+        await page.reload({ waitUntil: "domcontentloaded" });
+        const reloadedRow = page
+          .locator('[data-row-kind="message"][data-role="user"]:not([data-optimistic="true"])')
+          .filter({ hasText: "Review these files" });
+        await reloadedRow
+          .locator('[data-user-attachment-thumbnail="true"] img')
+          .waitFor({ state: "visible", timeout: 15000 });
+        expect(
+          (
+            await reloadedRow
+              .locator('[data-user-attachment-thumbnail="true"] img')
+              .getAttribute("src")
+          )?.startsWith("blob:"),
+        ).toBe(true);
+        expect(
+          await reloadedRow.locator('[data-testid="user-attachment-files"] button').count(),
+        ).toBe(2);
+
+        // Second device sees the same thumbnail (opens lightbox) and PDF chip (opens ArtifactViewer)
+        const secondContext = await browser.newContext({
+          viewport: { width: 1024, height: 700 },
+        });
+        try {
+          const secondPage = await secondContext.newPage();
+          const secondPairing = await server.mintPairingCode({
+            scopes: ["read", "send", "approve"],
+            baseUrl: server.url,
+          });
+          await secondPage.goto(secondPairing.url, { waitUntil: "domcontentloaded" });
+          const secondRow = secondPage
+            .locator('[data-row-kind="message"][data-role="user"]:not([data-optimistic="true"])')
+            .filter({ hasText: "Review these files" });
+          await secondRow
+            .locator('[data-user-attachment-thumbnail="true"] img')
+            .waitFor({ state: "visible", timeout: 15000 });
+          expect(
+            (
+              await secondRow
+                .locator('[data-user-attachment-thumbnail="true"] img')
+                .getAttribute("src")
+            )?.startsWith("blob:"),
+          ).toBe(true);
+
+          await secondRow
+            .locator('[data-testid="user-attachment-files"] button')
+            .filter({ hasText: "report.pdf" })
+            .click();
+          await secondPage
+            .locator('[data-artifact-binary="true"]')
+            .waitFor({ state: "visible", timeout: 10000 });
+        } finally {
+          await secondContext.close();
+        }
+
+        // Remove from thread removes the message and its attachment artifacts from thread & Artifacts index
+        await reloadedRow.hover();
+        await reloadedRow.locator('[data-testid="message-overflow-button"]').click();
+        await page.locator('[role="menuitem"]', { hasText: "Remove from thread" }).click();
+        await reloadedRow.waitFor({ state: "detached", timeout: 10000 });
+
+        await page.reload({ waitUntil: "domcontentloaded" });
+        await page.locator("#composer-input").waitFor({ state: "visible", timeout: 15000 });
+        expect(
+          await page
+            .locator('[data-row-kind="message"][data-role="user"]')
+            .filter({ hasText: "Review these files" })
+            .count(),
+        ).toBe(0);
+        // Artifacts button should not list the removed attachments
+        const artifactsBtnCount = await page
+          .locator('[data-testid="artifact-index-button"]')
+          .count();
+        if (artifactsBtnCount > 0) {
+          await page.locator('[data-testid="artifact-index-button"]').click();
+          const afterRemoveText = await page
+            .locator('[data-testid="artifact-index"]')
+            .textContent();
+          expect(afterRemoveText).not.toContain("photo.png");
+          expect(afterRemoveText).not.toContain("report.pdf");
+        }
+      },
+    );
+  }, 60000);
+
+  test("refuses unaccepted attachment types across picker, camera, paste, drop, and share target, recovers from server 415, and supports failed-send recovery with attachments", async () => {
+    await withScenario(
+      browser,
+      {
+        serverOptions: {
+          maxAttachmentBytes: 64 * 1024,
+          acceptedAttachmentTypes: ["image/png", "text/plain"],
+          stepDelayMs: 5,
+        },
+        viewport: { width: 1024, height: 700 },
+      },
+      async ({ page, server }) => {
+        const composerInput = page.locator("#composer-input");
+        const sendButton = page.locator('[data-testid="composer-action-button"]');
+        const fileInput = page.locator('[data-testid="attachment-file-input"]');
+        const cameraInput = page.locator('[data-testid="attachment-camera-input"]');
+        const errorBanner = page.locator('[data-testid="attachment-error"]');
+
+        let messagePostCount = 0;
+        page.on("request", (req) => {
+          if (req.method() === "POST" && req.url().includes("/messages")) {
+            messagePostCount += 1;
+          }
+        });
+
+        // 1. Picker refuses unaccepted application/pdf
+        await fileInput.setInputFiles({
+          name: "picked.pdf",
+          mimeType: "application/pdf",
+          buffer: Buffer.from("%PDF-1.4\n"),
+        });
+        await errorBanner.waitFor({ state: "visible", timeout: 10000 });
+        expect(await errorBanner.textContent()).toContain("picked.pdf");
+        expect(await page.locator('[data-testid="attachment-chip"]').count()).toBe(0);
+
+        // 2. Camera refuses unaccepted image/jpeg (only image/png is accepted)
+        await cameraInput.setInputFiles({
+          name: "camera.jpg",
+          mimeType: "image/jpeg",
+          buffer: Buffer.from([0xff, 0xd8, 0xff, 0xd9]),
+        });
+        await page.waitForFunction(
+          () =>
+            document
+              .querySelector('[data-testid="attachment-error"]')
+              ?.textContent?.includes("camera.jpg"),
+          { timeout: 10000 },
+        );
+        expect(await page.locator('[data-testid="attachment-chip"]').count()).toBe(0);
+
+        // 3. Paste refuses unaccepted application/zip
+        await page.evaluate(() => {
+          const textarea = document.querySelector<HTMLTextAreaElement>("#composer-input");
+          if (!textarea) throw new Error("Missing composer textarea");
+          const dt = new DataTransfer();
+          dt.items.add(new File(["PK\x03\x04"], "pasted.zip", { type: "application/zip" }));
+          textarea.dispatchEvent(
+            new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }),
+          );
+        });
+        await page.waitForFunction(
+          () =>
+            document
+              .querySelector('[data-testid="attachment-error"]')
+              ?.textContent?.includes("pasted.zip"),
+          { timeout: 10000 },
+        );
+        expect(await page.locator('[data-testid="attachment-chip"]').count()).toBe(0);
+
+        // 4. Drag-and-drop refuses unaccepted application/pdf
+        await page.evaluate(() => {
+          const thread = document.querySelector<HTMLElement>('[data-region="thread"]');
+          if (!thread) throw new Error("Missing thread region");
+          const dt = new DataTransfer();
+          dt.items.add(new File(["%PDF-1.4\n"], "dropped.pdf", { type: "application/pdf" }));
+          thread.dispatchEvent(
+            new DragEvent("drop", { dataTransfer: dt, bubbles: true, cancelable: true }),
+          );
+        });
+        await page.waitForFunction(
+          () =>
+            document
+              .querySelector('[data-testid="attachment-error"]')
+              ?.textContent?.includes("dropped.pdf"),
+          { timeout: 10000 },
+        );
+        expect(await page.locator('[data-testid="attachment-chip"]').count()).toBe(0);
+
+        // 5. Web Share Target refuses unaccepted application/pdf before sending
+        await page.evaluate(async () => {
+          const cache = await caches.open("unharness-share-target-v1");
+          await cache.put(
+            "/__share-target/share-unaccepted/meta.json",
+            new Response(
+              JSON.stringify({
+                title: "",
+                text: "",
+                url: "",
+                files: [{ name: "shared.pdf", type: "application/pdf" }],
+              }),
+              { headers: { "Content-Type": "application/json" } },
+            ),
+          );
+          await cache.put(
+            "/__share-target/share-unaccepted/file/0",
+            new Response("%PDF-1.4\n", { headers: { "Content-Type": "application/pdf" } }),
+          );
+        });
+        await page.goto("about:blank");
+        await page.goto(`${server.url}/#share=share-unaccepted`, {
+          waitUntil: "domcontentloaded",
+        });
+        await page.waitForFunction(
+          () =>
+            document
+              .querySelector('[data-testid="attachment-error"]')
+              ?.textContent?.includes("shared.pdf"),
+          { timeout: 15000 },
+        );
+        expect(await page.locator('[data-testid="attachment-chip"]').count()).toBe(0);
+        expect(messagePostCount).toBe(0);
+
+        // 6. Server 415 unsupported_media_type restores message and attachments to the composer
+        await page.route("**/usp/v1/sessions/*/messages", async (route) => {
+          await route.fulfill({
+            status: 415,
+            contentType: "application/problem+json",
+            body: JSON.stringify({
+              title: "Unsupported Media Type",
+              status: 415,
+              code: "unsupported_media_type",
+              detail: "Server refused attachment MIME type",
+            }),
+          });
+        });
+
+        await fileInput.setInputFiles({
+          name: "recover.png",
+          mimeType: "image/png",
+          buffer: Buffer.from(TINY_PNG_BYTES),
+        });
+        await composerInput.fill("Keep on 415");
+        await sendButton.click();
+
+        await page.waitForFunction(
+          () =>
+            document
+              .querySelector('[data-testid="attachment-error"]')
+              ?.textContent?.includes("Server refused attachment MIME type"),
+          { timeout: 10000 },
+        );
+        expect(await composerInput.inputValue()).toBe("Keep on 415");
+        expect(await page.locator('[data-testid="attachment-chip"]').count()).toBe(1);
+        expect(await page.locator('[data-optimistic="true"]').count()).toBe(0);
+        await page.unroute("**/usp/v1/sessions/*/messages");
+
+        // 7. Failed-send recovery (Edit in composer + Retry with same idempotency_key) with attachments
+        const seenKeys: string[] = [];
+        let failOnce = true;
+        await page.route("**/usp/v1/sessions/*/messages", async (route) => {
+          const body = route.request().postDataJSON() as { idempotency_key: string };
+          seenKeys.push(body.idempotency_key);
+          if (failOnce) {
+            await route.fulfill({
+              status: 400,
+              contentType: "application/problem+json",
+              body: JSON.stringify({
+                title: "Invalid Request",
+                status: 400,
+                code: "invalid_request",
+                detail: "Transient validation failure",
+              }),
+            });
+            return;
+          }
+          await route.continue();
+        });
+
+        await sendButton.click();
+        await page
+          .locator('[data-optimistic-status="failed"]')
+          .waitFor({ state: "visible", timeout: 10000 });
+        expect(
+          await page.locator('[data-optimistic-thumbnail="true"]').getAttribute("src"),
+        ).toMatch(/^blob:/);
+
+        // Edit in composer restores text and attachment
+        await page.locator('[data-testid="optimistic-edit"]').click();
+        await page.waitForFunction(
+          () =>
+            (document.querySelector<HTMLTextAreaElement>("#composer-input")?.value ?? "") ===
+              "Keep on 415" &&
+            document.querySelectorAll('[data-testid="attachment-chip"]').length === 1,
+          { timeout: 10000 },
+        );
+
+        // Send again (fails with 400), then Retry succeeds with the same idempotency_key
+        seenKeys.length = 0;
+        await sendButton.click();
+        await page
+          .locator('[data-optimistic-status="failed"]')
+          .waitFor({ state: "visible", timeout: 10000 });
+        failOnce = false;
+        await page.locator('[data-testid="optimistic-retry"]').click();
+
+        const deliveredRow = page
+          .locator('[data-row-kind="message"][data-role="user"]:not([data-optimistic="true"])')
+          .filter({ hasText: "Keep on 415" });
+        await deliveredRow
+          .locator('[data-user-attachment-thumbnail="true"] img')
+          .waitFor({ state: "visible", timeout: 15000 });
+        expect(seenKeys).toHaveLength(2);
+        expect(seenKeys[0]).toBe(seenKeys[1]);
+        await page.unroute("**/usp/v1/sessions/*/messages");
+      },
+    );
+  }, 60000);
 });

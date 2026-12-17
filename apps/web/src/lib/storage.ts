@@ -46,6 +46,7 @@ export interface PersistedBackendRecord {
   commands: CommandInfo[];
   defaultBusyMode: BusyMode;
   maxAttachmentBytes?: number | null;
+  acceptedAttachmentTypes?: string[] | null;
   activeSessionId: string | null;
   pinnedSessionIds?: string[];
   updatedAt: string;

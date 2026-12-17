@@ -1,9 +1,107 @@
+import { createBlobPreviewUrl } from "./attachment-helpers";
 import {
   deletePersistedDraftEdit,
   loadPersistedDraftEdit,
   savePersistedDraftEdit,
 } from "./storage";
 import type { ArtifactRef } from "./timeline";
+
+export interface LocalSeededArtifact {
+  backendId: string;
+  artifactId: string;
+  mimeType: string;
+  bytes: Uint8Array;
+  blobUrl: string | null;
+  seededAt: number;
+}
+
+const MAX_LOCAL_SEEDED_ENTRIES = 32;
+const MAX_LOCAL_SEEDED_BYTES = 16 * 1024 * 1024;
+const localSeededArtifacts = new Map<string, LocalSeededArtifact>();
+let localSeededBytes = 0;
+
+function localArtifactKey(backendId: string, artifactId: string): string {
+  return `${backendId}\0${artifactId}`;
+}
+
+function revokeBlobUrl(url: string | null): void {
+  if (!url || typeof URL === "undefined" || typeof URL.revokeObjectURL !== "function") {
+    return;
+  }
+  try {
+    URL.revokeObjectURL(url);
+  } catch {
+    // Ignore revoke errors on already-released URLs.
+  }
+}
+
+function evictLocalSeededIfNeeded(): void {
+  while (
+    localSeededArtifacts.size > 0 &&
+    (localSeededArtifacts.size > MAX_LOCAL_SEEDED_ENTRIES ||
+      localSeededBytes > MAX_LOCAL_SEEDED_BYTES)
+  ) {
+    const oldestKey = localSeededArtifacts.keys().next().value;
+    if (oldestKey === undefined) break;
+    const entry = localSeededArtifacts.get(oldestKey);
+    localSeededArtifacts.delete(oldestKey);
+    if (entry) {
+      localSeededBytes = Math.max(0, localSeededBytes - entry.bytes.byteLength);
+      revokeBlobUrl(entry.blobUrl);
+    }
+  }
+}
+
+/**
+ * Seed locally-held attachment bytes under the echoed `artifact_id` when an optimistic
+ * user message reconciles with `message.created`, avoiding both thumbnail flicker and
+ * a redundant `GET /artifacts/:id` network fetch.
+ */
+export function seedLocalArtifact(
+  backendId: string,
+  artifactId: string,
+  bytes: Uint8Array,
+  mimeType: string,
+): LocalSeededArtifact {
+  const key = localArtifactKey(backendId, artifactId);
+  const existing = localSeededArtifacts.get(key);
+  if (existing) {
+    // Refresh LRU order without recreating the blob URL if already seeded.
+    localSeededArtifacts.delete(key);
+    localSeededArtifacts.set(key, existing);
+    return existing;
+  }
+  const entry: LocalSeededArtifact = {
+    backendId,
+    artifactId,
+    mimeType,
+    bytes,
+    blobUrl: createBlobPreviewUrl(bytes, mimeType),
+    seededAt: Date.now(),
+  };
+  if (bytes.byteLength <= MAX_LOCAL_SEEDED_BYTES) {
+    localSeededArtifacts.set(key, entry);
+    localSeededBytes += bytes.byteLength;
+    evictLocalSeededIfNeeded();
+  }
+  return entry;
+}
+
+export function getLocalSeededArtifact(
+  backendId: string,
+  artifactId: string,
+): LocalSeededArtifact | undefined {
+  const key = localArtifactKey(backendId, artifactId);
+  const existing = localSeededArtifacts.get(key);
+  if (!existing) return undefined;
+  localSeededArtifacts.delete(key);
+  localSeededArtifacts.set(key, existing);
+  return existing;
+}
+
+export function getLocalArtifactBlobUrl(backendId: string, artifactId: string): string | null {
+  return getLocalSeededArtifact(backendId, artifactId)?.blobUrl ?? null;
+}
 
 const draftEdits = new Map<string, string>();
 let artifactCachePurger: ((backendId?: string) => void) | null = null;
@@ -17,6 +115,22 @@ export function registerArtifactCachePurger(purger: (backendId?: string) => void
 }
 
 export function purgeArtifactCache(backendId?: string): void {
+  if (!backendId) {
+    for (const entry of localSeededArtifacts.values()) {
+      revokeBlobUrl(entry.blobUrl);
+    }
+    localSeededArtifacts.clear();
+    localSeededBytes = 0;
+  } else {
+    const prefix = `${backendId}\0`;
+    for (const [key, entry] of localSeededArtifacts.entries()) {
+      if (key.startsWith(prefix)) {
+        localSeededArtifacts.delete(key);
+        localSeededBytes = Math.max(0, localSeededBytes - entry.bytes.byteLength);
+        revokeBlobUrl(entry.blobUrl);
+      }
+    }
+  }
   artifactCachePurger?.(backendId);
 }
 

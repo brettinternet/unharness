@@ -1,8 +1,10 @@
+import { isAcceptedAttachmentType } from "@unharness/protocol";
 import {
   type AttachmentRejection,
   type ComposerAttachment,
   createBlobPreviewUrl,
   formatLimitRejection,
+  formatTypeRejection,
   isImageMimeType,
   nextAttachmentId,
 } from "./attachment-helpers";
@@ -15,12 +17,14 @@ export {
   estimateDecodedBase64Bytes,
   extractFilesFromDataTransfer,
   formatLimitRejection,
+  formatTypeRejection,
   hasFilesInDataTransfer,
   isImageMimeType,
   restoreComposerAttachments,
   revokeAttachmentPreviews,
   toProtocolAttachments,
   validateAttachmentsLimit,
+  validateAttachmentsType,
 } from "./attachment-helpers";
 export { formatByteSize };
 
@@ -95,12 +99,13 @@ function normalizeFileName(rawName: string, mimeType: string): string {
 }
 
 /**
- * Validate and base64-encode files selected via picker, camera, paste, or drop.
- * Refuses empty files and any file over `maxAttachmentBytes` before sending.
+ * Validate and base64-encode files selected via picker, camera, paste, drop, or share target.
+ * Refuses unaccepted MIME types, empty files, and any file over `maxAttachmentBytes` before sending.
  */
 export async function processAttachmentFiles(
   files: Iterable<File>,
   maxAttachmentBytes: number | null | undefined,
+  acceptedAttachmentTypes?: readonly string[] | null,
 ): Promise<ProcessAttachmentsResult> {
   const accepted: ComposerAttachment[] = [];
   const rejected: AttachmentRejection[] = [];
@@ -108,6 +113,19 @@ export async function processAttachmentFiles(
   for (const file of files) {
     const mimeType = inferMimeType(file.name, file.type);
     const name = normalizeFileName(file.name, mimeType);
+
+    if (
+      acceptedAttachmentTypes !== null &&
+      acceptedAttachmentTypes !== undefined &&
+      !isAcceptedAttachmentType(mimeType, acceptedAttachmentTypes)
+    ) {
+      rejected.push({
+        name,
+        byteSize: file.size,
+        reason: formatTypeRejection(name, mimeType, acceptedAttachmentTypes),
+      });
+      continue;
+    }
 
     if (
       maxAttachmentBytes !== null &&

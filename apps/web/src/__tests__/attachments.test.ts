@@ -2,12 +2,15 @@ import { afterEach, describe, expect, it } from "bun:test";
 import { type Attachment, SendMessageRequestSchema } from "@unharness/protocol";
 import { IdempotencyStore, jsonResponse, problemResponse } from "@unharness/protocol/server";
 import type { FetchLike } from "../lib/api";
+import { getLocalArtifactBlobUrl, purgeArtifactCache } from "../lib/artifact-helpers";
+import { fetchArtifactBody } from "../lib/artifacts";
 import {
   base64ToBytes,
   bytesToBase64,
   processAttachmentFiles,
   toProtocolAttachments,
   validateAttachmentsLimit,
+  validateAttachmentsType,
 } from "../lib/attachments";
 import { clearInMemoryOutbox, flushOutboxForBackend, sendOrQueueMessage } from "../lib/outbox";
 import { useAppStore } from "../state/store";
@@ -86,6 +89,154 @@ describe("attachment encoding and max_attachment_bytes validation", () => {
     // Defense-in-depth send guard refuses any attached item exceeding an updated limit.
     expect(validateAttachmentsLimit(result.accepted, 8)).toHaveLength(2);
     expect(validateAttachmentsLimit(result.accepted, 128)).toHaveLength(0);
+
+    const typeFiltered = await processAttachmentFiles(
+      [pastedImage, noteFile, new File(["%PDF"], "doc.pdf", { type: "application/pdf" })],
+      128,
+      ["image/*", "text/plain"],
+    );
+    expect(typeFiltered.accepted.map((a) => a.name)).toEqual(["image.png", "notes.txt"]);
+    expect(typeFiltered.rejected).toHaveLength(1);
+    expect(typeFiltered.rejected[0]?.reason).toContain("doc.pdf");
+    expect(typeFiltered.rejected[0]?.reason).toContain("application/pdf");
+    expect(validateAttachmentsType(typeFiltered.accepted, ["image/*"])).toHaveLength(1);
+    expect(validateAttachmentsType(typeFiltered.accepted, ["image/*", "text/*"])).toHaveLength(0);
+  });
+});
+
+describe("415 unsupported_media_type recovery and local attachment echo seeding", () => {
+  it("restores message text and attachments to the composer on 415 unsupported_media_type", async () => {
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch(request) {
+        const url = new URL(request.url);
+        if (request.method === "POST" && url.pathname === "/usp/v1/sessions/main/messages") {
+          return problemResponse(415, "unsupported_media_type", {
+            detail: 'Attachment "archive.zip" (application/zip) is not an accepted attachment type',
+          });
+        }
+        return new Response("Not Found", { status: 404 });
+      },
+    });
+
+    const baseUrl = `http://127.0.0.1:${server.port}`;
+    try {
+      setupBackend(baseUrl, 4096);
+      const attachment: Attachment = {
+        name: "archive.zip",
+        mime_type: "application/zip",
+        data: bytesToBase64(new Uint8Array([0x50, 0x4b, 0x03, 0x04])),
+      };
+      const { promise } = sendOrQueueMessage({
+        backendId: "att-backend",
+        origin: baseUrl,
+        sessionId: "main",
+        text: "Please unpack this",
+        attachments: [attachment],
+      });
+      await promise;
+
+      const backend = useAppStore.getState().backends["att-backend"];
+      expect(backend?.threads.main?.optimisticMessages).toHaveLength(0);
+      expect(backend?.composerDrafts.main).toBe("Please unpack this");
+      expect(backend?.composerAttachments.main).toHaveLength(1);
+      expect(backend?.composerAttachments.main?.[0]?.name).toBe("archive.zip");
+      expect(backend?.composerErrors.main).toContain("not an accepted attachment type");
+    } finally {
+      server.stop(true);
+    }
+  });
+
+  it("seeds local attachment bytes on echoed message.created so thumbnails and ArtifactViewer never refetch", async () => {
+    purgeArtifactCache("att-backend");
+    setupBackend("https://att.example.test", 4096);
+
+    const attachment: Attachment = {
+      name: "photo.png",
+      mime_type: "image/png",
+      data: bytesToBase64(SAMPLE_PNG_BYTES),
+    };
+    const idempotencyKey = "01945c90-7a10-7000-8000-000000000099";
+
+    useAppStore.getState().addOptimisticMessage("att-backend", "main", {
+      idempotencyKey,
+      sessionId: "main",
+      text: "Check this",
+      attachmentNames: ["photo.png"],
+      attachments: [attachment],
+      createdAt: "2026-12-17T00:00:00Z",
+      status: "sent",
+    });
+
+    useAppStore.getState().applyStreamEvent("att-backend", {
+      stream: "session",
+      sessionId: "main",
+      epoch: "ep1",
+      event: {
+        known: true,
+        durable: true,
+        event: "artifact.created",
+        data: {
+          seq: 1,
+          ts: "2026-12-17T00:00:01Z",
+          artifact_id: "art_local_1",
+          message_id: "msg_local_1",
+          kind: "image",
+          title: "photo.png",
+          mime_type: "image/png",
+          byte_size: SAMPLE_PNG_BYTES.byteLength,
+        },
+      },
+    });
+
+    useAppStore.getState().applyStreamEvent("att-backend", {
+      stream: "session",
+      sessionId: "main",
+      epoch: "ep1",
+      event: {
+        known: true,
+        durable: true,
+        event: "message.created",
+        data: {
+          seq: 2,
+          ts: "2026-12-17T00:00:01Z",
+          message_id: "msg_local_1",
+          role: "user",
+          origin: "user",
+          idempotency_key: idempotencyKey,
+          disposition: "started",
+          parts: [
+            { type: "text", text: "Check this" },
+            { type: "artifact", artifact_id: "art_local_1" },
+          ],
+        },
+      },
+    });
+
+    expect(
+      useAppStore.getState().backends["att-backend"]?.threads.main?.optimisticMessages,
+    ).toHaveLength(0);
+
+    let fetchCalls = 0;
+    const result = await fetchArtifactBody(
+      "https://att.example.test",
+      "att-backend",
+      "art_local_1",
+      {
+        fetchFn: () => {
+          fetchCalls += 1;
+          return Promise.reject(new Error("Should not refetch locally seeded bytes"));
+        },
+      },
+    );
+    expect(fetchCalls).toBe(0);
+    expect(result.source).toBe("cache");
+    expect(Array.from(result.entry.bytes)).toEqual(Array.from(SAMPLE_PNG_BYTES));
+    if (typeof URL !== "undefined" && typeof URL.createObjectURL === "function") {
+      expect(getLocalArtifactBlobUrl("att-backend", "art_local_1")?.startsWith("blob:")).toBe(true);
+    }
+    purgeArtifactCache("att-backend");
   });
 });
 

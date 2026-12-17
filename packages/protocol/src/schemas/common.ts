@@ -51,9 +51,21 @@ export const ErrorCodeSchema = z.enum([
   "question_closed",
   "capability_unsupported",
   "payload_too_large",
+  "unsupported_media_type",
   "rate_limited",
 ]);
 export type ErrorCode = z.infer<typeof ErrorCodeSchema>;
+
+/** MIME type or wildcard pattern (e.g. `image/*`, `application/pdf`, `text/*`, `*\/\*`). */
+export const MimeTypePatternSchema = z
+  .string()
+  .check(
+    z.regex(
+      /^(\*\/\*|[a-z0-9!#$&^_.+-]+\/(\*|[a-z0-9!#$&^_.+-]+))$/i,
+      "Must be a MIME type or wildcard pattern (e.g. image/*, application/pdf)",
+    ),
+  );
+export type MimeTypePattern = z.infer<typeof MimeTypePatternSchema>;
 
 /** RFC 9457 Problem Details (`application/problem+json`) with stable USP `code`. */
 export const ProblemDetailsSchema = z.looseObject({

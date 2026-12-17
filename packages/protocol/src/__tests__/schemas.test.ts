@@ -4,15 +4,18 @@ import {
   ArchiveSessionResponseSchema,
   ArtifactMetadataSchema,
   AttentionResponseSchema,
+  attachmentMimeToArtifactKind,
   CARD_ARTIFACT_MIME_TYPE,
   CardArtifactSchema,
   CreateLiveCallRequestSchema,
   CreateLiveCallResponseSchema,
   CreateSessionRequestSchema,
   DeclarativePushMessageSchema,
+  ErrorCodeSchema,
   formatEventId,
   HistoryResponseSchema,
   InfoResponseSchema,
+  isAcceptedAttachmentType,
   LIVE_VOICE_CHANNEL,
   LiveAudioClientFrameSchema,
   LiveAudioServerFrameSchema,
@@ -134,6 +137,49 @@ describe("USP request, response, and error schemas", () => {
         capabilities: {},
       }).success,
     ).toBe(false);
+
+    expect(
+      InfoResponseSchema.safeParse({
+        protocol: "usp/1",
+        backend_id: "acme",
+        display_name: "Acme",
+        accepted_attachment_types: ["image/*", "application/pdf", "text/*"],
+        scopes: ["read", "send"],
+        capabilities: {},
+      }).success,
+    ).toBe(true);
+
+    expect(
+      InfoResponseSchema.safeParse({
+        protocol: "usp/1",
+        backend_id: "acme",
+        display_name: "Acme",
+        accepted_attachment_types: ["not-a-mime-pattern"],
+        scopes: ["read"],
+        capabilities: {},
+      }).success,
+    ).toBe(false);
+  });
+
+  test("maps attachment MIME types to ArtifactKind and evaluates accepted_attachment_types", () => {
+    expect(ErrorCodeSchema.safeParse("unsupported_media_type").success).toBe(true);
+    expect(attachmentMimeToArtifactKind("image/png")).toBe("image");
+    expect(attachmentMimeToArtifactKind("image/svg+xml")).toBe("svg");
+    expect(attachmentMimeToArtifactKind("text/markdown; charset=utf-8")).toBe("markdown");
+    expect(attachmentMimeToArtifactKind("text/html")).toBe("html");
+    expect(attachmentMimeToArtifactKind("text/x-diff")).toBe("diff");
+    expect(attachmentMimeToArtifactKind("application/json")).toBe("json");
+    expect(attachmentMimeToArtifactKind("application/pdf")).toBe("text");
+    expect(attachmentMimeToArtifactKind("application/zip")).toBe("text");
+    expect(attachmentMimeToArtifactKind("application/octet-stream")).toBe("text");
+
+    expect(isAcceptedAttachmentType("application/pdf", undefined)).toBe(true);
+    expect(isAcceptedAttachmentType("application/pdf", null)).toBe(true);
+    expect(isAcceptedAttachmentType("application/pdf", [])).toBe(false);
+    expect(isAcceptedAttachmentType("application/pdf", ["*/*"])).toBe(true);
+    expect(isAcceptedAttachmentType("image/jpeg", ["image/*", "application/pdf"])).toBe(true);
+    expect(isAcceptedAttachmentType("text/plain; charset=utf-8", ["text/*"])).toBe(true);
+    expect(isAcceptedAttachmentType("application/zip", ["image/*", "application/pdf"])).toBe(false);
   });
 
   test("validates pairing request/response with cookie (omitted token) and bearer", () => {

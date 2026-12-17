@@ -123,13 +123,18 @@ Mobile                               Desktop (>1 session + artifact open)
   syntax error. Fenced `mermaid` blocks lazy-load Mermaid offscreen, convert the sanitized SVG to a
   Blob URL, and display strictly through `<img src="blob:...">` (never inline `<svg>`) with
   tap-to-lightbox zoom and download, and graceful source fallback on syntax error. User messages are
-  compact, right-aligned bubbles with no permanent toolbar; desktop reveals a quiet `⋯` trigger on
-  hover/`focus-within` (`Copy`, `Remove from thread`) and mobile toggles a compact action bar
-  (`Copy`, `Remove from thread`, and timestamp) on tap without interfering with native text
-  selection. System and handled slash-command rows expose the same quiet hover/`focus-within` and
-  tap-to-reveal actions. Removing a message removes it live and across reload on every connected
-  device, drops it from in-thread search, and removes artifacts and links referenced exclusively by
-  that message from the session Artifacts & Links index.
+  compact, right-aligned bubbles with no permanent toolbar; sent image attachments render as
+  right-aligned rounded thumbnails that open in the full-screen lightbox (with gallery stepping on
+  multi-image messages) and other files render as compact chips that open in `ArtifactViewer`
+  (using the binary metadata + download card for PDFs, archives, and other non-text MIME types), on
+  every device and after reload. Optimistic user bubbles show local image thumbnails and file chips
+  immediately and reconcile with echoed attachment artifacts without flicker or refetching local
+  bytes. Desktop reveals a quiet `⋯` trigger on hover/`focus-within` (`Copy`, `Remove from thread`)
+  and mobile toggles a compact action bar (`Copy`, `Remove from thread`, and timestamp) on tap
+  without interfering with native text selection. System and handled slash-command rows expose the
+  same quiet hover/`focus-within` and tap-to-reveal actions. Removing a message removes it live and
+  across reload on every connected device, drops it from in-thread search, and removes artifacts and
+  links referenced exclusively by that message from the session Artifacts & Links index.
 - **Day dividers & full timestamps:** Quiet centered day dividers (`Today`, `Yesterday`, or a
   formatted local date) separate multi-day history, and messages expose full local date-and-time
   timestamps on hover and to assistive tech.
@@ -304,11 +309,13 @@ reflect pending Needs You and unread attention counts, clearing automatically on
   offline wait in an IndexedDB outbox and retry with the same `idempotency_key` when the network
   returns.
 - **Attachments:** Images and files attach from the system picker, mobile camera, clipboard paste,
-  or full-window drag-and-drop anywhere over the app shell or thread (with a clear drop-target
-  overlay), render as removable chips (with local thumbnails for images) above the input, and travel
-  through the offline outbox as inline `attachments`. Files over `max_attachment_bytes` are refused
-  before sending, and a `413 payload_too_large` response restores the message and its attachments to
-  the composer.
+  full-window drag-and-drop anywhere over the app shell or thread (with a clear drop-target
+  overlay), or the PWA Web Share Target, render as removable chips (with local thumbnails for
+  images) above the input, and travel through the offline outbox as inline `attachments`. Files over
+  `max_attachment_bytes` or outside `accepted_attachment_types` (when advertised in `GET /info`) are
+  refused before sending across all five intake paths with a single notice, and a `413
+payload_too_large` or `415 unsupported_media_type` response restores the message and its
+  attachments to the composer.
 
 ## 6. Approval Cards
 
