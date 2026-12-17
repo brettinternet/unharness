@@ -5,11 +5,11 @@ status: todo
 priority: high
 labels: [pwa, ux, voice]
 milestone: m6-live-voice
-blocked_by: [UNH-73, UNH-74]
+blocked_by: [UNH-73, UNH-74, UNH-88]
 related: [UNH-68, UNH-16]
 rank: "2"
 created: 2026-12-17T18:05:32Z
-updated: 2026-12-17T20:04:52Z
+updated: 2026-12-17T20:17:39Z
 ---
 
 Add an ergonomic, lazy-loaded **Live Voice** experience in `apps/web` that coexists cleanly with Unharness's existing review-first `VoiceRecorder` (`voice_stt`) dictation—never replacing or degrading local transcription—and stays within the `< 150 KB` initial JS bundle budget. Build both audio transports against the contract from UNH-73 and the `live-voice` reference scenario from UNH-74. Read `docs/design.md` first: the three jobs, the calm rule, and no helper text all apply to a call.

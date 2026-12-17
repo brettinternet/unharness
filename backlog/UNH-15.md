@@ -8,10 +8,10 @@ milestone: m7-general-client
 related: [UNH-65, UNH-66, UNH-69]
 rank: "4"
 created: 2026-12-14T21:36:42Z
-updated: 2026-12-17T20:04:52Z
+updated: 2026-12-17T20:17:40Z
 ---
 
-USP today models one assistant: capabilities and commands are backend-wide, a session is an ID with a title, and the client cannot create, rename, or archive one. Coding agents break each of those assumptions. This item settles the contract and the bridge architecture once, so the build items (UNH-77, UNH-78, UNH-79, UNH-81, UNH-82) implement a decided design instead of inventing overlapping schema.
+USP today models one assistant: capabilities and commands are backend-wide, a session is an ID with a title, and the client cannot create, rename, or archive one. Coding agents break each of those assumptions. This item settles the contract and the bridge architecture once, so the build items (UNH-69, UNH-77, UNH-78, UNH-79, UNH-81, UNH-82) implement a decided design instead of inventing overlapping schema.
 
 The seam is already decided and recorded in `docs/architecture.md` §1 "Bridge Seam": the bridge owns headless agent processes; ACP is the first adapter (v1 and v2, negotiated), native adapters follow where ACP loses fidelity (Pi RPC first), and a text-only `exec` tier covers any other CLI. The bridge never attaches to interactive terminal panes, because scraping cannot bind an approval to the arguments that will run. See Notes for the state of ACP and of each agent's native interface.
 

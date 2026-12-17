@@ -1,14 +1,15 @@
 ---
 id: UNH-74
-title: Build the Live Voice controller, provider adapters, and reference-server scenario in packages/live-voice
+title: Build the Live Voice core, primary adapters, and reference-server scenario in packages/live-voice
 status: todo
 priority: high
 labels: [protocol, security, voice]
 milestone: m6-live-voice
 blocked_by: [UNH-73]
+related: [UNH-87]
 rank: "1"
 created: 2026-12-17T18:05:32Z
-updated: 2026-12-17T20:04:52Z
+updated: 2026-12-17T20:17:39Z
 ---
 
 Implement the reusable server-side **Live Voice** orchestration layer and multi-provider adapter seam so any USP backend (personal assistant daemon, coding-agent bridge, or third-party server) can attach a realtime voice model to its durable agent without rewriting call state management. Build against the contract and security boundaries settled in UNH-73.
@@ -35,11 +36,10 @@ Implement the reusable server-side **Live Voice** orchestration layer and multi-
   - **Screen-bound approval handoff:** On `approval.requested`, injects `speakable` context telling the user to review on screen; rejects any attempt to approve via speech; updates voice context once `approval.resolved` fires via normal `action_hash` resolution.
   - **Durable trace:** Emits, through a backend-supplied sink, a `channel: "live_voice"` user message for every delegated or steering turn and one call-end system message carrying the Markdown transcript artifact.
   - **Pause/resume memory & hygiene:** Keeps bounded recent transcript (~8 utterances) plus missed updates while paused (injected silently in resume instructions without unprompted re-greeting), enforces a single active call with clean cross-device transfer, and runs disconnect, silence-idle, and maximum-duration watchdogs to prevent runaway realtime API billing. Reports call seconds through a metering hook so a backend can enforce budgets.
-- **Adapters (each with recorded-fixture unit tests in CI and a key-gated live smoke script, `bun run --cwd packages/live-voice smoke:<adapter>`):**
+- **Primary adapters proving both transports (each with recorded-fixture unit tests in CI and a key-gated live smoke script, `bun run --cwd packages/live-voice smoke:<adapter>`):**
   - **GPT-Live (WebRTC + sideband):** SDP exchange through `POST /v1/live/sessions`, sideband attach with the 3-second replay deduplicated by `event_id`. Mind the naming: the controller's silent `commentary` channel maps to `session.thinking.append`, and `speakable` maps to `session.commentary.append`.
-  - **Realtime-compatible WebSocket:** one adapter with a configurable base URL for the OpenAI-Realtime-compatible wire model, covering the OpenAI Realtime WebSocket, xAI Grok Voice, and a self-hosted `/v1/realtime` server (SGLang-Omni). Pairs with the backend audio relay: browser WSS frames in, provider frames out, resampling when rates differ, and `flush` on barge-in.
-  - **Gemini Live (WebSocket `BidiGenerateContent`):** proves the interface against a wire model that is not OpenAI-shaped (async tool calls, narration, session resumption).
-  - Codex Live compatibility is optional and not required by this item.
+  - **Realtime-compatible WebSocket:** one adapter with a configurable base URL for the OpenAI-Realtime-compatible wire model, covering the OpenAI Realtime WebSocket, xAI Grok Voice, and self-hosted `/v1/realtime` servers. Pairs with the backend audio relay: browser WSS frames in, provider frames out, resampling when rates differ, and `flush` on barge-in.
+  - Additional non-OpenAI-shaped adapters (Gemini Live) and self-hosted `/v1/realtime` verification follow in UNH-87 without blocking UNH-75 or UNH-76; Codex Live compatibility is optional.
 - **Reference server and conformance:**
   - A deterministic `live-voice` scenario in `packages/reference-server`, driven by the fake provider, exercises both transports with no network access to any provider: call start, streamed `live.*` events, a delegation and approval round-trip, context staging, transfer, and the durable trace. Add its golden stream beside the others.
   - Conformance checks run only when `live_voice` is advertised: scopes and Origin checks on the lifecycle routes, ticket single use and expiry, the unauthenticated-socket timeout, single-call transfer, reconnect state, and the durable trace.
@@ -52,9 +52,8 @@ When this lands, promote `../agent` BL-50 to `todo` (`bl -C ../agent set BL-50 s
 - [ ] LiveCallController handles delegation queueing/steering/cancellation, silent staged text/image forwarding, commentary vs speakable injection through a backend-supplied context policy with bounded artifact-aware summaries, actions accepted only on user speech turns, screen-only approval handoff, the required durable trace, pause/resume memory, single-call transfer, and idle/disconnect/max-duration watchdogs with a metering hook, each covered by unit tests against the fake provider
 - [ ] The GPT-Live adapter (WebRTC + sideband) passes recorded-fixture tests in CI and a live smoke run against the provider
 
-- [ ] The Realtime-compatible WebSocket adapter and the backend audio relay pass recorded-fixture tests in CI and live smoke runs against one hosted endpoint and one self-hosted `/v1/realtime` server
+- [ ] The Realtime-compatible WebSocket adapter and the backend audio relay pass recorded-fixture tests in CI and a live smoke run against one hosted endpoint
 
-- [ ] The Gemini Live adapter (WebSocket) passes recorded-fixture tests in CI and a live smoke run against the provider
 
 - [ ] A deterministic `live-voice` scenario in packages/reference-server exercises both transports with no provider network access, its golden stream is committed, and conformance checks cover lifecycle auth, ticket single use and expiry, transfer, reconnect state, and the durable trace
 
