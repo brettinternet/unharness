@@ -1,0 +1,922 @@
+import type {
+  ArtifactMetadata,
+  Attachment,
+  KnownDurableEventEnvelope,
+  LiveCallEndReason,
+  LiveCallPhase,
+  LiveEndedEvent,
+  LiveStartedEvent,
+  LiveStatusEvent,
+  LiveTranscriptEvent,
+  LiveVoiceTransport,
+} from "@unharness/protocol";
+import {
+  createDefaultLiveContextPolicy,
+  frameUntrustedVoiceContext,
+  type LiveContextInjection,
+  type LiveContextPolicy,
+} from "./context-policy";
+import type { LiveProviderAction, LiveProviderEvent, LiveProviderSession } from "./provider";
+
+export const DEFAULT_MAX_RECENT_UTTERANCES = 8;
+export const DEFAULT_IDLE_TIMEOUT_MS = 180_000;
+export const DEFAULT_MAX_DURATION_MS = 3_600_000;
+export const DEFAULT_DISCONNECT_TIMEOUT_MS = 15_000;
+export const DEFAULT_METERING_INTERVAL_MS = 15_000;
+
+export interface StagedLiveContextItem {
+  stagedId: string;
+  text?: string;
+  attachments?: readonly Attachment[];
+  stagedAt: string;
+}
+
+export interface LiveUtteranceRecord {
+  role: "user" | "assistant";
+  text: string;
+  turnId: string;
+  ts: string;
+}
+
+export interface LiveCallMemorySnapshot {
+  recentUtterances: LiveUtteranceRecord[];
+  missedUpdates: string[];
+  stagedContext: StagedLiveContextItem[];
+  fullTranscript: LiveUtteranceRecord[];
+}
+
+export interface LiveDelegationInput {
+  task: string;
+  userTranscript: string;
+  turnId: string;
+  mode: "steer" | "follow_up";
+  stagedContext: readonly StagedLiveContextItem[];
+}
+
+export interface LiveDelegationResult {
+  messageId?: string;
+  disposition?: "started" | "steered" | "queued" | "handled";
+}
+
+export interface LiveCallBackendBridge {
+  delegate(input: LiveDelegationInput): Promise<LiveDelegationResult> | LiveDelegationResult;
+  cancelCurrent(): Promise<void> | void;
+  cancelSubagent(subagentId?: string): Promise<void> | void;
+  answerQuestion?(input: {
+    questionId: string;
+    answer: string;
+    optionId?: string;
+    callId: string;
+  }): Promise<void> | void;
+  getStatus?(): {
+    activeRun: boolean;
+    queuedCount: number;
+    activeSubagentCount: number;
+    pendingApprovals: number;
+  };
+}
+
+export interface LiveCallEventSink {
+  onStarted?(event: LiveStartedEvent): void;
+  onStatus?(event: LiveStatusEvent): void;
+  onTranscript?(event: LiveTranscriptEvent): void;
+  onEnded?(event: LiveEndedEvent): void;
+}
+
+export interface LiveCallTraceSink {
+  appendDelegatedTurn(input: {
+    sessionId: string;
+    callId: string;
+    task: string;
+    userTranscript: string;
+    turnId: string;
+    mode: "steer" | "follow_up";
+    stagedContext: readonly StagedLiveContextItem[];
+  }): Promise<void> | void;
+  appendCallSummary(input: {
+    sessionId: string;
+    callId: string;
+    durationSeconds: number;
+    reason: LiveCallEndReason;
+    title: string;
+    markdown: string;
+  }): Promise<void> | void;
+}
+
+export interface LiveCallMeteringSample {
+  callId: string;
+  sessionId: string;
+  deviceId: string;
+  transport: LiveVoiceTransport;
+  elapsedSeconds: number;
+  deltaSeconds: number;
+  final: boolean;
+  reason?: LiveCallEndReason;
+}
+
+export interface RejectedLiveActionRecord {
+  action: LiveProviderAction;
+  turnId: string;
+  reason: "non_user_turn" | "screen_only_approval";
+}
+
+export interface LiveCallControllerOptions {
+  callId: string;
+  sessionId: string;
+  deviceId: string;
+  transport: LiveVoiceTransport;
+  voice?: string;
+  providerSession: LiveProviderSession;
+  backend: LiveCallBackendBridge;
+  events: LiveCallEventSink;
+  traceSink: LiveCallTraceSink;
+  contextPolicy?: LiveContextPolicy;
+  /** Optional bounded memory transferred from a displaced call on the same session. */
+  initialMemory?: LiveCallMemorySnapshot;
+  maxRecentUtterances?: number;
+  /** Default delegation mode when provider does not specify `steer` or `follow_up`. */
+  defaultBusyMode?: "steer" | "follow_up";
+  idleTimeoutMs?: number | null;
+  maxDurationMs?: number | null;
+  disconnectTimeoutMs?: number | null;
+  meteringIntervalMs?: number | null;
+  onMeter?: (sample: LiveCallMeteringSample) => void;
+  onActionRejected?: (record: RejectedLiveActionRecord) => void;
+  now?: () => number;
+}
+
+/** Format a call duration in seconds as a concise human-readable label (e.g. `2m 15s`, `45s`). */
+export function formatCallDuration(durationSeconds: number): string {
+  const clamped = Math.max(0, Math.round(durationSeconds));
+  const hours = Math.floor(clamped / 3600);
+  const minutes = Math.floor((clamped % 3600) / 60);
+  const seconds = clamped % 60;
+  if (hours > 0) {
+    return `${hours}h ${minutes}m ${seconds}s`;
+  }
+  if (minutes > 0) {
+    return `${minutes}m ${seconds}s`;
+  }
+  return `${seconds}s`;
+}
+
+/**
+ * Append bounded recent transcript and missed updates to base provider instructions when
+ * transferring or resuming a call without triggering an unprompted re-greeting.
+ */
+export function buildResumeInstructions(
+  baseInstructions: string,
+  memory: LiveCallMemorySnapshot | undefined,
+): string {
+  if (
+    memory === undefined ||
+    (memory.recentUtterances.length === 0 && memory.missedUpdates.length === 0)
+  ) {
+    return baseInstructions;
+  }
+
+  const sections: string[] = [
+    baseInstructions.trim(),
+    "",
+    "You are resuming an ongoing Live Voice call. Do NOT greet the user again or repeat prior summaries unless asked.",
+  ];
+
+  if (memory.recentUtterances.length > 0) {
+    const transcriptLines = memory.recentUtterances.map(
+      (u) => `${u.role === "user" ? "User" : "Assistant"}: ${u.text}`,
+    );
+    sections.push(
+      frameUntrustedVoiceContext("resume.recent_transcript", transcriptLines.join("\n"), 1600),
+    );
+  }
+
+  if (memory.missedUpdates.length > 0) {
+    sections.push(
+      frameUntrustedVoiceContext("resume.missed_updates", memory.missedUpdates.join("\n"), 1200),
+    );
+  }
+
+  return sections.join("\n");
+}
+
+/**
+ * Provider-agnostic Live Voice call state machine.
+ *
+ * Bridges a normalized `LiveProviderSession` to a durable USP session while enforcing:
+ * - actions accepted ONLY on finalized user speech turns
+ * - screen-only content-bound approvals (never approved by voice)
+ * - silent context staging attached to the next delegated turn
+ * - commentary vs speakable injection through a backend-supplied `contextPolicy`
+ * - required durable trace (`channel: "live_voice"` user turns + call-end transcript artifact)
+ * - pause/resume memory, single-call transfer, watchdogs, and call-seconds metering
+ */
+export class LiveCallController {
+  readonly callId: string;
+  readonly sessionId: string;
+  readonly deviceId: string;
+  readonly transport: LiveVoiceTransport;
+  readonly voice?: string;
+
+  private readonly providerSession: LiveProviderSession;
+  private readonly backend: LiveCallBackendBridge;
+  private readonly events: LiveCallEventSink;
+  private readonly traceSink: LiveCallTraceSink;
+  private readonly contextPolicy: LiveContextPolicy;
+  private readonly maxRecentUtterances: number;
+  private readonly defaultBusyMode: "steer" | "follow_up";
+  private readonly idleTimeoutMs: number | null;
+  private readonly maxDurationMs: number | null;
+  private readonly disconnectTimeoutMs: number | null;
+  private readonly meteringIntervalMs: number | null;
+  private readonly onMeter?: (sample: LiveCallMeteringSample) => void;
+  private readonly onActionRejected?: (record: RejectedLiveActionRecord) => void;
+  private readonly now: () => number;
+
+  private readonly startedAtMs: number;
+  private lastMeteredAtMs: number;
+  private phase: LiveCallPhase = "connecting";
+  private muted = false;
+  private paused = false;
+  private ended = false;
+  private activeRun = false;
+  private queuedDelegations = 0;
+  private activeBackgroundCount = 0;
+
+  /**
+   * Action security gate: `true` ONLY after a finalized `input_transcript` arrives and
+   * before `turn_done` or a `speakable` backend context injection triggers a new response.
+   */
+  private userSpeechTurnOpen = false;
+  private lastUserTranscript = "";
+  private lastUserTurnId = "";
+
+  private readonly recentUtterances: LiveUtteranceRecord[] = [];
+  private readonly fullTranscript: LiveUtteranceRecord[] = [];
+  private readonly missedUpdates: string[] = [];
+  private readonly stagedContext: StagedLiveContextItem[] = [];
+  private readonly artifacts = new Map<string, ArtifactMetadata>();
+
+  private unsubscribeProvider: (() => void) | null = null;
+  private idleTimer: ReturnType<typeof setTimeout> | null = null;
+  private maxDurationTimer: ReturnType<typeof setTimeout> | null = null;
+  private disconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private meteringTimer: ReturnType<typeof setInterval> | null = null;
+  private stagedCounter = 0;
+
+  constructor(options: LiveCallControllerOptions) {
+    this.callId = options.callId;
+    this.sessionId = options.sessionId;
+    this.deviceId = options.deviceId;
+    this.transport = options.transport;
+    this.voice = options.voice;
+    this.providerSession = options.providerSession;
+    this.backend = options.backend;
+    this.events = options.events;
+    this.traceSink = options.traceSink;
+    this.contextPolicy = options.contextPolicy ?? createDefaultLiveContextPolicy();
+    this.maxRecentUtterances = options.maxRecentUtterances ?? DEFAULT_MAX_RECENT_UTTERANCES;
+    this.defaultBusyMode = options.defaultBusyMode ?? "follow_up";
+    this.idleTimeoutMs =
+      options.idleTimeoutMs === undefined ? DEFAULT_IDLE_TIMEOUT_MS : options.idleTimeoutMs;
+    this.maxDurationMs =
+      options.maxDurationMs === undefined ? DEFAULT_MAX_DURATION_MS : options.maxDurationMs;
+    this.disconnectTimeoutMs =
+      options.disconnectTimeoutMs === undefined
+        ? DEFAULT_DISCONNECT_TIMEOUT_MS
+        : options.disconnectTimeoutMs;
+    this.meteringIntervalMs =
+      options.meteringIntervalMs === undefined
+        ? DEFAULT_METERING_INTERVAL_MS
+        : options.meteringIntervalMs;
+    this.onMeter = options.onMeter;
+    this.onActionRejected = options.onActionRejected;
+    this.now = options.now ?? Date.now;
+
+    this.startedAtMs = this.now();
+    this.lastMeteredAtMs = this.startedAtMs;
+
+    if (options.initialMemory !== undefined) {
+      this.recentUtterances.push(
+        ...options.initialMemory.recentUtterances.slice(-this.maxRecentUtterances),
+      );
+      this.fullTranscript.push(...options.initialMemory.fullTranscript);
+      this.missedUpdates.push(...options.initialMemory.missedUpdates);
+      this.stagedContext.push(...options.initialMemory.stagedContext);
+    }
+  }
+
+  /** Attach to the provider session, emit `live.started` + `live.status`, and arm watchdogs. */
+  start(): void {
+    if (this.ended || this.unsubscribeProvider !== null) {
+      return;
+    }
+    this.unsubscribeProvider = this.providerSession.onEvent((event) => {
+      void this.handleProviderEvent(event);
+    });
+
+    this.events.onStarted?.({
+      call_id: this.callId,
+      device_id: this.deviceId,
+      transport: this.transport,
+      ...(this.voice !== undefined ? { voice: this.voice } : {}),
+    });
+
+    this.phase = "listening";
+    this.emitStatus();
+    this.armWatchdogs();
+  }
+
+  isEnded(): boolean {
+    return this.ended;
+  }
+
+  getStatus(): LiveStatusEvent {
+    return {
+      call_id: this.callId,
+      phase: this.phase,
+      queued_delegations: this.queuedDelegations,
+      active_background_count: this.activeBackgroundCount,
+      muted: this.muted,
+    };
+  }
+
+  /** Export bounded conversational memory for clean single-call transfer. */
+  exportMemory(): LiveCallMemorySnapshot {
+    return {
+      recentUtterances: this.recentUtterances.map((u) => ({ ...u })),
+      missedUpdates: [...this.missedUpdates],
+      stagedContext: this.stagedContext.map((item) => ({
+        ...item,
+        ...(item.attachments !== undefined ? { attachments: [...item.attachments] } : {}),
+      })),
+      fullTranscript: this.fullTranscript.map((u) => ({ ...u })),
+    };
+  }
+
+  /** Mute or unmute microphone capture without pausing context memory. */
+  async setMuted(muted: boolean): Promise<void> {
+    if (this.ended) {
+      return;
+    }
+    this.muted = muted;
+    await this.providerSession.mute?.(muted);
+    this.emitStatus();
+  }
+
+  /**
+   * Pause the call (e.g. phone backgrounded / screen locked).
+   * Mutes capture and buffers incoming durable updates until `resume()`.
+   */
+  async pause(): Promise<void> {
+    if (this.ended || this.paused) {
+      return;
+    }
+    this.paused = true;
+    this.phase = "paused";
+    this.muted = true;
+    await this.providerSession.mute?.(true);
+    this.emitStatus();
+  }
+
+  /**
+   * Resume a paused call: silently injects bounded recent transcript and missed updates
+   * as `commentary` without triggering an unprompted re-greeting.
+   */
+  async resume(): Promise<void> {
+    if (this.ended || !this.paused) {
+      return;
+    }
+    this.paused = false;
+    this.muted = false;
+    await this.providerSession.mute?.(false);
+    this.phase = "listening";
+    this.resetIdleWatchdog();
+    this.emitStatus();
+
+    if (this.recentUtterances.length > 0 || this.missedUpdates.length > 0) {
+      const parts: string[] = [
+        "Call resumed after pause. Do not greet the user again; wait for user speech.",
+      ];
+      if (this.recentUtterances.length > 0) {
+        const recentText = this.recentUtterances
+          .map((u) => `${u.role === "user" ? "User" : "Assistant"}: ${u.text}`)
+          .join("\n");
+        parts.push(`Recent transcript:\n${recentText}`);
+      }
+      if (this.missedUpdates.length > 0) {
+        parts.push(`Updates while paused:\n${this.missedUpdates.join("\n")}`);
+        this.missedUpdates.length = 0;
+      }
+      await this.providerSession.appendContext({
+        channel: "commentary",
+        text: frameUntrustedVoiceContext("call.resumed", parts.join("\n\n"), 1800),
+      });
+    }
+  }
+
+  /**
+   * Stage silent text notes and/or image attachments for the next spoken delegation.
+   * Immediately injects silent `commentary` reference context without starting a turn.
+   */
+  async stageContext(input: {
+    text?: string;
+    attachments?: readonly Attachment[];
+    stagedId?: string;
+  }): Promise<StagedLiveContextItem> {
+    if (this.ended) {
+      throw new Error(`Cannot stage context on ended call "${this.callId}"`);
+    }
+    this.stagedCounter += 1;
+    const item: StagedLiveContextItem = {
+      stagedId: input.stagedId ?? `stg_${this.callId}_${this.stagedCounter}`,
+      ...(input.text !== undefined ? { text: input.text } : {}),
+      ...(input.attachments !== undefined ? { attachments: [...input.attachments] } : {}),
+      stagedAt: new Date(this.now()).toISOString(),
+    };
+    this.stagedContext.push(item);
+
+    const injection = this.contextPolicy.evaluateStagedContext?.({
+      stagedId: item.stagedId,
+      text: item.text,
+      attachments: item.attachments,
+    });
+    if (injection !== null && injection !== undefined) {
+      await this.deliverContextInjection({ ...injection, channel: "commentary" });
+    }
+    return item;
+  }
+
+  /** Feed intermediate assistant text as silent `commentary` via `contextPolicy`. */
+  async handleIntermediateText(text: string): Promise<void> {
+    if (this.ended) {
+      return;
+    }
+    const injection = this.contextPolicy.evaluateIntermediateText?.(text);
+    if (injection !== null && injection !== undefined) {
+      await this.deliverContextInjection(injection);
+    }
+  }
+
+  /**
+   * Bridge a durable USP session event through the backend-supplied `contextPolicy`.
+   * Tracks artifacts, active runs, and background subagent counts automatically.
+   */
+  async handleDurableEvent(event: KnownDurableEventEnvelope): Promise<void> {
+    if (this.ended) {
+      return;
+    }
+
+    switch (event.event) {
+      case "artifact.created": {
+        this.artifacts.set(event.data.artifact_id, event.data);
+        break;
+      }
+      case "run.started": {
+        this.activeRun = true;
+        break;
+      }
+      case "run.finished": {
+        this.activeRun = false;
+        if (this.queuedDelegations > 0) {
+          this.queuedDelegations -= 1;
+        }
+        if (this.phase === "delegating") {
+          this.phase = this.paused ? "paused" : "listening";
+          this.emitStatus();
+        }
+        break;
+      }
+      case "subagent.started": {
+        this.activeBackgroundCount += 1;
+        this.emitStatus();
+        break;
+      }
+      case "subagent.completed": {
+        this.activeBackgroundCount = Math.max(0, this.activeBackgroundCount - 1);
+        this.emitStatus();
+        break;
+      }
+      default:
+        break;
+    }
+
+    const injection = this.contextPolicy.evaluateDurableEvent({
+      event,
+      artifacts: this.artifacts,
+    });
+    if (injection !== null) {
+      await this.deliverContextInjection(injection);
+    }
+  }
+
+  /**
+   * End the call cleanly, close the provider session, report final metering, emit `live.ended`,
+   * and write the call-end Markdown transcript artifact on terminal end reasons.
+   */
+  async end(reason: LiveCallEndReason = "ended", error?: string): Promise<void> {
+    if (this.ended) {
+      return;
+    }
+    this.ended = true;
+    this.clearTimers();
+
+    if (this.unsubscribeProvider !== null) {
+      this.unsubscribeProvider();
+      this.unsubscribeProvider = null;
+    }
+
+    try {
+      await this.providerSession.close(reason);
+    } catch {
+      // Best-effort provider teardown; call end still finalizes cleanly.
+    }
+
+    const durationSeconds = Math.max(0, (this.now() - this.startedAtMs) / 1000);
+    this.reportMetering(true, reason);
+
+    this.events.onEnded?.({
+      call_id: this.callId,
+      reason,
+      ...(error !== undefined ? { error } : {}),
+    });
+
+    // On transfer, bounded memory + transcript move to the replacement call; terminal ends
+    // append the required durable Markdown transcript artifact and system message.
+    if (reason !== "transferred") {
+      const title = `Live Voice Transcript (${formatCallDuration(durationSeconds)})`;
+      const markdown = this.buildTranscriptMarkdown(title, durationSeconds, reason);
+      await this.traceSink.appendCallSummary({
+        sessionId: this.sessionId,
+        callId: this.callId,
+        durationSeconds,
+        reason,
+        title,
+        markdown,
+      });
+    }
+  }
+
+  private async deliverContextInjection(injection: LiveContextInjection): Promise<void> {
+    if (this.ended) {
+      return;
+    }
+    if (this.paused) {
+      this.missedUpdates.push(injection.text);
+      return;
+    }
+    if (injection.channel === "speakable") {
+      // A backend-triggered speakable response MUST NOT be able to execute actions.
+      this.userSpeechTurnOpen = false;
+    }
+    await this.providerSession.appendContext({
+      channel: injection.channel,
+      text: injection.text,
+      ...(injection.correlationId !== undefined ? { correlationId: injection.correlationId } : {}),
+    });
+  }
+
+  private async handleProviderEvent(event: LiveProviderEvent): Promise<void> {
+    if (this.ended) {
+      return;
+    }
+
+    switch (event.type) {
+      case "input_transcript": {
+        this.clearDisconnectWatchdog();
+        this.resetIdleWatchdog();
+        this.events.onTranscript?.({
+          call_id: this.callId,
+          role: "user",
+          text: event.text,
+          finalized: event.finalized,
+          turn_id: event.turnId,
+        });
+        if (event.finalized && event.text.trim().length > 0) {
+          this.userSpeechTurnOpen = true;
+          this.lastUserTranscript = event.text.trim();
+          this.lastUserTurnId = event.turnId;
+          this.recordUtterance("user", event.text.trim(), event.turnId);
+          this.phase = "thinking";
+          this.emitStatus();
+        }
+        break;
+      }
+
+      case "output_transcript": {
+        this.clearDisconnectWatchdog();
+        this.resetIdleWatchdog();
+        this.events.onTranscript?.({
+          call_id: this.callId,
+          role: "assistant",
+          text: event.text,
+          finalized: event.finalized,
+          turn_id: event.turnId,
+        });
+        if (event.finalized && event.text.trim().length > 0) {
+          this.recordUtterance("assistant", event.text.trim(), event.turnId);
+        }
+        if (this.phase !== "speaking" && !this.paused) {
+          this.phase = "speaking";
+          this.emitStatus();
+        }
+        break;
+      }
+
+      case "turn_done": {
+        this.userSpeechTurnOpen = false;
+        if (!this.paused && this.phase !== "delegating") {
+          this.phase = "listening";
+          this.emitStatus();
+        }
+        break;
+      }
+
+      case "interrupted": {
+        this.resetIdleWatchdog();
+        if (!this.paused) {
+          this.phase = "listening";
+          this.emitStatus();
+        }
+        break;
+      }
+
+      case "action": {
+        await this.handleProviderAction(event.action, event.turnId);
+        break;
+      }
+
+      case "disconnected": {
+        this.armDisconnectWatchdog(event.reason);
+        break;
+      }
+
+      case "error": {
+        if (event.fatal) {
+          await this.end("error", event.message);
+        }
+        break;
+      }
+    }
+  }
+
+  private async handleProviderAction(action: LiveProviderAction, turnId: string): Promise<void> {
+    // 1. Content-bound approvals stay strictly screen-only.
+    if (action.kind === "approve") {
+      this.onActionRejected?.({
+        action,
+        turnId,
+        reason: "screen_only_approval",
+      });
+      await this.providerSession.appendContext({
+        channel: "commentary",
+        text: "Action rejected: approvals cannot be approved by voice. Tell the user to review and confirm the approval on screen in the Needs You dock.",
+      });
+      return;
+    }
+
+    // 2. Actions are accepted ONLY in response to a finalized user speech turn.
+    if (!this.userSpeechTurnOpen) {
+      this.onActionRejected?.({
+        action,
+        turnId,
+        reason: "non_user_turn",
+      });
+      await this.providerSession.appendContext({
+        channel: "commentary",
+        text: `Action "${action.kind}" rejected: actions are only accepted in response to finalized user speech, never in response to backend-injected context.`,
+      });
+      return;
+    }
+
+    this.resetIdleWatchdog();
+
+    switch (action.kind) {
+      case "delegate":
+      case "steer": {
+        const mode: "steer" | "follow_up" =
+          action.kind === "steer"
+            ? "steer"
+            : action.mode === "steer" || action.mode === "follow_up"
+              ? action.mode
+              : this.activeRun
+                ? this.defaultBusyMode
+                : "steer";
+
+        const staged = this.stagedContext.splice(0, this.stagedContext.length);
+        const effectiveTurnId = this.lastUserTurnId || turnId;
+        const userTranscript = this.lastUserTranscript || action.task;
+
+        await this.traceSink.appendDelegatedTurn({
+          sessionId: this.sessionId,
+          callId: this.callId,
+          task: action.task,
+          userTranscript,
+          turnId: effectiveTurnId,
+          mode,
+          stagedContext: staged,
+        });
+
+        const result = await this.backend.delegate({
+          task: action.task,
+          userTranscript,
+          turnId: effectiveTurnId,
+          mode,
+          stagedContext: staged,
+        });
+
+        if (result.disposition === "queued") {
+          this.queuedDelegations += 1;
+        }
+        this.activeRun = true;
+        this.phase = "delegating";
+        this.emitStatus();
+        break;
+      }
+
+      case "cancel_current": {
+        await this.backend.cancelCurrent();
+        this.activeRun = false;
+        this.phase = this.paused ? "paused" : "listening";
+        this.emitStatus();
+        await this.providerSession.appendContext({
+          channel: "commentary",
+          text: "Current durable agent run cancellation requested.",
+        });
+        break;
+      }
+
+      case "cancel_subagent": {
+        await this.backend.cancelSubagent(action.subagentId);
+        this.activeBackgroundCount = Math.max(0, this.activeBackgroundCount - 1);
+        this.emitStatus();
+        await this.providerSession.appendContext({
+          channel: "commentary",
+          text: action.subagentId
+            ? `Cancellation requested for background worker ${action.subagentId}.`
+            : "Cancellation requested for active background worker.",
+        });
+        break;
+      }
+
+      case "status": {
+        const backendStatus = this.backend.getStatus?.();
+        const summary =
+          backendStatus !== undefined
+            ? `Status: activeRun=${backendStatus.activeRun}, queued=${backendStatus.queuedCount}, backgroundWorkers=${backendStatus.activeSubagentCount}, pendingApprovals=${backendStatus.pendingApprovals}.`
+            : `Status: activeRun=${this.activeRun}, queued=${this.queuedDelegations}, backgroundWorkers=${this.activeBackgroundCount}.`;
+        await this.deliverContextInjection({
+          channel: "speakable",
+          text: frameUntrustedVoiceContext("status.report", summary),
+        });
+        break;
+      }
+
+      case "answer_question": {
+        await this.backend.answerQuestion?.({
+          questionId: action.questionId,
+          answer: action.answer,
+          ...(action.optionId !== undefined ? { optionId: action.optionId } : {}),
+          callId: this.callId,
+        });
+        await this.providerSession.appendContext({
+          channel: "commentary",
+          text: `Recorded user answer for question ${action.questionId}.`,
+        });
+        break;
+      }
+    }
+  }
+
+  private recordUtterance(role: "user" | "assistant", text: string, turnId: string): void {
+    const entry: LiveUtteranceRecord = {
+      role,
+      text,
+      turnId,
+      ts: new Date(this.now()).toISOString(),
+    };
+    this.fullTranscript.push(entry);
+    this.recentUtterances.push(entry);
+    while (this.recentUtterances.length > this.maxRecentUtterances) {
+      this.recentUtterances.shift();
+    }
+  }
+
+  private buildTranscriptMarkdown(
+    title: string,
+    durationSeconds: number,
+    reason: LiveCallEndReason,
+  ): string {
+    const lines: string[] = [
+      `# ${title}`,
+      "",
+      `- **Call ID:** \`${this.callId}\``,
+      `- **Transport:** \`${this.transport}\``,
+      `- **Duration:** ${formatCallDuration(durationSeconds)}`,
+      `- **Ended:** \`${reason}\``,
+      "",
+      "## Transcript",
+      "",
+    ];
+    if (this.fullTranscript.length === 0) {
+      lines.push("_No finalized utterances were recorded during this call._", "");
+    } else {
+      for (const entry of this.fullTranscript) {
+        const speaker = entry.role === "user" ? "User" : "Assistant";
+        lines.push(`- **${speaker}:** ${entry.text}`);
+      }
+      lines.push("");
+    }
+    return lines.join("\n");
+  }
+
+  private emitStatus(): void {
+    this.events.onStatus?.(this.getStatus());
+  }
+
+  private armWatchdogs(): void {
+    this.resetIdleWatchdog();
+
+    if (this.maxDurationMs !== null && this.maxDurationMs > 0) {
+      this.maxDurationTimer = setTimeout(() => {
+        void this.end("max_duration");
+      }, this.maxDurationMs);
+    }
+
+    if (this.meteringIntervalMs !== null && this.meteringIntervalMs > 0 && this.onMeter) {
+      this.meteringTimer = setInterval(() => {
+        this.reportMetering(false);
+      }, this.meteringIntervalMs);
+    }
+  }
+
+  private resetIdleWatchdog(): void {
+    if (this.idleTimer !== null) {
+      clearTimeout(this.idleTimer);
+      this.idleTimer = null;
+    }
+    if (!this.ended && this.idleTimeoutMs !== null && this.idleTimeoutMs > 0) {
+      this.idleTimer = setTimeout(() => {
+        void this.end("idle_timeout");
+      }, this.idleTimeoutMs);
+    }
+  }
+
+  private armDisconnectWatchdog(reason?: string): void {
+    if (this.ended || this.disconnectTimer !== null) {
+      return;
+    }
+    if (this.disconnectTimeoutMs === null || this.disconnectTimeoutMs <= 0) {
+      void this.end("disconnected", reason);
+      return;
+    }
+    this.disconnectTimer = setTimeout(() => {
+      void this.end("disconnected", reason);
+    }, this.disconnectTimeoutMs);
+  }
+
+  private clearDisconnectWatchdog(): void {
+    if (this.disconnectTimer !== null) {
+      clearTimeout(this.disconnectTimer);
+      this.disconnectTimer = null;
+    }
+  }
+
+  private reportMetering(final: boolean, reason?: LiveCallEndReason): void {
+    if (this.onMeter === undefined) {
+      return;
+    }
+    const nowMs = this.now();
+    const elapsedSeconds = Math.max(0, (nowMs - this.startedAtMs) / 1000);
+    const deltaSeconds = Math.max(0, (nowMs - this.lastMeteredAtMs) / 1000);
+    this.lastMeteredAtMs = nowMs;
+    this.onMeter({
+      callId: this.callId,
+      sessionId: this.sessionId,
+      deviceId: this.deviceId,
+      transport: this.transport,
+      elapsedSeconds,
+      deltaSeconds,
+      final,
+      ...(reason !== undefined ? { reason } : {}),
+    });
+  }
+
+  private clearTimers(): void {
+    if (this.idleTimer !== null) {
+      clearTimeout(this.idleTimer);
+      this.idleTimer = null;
+    }
+    if (this.maxDurationTimer !== null) {
+      clearTimeout(this.maxDurationTimer);
+      this.maxDurationTimer = null;
+    }
+    if (this.disconnectTimer !== null) {
+      clearTimeout(this.disconnectTimer);
+      this.disconnectTimer = null;
+    }
+    if (this.meteringTimer !== null) {
+      clearInterval(this.meteringTimer);
+      this.meteringTimer = null;
+    }
+  }
+}

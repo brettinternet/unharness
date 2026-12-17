@@ -33,7 +33,7 @@ bun run --cwd packages/reference-server scenario approval-race --pair
 ```
 
 Open the printed `http://127.0.0.1:4174/#pair=...` URL in your browser. Swap `approval-race` for
-any of the five built-in scenarios to explore how Unharness behaves:
+any of the six built-in scenarios to explore how Unharness behaves:
 
 | Scenario             | What you see                                                                |
 | -------------------- | --------------------------------------------------------------------------- |
@@ -42,6 +42,7 @@ any of the five built-in scenarios to explore how Unharness behaves:
 | `proactive-briefing` | Unsolicited scheduled briefing, collapsed tool activity, outbound drafts    |
 | `long-thread`        | 2,000 durable events paged on scroll with bounded DOM and unread anchor     |
 | `offline-resume`     | Live-to-durable handoff, IndexedDB offline outbox, `Last-Event-ID` catch-up |
+| `live-voice`         | Full-duplex Live Voice delegation, screen-only approval, transfer, & trace  |
 
 ## How it's used
 

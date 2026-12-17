@@ -59,6 +59,23 @@ export {
   type IdempotencyStoreOptions,
 } from "./idempotency";
 export {
+  type ActiveLiveCallRecord,
+  type AudioTicketRecord,
+  type AudioTicketStore,
+  type AudioTicketVerifyResult,
+  DEFAULT_LIVE_AUDIO_TICKET_TTL_MS,
+  InMemoryAudioTicketStore,
+  type IssueAudioTicketInput,
+  type IssuedAudioTicket,
+  LiveAudioTicketManager,
+  type LiveAudioTicketManagerOptions,
+  LiveCallRegistry,
+  type LiveCallRegistryOptions,
+  type StartOrTransferLiveCallInput,
+  type StartOrTransferLiveCallResult,
+  validateWebSocketOrigin,
+} from "./live-voice";
+export {
   ALL_SCOPES,
   type AuthenticatedDevice,
   type AuthenticateRequestOptions,

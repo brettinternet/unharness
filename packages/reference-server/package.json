@@ -16,6 +16,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@unharness/live-voice": "workspace:*",
     "@unharness/protocol": "workspace:*"
   }
 }

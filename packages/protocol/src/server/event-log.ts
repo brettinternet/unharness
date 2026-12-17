@@ -17,6 +17,12 @@ import type {
   ToolProgressEvent,
 } from "../schemas/events";
 import type { CommandInfo } from "../schemas/info";
+import type {
+  LiveEndedEvent,
+  LiveStartedEvent,
+  LiveStatusEvent,
+  LiveTranscriptEvent,
+} from "../schemas/live-voice";
 import type { MessagePart, MessageRole } from "../schemas/messages";
 import type { QuestionRequest } from "../schemas/questions";
 import type {
@@ -149,6 +155,8 @@ export class SessionEventLog {
   private sessionError: SessionError | null = null;
   private plan: SessionPlan | null = null;
   private sessionOptions: SessionOption[] | undefined;
+  private activeLiveCallStarted: LiveStartedEvent | null = null;
+  private activeLiveCallStatus: LiveStatusEvent | null = null;
 
   constructor(options: SessionEventLogOptions) {
     this.id = options.id;
@@ -587,6 +595,53 @@ export class SessionEventLog {
     this.broadcastLive("tool.progress", stored);
   }
 
+  /** Emit ephemeral `live.started` (no `seq`, no SSE `id`) and track active call for reconnects. */
+  emitLiveStarted(event: LiveStartedEvent): void {
+    const stored: LiveStartedEvent = { ...event };
+    this.activeLiveCallStarted = stored;
+    this.activeLiveCallStatus = {
+      call_id: event.call_id,
+      phase: "connecting",
+      queued_delegations: 0,
+      active_background_count: 0,
+    };
+    this.broadcastLive("live.started", stored);
+  }
+
+  /** Emit ephemeral `live.status` (no `seq`, no SSE `id`) and retain latest for reconnects. */
+  emitLiveStatus(event: LiveStatusEvent): void {
+    const stored: LiveStatusEvent = { ...event };
+    if (this.activeLiveCallStarted?.call_id === event.call_id) {
+      this.activeLiveCallStatus = stored;
+    }
+    this.broadcastLive("live.status", stored);
+  }
+
+  /** Emit ephemeral `live.transcript` (no `seq`, no SSE `id`, never persisted or replayed). */
+  emitLiveTranscript(event: LiveTranscriptEvent): void {
+    this.broadcastLive("live.transcript", { ...event });
+  }
+
+  /** Emit ephemeral `live.ended` (no `seq`, no SSE `id`) and clear active call state if matching. */
+  emitLiveEnded(event: LiveEndedEvent): void {
+    if (this.activeLiveCallStarted?.call_id === event.call_id) {
+      this.activeLiveCallStarted = null;
+      this.activeLiveCallStatus = null;
+    }
+    this.broadcastLive("live.ended", { ...event });
+  }
+
+  /** Current active Live Voice state mirrored on SSE reconnect, if any. */
+  getActiveLiveCallState(): { started: LiveStartedEvent; status: LiveStatusEvent } | null {
+    if (this.activeLiveCallStarted === null || this.activeLiveCallStatus === null) {
+      return null;
+    }
+    return {
+      started: { ...this.activeLiveCallStarted },
+      status: { ...this.activeLiveCallStatus },
+    };
+  }
+
   /**
    * Set or clear live provider wait metadata on an active run (`run.wait.updated` + `session.updated`).
    * Never persisted in the durable event log.
@@ -794,6 +849,8 @@ export class SessionEventLog {
     this.openQuestions.clear();
     this.sessionError = null;
     this.plan = null;
+    this.activeLiveCallStarted = null;
+    this.activeLiveCallStatus = null;
     this.status = "idle";
     this.updatedAt = new Date(this.now()).toISOString();
     const summary = this.getSummary();
@@ -888,6 +945,13 @@ export class SessionEventLog {
         handle.send("session.options.updated", {
           options: this.getSessionOptions(),
         });
+      }
+    }
+
+    if (this.activeLiveCallStarted !== null) {
+      handle.send("live.started", { ...this.activeLiveCallStarted });
+      if (this.activeLiveCallStatus !== null) {
+        handle.send("live.status", { ...this.activeLiveCallStatus });
       }
     }
 
