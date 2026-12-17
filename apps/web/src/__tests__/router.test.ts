@@ -1,5 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { formatAppRoute, getRouteSessionId, navigateAppRoute, parseAppRoute } from "../lib/router";
+import {
+  formatAppRoute,
+  getRouteBackendId,
+  getRouteSessionId,
+  navigateAppRoute,
+  parseAppRoute,
+} from "../lib/router";
 
 describe("client path router", () => {
   test("parses root, settings, session, target, and artifact paths and falls back on unknown/malformed paths", () => {
@@ -50,6 +56,52 @@ describe("client path router", () => {
     expect(getRouteSessionId({ kind: "session", sessionId: "ops" })).toBe("ops");
     expect(getRouteSessionId({ kind: "target", sessionId: "ops", targetId: "m1" })).toBe("ops");
     expect(getRouteSessionId({ kind: "artifact", sessionId: "ops", artifactId: "a1" })).toBe("ops");
+  });
+
+  test("parses and formats backend-scoped deep links (/b/<backend_id>/s/...) while keeping home links unchanged", () => {
+    expect(parseAppRoute("/b/bridge-1/s/repo-work")).toEqual({
+      kind: "session",
+      backendId: "bridge-1",
+      sessionId: "repo-work",
+    });
+    expect(parseAppRoute("/b/bridge-1/s/repo-work/appr_01")).toEqual({
+      kind: "target",
+      backendId: "bridge-1",
+      sessionId: "repo-work",
+      targetId: "appr_01",
+    });
+    expect(parseAppRoute("/b/bridge-1/s/repo-work/artifacts/art_01")).toEqual({
+      kind: "artifact",
+      backendId: "bridge-1",
+      sessionId: "repo-work",
+      artifactId: "art_01",
+    });
+    expect(parseAppRoute("/b/bridge-1/other")).toEqual({ kind: "root" });
+
+    expect(formatAppRoute({ kind: "session", backendId: "bridge-1", sessionId: "repo work" })).toBe(
+      "/b/bridge-1/s/repo%20work",
+    );
+    expect(
+      formatAppRoute({
+        kind: "target",
+        backendId: "bridge-1",
+        sessionId: "repo-work",
+        targetId: "m1",
+      }),
+    ).toBe("/b/bridge-1/s/repo-work/m1");
+    expect(
+      formatAppRoute({
+        kind: "artifact",
+        backendId: "bridge-1",
+        sessionId: "repo-work",
+        artifactId: "a1",
+      }),
+    ).toBe("/b/bridge-1/s/repo-work/artifacts/a1");
+
+    expect(getRouteBackendId({ kind: "session", sessionId: "main" })).toBeNull();
+    expect(
+      getRouteBackendId({ kind: "session", backendId: "bridge-1", sessionId: "repo-work" }),
+    ).toBe("bridge-1");
   });
 
   test("navigateAppRoute pushes/replaces without redundant entries and preserves search/hash", () => {

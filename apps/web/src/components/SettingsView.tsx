@@ -41,13 +41,22 @@ import {
 import type { BackendState } from "../state/store";
 import { DeviceManagementSection } from "./DeviceManagementSection";
 import { ChevronLeftIcon, CloseIcon } from "./Icons";
+import { SecondaryBackendsSection } from "./SecondaryBackendsSection";
 import { CONNECTION_LABEL } from "./SessionSwitcher";
 
 export interface SettingsViewProps {
   backend: BackendState;
+  secondaryBackends?: readonly BackendState[];
   unpairBusy: boolean;
   unpairError: string | null;
   visualState?: "open" | "closed";
+  onAddSecondaryBackend?: (
+    rawInput: string,
+  ) => Promise<{ ok: true } | { ok: false; error: string }>;
+  onRemoveSecondaryBackend?: (
+    backendId: string,
+  ) => Promise<{ ok: true } | { ok: false; error: string }>;
+  onRetrySecondaryBackend?: (backendId: string) => void;
   onUnpair: () => void;
   onClose: () => void;
 }
@@ -130,8 +139,11 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
 }
 
 function NotificationsSection({ backend }: { backend: BackendState }) {
+  // Only the home backend may hold a push subscription (`docs/security.md` §6).
   const pushCap =
-    typeof backend.capabilities.push === "object" && backend.capabilities.push !== null
+    backend.isHome &&
+    typeof backend.capabilities.push === "object" &&
+    backend.capabilities.push !== null
       ? backend.capabilities.push
       : null;
 
@@ -274,9 +286,13 @@ function NotificationsSection({ backend }: { backend: BackendState }) {
 
 export function SettingsView({
   backend,
+  secondaryBackends = [],
   unpairBusy,
   unpairError,
   visualState = "open",
+  onAddSecondaryBackend,
+  onRemoveSecondaryBackend,
+  onRetrySecondaryBackend,
   onUnpair,
   onClose,
 }: SettingsViewProps) {
@@ -567,7 +583,7 @@ export function SettingsView({
           <DeviceManagementSection backend={backend} onSubDialogChange={setDeviceSubDialogOpen} />
 
           <Section title="Connection">
-            <Row label="Backend">{backend.displayName}</Row>
+            <Row label="Home backend">{backend.displayName}</Row>
             <Row label="Backend ID">
               <span className="font-mono text-xs">{backend.backendId}</span>
             </Row>
@@ -584,6 +600,14 @@ export function SettingsView({
             <Row label="Scopes">
               <span className="font-mono text-xs">{backend.scopes.join(", ")}</span>
             </Row>
+            {onAddSecondaryBackend && onRemoveSecondaryBackend && onRetrySecondaryBackend ? (
+              <SecondaryBackendsSection
+                secondaryBackends={secondaryBackends}
+                onAddSecondaryBackend={onAddSecondaryBackend}
+                onRemoveSecondaryBackend={onRemoveSecondaryBackend}
+                onRetrySecondaryBackend={onRetrySecondaryBackend}
+              />
+            ) : null}
           </Section>
 
           <Section title="Shortcuts" className="hidden md:block">

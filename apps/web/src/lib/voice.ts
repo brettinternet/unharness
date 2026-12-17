@@ -1,11 +1,22 @@
-import { type TranscribeResponse, TranscribeResponseSchema } from "@unharness/protocol";
-import { buildHomeEndpoint, type FetchLike, readProblem, UspApiError } from "./api";
+import {
+  type TranscribeResponse,
+  TranscribeResponseSchema,
+  type UspAuth,
+} from "@unharness/protocol";
+import {
+  buildAuthRequestInit,
+  buildHomeEndpoint,
+  type FetchLike,
+  readProblem,
+  resolveRequestAuth,
+  UspApiError,
+} from "./api";
 
 export async function transcribeAudio(
   origin: string,
   audio: Blob | ArrayBuffer | Uint8Array,
   mimeType: string,
-  options: { signal?: AbortSignal; fetchFn?: FetchLike } = {},
+  options: { signal?: AbortSignal; fetchFn?: FetchLike; auth?: UspAuth } = {},
 ): Promise<TranscribeResponse> {
   const fetchFn = options.fetchFn ?? fetch;
   const url = buildHomeEndpoint(origin, "/transcribe");
@@ -19,13 +30,14 @@ export async function transcribeAudio(
     body = audio;
   }
 
+  const { credentials, headers } = buildAuthRequestInit(resolveRequestAuth(origin, options.auth), {
+    "Content-Type": normalizedType,
+    Accept: "application/json",
+  });
   const response = await fetchFn(url, {
     method: "POST",
-    credentials: "same-origin",
-    headers: {
-      "Content-Type": normalizedType,
-      Accept: "application/json",
-    },
+    credentials,
+    headers,
     body,
     signal: options.signal,
   });

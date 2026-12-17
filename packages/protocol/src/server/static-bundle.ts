@@ -1,6 +1,6 @@
 import { readFile, realpath, stat } from "node:fs/promises";
 import path from "node:path";
-import { STRICT_CSP_HEADER } from "../csp";
+import { buildStrictCspHeader } from "../csp";
 import { USP_BASE_PATH } from "../schemas/common";
 
 const MIME_TYPES: Record<string, string> = {
@@ -29,9 +29,15 @@ export interface StaticBundleOptions {
   rootDir: string;
   /**
    * Content-Security-Policy header applied to every response.
-   * Defaults to `STRICT_CSP_HEADER` (`docs/security.md` §5).
+   * Defaults to `buildStrictCspHeader({ allowedConnectOrigins })` (`docs/security.md` §5).
    */
   csp?: string;
+  /**
+   * Exact operator-configured secondary backend origins (`https://...` or loopback `http://...`)
+   * appended (alongside their `wss://` / `ws://` counterparts) to `connect-src 'self'`.
+   * Ignored when `csp` is explicitly supplied.
+   */
+  allowedConnectOrigins?: readonly string[];
   /**
    * URL path prefixes excluded from static serving so API routes never fall back to `index.html`.
    * Defaults to `["/usp/v1"]`.
@@ -188,7 +194,8 @@ function isInsideRoot(canonicalRoot: string, candidatePath: string): boolean {
  */
 export function createStaticBundleHandler(options: StaticBundleOptions): StaticBundleHandler {
   const configuredRoot = path.resolve(options.rootDir);
-  const cspHeader = options.csp ?? STRICT_CSP_HEADER;
+  const cspHeader =
+    options.csp ?? buildStrictCspHeader({ allowedConnectOrigins: options.allowedConnectOrigins });
   const excludePrefixes = (options.excludePrefixes ?? [USP_BASE_PATH]).map(normalizePrefix);
   const spaFallback = options.spaFallback ?? true;
   const hashedAssetPrefixes = (options.hashedAssetPrefixes ?? ["/assets/"]).map((prefix) => {

@@ -5,8 +5,9 @@ import {
   type ProblemDetails,
   ProblemDetailsSchema,
   USP_BASE_PATH,
+  type UspAuth,
 } from "@unharness/protocol";
-import { type FetchLike, UspApiError } from "./api";
+import { buildAuthRequestInit, type FetchLike, resolveRequestAuth, UspApiError } from "./api";
 import { getLocalSeededArtifact, registerArtifactCachePurger } from "./artifact-helpers";
 import type { ArtifactRef } from "./timeline";
 
@@ -249,6 +250,7 @@ export async function fetchArtifactBody(
     fetchFn?: FetchLike;
     signal?: AbortSignal;
     now?: () => number;
+    auth?: UspAuth;
   } = {},
 ): Promise<ArtifactFetchResult> {
   const fetchFn = options.fetchFn ?? fetch;
@@ -289,14 +291,18 @@ export async function fetchArtifactBody(
     base,
   ).toString();
 
-  const headers: Record<string, string> = {};
+  const reqHeaders: Record<string, string> = {};
   if (existing?.etag) {
-    headers["If-None-Match"] = existing.etag;
+    reqHeaders["If-None-Match"] = existing.etag;
   }
 
+  const { credentials, headers } = buildAuthRequestInit(
+    resolveRequestAuth(origin, options.auth),
+    reqHeaders,
+  );
   const response = await fetchFn(url, {
     method: "GET",
-    credentials: "same-origin",
+    credentials,
     headers,
     signal: options.signal,
   });

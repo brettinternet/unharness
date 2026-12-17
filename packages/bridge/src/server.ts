@@ -27,17 +27,21 @@ import {
   ApprovalManager,
   type AuthenticatedDevice,
   buildClearCookieHeader,
+  buildCorsHeaders,
   type CreateApprovalInput,
+  createCorsOriginSet,
   createStaticBundleHandler,
   DevicePresenceRegistry,
   DeviceRegistry,
   type DurableEventPayload,
   formatPairingUrl,
+  handleCorsPreflight,
   hasScope,
   IdempotencyStore,
   jsonResponse,
   type MintedPairingCode,
   type MintPairingCodeOptions,
+  normalizeAllowedOrigin,
   PROBLEM_JSON_CONTENT_TYPE,
   PushDispatcher,
   PushSubscriptionRegistry,
@@ -116,26 +120,6 @@ interface LiveSessionEntry {
   approvalToPermRequest: Map<string, string>;
   questionToElicitRequest: Map<string, string>;
   runPrompts: Map<string, string>;
-}
-
-function buildCorsHeaders(
-  req: Request,
-  allowedOrigins: ReadonlySet<string>,
-): Record<string, string> | undefined {
-  const origin = req.headers.get("origin");
-  if (origin === null || origin.length === 0) {
-    return undefined;
-  }
-  if (!allowedOrigins.has(origin)) {
-    return undefined;
-  }
-  return {
-    "Access-Control-Allow-Origin": origin,
-    "Access-Control-Allow-Credentials": "true",
-    "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
-    "Access-Control-Allow-Headers": "Authorization, Content-Type, Last-Event-ID",
-    Vary: "Origin",
-  };
 }
 
 function sendProblem(problem: ProblemDetails, extraHeaders?: Record<string, string>): Response {
@@ -1043,13 +1027,17 @@ export async function startBridgeServer(
   if (config.web_dist_dir !== false) {
     const webDir = config.web_dist_dir ?? DEFAULT_WEB_DIST_DIR;
     if (existsSync(resolve(webDir, "index.html"))) {
-      staticHandler = createStaticBundleHandler({ rootDir: webDir });
+      staticHandler = createStaticBundleHandler({
+        rootDir: webDir,
+        allowedConnectOrigins: config.allowed_connect_origins,
+      });
     }
   }
 
-  const allowedOrigins = new Set<string>(config.allowed_origins ?? []);
-  if (config.public_origin !== undefined) {
-    allowedOrigins.add(new URL(config.public_origin).origin);
+  const allowedOrigins = createCorsOriginSet(config.allowed_origins);
+  const publicOriginNormalized = normalizeAllowedOrigin(config.public_origin);
+  if (publicOriginNormalized !== null) {
+    allowedOrigins.add(publicOriginNormalized);
   }
   const getAllowedOriginList = (): string[] => Array.from(allowedOrigins);
 
@@ -1087,10 +1075,7 @@ export async function startBridgeServer(
       const corsHeaders = buildCorsHeaders(req, allowedOrigins);
 
       if (method === "OPTIONS" && pathname.startsWith(`${USP_BASE_PATH}/`)) {
-        if (corsHeaders === undefined) {
-          return new Response(null, { status: 403 });
-        }
-        return new Response(null, { status: 204, headers: corsHeaders });
+        return handleCorsPreflight(req, allowedOrigins);
       }
 
       if (!pathname.startsWith(`${USP_BASE_PATH}/`)) {

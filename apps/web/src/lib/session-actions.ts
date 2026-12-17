@@ -24,14 +24,23 @@ import {
   StopResponseSchema,
   type UpdateSessionResponse,
   UpdateSessionResponseSchema,
+  type UspAuth,
 } from "@unharness/protocol";
-import { buildHomeEndpoint, type FetchLike, readProblem, UspApiError } from "./api";
+import {
+  buildAuthRequestInit,
+  buildHomeEndpoint,
+  type FetchLike,
+  readProblem,
+  resolveRequestAuth,
+  UspApiError,
+} from "./api";
 
 export async function fetchSessionHistory(
   origin: string,
   sessionId: string,
   options: { beforeSeq?: number; limit?: number } = {},
   fetchFn: FetchLike = fetch,
+  auth?: UspAuth,
 ): Promise<HistoryResponse> {
   const params = new URLSearchParams();
   if (options.beforeSeq !== undefined) {
@@ -44,10 +53,13 @@ export async function fetchSessionHistory(
   const path = `/sessions/${encodeURIComponent(sessionId)}/history${query ? `?${query}` : ""}`;
   const url = buildHomeEndpoint(origin, path);
 
+  const { credentials, headers } = buildAuthRequestInit(resolveRequestAuth(origin, auth), {
+    Accept: "application/json",
+  });
   const response = await fetchFn(url, {
     method: "GET",
-    credentials: "same-origin",
-    headers: { Accept: "application/json" },
+    credentials,
+    headers,
   });
 
   if (!response.ok) {
@@ -73,15 +85,19 @@ export async function deleteSessionMessage(
   sessionId: string,
   messageId: string,
   fetchFn: FetchLike = fetch,
+  auth?: UspAuth,
 ): Promise<void> {
   const url = buildHomeEndpoint(
     origin,
     `/sessions/${encodeURIComponent(sessionId)}/messages/${encodeURIComponent(messageId)}`,
   );
+  const { credentials, headers } = buildAuthRequestInit(resolveRequestAuth(origin, auth), {
+    Accept: "application/json",
+  });
   const response = await fetchFn(url, {
     method: "DELETE",
-    credentials: "same-origin",
-    headers: { Accept: "application/json" },
+    credentials,
+    headers,
   });
 
   if (!response.ok) {
@@ -101,15 +117,20 @@ export async function setMessageFeedback(
   messageId: string,
   request: MessageFeedbackRequest,
   fetchFn: FetchLike = fetch,
+  auth?: UspAuth,
 ): Promise<MessageFeedbackResponse> {
   const url = buildHomeEndpoint(
     origin,
     `/sessions/${encodeURIComponent(sessionId)}/messages/${encodeURIComponent(messageId)}/feedback`,
   );
+  const { credentials, headers } = buildAuthRequestInit(resolveRequestAuth(origin, auth), {
+    "Content-Type": "application/json",
+    Accept: "application/json",
+  });
   const response = await fetchFn(url, {
     method: "PUT",
-    credentials: "same-origin",
-    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    credentials,
+    headers,
     body: JSON.stringify(request),
   });
 
@@ -135,19 +156,21 @@ export async function stopSessionWork(
   sessionId: string,
   request: Omit<StopRequest, "idempotency_key"> & { idempotency_key?: string },
   fetchFn: FetchLike = fetch,
+  auth?: UspAuth,
 ): Promise<StopResponse> {
   const url = buildHomeEndpoint(origin, `/sessions/${encodeURIComponent(sessionId)}/stop`);
   const payload: StopRequest = {
     ...request,
     idempotency_key: request.idempotency_key ?? generateUuidV7(),
   };
+  const { credentials, headers } = buildAuthRequestInit(resolveRequestAuth(origin, auth), {
+    "Content-Type": "application/json",
+    Accept: "application/json",
+  });
   const response = await fetchFn(url, {
     method: "POST",
-    credentials: "same-origin",
-    headers: {
-      "Content-Type": "application/json",
-      Accept: "application/json",
-    },
+    credentials,
+    headers,
     body: JSON.stringify(payload),
   });
 
@@ -174,19 +197,21 @@ export async function retrySessionWait(
   sessionId: string,
   request: Omit<RetryWaitRequest, "idempotency_key"> & { idempotency_key?: string } = {},
   fetchFn: FetchLike = fetch,
+  auth?: UspAuth,
 ): Promise<RetryWaitResponse> {
   const url = buildHomeEndpoint(origin, `/sessions/${encodeURIComponent(sessionId)}/retry`);
   const payload: RetryWaitRequest = {
     ...request,
     idempotency_key: request.idempotency_key ?? generateUuidV7(),
   };
+  const { credentials, headers } = buildAuthRequestInit(resolveRequestAuth(origin, auth), {
+    "Content-Type": "application/json",
+    Accept: "application/json",
+  });
   const response = await fetchFn(url, {
     method: "POST",
-    credentials: "same-origin",
-    headers: {
-      "Content-Type": "application/json",
-      Accept: "application/json",
-    },
+    credentials,
+    headers,
     body: JSON.stringify(payload),
   });
 
@@ -212,15 +237,17 @@ export async function createSession(
   origin: string,
   request: CreateSessionRequest,
   fetchFn: FetchLike = fetch,
+  auth?: UspAuth,
 ): Promise<CreateSessionResponse> {
   const url = buildHomeEndpoint(origin, "/sessions");
+  const { credentials, headers } = buildAuthRequestInit(resolveRequestAuth(origin, auth), {
+    "Content-Type": "application/json",
+    Accept: "application/json",
+  });
   const response = await fetchFn(url, {
     method: "POST",
-    credentials: "same-origin",
-    headers: {
-      "Content-Type": "application/json",
-      Accept: "application/json",
-    },
+    credentials,
+    headers,
     body: JSON.stringify(request),
   });
 
@@ -246,15 +273,17 @@ export async function renameSession(
   sessionId: string,
   title: string,
   fetchFn: FetchLike = fetch,
+  auth?: UspAuth,
 ): Promise<UpdateSessionResponse> {
   const url = buildHomeEndpoint(origin, `/sessions/${encodeURIComponent(sessionId)}`);
+  const { credentials, headers } = buildAuthRequestInit(resolveRequestAuth(origin, auth), {
+    "Content-Type": "application/json",
+    Accept: "application/json",
+  });
   const response = await fetchFn(url, {
     method: "PATCH",
-    credentials: "same-origin",
-    headers: {
-      "Content-Type": "application/json",
-      Accept: "application/json",
-    },
+    credentials,
+    headers,
     body: JSON.stringify({ title }),
   });
 
@@ -279,12 +308,16 @@ export async function archiveSession(
   origin: string,
   sessionId: string,
   fetchFn: FetchLike = fetch,
+  auth?: UspAuth,
 ): Promise<ArchiveSessionResponse> {
   const url = buildHomeEndpoint(origin, `/sessions/${encodeURIComponent(sessionId)}/archive`);
+  const { credentials, headers } = buildAuthRequestInit(resolveRequestAuth(origin, auth), {
+    Accept: "application/json",
+  });
   const response = await fetchFn(url, {
     method: "POST",
-    credentials: "same-origin",
-    headers: { Accept: "application/json" },
+    credentials,
+    headers,
   });
 
   if (!response.ok) {
@@ -308,12 +341,16 @@ export async function restoreSession(
   origin: string,
   sessionId: string,
   fetchFn: FetchLike = fetch,
+  auth?: UspAuth,
 ): Promise<ArchiveSessionResponse> {
   const url = buildHomeEndpoint(origin, `/sessions/${encodeURIComponent(sessionId)}/restore`);
+  const { credentials, headers } = buildAuthRequestInit(resolveRequestAuth(origin, auth), {
+    Accept: "application/json",
+  });
   const response = await fetchFn(url, {
     method: "POST",
-    credentials: "same-origin",
-    headers: { Accept: "application/json" },
+    credentials,
+    headers,
   });
 
   if (!response.ok) {
@@ -337,17 +374,18 @@ async function postSearchRequest(
   origin: string,
   path: string,
   request: SearchRequest,
-  options: { signal?: AbortSignal; fetchFn?: FetchLike } = {},
+  options: { signal?: AbortSignal; fetchFn?: FetchLike; auth?: UspAuth } = {},
 ): Promise<SearchResponse> {
   const fetchFn = options.fetchFn ?? fetch;
   const url = buildHomeEndpoint(origin, path);
+  const { credentials, headers } = buildAuthRequestInit(resolveRequestAuth(origin, options.auth), {
+    "Content-Type": "application/json",
+    Accept: "application/json",
+  });
   const response = await fetchFn(url, {
     method: "POST",
-    credentials: "same-origin",
-    headers: {
-      "Content-Type": "application/json",
-      Accept: "application/json",
-    },
+    credentials,
+    headers,
     body: JSON.stringify(request),
     signal: options.signal,
   });
@@ -374,7 +412,7 @@ export async function searchSession(
   origin: string,
   sessionId: string,
   request: SearchRequest,
-  options: { signal?: AbortSignal; fetchFn?: FetchLike } = {},
+  options: { signal?: AbortSignal; fetchFn?: FetchLike; auth?: UspAuth } = {},
 ): Promise<SearchResponse> {
   return postSearchRequest(
     origin,
@@ -387,7 +425,7 @@ export async function searchSession(
 export async function searchBackend(
   origin: string,
   request: SearchRequest,
-  options: { signal?: AbortSignal; fetchFn?: FetchLike } = {},
+  options: { signal?: AbortSignal; fetchFn?: FetchLike; auth?: UspAuth } = {},
 ): Promise<SearchResponse> {
   return postSearchRequest(origin, "/search", request, options);
 }
@@ -396,12 +434,16 @@ export async function fetchSessionOptions(
   origin: string,
   sessionId: string,
   fetchFn: FetchLike = fetch,
+  auth?: UspAuth,
 ): Promise<SessionOptionsResponse> {
   const url = buildHomeEndpoint(origin, `/sessions/${encodeURIComponent(sessionId)}/options`);
+  const { credentials, headers } = buildAuthRequestInit(resolveRequestAuth(origin, auth), {
+    Accept: "application/json",
+  });
   const response = await fetchFn(url, {
     method: "GET",
-    credentials: "same-origin",
-    headers: { Accept: "application/json" },
+    credentials,
+    headers,
   });
 
   if (!response.ok) {
@@ -427,15 +469,20 @@ export async function setSessionOption(
   optionId: string,
   value: SessionOptionValue,
   fetchFn: FetchLike = fetch,
+  auth?: UspAuth,
 ): Promise<SessionOptionsResponse> {
   const url = buildHomeEndpoint(
     origin,
     `/sessions/${encodeURIComponent(sessionId)}/options/${encodeURIComponent(optionId)}`,
   );
+  const { credentials, headers } = buildAuthRequestInit(resolveRequestAuth(origin, auth), {
+    "Content-Type": "application/json",
+    Accept: "application/json",
+  });
   const response = await fetchFn(url, {
     method: "PUT",
-    credentials: "same-origin",
-    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    credentials,
+    headers,
     body: JSON.stringify({ value }),
   });
 

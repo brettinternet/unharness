@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { validateStrictCsp } from "../src/lib/csp";
+import { STRICT_CSP_HEADER, validateStrictCsp } from "../src/lib/csp";
 
 const MAX_INITIAL_JS_GZIP_BYTES = 150 * 1024;
 const distDir = resolve(import.meta.dirname, "../dist");
@@ -17,14 +17,18 @@ if (!existsSync(indexPath)) {
 
 const html = readFileSync(indexPath, "utf8");
 
-// 1. Verify strict CSP meta tag in built index.html
+// 1. Verify strict CSP meta tag in built index.html (connect-src lives on HTTP response headers)
 const cspMatch = html.match(/<meta\s+http-equiv="Content-Security-Policy"\s+content="([^"]+)"/i);
 if (!cspMatch?.[1]) {
   fail('Missing <meta http-equiv="Content-Security-Policy"> in dist/index.html');
 }
-const cspCheck = validateStrictCsp(cspMatch[1]);
+const cspCheck = validateStrictCsp(cspMatch[1], { meta: true });
 if (!cspCheck.ok) {
-  fail(`Strict CSP violation:\n  - ${cspCheck.errors.join("\n  - ")}`);
+  fail(`Strict meta CSP violation:\n  - ${cspCheck.errors.join("\n  - ")}`);
+}
+const headerCspCheck = validateStrictCsp(STRICT_CSP_HEADER);
+if (!headerCspCheck.ok) {
+  fail(`Strict HTTP CSP header violation:\n  - ${headerCspCheck.errors.join("\n  - ")}`);
 }
 
 // 2. Measure initial gzipped JS bundle (all entry module scripts and modulepreload JS links)

@@ -133,6 +133,16 @@ export class BackendStreamManager {
         this.close();
         return;
       }
+      const isFocusedBackend =
+        state.activeBackendId === null || state.activeBackendId === this.backendId;
+      if (!isFocusedBackend) {
+        if (this.sessionStream !== null) {
+          this.sessionStream.close();
+          this.sessionStream = null;
+          this.activeSessionId = null;
+        }
+        return;
+      }
       if (backend.activeSessionId !== this.activeSessionId) {
         this.dirtyBackendRecord = true;
         this.schedulePersistence();
@@ -227,7 +237,11 @@ export class BackendStreamManager {
   }
 
   private resolveTargetSessionId(): string | null {
-    const backend = useAppStore.getState().backends[this.backendId];
+    const state = useAppStore.getState();
+    if (state.activeBackendId !== null && state.activeBackendId !== this.backendId) {
+      return null;
+    }
+    const backend = state.backends[this.backendId];
     if (!backend) return null;
 
     const candidate = backend.activeSessionId;

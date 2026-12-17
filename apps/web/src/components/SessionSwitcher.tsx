@@ -30,22 +30,35 @@ import { SessionStateMark } from "./SessionStateMark";
 const LONG_PRESS_MS = 500;
 const LONG_PRESS_SLOP_PX = 10;
 
+export interface BackendFilterOption {
+  backendId: string;
+  displayName: string;
+  connectionState: ConnectionState;
+}
+
 interface SessionListProps {
   ordered: OrderedSessions;
   activeSessionId: string;
+  activeBackendId?: string;
+  showBackendLabel?: boolean;
   metadataVisibility: SessionMetadataVisibility;
-  onSelect: (sessionId: string) => void;
-  onTogglePin: (sessionId: string) => void;
-  canRenameSession?: (session: SessionSummary) => boolean;
-  canArchiveSession?: (session: SessionSummary) => boolean;
-  onRenameSession?: (sessionId: string, nextTitle: string) => void | Promise<void>;
-  onArchiveSession?: (sessionId: string) => void | Promise<void>;
-  onRestoreSession?: (sessionId: string) => void | Promise<void>;
+  onSelect: (sessionId: string, backendId?: string) => void;
+  onTogglePin: (sessionId: string, backendId?: string) => void;
+  canRenameSession?: (session: SessionSummary, backendId?: string) => boolean;
+  canArchiveSession?: (session: SessionSummary, backendId?: string) => boolean;
+  onRenameSession?: (
+    sessionId: string,
+    nextTitle: string,
+    backendId?: string,
+  ) => void | Promise<void>;
+  onArchiveSession?: (sessionId: string, backendId?: string) => void | Promise<void>;
+  onRestoreSession?: (sessionId: string, backendId?: string) => void | Promise<void>;
 }
 
 const SessionRow = memo(function SessionRow({
   item,
   active,
+  showBackendLabel,
   metadataVisibility,
   onSelect,
   onTogglePin,
@@ -58,15 +71,20 @@ const SessionRow = memo(function SessionRow({
 }: {
   item: SessionListItem;
   active: boolean;
+  showBackendLabel: boolean;
   metadataVisibility: SessionMetadataVisibility;
-  onSelect: (sessionId: string) => void;
-  onTogglePin: (sessionId: string) => void;
+  onSelect: (sessionId: string, backendId?: string) => void;
+  onTogglePin: (sessionId: string, backendId?: string) => void;
   canRename: boolean;
   canArchive: boolean;
   canRestore: boolean;
-  onRenameSession?: (sessionId: string, nextTitle: string) => void | Promise<void>;
-  onArchiveSession?: (sessionId: string) => void | Promise<void>;
-  onRestoreSession?: (sessionId: string) => void | Promise<void>;
+  onRenameSession?: (
+    sessionId: string,
+    nextTitle: string,
+    backendId?: string,
+  ) => void | Promise<void>;
+  onArchiveSession?: (sessionId: string, backendId?: string) => void | Promise<void>;
+  onRestoreSession?: (sessionId: string, backendId?: string) => void | Promise<void>;
 }) {
   const { session, pinned, needsYouCount } = item;
   const unread = session.archived ? 0 : session.unread_count;
@@ -160,7 +178,7 @@ const SessionRow = memo(function SessionRow({
     const trimmed = draftTitle.trim();
     setRenaming(false);
     if (trimmed.length > 0 && trimmed !== session.title && onRenameSession) {
-      void onRenameSession(session.id, trimmed);
+      void onRenameSession(session.id, trimmed, item.backendId);
     }
     queueMicrotask(() => {
       rowButtonRef.current?.focus();
@@ -226,6 +244,7 @@ const SessionRow = memo(function SessionRow({
   const agentLabel = metadataVisibility.showAgent ? (session.agent?.label ?? "") : "";
   const contextLabel = metadataVisibility.showContext ? formatSessionContext(session.context) : "";
   const metaParts: string[] = [];
+  if (showBackendLabel && item.backendName) metaParts.push(item.backendName);
   if (agentLabel) metaParts.push(agentLabel);
   if (contextLabel) metaParts.push(contextLabel);
   const metaLine = metaParts.join(" · ");
@@ -233,6 +252,7 @@ const SessionRow = memo(function SessionRow({
   return (
     <div
       data-testid="session-row"
+      data-backend-id={item.backendId}
       data-session-id={session.id}
       data-pinned={pinned ? "true" : "false"}
       data-archived={session.archived ? "true" : "false"}
@@ -289,7 +309,7 @@ const SessionRow = memo(function SessionRow({
               longPressTriggeredRef.current = false;
               return;
             }
-            onSelect(session.id);
+            onSelect(session.id, item.backendId);
           }}
           className="touch-target flex min-w-0 flex-1 items-center gap-2 rounded-xl px-2.5 py-2 text-left text-sm font-medium"
         >
@@ -360,7 +380,7 @@ const SessionRow = memo(function SessionRow({
           aria-pressed={pinned}
           onClick={(event) => {
             event.stopPropagation();
-            onTogglePin(session.id);
+            onTogglePin(session.id, item.backendId);
           }}
           className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-xs transition-opacity ${
             pinned
@@ -409,7 +429,7 @@ const SessionRow = memo(function SessionRow({
               data-testid="session-action-archive"
               onClick={() => {
                 setMenuOpen(false);
-                void onArchiveSession?.(session.id);
+                void onArchiveSession?.(session.id, item.backendId);
               }}
               className="touch-target flex w-full items-center rounded-lg px-3 text-left text-sm text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] focus-visible:bg-[var(--surface-subtle)]"
             >
@@ -423,7 +443,7 @@ const SessionRow = memo(function SessionRow({
               data-testid="session-action-restore"
               onClick={() => {
                 setMenuOpen(false);
-                void onRestoreSession?.(session.id);
+                void onRestoreSession?.(session.id, item.backendId);
               }}
               className="touch-target flex w-full items-center rounded-lg px-3 text-left text-sm text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] focus-visible:bg-[var(--surface-subtle)]"
             >
@@ -439,6 +459,8 @@ const SessionRow = memo(function SessionRow({
 function SessionGroups({
   ordered,
   activeSessionId,
+  activeBackendId,
+  showBackendLabel = false,
   metadataVisibility,
   onSelect,
   onTogglePin,
@@ -453,15 +475,19 @@ function SessionGroups({
 
   const renderRow = (item: SessionListItem) => {
     const s = item.session;
-    const canRename = Boolean(onRenameSession && canRenameSession?.(s));
-    const allowArchiveCap = Boolean(canArchiveSession?.(s));
+    const canRename = Boolean(onRenameSession && canRenameSession?.(s, item.backendId));
+    const allowArchiveCap = Boolean(canArchiveSession?.(s, item.backendId));
     const canArchive = Boolean(onArchiveSession && allowArchiveCap && !s.archived && !s.default);
     const canRestore = Boolean(onRestoreSession && allowArchiveCap && s.archived === true);
+    const isActive =
+      s.id === activeSessionId &&
+      (!activeBackendId || !item.backendId || item.backendId === activeBackendId);
     return (
       <SessionRow
-        key={s.id}
+        key={item.backendId ? `${item.backendId}:${s.id}` : s.id}
         item={item}
-        active={s.id === activeSessionId}
+        active={isActive}
+        showBackendLabel={showBackendLabel}
         metadataVisibility={metadataVisibility}
         onSelect={onSelect}
         onTogglePin={onTogglePin}
@@ -531,6 +557,9 @@ function SessionGroups({
 export interface NavContentProps extends SessionListProps {
   hasMultipleSessions: boolean;
   status: ConnectionState;
+  backendFilterOptions?: readonly BackendFilterOption[];
+  selectedBackendFilter?: string | null;
+  onSelectBackendFilter?: (backendId: string | null) => void;
   canCreateSession?: boolean;
   creatingSession?: boolean;
   onCreateSession?: () => void;
@@ -554,6 +583,9 @@ export const CONNECTION_LABEL: Record<ConnectionState, string> = {
 export function NavContent({
   hasMultipleSessions,
   status,
+  backendFilterOptions,
+  selectedBackendFilter = null,
+  onSelectBackendFilter,
   canCreateSession = false,
   creatingSession = false,
   onCreateSession,
@@ -562,6 +594,8 @@ export function NavContent({
   onOpenArtifactIndex,
   ordered,
   activeSessionId,
+  activeBackendId,
+  showBackendLabel = false,
   metadataVisibility,
   onSelect,
   onTogglePin,
@@ -643,10 +677,66 @@ export function NavContent({
         ) : null}
       </div>
       <nav aria-label="Sessions" className="min-h-0 flex-1 overflow-y-auto p-2">
+        {backendFilterOptions && backendFilterOptions.length > 1 && onSelectBackendFilter ? (
+          <fieldset
+            aria-label="Filter by backend"
+            data-testid="backend-filter-bar"
+            className="mb-2 flex flex-wrap gap-1 border-0 p-0 px-1"
+          >
+            <button
+              type="button"
+              data-testid="backend-filter-all"
+              aria-pressed={selectedBackendFilter === null}
+              onClick={() => onSelectBackendFilter(null)}
+              className={`rounded-lg px-2 py-1 text-xs font-medium transition-colors ${
+                selectedBackendFilter === null
+                  ? "bg-[var(--surface-subtle)] text-[var(--text-primary)]"
+                  : "text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
+              }`}
+            >
+              All
+            </button>
+            {backendFilterOptions.map((opt) => {
+              const selected = selectedBackendFilter === opt.backendId;
+              return (
+                <button
+                  key={opt.backendId}
+                  type="button"
+                  data-testid={`backend-filter-${opt.backendId}`}
+                  data-connection-state={opt.connectionState}
+                  aria-pressed={selected}
+                  onClick={() => onSelectBackendFilter(selected ? null : opt.backendId)}
+                  className={`inline-flex max-w-full items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-medium transition-colors ${
+                    selected
+                      ? "bg-[var(--surface-subtle)] text-[var(--text-primary)]"
+                      : "text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
+                  }`}
+                >
+                  {opt.connectionState !== "live" ? (
+                    <>
+                      <span
+                        aria-hidden="true"
+                        className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                          opt.connectionState === "unreachable"
+                            ? "bg-[var(--attention)]"
+                            : "bg-[var(--text-muted)]"
+                        }`}
+                      />
+                      <span className="sr-only">{CONNECTION_LABEL[opt.connectionState]} </span>
+                    </>
+                  ) : null}
+                  <span className="truncate">{opt.displayName}</span>
+                </button>
+              );
+            })}
+          </fieldset>
+        ) : null}
         {hasMultipleSessions || ordered.archived.length > 0 ? (
           <SessionGroups
             ordered={ordered}
             activeSessionId={activeSessionId}
+            activeBackendId={activeBackendId}
+            showBackendLabel={showBackendLabel}
             metadataVisibility={metadataVisibility}
             onSelect={onSelect}
             onTogglePin={onTogglePin}

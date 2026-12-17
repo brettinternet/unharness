@@ -196,8 +196,8 @@ export function SessionDrawer({
         <NavContent
           {...rest}
           onClose={onClose}
-          onSelect={(id) => {
-            onSelect(id);
+          onSelect={(id, backendId) => {
+            onSelect(id, backendId);
             onClose();
           }}
           onCreateSession={

@@ -162,10 +162,23 @@ Every string returned by an LLM or tool is treated as untrusted input:
   `allow-same-origin`. A `srcdoc` iframe inherits the parent's CSP, so it can never be more
   permissive than the app itself. Interactive (scripted) HTML artifacts are deferred until they can
   be served from a dedicated sandbox origin with their own CSP.
-- **Strict PWA CSP:** The web app ships a Content-Security-Policy that blocks inline scripts and all
-  third-party script, font, image, and media origins (`img-src 'self' blob:` for SVG artifact
-  previews and `media-src 'self' blob:` solely for transient local replay of failed voice recordings
-  before retry/discard). All assets are bundled locally.
+- **Strict PWA CSP & cross-origin `connect-src` boundary:** The web app ships a
+  Content-Security-Policy that blocks inline scripts and all third-party script, font, image, and
+  media origins (`img-src 'self' blob:` for SVG artifact previews and `media-src 'self' blob:`
+  solely for transient local replay of failed voice recordings before retry/discard). All assets are
+  bundled locally. Because browsers intersect `<meta>` and HTTP CSP headers, the built HTML `<meta>`
+  tag enforces all non-connect directives (`script-src 'self'`, `style-src 'self'`, `img-src 'self'
+blob:`, `media-src 'self' blob:`, `font-src 'self'`, `manifest-src 'self'`, `worker-src 'self'`,
+  `frame-src 'none'`, `object-src 'none'`, `base-uri 'none'`, `form-action 'none'`) while leaving
+  `connect-src` enforcement to the HTTP `Content-Security-Policy` response header served by
+  `createStaticBundleHandler`. By default the HTTP header enforces `default-src 'none'` and
+  `connect-src 'self'` (keeping single-backend installs unchanged). Operators connecting secondary
+  cross-origin backends configure an explicit `allowedConnectOrigins` allowlist of exact `https://`
+  (or loopback) origins on the home backend; `createStaticBundleHandler` appends each configured
+  origin and its `wss://` (or loopback `ws://`) counterpart to `connect-src`, refusing wildcards
+  (`*`), bare schemes (`https:`), and non-loopback `http://`. Cross-origin backends enforce exact
+  origin allowlisting via the shared `@unharness/protocol/server` CORS helper (`GET, POST, PUT,
+PATCH, DELETE, OPTIONS` and `Authorization, Content-Type, Last-Event-ID`; never `*`).
 
 ## 6. Content-Free Push & Privacy Ownership
 

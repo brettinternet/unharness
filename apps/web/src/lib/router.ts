@@ -3,9 +3,9 @@ import type { HistoryLike, LocationLike } from "./pairing";
 export type AppRoute =
   | { kind: "root" }
   | { kind: "settings" }
-  | { kind: "session"; sessionId: string }
-  | { kind: "target"; sessionId: string; targetId: string }
-  | { kind: "artifact"; sessionId: string; artifactId: string };
+  | { kind: "session"; sessionId: string; backendId?: string }
+  | { kind: "target"; sessionId: string; targetId: string; backendId?: string }
+  | { kind: "artifact"; sessionId: string; artifactId: string; backendId?: string };
 
 function decodeSegment(segment: string): string | null {
   try {
@@ -22,9 +22,12 @@ function decodeSegment(segment: string): string | null {
  * Supported paths:
  * - `/`
  * - `/settings`
- * - `/s/<session_id>`
- * - `/s/<session_id>/<target_id>`
- * - `/s/<session_id>/artifacts/<artifact_id>`
+ * - `/s/<session_id>` (home backend)
+ * - `/s/<session_id>/<target_id>` (home backend)
+ * - `/s/<session_id>/artifacts/<artifact_id>` (home backend)
+ * - `/b/<backend_id>/s/<session_id>` (named backend)
+ * - `/b/<backend_id>/s/<session_id>/<target_id>` (named backend)
+ * - `/b/<backend_id>/s/<session_id>/artifacts/<artifact_id>` (named backend)
  *
  * Unknown or malformed paths gracefully fall back to `{ kind: "root" }`.
  */
@@ -38,25 +41,44 @@ export function parseAppRoute(pathname: string): AppRoute {
   }
 
   const segments = normalized.slice(1).split("/");
-  if (segments[0] !== "s") {
+  let backendId: string | undefined;
+  let rest = segments;
+
+  if (segments[0] === "b") {
+    const decodedBackend = decodeSegment(segments[1] ?? "");
+    if (!decodedBackend || segments[2] !== "s") {
+      return { kind: "root" };
+    }
+    backendId = decodedBackend;
+    rest = segments.slice(2);
+  }
+
+  if (rest[0] !== "s") {
     return { kind: "root" };
   }
 
-  if (segments.length === 2) {
-    const sessionId = decodeSegment(segments[1] ?? "");
-    return sessionId ? { kind: "session", sessionId } : { kind: "root" };
+  const withBackend = <T extends Record<string, unknown>>(obj: T): T & { backendId?: string } =>
+    backendId ? { ...obj, backendId } : obj;
+
+  if (rest.length === 2) {
+    const sessionId = decodeSegment(rest[1] ?? "");
+    return sessionId ? withBackend({ kind: "session" as const, sessionId }) : { kind: "root" };
   }
 
-  if (segments.length === 3) {
-    const sessionId = decodeSegment(segments[1] ?? "");
-    const targetId = decodeSegment(segments[2] ?? "");
-    return sessionId && targetId ? { kind: "target", sessionId, targetId } : { kind: "root" };
+  if (rest.length === 3) {
+    const sessionId = decodeSegment(rest[1] ?? "");
+    const targetId = decodeSegment(rest[2] ?? "");
+    return sessionId && targetId
+      ? withBackend({ kind: "target" as const, sessionId, targetId })
+      : { kind: "root" };
   }
 
-  if (segments.length === 4 && segments[2] === "artifacts") {
-    const sessionId = decodeSegment(segments[1] ?? "");
-    const artifactId = decodeSegment(segments[3] ?? "");
-    return sessionId && artifactId ? { kind: "artifact", sessionId, artifactId } : { kind: "root" };
+  if (rest.length === 4 && rest[2] === "artifacts") {
+    const sessionId = decodeSegment(rest[1] ?? "");
+    const artifactId = decodeSegment(rest[3] ?? "");
+    return sessionId && artifactId
+      ? withBackend({ kind: "artifact" as const, sessionId, artifactId })
+      : { kind: "root" };
   }
 
   return { kind: "root" };
@@ -71,12 +93,33 @@ export function formatAppRoute(route: AppRoute): string {
       return "/";
     case "settings":
       return "/settings";
+    case "session": {
+      const prefix = route.backendId ? `/b/${encodeURIComponent(route.backendId)}` : "";
+      return `${prefix}/s/${encodeURIComponent(route.sessionId)}`;
+    }
+    case "target": {
+      const prefix = route.backendId ? `/b/${encodeURIComponent(route.backendId)}` : "";
+      return `${prefix}/s/${encodeURIComponent(route.sessionId)}/${encodeURIComponent(route.targetId)}`;
+    }
+    case "artifact": {
+      const prefix = route.backendId ? `/b/${encodeURIComponent(route.backendId)}` : "";
+      return `${prefix}/s/${encodeURIComponent(route.sessionId)}/artifacts/${encodeURIComponent(route.artifactId)}`;
+    }
+  }
+}
+
+/**
+ * Extract the target backend ID from a backend-scoped route, or `null` when implicit (home) or non-session.
+ */
+export function getRouteBackendId(route: AppRoute): string | null {
+  switch (route.kind) {
     case "session":
-      return `/s/${encodeURIComponent(route.sessionId)}`;
     case "target":
-      return `/s/${encodeURIComponent(route.sessionId)}/${encodeURIComponent(route.targetId)}`;
     case "artifact":
-      return `/s/${encodeURIComponent(route.sessionId)}/artifacts/${encodeURIComponent(route.artifactId)}`;
+      return route.backendId ?? null;
+    case "root":
+    case "settings":
+      return null;
   }
 }
 

@@ -2,7 +2,16 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createStaticBundleHandler, STRICT_CSP_HEADER, validateStrictCsp } from "../server/index";
+import {
+  applyCorsHeaders,
+  buildCorsHeaders,
+  createCorsOriginSet,
+  createStaticBundleHandler,
+  handleCorsPreflight,
+  STRICT_CSP_HEADER,
+  STRICT_CSP_META,
+  validateStrictCsp,
+} from "../server/index";
 
 describe("createStaticBundleHandler", () => {
   let tempRoot: string;
@@ -156,5 +165,71 @@ describe("createStaticBundleHandler", () => {
   test("returns null gracefully when rootDir does not exist", async () => {
     const handler = createStaticBundleHandler({ rootDir: join(tempRoot, "does-not-exist") });
     expect(await handler(new Request("http://127.0.0.1:4174/"))).toBeNull();
+  });
+
+  test("extends connect-src with exact allowedConnectOrigins (https + wss / loopback http + ws) and rejects wildcards", async () => {
+    const handler = createStaticBundleHandler({
+      rootDir: distDir,
+      allowedConnectOrigins: ["https://bridge.example.test", "http://127.0.0.1:8788"],
+    });
+    const res = await handler(new Request("http://127.0.0.1:4174/"));
+    expect(res?.status).toBe(200);
+    const csp = res?.headers.get("content-security-policy") ?? "";
+    expect(csp).toContain(
+      "connect-src 'self' https://bridge.example.test wss://bridge.example.test http://127.0.0.1:8788 ws://127.0.0.1:8788",
+    );
+    expect(validateStrictCsp(csp, { allowConnectOrigins: true })).toEqual({ ok: true, errors: [] });
+    expect(validateStrictCsp(csp).ok).toBe(false);
+    expect(validateStrictCsp(STRICT_CSP_META, { meta: true })).toEqual({ ok: true, errors: [] });
+
+    expect(() =>
+      createStaticBundleHandler({ rootDir: distDir, allowedConnectOrigins: ["https://*"] }),
+    ).toThrow();
+    expect(() =>
+      createStaticBundleHandler({ rootDir: distDir, allowedConnectOrigins: ["https:"] }),
+    ).toThrow();
+    expect(() =>
+      createStaticBundleHandler({
+        rootDir: distDir,
+        allowedConnectOrigins: ["http://remote.example.test"],
+      }),
+    ).toThrow();
+  });
+
+  test("shared exact-origin CORS helper enforces exact allowlist, full USP methods/headers, and never emits *", async () => {
+    const allowed = createCorsOriginSet([
+      "https://home.example.test",
+      "*",
+      "https://*.example.test",
+    ]);
+    expect(allowed.size).toBe(1);
+    expect(allowed.has("https://home.example.test")).toBe(true);
+
+    const allowedReq = new Request("https://bridge.example.test/usp/v1/sessions", {
+      method: "OPTIONS",
+      headers: { Origin: "https://home.example.test" },
+    });
+    const preflight = handleCorsPreflight(allowedReq, allowed);
+    expect(preflight.status).toBe(204);
+    expect(preflight.headers.get("access-control-allow-origin")).toBe("https://home.example.test");
+    expect(preflight.headers.get("access-control-allow-methods")).toBe(
+      "GET, POST, PUT, PATCH, DELETE, OPTIONS",
+    );
+    expect(preflight.headers.get("access-control-allow-headers")).toBe(
+      "Authorization, Content-Type, Last-Event-ID, Cache-Control, If-None-Match",
+    );
+    expect(preflight.headers.get("vary")).toBe("Origin");
+
+    const wrapped = applyCorsHeaders(allowedReq, new Response("ok"), allowed);
+    expect(wrapped.headers.get("access-control-allow-origin")).toBe("https://home.example.test");
+
+    const evilReq = new Request("https://bridge.example.test/usp/v1/sessions", {
+      method: "OPTIONS",
+      headers: { Origin: "https://evil.example.test" },
+    });
+    expect(buildCorsHeaders(evilReq, allowed)).toBeUndefined();
+    const rejected = handleCorsPreflight(evilReq, allowed);
+    expect(rejected.status).toBe(403);
+    expect(rejected.headers.get("access-control-allow-origin")).toBeNull();
   });
 });

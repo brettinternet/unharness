@@ -43,6 +43,8 @@ const MAX_INLINE_NEEDS_YOU = 3;
 
 export interface DockProps {
   backend: BackendState;
+  /** All connected backends (defaults to `[backend]`); Needs You items merge across all of them. */
+  allBackends?: readonly BackendState[];
   sessionId: string;
   replyTargetQuestionId: string | null;
   onBindQuestionToComposer: (question: QuestionRequest) => void;
@@ -76,11 +78,24 @@ interface BatchFailureBannerItem {
 }
 
 type NeedsYouEntry =
-  | { kind: "approval"; id: string; approval: ApprovalRequest; sessionTitle?: string }
-  | { kind: "question"; id: string; question: QuestionRequest; sessionTitle?: string };
+  | {
+      kind: "approval";
+      id: string;
+      ownerBackend: BackendState;
+      approval: ApprovalRequest;
+      sessionTitle?: string;
+    }
+  | {
+      kind: "question";
+      id: string;
+      ownerBackend: BackendState;
+      question: QuestionRequest;
+      sessionTitle?: string;
+    };
 
 export const Dock = memo(function Dock({
   backend,
+  allBackends,
   sessionId,
   replyTargetQuestionId,
   onBindQuestionToComposer,
@@ -117,11 +132,36 @@ export const Dock = memo(function Dock({
   const canApprove = backend.scopes.includes("approve") && sessionCaps.approvals;
   const canBatchApprove = canApprove && sessionCaps.batchApprovals;
 
-  const approvals = useMemo(
-    () => Object.values(backend.pendingApprovals),
-    [backend.pendingApprovals],
+  const backendsList = useMemo(
+    () => (allBackends && allBackends.length > 0 ? allBackends : [backend]),
+    [allBackends, backend],
   );
-  const questions = useMemo(() => Object.values(backend.openQuestions), [backend.openQuestions]);
+  const hasMultipleBackends = backendsList.length > 1;
+
+  const approvalsWithOwner = useMemo(() => {
+    const result: Array<{ ownerBackend: BackendState; approval: ApprovalRequest }> = [];
+    for (const b of backendsList) {
+      for (const approval of Object.values(b.pendingApprovals)) {
+        result.push({ ownerBackend: b, approval });
+      }
+    }
+    return result;
+  }, [backendsList]);
+
+  const approvals = useMemo(
+    () => approvalsWithOwner.map((entry) => entry.approval),
+    [approvalsWithOwner],
+  );
+
+  const questionsWithOwner = useMemo(() => {
+    const result: Array<{ ownerBackend: BackendState; question: QuestionRequest }> = [];
+    for (const b of backendsList) {
+      for (const question of Object.values(b.openQuestions)) {
+        result.push({ ownerBackend: b, question });
+      }
+    }
+    return result;
+  }, [backendsList]);
 
   const backgroundItems = useMemo(
     () => backend.dockItems.filter((item) => item.group === "background"),
@@ -142,76 +182,105 @@ export const Dock = memo(function Dock({
 
   const needsYouEntries = useMemo<NeedsYouEntry[]>(() => {
     const list: NeedsYouEntry[] = [];
-    for (const approval of approvals) {
-      const sessionTitle =
-        approval.session_id !== sessionId
-          ? (backend.sessions[approval.session_id]?.title ?? approval.session_id)
-          : undefined;
+    const formatOwnerLabel = (owner: BackendState, itemSessionId: string): string | undefined => {
+      const isDifferentSession =
+        owner.backendId !== backend.backendId || itemSessionId !== sessionId;
+      const sTitle = owner.sessions[itemSessionId]?.title ?? itemSessionId;
+      if (hasMultipleBackends) {
+        return isDifferentSession ? `${owner.displayName} · ${sTitle}` : owner.displayName;
+      }
+      return isDifferentSession ? sTitle : undefined;
+    };
+    for (const { ownerBackend, approval } of approvalsWithOwner) {
       list.push({
         kind: "approval",
-        id: `approval:${approval.approval_id}`,
+        id: `approval:${ownerBackend.backendId}:${approval.approval_id}`,
+        ownerBackend,
         approval,
-        sessionTitle,
+        sessionTitle: formatOwnerLabel(ownerBackend, approval.session_id),
       });
     }
-    for (const question of questions) {
-      const sessionTitle =
-        question.session_id !== sessionId
-          ? (backend.sessions[question.session_id]?.title ?? question.session_id)
-          : undefined;
+    for (const { ownerBackend, question } of questionsWithOwner) {
       list.push({
         kind: "question",
-        id: `question:${question.question_id}`,
+        id: `question:${ownerBackend.backendId}:${question.question_id}`,
+        ownerBackend,
         question,
-        sessionTitle,
+        sessionTitle: formatOwnerLabel(ownerBackend, question.session_id),
       });
     }
     return list;
-  }, [approvals, backend.sessions, questions, sessionId]);
+  }, [approvalsWithOwner, backend.backendId, hasMultipleBackends, questionsWithOwner, sessionId]);
 
   const needsYouCount = needsYouEntries.length;
 
   // Collapse expanded card automatically if its approval is resolved via SSE.
   useEffect(() => {
-    if (expandedApprovalId && !(expandedApprovalId in backend.pendingApprovals)) {
+    if (
+      expandedApprovalId &&
+      !approvalsWithOwner.some((entry) => entry.approval.approval_id === expandedApprovalId)
+    ) {
       setExpandedApprovalId(null);
     }
-  }, [backend.pendingApprovals, expandedApprovalId]);
+  }, [approvalsWithOwner, expandedApprovalId]);
 
   // Open target approval card or focus target question card from deep link (`/s/<session>/<target>` or `#open=`).
   useEffect(() => {
     if (!pendingOpenTarget) return;
-    const { sessionId: targetSessionId, targetId } = pendingOpenTarget;
-    if (targetId in backend.pendingApprovals) {
+    const { backendId: targetBackendId, sessionId: targetSessionId, targetId } = pendingOpenTarget;
+    const matchedApproval = approvalsWithOwner.find(
+      (entry) =>
+        entry.approval.approval_id === targetId &&
+        (!targetBackendId || entry.ownerBackend.backendId === targetBackendId),
+    );
+    if (matchedApproval) {
       setExpandedApprovalId(targetId);
       setOverflowSheetOpen(false);
-      const normalizedRoute = { kind: "session" as const, sessionId: targetSessionId };
+      const normalizedRoute = matchedApproval.ownerBackend.isHome
+        ? { kind: "session" as const, sessionId: targetSessionId }
+        : {
+            kind: "session" as const,
+            backendId: matchedApproval.ownerBackend.backendId,
+            sessionId: targetSessionId,
+          };
       navigateAppRoute(normalizedRoute, "replace");
       const store = useAppStore.getState();
       store.setRoute(normalizedRoute);
       store.setPendingOpenTarget(null);
       return;
     }
-    const question = backend.openQuestions[targetId];
-    if (question) {
-      if (question.allow_text) {
+    const matchedQuestion = questionsWithOwner.find(
+      (entry) =>
+        entry.question.question_id === targetId &&
+        (!targetBackendId || entry.ownerBackend.backendId === targetBackendId),
+    );
+    if (matchedQuestion) {
+      const { question, ownerBackend } = matchedQuestion;
+      if (question.allow_text && ownerBackend.backendId === backend.backendId) {
         onBindQuestionToComposer(question);
       }
       const el = dockRef.current?.querySelector(`[data-question-id="${CSS.escape(targetId)}"]`);
       if (el instanceof HTMLElement) {
         el.scrollIntoView({ block: "nearest" });
       }
-      const normalizedRoute = { kind: "session" as const, sessionId: targetSessionId };
+      const normalizedRoute = ownerBackend.isHome
+        ? { kind: "session" as const, sessionId: targetSessionId }
+        : {
+            kind: "session" as const,
+            backendId: ownerBackend.backendId,
+            sessionId: targetSessionId,
+          };
       navigateAppRoute(normalizedRoute, "replace");
       const store = useAppStore.getState();
       store.setRoute(normalizedRoute);
       store.setPendingOpenTarget(null);
     }
   }, [
-    backend.openQuestions,
-    backend.pendingApprovals,
+    approvalsWithOwner,
+    backend.backendId,
     onBindQuestionToComposer,
     pendingOpenTarget,
+    questionsWithOwner,
   ]);
 
   // Close overflow sheet if Needs You becomes empty.
@@ -300,15 +369,14 @@ export const Dock = memo(function Dock({
     });
   }, []);
 
-  const batchEligible = useMemo(
-    () =>
-      getBatchApprovableItems(approvals, {
-        verifiedHashes,
-        reviewedHighRiskIds,
-        nowMs,
-      }),
-    [approvals, nowMs, reviewedHighRiskIds, verifiedHashes],
-  );
+  const batchEligible = useMemo(() => {
+    const activeApprovals = Object.values(backend.pendingApprovals);
+    return getBatchApprovableItems(activeApprovals, {
+      verifiedHashes,
+      reviewedHighRiskIds,
+      nowMs,
+    });
+  }, [backend.pendingApprovals, nowMs, reviewedHighRiskIds, verifiedHashes]);
 
   const handleBatchApprove = useCallback(() => {
     if (!canBatchApprove || batchBusy || batchEligible.length === 0) return;
@@ -524,29 +592,56 @@ export const Dock = memo(function Dock({
     : needsYouEntries;
   const hiddenNeedsYouCount = needsYouEntries.length - visibleNeedsYou.length;
 
-  const mobileSheetApproval =
-    isMobile && expandedApprovalId ? (backend.pendingApprovals[expandedApprovalId] ?? null) : null;
+  const mobileSheetApprovalEntry =
+    isMobile && expandedApprovalId
+      ? (needsYouEntries.find(
+          (entry): entry is Extract<NeedsYouEntry, { kind: "approval" }> =>
+            entry.kind === "approval" && entry.approval.approval_id === expandedApprovalId,
+        ) ?? null)
+      : null;
+  const mobileSheetApproval = mobileSheetApprovalEntry?.approval ?? null;
   const mobileSheetPlan = isMobile && planExpanded && activePlan && planSummary ? activePlan : null;
-  const mobileSheetSessionTitle =
-    mobileSheetApproval && mobileSheetApproval.session_id !== sessionId
-      ? (backend.sessions[mobileSheetApproval.session_id]?.title ?? mobileSheetApproval.session_id)
-      : undefined;
+  const mobileSheetSessionTitle = mobileSheetApprovalEntry?.sessionTitle;
 
   const renderNeedsYouEntry = (entry: NeedsYouEntry, insideSheet: boolean) => {
+    const owner = entry.ownerBackend;
+    const ownerSession =
+      owner.sessions[
+        entry.kind === "approval" ? entry.approval.session_id : entry.question.session_id
+      ];
+    const ownerCaps = resolveSessionCapabilities(
+      owner.capabilities,
+      owner.defaultBusyMode,
+      ownerSession,
+    );
+    const ownerCanSend = owner.scopes.includes("send");
+    const ownerCanApprove = owner.scopes.includes("approve") && ownerCaps.approvals;
+
     if (entry.kind === "question") {
       return (
-        <div key={entry.id} data-dock-group="needs_you" data-dock-nav-item="true" tabIndex={-1}>
+        <div
+          key={entry.id}
+          data-dock-group="needs_you"
+          data-backend-id={owner.backendId}
+          data-dock-nav-item="true"
+          tabIndex={-1}
+        >
           <Suspense fallback={null}>
             <QuestionCard
-              backendId={backend.backendId}
-              origin={backend.origin}
+              backendId={owner.backendId}
+              origin={owner.origin}
               question={entry.question}
-              canSend={canSend}
+              canSend={ownerCanSend}
               sessionTitle={entry.sessionTitle}
               surface="dock"
-              isBoundToComposer={replyTargetQuestionId === entry.question.question_id}
+              isBoundToComposer={
+                owner.backendId === backend.backendId &&
+                replyTargetQuestionId === entry.question.question_id
+              }
               onBindToComposer={(q) => {
-                onBindQuestionToComposer(q);
+                if (owner.backendId === backend.backendId) {
+                  onBindQuestionToComposer(q);
+                }
                 if (insideSheet) setOverflowSheetOpen(false);
               }}
               onUnauthorized={onUnauthorized}
@@ -566,6 +661,7 @@ export const Dock = memo(function Dock({
       <div
         key={entry.id}
         data-dock-group="needs_you"
+        data-backend-id={owner.backendId}
         data-approval-id={approval.approval_id}
         className="flex flex-col gap-1.5"
       >
@@ -626,9 +722,9 @@ export const Dock = memo(function Dock({
         {isExpandedInline ? (
           <Suspense fallback={null}>
             <ApprovalCard
-              origin={backend.origin}
+              origin={owner.origin}
               approval={approval}
-              canApprove={canApprove}
+              canApprove={ownerCanApprove}
               sessionTitle={sessionTitle}
               surface="dock"
               externalResult={batchResults[approval.approval_id] ?? null}
@@ -911,20 +1007,30 @@ export const Dock = memo(function Dock({
               open: mobileSheetApproval !== null,
               title: mobileSheetApproval?.title ?? "Approval",
               onClose: () => setExpandedApprovalId(null),
-              content: mobileSheetApproval ? (
-                <ApprovalCard
-                  origin={backend.origin}
-                  approval={mobileSheetApproval}
-                  canApprove={canApprove}
-                  sessionTitle={mobileSheetSessionTitle}
-                  surface="dock"
-                  externalResult={batchResults[mobileSheetApproval.approval_id] ?? null}
-                  onHashStatusChange={handleHashStatusChange}
-                  onHighRiskReviewed={handleHighRiskReviewed}
-                  onUnauthorized={onUnauthorized}
-                  onClose={() => setExpandedApprovalId(null)}
-                />
-              ) : null,
+              content:
+                mobileSheetApproval && mobileSheetApprovalEntry ? (
+                  <ApprovalCard
+                    origin={mobileSheetApprovalEntry.ownerBackend.origin}
+                    approval={mobileSheetApproval}
+                    canApprove={
+                      mobileSheetApprovalEntry.ownerBackend.scopes.includes("approve") &&
+                      resolveSessionCapabilities(
+                        mobileSheetApprovalEntry.ownerBackend.capabilities,
+                        mobileSheetApprovalEntry.ownerBackend.defaultBusyMode,
+                        mobileSheetApprovalEntry.ownerBackend.sessions[
+                          mobileSheetApproval.session_id
+                        ],
+                      ).approvals
+                    }
+                    sessionTitle={mobileSheetSessionTitle}
+                    surface="dock"
+                    externalResult={batchResults[mobileSheetApproval.approval_id] ?? null}
+                    onHashStatusChange={handleHashStatusChange}
+                    onHighRiskReviewed={handleHighRiskReviewed}
+                    onUnauthorized={onUnauthorized}
+                    onClose={() => setExpandedApprovalId(null)}
+                  />
+                ) : null,
             }}
             overflowSheet={{
               open: overflowSheetOpen,

@@ -22,13 +22,18 @@ import { UspApiError } from "../lib/api-error";
 import { clearClearedThroughSeq, getClearedThroughSeq, setClearedThroughSeq } from "../lib/clear";
 import { useAnimatedPresence } from "../lib/motion";
 import { NoticeManager } from "../lib/notices";
-import { type AppRoute, getRouteSessionId, navigateAppRoute } from "../lib/router";
+import {
+  type AppRoute,
+  getRouteBackendId,
+  getRouteSessionId,
+  navigateAppRoute,
+} from "../lib/router";
 import { resolveCreateSessionSpec, resolveSessionCapabilities } from "../lib/session-capabilities";
 import { applyOptimisticOptionValue } from "../lib/session-options";
 import {
   computeSessionMetadataVisibility,
   countNeedsYouBySession,
-  orderSessions,
+  orderMultiBackendSessions,
 } from "../lib/sessions";
 import { savePersistedBackend, savePersistedDraft } from "../lib/storage";
 import { formatFullTimestamp, insertQuoteIntoDraft } from "../lib/thread-ergonomics";
@@ -99,21 +104,44 @@ function writeStoredSidebarOpen(open: boolean): void {
 
 export interface ShellProps {
   backend: BackendState;
+  homeBackend?: BackendState;
+  allBackends?: readonly BackendState[];
   unpairBusy: boolean;
   unpairError: string | null;
-  onRetryConnection: () => void;
-  onUnauthorized?: () => void;
+  onRetryConnection: (backendId?: string) => void;
+  onAddSecondaryBackend?: (
+    rawInput: string,
+  ) => Promise<{ ok: true } | { ok: false; error: string }>;
+  onRemoveSecondaryBackend?: (
+    backendId: string,
+  ) => Promise<{ ok: true } | { ok: false; error: string }>;
+  onUnauthorized?: (backendId?: string) => void;
   onUnpair: () => void;
 }
 
 export function Shell({
   backend,
+  homeBackend,
+  allBackends,
   unpairBusy,
   unpairError,
   onRetryConnection,
+  onAddSecondaryBackend,
+  onRemoveSecondaryBackend,
   onUnauthorized,
   onUnpair,
 }: ShellProps) {
+  const effectiveHomeBackend = homeBackend ?? backend;
+  const allBackendsList = useMemo(
+    () => (allBackends && allBackends.length > 0 ? allBackends : [backend]),
+    [allBackends, backend],
+  );
+  const secondaryBackends = useMemo(
+    () => allBackendsList.filter((b) => !b.isHome),
+    [allBackendsList],
+  );
+  const hasMultipleBackends = allBackendsList.length > 1;
+  const [backendFilter, setBackendFilter] = useState<string | null>(null);
   const route = useAppStore((state) => state.route);
   const pendingArtifactTarget = useAppStore((state) => state.pendingArtifactTarget);
   const liveAnnouncement = useAppStore((state) => state.liveAnnouncement);
@@ -144,8 +172,11 @@ export function Shell({
   const drawerDragHandleRef = useRef<DrawerDragHandle | null>(null);
 
   const sessionId = backend.activeSessionId;
-  const sessionCount = Object.keys(backend.sessions).length;
-  const hasMultipleSessions = sessionCount > 1;
+  const totalSessionCount = useMemo(
+    () => allBackendsList.reduce((sum, b) => sum + Object.keys(b.sessions).length, 0),
+    [allBackendsList],
+  );
+  const hasMultipleSessions = totalSessionCount > 1 || hasMultipleBackends;
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(
     () => readStoredSidebarOpen() ?? hasMultipleSessions,
   );
@@ -176,46 +207,65 @@ export function Shell({
     }
   }, [hasMultipleSessions]);
 
-  const needsYouBySession = useMemo(
-    () => countNeedsYouBySession(backend.pendingApprovals, backend.openQuestions),
-    [backend.pendingApprovals, backend.openQuestions],
-  );
+  // Clear backend filter if that backend was removed.
+  useEffect(() => {
+    if (backendFilter && !allBackendsList.some((b) => b.backendId === backendFilter)) {
+      setBackendFilter(null);
+    }
+  }, [allBackendsList, backendFilter]);
 
   const orderedSessions = useMemo(
-    () =>
-      orderSessions(
-        backend.sessions,
-        backend.pinnedSessionIds,
-        backend.sessionRecency,
-        needsYouBySession,
-      ),
-    [backend.sessions, backend.pinnedSessionIds, backend.sessionRecency, needsYouBySession],
+    () => orderMultiBackendSessions(allBackendsList, backendFilter),
+    [allBackendsList, backendFilter],
   );
 
-  const metadataVisibility = useMemo(
-    () => computeSessionMetadataVisibility(Object.values(backend.sessions)),
-    [backend.sessions],
+  const unfilteredOrderedSessions = useMemo(
+    () => (backendFilter === null ? orderedSessions : orderMultiBackendSessions(allBackendsList)),
+    [allBackendsList, backendFilter, orderedSessions],
+  );
+
+  const metadataVisibility = useMemo(() => {
+    const allSessions = allBackendsList.flatMap((b) => Object.values(b.sessions));
+    return computeSessionMetadataVisibility(allSessions);
+  }, [allBackendsList]);
+
+  const backendFilterOptions = useMemo(
+    () =>
+      allBackendsList.map((b) => ({
+        backendId: b.backendId,
+        displayName: b.displayName,
+        connectionState: b.connectionState,
+      })),
+    [allBackendsList],
   );
 
   const otherSessionAttention = useMemo(() => {
     let attention = 0;
     let unread = 0;
-    for (const s of Object.values(backend.sessions)) {
-      if (s.id === sessionId || s.archived) continue;
-      attention += needsYouBySession[s.id] ?? 0;
-      unread += s.unread_count;
+    for (const b of allBackendsList) {
+      const counts = countNeedsYouBySession(b.pendingApprovals, b.openQuestions);
+      for (const s of Object.values(b.sessions)) {
+        if ((b.backendId === backend.backendId && s.id === sessionId) || s.archived) continue;
+        attention += counts[s.id] ?? 0;
+        unread += s.unread_count;
+      }
     }
     return { attention, unread };
-  }, [backend.sessions, needsYouBySession, sessionId]);
+  }, [allBackendsList, backend.backendId, sessionId]);
 
   const handleSelectSession = useCallback(
-    (nextSessionId: string) => {
-      useAppStore.getState().setActiveSession(backend.backendId, nextSessionId);
-      const updated = useAppStore.getState().backends[backend.backendId];
+    (nextSessionId: string, targetBackendId?: string) => {
+      const resolvedBackendId = targetBackendId ?? backend.backendId;
+      const store = useAppStore.getState();
+      store.setActiveBackend(resolvedBackendId, nextSessionId);
+      const updated = useAppStore.getState().backends[resolvedBackendId];
       if (updated) {
         void savePersistedBackend(toPersistedBackendRecord(updated));
       }
-      const nextRoute: AppRoute = { kind: "session", sessionId: nextSessionId };
+      const nextRoute: AppRoute =
+        updated && !updated.isHome
+          ? { kind: "session", backendId: resolvedBackendId, sessionId: nextSessionId }
+          : { kind: "session", sessionId: nextSessionId };
       navigateAppRoute(nextRoute, "push");
       useAppStore.getState().setRoute(nextRoute);
     },
@@ -223,9 +273,10 @@ export function Shell({
   );
 
   const handleTogglePin = useCallback(
-    (targetSessionId: string) => {
-      useAppStore.getState().togglePinnedSession(backend.backendId, targetSessionId);
-      const updated = useAppStore.getState().backends[backend.backendId];
+    (targetSessionId: string, targetBackendId?: string) => {
+      const resolvedBackendId = targetBackendId ?? backend.backendId;
+      useAppStore.getState().togglePinnedSession(resolvedBackendId, targetSessionId);
+      const updated = useAppStore.getState().backends[resolvedBackendId];
       if (updated) {
         void savePersistedBackend(toPersistedBackendRecord(updated));
       }
@@ -233,7 +284,7 @@ export function Shell({
     [backend.backendId],
   );
 
-  // Sync route session ID with active session and fall back gracefully on unknown sessions.
+  // Sync route backend/session ID with active backend & session and fall back gracefully on unknown sessions.
   useEffect(() => {
     const targetSessionId =
       getRouteSessionId(route) ??
@@ -242,20 +293,31 @@ export function Shell({
       null;
     if (!targetSessionId) return;
 
-    if (targetSessionId in backend.sessions) {
-      if (targetSessionId !== sessionId) {
-        useAppStore.getState().setActiveSession(backend.backendId, targetSessionId);
+    const explicitBackendId =
+      getRouteBackendId(route) ??
+      pendingOpenTarget?.backendId ??
+      pendingArtifactTarget?.backendId ??
+      null;
+    const store = useAppStore.getState();
+    const targetBackendId = explicitBackendId ?? store.homeBackendId ?? backend.backendId;
+    const targetBackend = store.backends[targetBackendId];
+    if (!targetBackend) {
+      return;
+    }
+
+    if (targetSessionId in targetBackend.sessions) {
+      if (targetBackendId !== backend.backendId || targetSessionId !== sessionId) {
+        store.setActiveBackend(targetBackendId, targetSessionId);
       }
       return;
     }
 
-    if (backend.sessionsLoaded) {
+    if (targetBackend.sessionsLoaded) {
       const fallbackSession =
-        Object.values(backend.sessions).find((s) => s.default) ??
-        Object.values(backend.sessions)[0];
-      const store = useAppStore.getState();
-      if (fallbackSession && fallbackSession.id !== sessionId) {
-        store.setActiveSession(backend.backendId, fallbackSession.id);
+        Object.values(targetBackend.sessions).find((s) => s.default) ??
+        Object.values(targetBackend.sessions)[0];
+      if (fallbackSession && fallbackSession.id !== targetBackend.activeSessionId) {
+        store.setActiveBackend(targetBackendId, fallbackSession.id);
       }
       store.setPendingOpenTarget(null);
       store.setPendingArtifactTarget(null);
@@ -264,6 +326,7 @@ export function Shell({
       store.setRoute(rootRoute);
     }
   }, [
+    allBackendsList,
     backend.backendId,
     backend.sessions,
     backend.sessionsLoaded,
@@ -292,18 +355,26 @@ export function Shell({
   );
   const canCreateSession = canSend && createSessionSpec.supported;
   const canRenameSessionFor = useCallback(
-    (target: SessionSummary) =>
-      canSend &&
-      resolveSessionCapabilities(backend.capabilities, backend.defaultBusyMode, target)
-        .renameSession,
-    [backend.capabilities, backend.defaultBusyMode, canSend],
+    (target: SessionSummary, targetBackendId?: string) => {
+      const owner =
+        (targetBackendId ? useAppStore.getState().backends[targetBackendId] : undefined) ?? backend;
+      return (
+        owner.scopes.includes("send") &&
+        resolveSessionCapabilities(owner.capabilities, owner.defaultBusyMode, target).renameSession
+      );
+    },
+    [backend],
   );
   const canArchiveSessionFor = useCallback(
-    (target: SessionSummary) =>
-      canSend &&
-      resolveSessionCapabilities(backend.capabilities, backend.defaultBusyMode, target)
-        .archiveSession,
-    [backend.capabilities, backend.defaultBusyMode, canSend],
+    (target: SessionSummary, targetBackendId?: string) => {
+      const owner =
+        (targetBackendId ? useAppStore.getState().backends[targetBackendId] : undefined) ?? backend;
+      return (
+        owner.scopes.includes("send") &&
+        resolveSessionCapabilities(owner.capabilities, owner.defaultBusyMode, target).archiveSession
+      );
+    },
+    [backend],
   );
 
   const canApprove = backend.scopes.includes("approve") && activeSessionCaps.approvals;
@@ -315,8 +386,15 @@ export function Shell({
   const canSearchSession =
     (activeSession?.capabilities?.search ?? backend.capabilities.search) === true && canRead;
 
-  const totalNeedsYouCount =
-    Object.keys(backend.pendingApprovals).length + Object.keys(backend.openQuestions).length;
+  const totalNeedsYouCount = useMemo(
+    () =>
+      allBackendsList.reduce(
+        (sum, b) =>
+          sum + Object.keys(b.pendingApprovals).length + Object.keys(b.openQuestions).length,
+        0,
+      ),
+    [allBackendsList],
+  );
   const plansDisabled =
     activeSession?.capabilities?.plans === false ||
     (activeSession?.capabilities?.plans === undefined && backend.capabilities.plans === false);
@@ -336,11 +414,16 @@ export function Shell({
 
   const totalUnreadCount = useMemo(
     () =>
-      Object.values(backend.sessions).reduce(
-        (sum, s) => sum + (s.archived ? 0 : Math.max(0, s.unread_count)),
+      allBackendsList.reduce(
+        (sum, b) =>
+          sum +
+          Object.values(b.sessions).reduce(
+            (bSum, s) => bSum + (s.archived ? 0 : Math.max(0, s.unread_count)),
+            0,
+          ),
         0,
       ),
-    [backend.sessions],
+    [allBackendsList],
   );
 
   const { desktopViewport, dropActive } = useShellEnvironment({
@@ -689,15 +772,17 @@ export function Shell({
   }, []);
 
   const handleCloseSettings = useCallback(() => {
-    const nextRoute: AppRoute = { kind: "session", sessionId };
+    const nextRoute: AppRoute = backend.isHome
+      ? { kind: "session", sessionId }
+      : { kind: "session", backendId: backend.backendId, sessionId };
     navigateAppRoute(nextRoute, settingsPushedInAppRef.current ? "push" : "replace");
     settingsPushedInAppRef.current = false;
     useAppStore.getState().setRoute(nextRoute);
-  }, [sessionId]);
+  }, [backend.backendId, backend.isHome, sessionId]);
 
   const applySessionSummary = useCallback(
-    (summary: SessionSummary) => {
-      useAppStore.getState().applyStreamEvent(backend.backendId, {
+    (summary: SessionSummary, targetBackendId: string = backend.backendId) => {
+      useAppStore.getState().applyStreamEvent(targetBackendId, {
         stream: "backend",
         event: {
           known: true,
@@ -769,15 +854,17 @@ export function Shell({
   ]);
 
   const handleRenameSession = useCallback(
-    async (targetSessionId: string, nextTitle: string) => {
+    async (targetSessionId: string, nextTitle: string, targetBackendId?: string) => {
+      const owner =
+        (targetBackendId ? useAppStore.getState().backends[targetBackendId] : undefined) ?? backend;
       try {
         const { renameSession } = await import("../lib/session-actions");
-        const res = await renameSession(backend.origin, targetSessionId, nextTitle);
-        applySessionSummary(res.session);
+        const res = await renameSession(owner.origin, targetSessionId, nextTitle);
+        applySessionSummary(res.session, owner.backendId);
         useAppStore.getState().announce(`Renamed session to ${res.session.title}`);
       } catch (err) {
         if (err instanceof UspApiError && err.status === 401) {
-          onUnauthorized?.();
+          onUnauthorized?.(owner.backendId);
           return;
         }
         noticeManager.push({
@@ -786,19 +873,21 @@ export function Shell({
         });
       }
     },
-    [applySessionSummary, backend.origin, noticeManager, onUnauthorized],
+    [applySessionSummary, backend, noticeManager, onUnauthorized],
   );
 
   const handleRestoreSession = useCallback(
-    async (targetSessionId: string) => {
+    async (targetSessionId: string, targetBackendId?: string) => {
+      const owner =
+        (targetBackendId ? useAppStore.getState().backends[targetBackendId] : undefined) ?? backend;
       try {
         const { restoreSession } = await import("../lib/session-actions");
-        const res = await restoreSession(backend.origin, targetSessionId);
-        applySessionSummary(res.session);
+        const res = await restoreSession(owner.origin, targetSessionId);
+        applySessionSummary(res.session, owner.backendId);
         useAppStore.getState().announce(`Restored session ${res.session.title}`);
       } catch (err) {
         if (err instanceof UspApiError && err.status === 401) {
-          onUnauthorized?.();
+          onUnauthorized?.(owner.backendId);
           return;
         }
         noticeManager.push({
@@ -807,15 +896,17 @@ export function Shell({
         });
       }
     },
-    [applySessionSummary, backend.origin, noticeManager, onUnauthorized],
+    [applySessionSummary, backend, noticeManager, onUnauthorized],
   );
 
   const handleArchiveSession = useCallback(
-    async (targetSessionId: string) => {
+    async (targetSessionId: string, targetBackendId?: string) => {
+      const owner =
+        (targetBackendId ? useAppStore.getState().backends[targetBackendId] : undefined) ?? backend;
       try {
         const { archiveSession } = await import("../lib/session-actions");
-        const res = await archiveSession(backend.origin, targetSessionId);
-        applySessionSummary(res.session);
+        const res = await archiveSession(owner.origin, targetSessionId);
+        applySessionSummary(res.session, owner.backendId);
         useAppStore.getState().announce(`Archived session ${res.session.title}`);
         noticeManager.push({
           id: `archive:${targetSessionId}`,
@@ -823,24 +914,24 @@ export function Shell({
           action: {
             label: "Undo",
             onAction: () => {
-              void handleRestoreSession(targetSessionId);
+              void handleRestoreSession(targetSessionId, owner.backendId);
             },
           },
         });
-        if (targetSessionId === sessionId) {
+        if (owner.backendId === backend.backendId && targetSessionId === sessionId) {
           const allSessions = Object.values(
-            useAppStore.getState().backends[backend.backendId]?.sessions ?? {},
+            useAppStore.getState().backends[owner.backendId]?.sessions ?? {},
           );
           const next =
             allSessions.find((s) => s.default && !s.archived) ??
             allSessions.find((s) => !s.archived && s.id !== targetSessionId);
           if (next) {
-            handleSelectSession(next.id);
+            handleSelectSession(next.id, owner.backendId);
           }
         }
       } catch (err) {
         if (err instanceof UspApiError && err.status === 401) {
-          onUnauthorized?.();
+          onUnauthorized?.(owner.backendId);
           return;
         }
         noticeManager.push({
@@ -851,8 +942,7 @@ export function Shell({
     },
     [
       applySessionSummary,
-      backend.backendId,
-      backend.origin,
+      backend,
       handleRestoreSession,
       handleSelectSession,
       noticeManager,
@@ -966,6 +1056,9 @@ export function Shell({
   const navProps = {
     hasMultipleSessions,
     status: backend.connectionState,
+    backendFilterOptions: hasMultipleBackends ? backendFilterOptions : undefined,
+    selectedBackendFilter: backendFilter,
+    onSelectBackendFilter: hasMultipleBackends ? setBackendFilter : undefined,
     canCreateSession,
     creatingSession,
     onCreateSession: handleStartNewSession,
@@ -974,6 +1067,8 @@ export function Shell({
     onOpenArtifactIndex: () => artifacts.setIndexOpen(true),
     ordered: orderedSessions,
     activeSessionId: sessionId,
+    activeBackendId: backend.backendId,
+    showBackendLabel: hasMultipleBackends,
     metadataVisibility,
     onSelect: handleSelectSession,
     onTogglePin: handleTogglePin,
@@ -1209,7 +1304,7 @@ export function Shell({
               </span>
               <button
                 type="button"
-                onClick={onRetryConnection}
+                onClick={() => onRetryConnection(backend.backendId)}
                 className="touch-target state-transition shrink-0 rounded-xl px-3 text-sm font-medium text-[var(--accent)] hover:bg-[var(--accent-subtle)]"
               >
                 Retry
@@ -1223,6 +1318,7 @@ export function Shell({
           <Suspense fallback={null}>
             <Dock
               backend={backend}
+              allBackends={allBackendsList}
               sessionId={sessionId}
               replyTargetQuestionId={replyTarget?.question_id ?? null}
               onBindQuestionToComposer={handleBindQuestionToComposer}
@@ -1315,10 +1411,14 @@ export function Shell({
       {settingsPresence.mounted ? (
         <Suspense fallback={null}>
           <SettingsView
-            backend={backend}
+            backend={effectiveHomeBackend}
+            secondaryBackends={secondaryBackends}
             unpairBusy={unpairBusy}
             unpairError={unpairError}
             visualState={settingsOpen && settingsPresence.visible ? "open" : "closed"}
+            onAddSecondaryBackend={onAddSecondaryBackend}
+            onRemoveSecondaryBackend={onRemoveSecondaryBackend}
+            onRetrySecondaryBackend={(id) => onRetryConnection(id)}
             onUnpair={onUnpair}
             onClose={handleCloseSettings}
           />
@@ -1340,8 +1440,9 @@ export function Shell({
           <SessionPalette
             open={paletteOpen}
             hasMultipleSessions={hasMultipleSessions}
-            ordered={orderedSessions}
+            ordered={unfilteredOrderedSessions}
             activeSessionId={sessionId}
+            showBackendLabel={hasMultipleBackends}
             metadataVisibility={metadataVisibility}
             canCreateSession={canCreateSession}
             createDisabled={backend.connectionState === "unreachable" || creatingSession}

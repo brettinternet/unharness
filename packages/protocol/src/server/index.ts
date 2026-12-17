@@ -1,9 +1,15 @@
 export { canonicalJson, computeActionHash, verifyActionHash } from "../action-hash";
 export {
+  type BuildStrictCspHeaderOptions,
+  buildStrictCspHeader,
   type CspValidationResult,
+  normalizeConnectOrigin,
   STRICT_CSP,
   STRICT_CSP_DIRECTIVES,
   STRICT_CSP_HEADER,
+  STRICT_CSP_META,
+  STRICT_CSP_META_DIRECTIVES,
+  type ValidateStrictCspOptions,
   validateStrictCsp,
 } from "../csp";
 export {
@@ -16,6 +22,15 @@ export {
   MAX_APPROVAL_ARGS_BYTES,
   type SingleApprovalResolveOutcome,
 } from "./approvals";
+export {
+  applyCorsHeaders,
+  buildCorsHeaders,
+  CORS_ALLOW_HEADERS,
+  CORS_ALLOW_METHODS,
+  createCorsOriginSet,
+  handleCorsPreflight,
+  normalizeAllowedOrigin,
+} from "./cors";
 export {
   base64UrlToBytes,
   bytesToBase64Url,

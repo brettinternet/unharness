@@ -55,7 +55,12 @@ Mobile                               Desktop (>1 session + artifact open)
   bars for Needs You, cross for error, solid for unread, hollow for idle; still under
   `prefers-reduced-motion`) without reordering rows. Each session row shows its agent and working
   context only when the listed sessions differ in them, so a single-assistant backend looks
-  unchanged. When the backend advertises `create_session`, a **New Session** control appears in the
+  unchanged. When secondary cross-origin backends are connected (added or removed in Settings →
+  Connection via `#pair=` links, authenticated with bearer tokens stored only in IndexedDB and never
+  registering push), their sessions and Needs You items merge into the switcher, `Cmd+K`, and the
+  dock: a backend label appears on session rows and Needs You items only when more than one backend
+  is connected, and a compact backend filter bar sits at the top of the session list. When the
+  backend advertises `create_session`, a **New Session** control appears in the
   drawer/sidebar header and in `Cmd+K` (disabled while unreachable): backends declaring creation
   fields open a creation sheet with only those fields, while backends needing none create the
   session at once and focus the composer. When `rename_session` or `archive_session` is advertised,
@@ -86,13 +91,16 @@ Mobile                               Desktop (>1 session + artifact open)
 - **Empty and loading states carry no copy.** An empty thread is the composer. A cached thread
   renders at once and reconciles underneath; there are no skeletons or full-screen spinners.
 - **Path-based deep linking:** `/` opens the `default` (or last-opened) session, `/s/<session_id>`
-  opens a specific session (preserving per-tab session selection across reloads and browser
+  opens a home-backend session (preserving per-tab session selection across reloads and browser
   Back/Forward), `/s/<session_id>/<target_id>` jumps to a message (paging older history when needed)
   or focuses a pending approval/question (normalizing ephemeral approval/question targets to
   `/s/<session_id>`), `/s/<session_id>/artifacts/<artifact_id>` opens a specific artifact when
-  explicitly navigated to, and `/settings` opens Settings directly. Single-use `#pair=<code>`
-  credentials and `#share=<id>` handoffs remain stripped URL fragments; unauthenticated visits
-  render the pairing screen in place and resume the requested route after pairing.
+  explicitly navigated to, `/b/<backend_id>/s/<session_id>` (with optional `/<target_id>` or
+  `/artifacts/<artifact_id>`) deep-links directly to a named secondary backend while keeping
+  existing home-backend links unchanged, and `/settings` opens Settings directly. Single-use
+  `#pair=<code>` credentials and `#share=<id>` handoffs remain stripped URL fragments;
+  unauthenticated visits render the pairing screen in place and resume the requested route after
+  pairing.
 
 ## 3. Thread
 
@@ -361,11 +369,14 @@ payload_too_large` or `415 unsupported_media_type` response restores the message
 
 ## 7. Connection States
 
-The client is used on a phone whose private-network VPN is often off. Losing the backend is an
-ordinary state, not an error screen.
+The client is used on a phone whose private-network VPN is often off. Losing a backend is an
+ordinary state, not an error screen. Each connected backend maintains its own `GET /events` stream
+and connection state independently, so an unreachable secondary backend never degrades the home
+backend's sessions, dock, or sends while its own cached sessions stay readable.
 
 - **Live:** No indicator.
-- **Reconnecting:** A quiet dot by the session title. Nothing blocks.
+- **Reconnecting:** A quiet dot by the session title (and on the backend's filter pill when
+  multiple backends are connected). Nothing blocks.
 - **Unreachable:** One line above the dock, `Can't reach <backend>`, with Retry. The cached thread
   stays readable, the composer stays usable, and sends wait in the outbox marked as waiting.
 - **Provider waits & session errors:** Backend-reported provider waits (`status: "waiting"`) and
