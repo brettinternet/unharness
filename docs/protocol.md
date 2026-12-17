@@ -26,8 +26,9 @@ Design lineage:
   protocol v1; as of 2026-12 protocol v2 is in preview and its Streamable HTTP transport is a
   draft).
 - **Turn events** follow the **AG-UI** event model (start/content/end deltas plus snapshots, tool
-  call lifecycles, interrupts). USP aligns with its concepts, not its wire names, while the AG-UI
-  1.0 spec is still marked draft.
+  call lifecycles, interrupts). USP aligns with its concepts, not its wire names: AG-UI 1.0 (stable
+  since 2026-09) scopes each run to one client request, while USP turns live on a resumable
+  multi-device session log.
 - **Additive durable-assistant primitives:** mid-run `steer` / `follow_up` / `stop`,
   server-originated runs, questions, read cursors, content-bound approvals, scoped device
   credentials, and content-free push doorbells.
