@@ -4,10 +4,10 @@ title: Dedicated sandbox origin for optional interactive HTML and MCP Apps widge
 status: draft
 priority: low
 labels: [protocol, security, pwa]
-related: [UNH-67]
+related: [UNH-67, UNH-54]
 rank: s
 created: 2026-12-16T16:13:57Z
-updated: 2026-12-17T19:47:48Z
+updated: 2026-12-17T20:04:54Z
 ---
 
 Future Tier 3 extensibility option (explicitly deferred per `docs/security.md` §5 until read-only `card` artifacts in UNH-54 and interactive revision-bound declarative surfaces in UNH-67 prove insufficient for bespoke interactive visual widgets).

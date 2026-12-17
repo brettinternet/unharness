@@ -5,11 +5,11 @@ status: todo
 priority: medium
 labels: [ops, bridge]
 milestone: m7-general-client
-blocked_by: [UNH-25, UNH-82]
+blocked_by: [UNH-25, UNH-82, UNH-80]
 related: [UNH-66]
 rank: i
 created: 2026-12-17T19:47:46Z
-updated: 2026-12-17T19:47:47Z
+updated: 2026-12-17T20:03:54Z
 ---
 
 General-client gate (`docs/architecture.md` §8, stage 7). With the session model (UNH-77, UNH-78, UNH-79), the bridge (UNH-81, UNH-82), and secondary backends (UNH-25) in place, run a coding agent beside the personal assistant in one client for a week: the bridge on a workstation as a secondary backend, the personal agent as the home backend, used daily from a phone. This is the proof that Unharness is a general agent client and not only the personal assistant's front end.

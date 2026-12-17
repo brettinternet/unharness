@@ -5,13 +5,13 @@ status: draft
 priority: low
 labels: [ios]
 blocked_by: [UNH-14]
-related: [UNH-73, UNH-75]
+related: [UNH-73, UNH-75, UNH-76]
 rank: q
 created: 2026-12-14T21:36:42Z
-updated: 2026-12-17T19:47:48Z
+updated: 2026-12-17T20:04:53Z
 ---
 
-Only if PWA iOS limitations justify native maintenance after daily dogfooding, or the push spike rules the PWA out: build a minimal SwiftUI iOS/iPadOS/macOS client (`apps/ios`) consuming the exact same USP contract, with an APNs doorbell whose sealed preview is opened in a Notification Service Extension, Lock Screen / Dynamic Island Live Activities, hardware post-quantum Face ID confirmation on high-risk approvals (iOS 26+ CryptoKit `SecureEnclave.MLDSA65` behind `.biometryCurrentSet`, replacing WebAuthn passkeys omitted from the PWA), on-device Speech dictation, and iOS Share Extension. A self-built app sends doorbells with a personal Apple Developer `.p8` key and no relay; public distribution needs a stateless doorbell relay that sees only content-free metadata and sealed ciphertext.
+Only if PWA iOS limitations justify native maintenance after daily dogfooding: build a minimal SwiftUI iOS/iPadOS/macOS client (`apps/ios`) consuming the exact same USP contract, with an APNs doorbell whose sealed preview is opened in a Notification Service Extension, Lock Screen / Dynamic Island Live Activities, hardware post-quantum Face ID confirmation on high-risk approvals (iOS 26+ CryptoKit `SecureEnclave.MLDSA65` behind `.biometryCurrentSet`, replacing WebAuthn passkeys omitted from the PWA), on-device Speech dictation, and iOS Share Extension. A self-built app sends doorbells with a personal Apple Developer `.p8` key and no relay; public distribution needs a stateless doorbell relay that sees only content-free metadata and sealed ciphertext.
 
 ## Acceptance criteria
 

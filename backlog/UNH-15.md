@@ -8,7 +8,7 @@ milestone: m7-general-client
 related: [UNH-65, UNH-66, UNH-69]
 rank: "4"
 created: 2026-12-14T21:36:42Z
-updated: 2026-12-17T19:48:08Z
+updated: 2026-12-17T20:04:52Z
 ---
 
 USP today models one assistant: capabilities and commands are backend-wide, a session is an ID with a title, and the client cannot create, rename, or archive one. Coding agents break each of those assumptions. This item settles the contract and the bridge architecture once, so the build items (UNH-77, UNH-78, UNH-79, UNH-81, UNH-82) implement a decided design instead of inventing overlapping schema.
@@ -63,7 +63,7 @@ Rewrite `docs/protocol.md` §10 as one table per adapter tier: ACP v1, ACP v2, P
 - [ ] docs/protocol.md §10 has one mapping table per adapter tier (ACP v1, ACP v2, Pi RPC, exec) marking each row lossless, lossy, or unmapped
 - [ ] docs/architecture.md specifies the bridge (AgentAdapter interface, process ownership, durable log and replay deduplication, terminal continuity by resume, daemon and home-backend modes, doorbell policy, attention webhook) and docs/security.md specifies its threat model and invariants (raw-input approval hashing, permission-mode policy, root confinement, operator-configured exec argv, no terminal or file browser)
 
-- [ ] UNH-77, UNH-78, UNH-79, UNH-81, and UNH-82 are reconciled with the settled contract: criteria adjusted where the design changed, or a note recording that none was needed
+- [ ] UNH-69, UNH-77, UNH-78, UNH-79, UNH-81, and UNH-82 are reconciled with the settled contract: criteria adjusted where the design changed, or a note recording that none was needed
 
 ## Definition of done
 

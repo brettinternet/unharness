@@ -5,10 +5,10 @@ status: todo
 priority: high
 labels: [protocol, security, voice, ux]
 milestone: m6-live-voice
-related: [UNH-68, UNH-16]
+related: [UNH-68, UNH-16, UNH-25]
 rank: 0h
 created: 2026-12-17T18:05:08Z
-updated: 2026-12-17T19:48:08Z
+updated: 2026-12-17T20:04:51Z
 ---
 
 Design a provider-agnostic **Live Voice** architecture for Unharness where a fast, full-duplex realtime voice model acts as the conversational front stage and delegates memory, tools, artifacts, and durable work to the backend's durable agent—similar to `pi-live-codex`, while preserving Unharness's thin client, security invariants, and existing review-first `voice_stt` dictation.
@@ -44,7 +44,7 @@ With `webrtc`, media flows from the browser straight to the provider and the bac
   - `POST /usp/v1/sessions/:id/live/calls/:call_id/context` stages silent reference context (typed or pasted notes, image attachments) attached to the next spoken delegation without starting a turn.
   - `DELETE /usp/v1/sessions/:id/live/calls/:call_id` closes the provider session and releases the lock.
   - `WS /usp/v1/sessions/:id/live/calls/:call_id/audio` carries framed audio when `transport: "websocket"` is negotiated.
-- **WebSocket authentication without URL credentials:** a browser cannot set `Authorization` on a WebSocket, and credentials never go in a URL. The create response carries a single-use `audio_ticket` (256-bit random, hashed at rest, expires within 30 seconds). The client sends it as the first frame, and the server closes the socket when a valid ticket has not arrived within 5 seconds. The server also validates exact `Origin` on the upgrade. The same mechanism serves cookie and bearer credentials, so secondary backends (UNH-25) need nothing extra.
+- **WebSocket authentication without URL credentials:** a browser cannot set `Authorization` on a WebSocket, and credentials never go in a URL. The create response carries a single-use `audio_ticket` (256-bit random, hashed at rest, expires within 30 seconds). The client sends it as the first frame, and the server closes the socket when a valid ticket has not arrived within 5 seconds. The server also validates exact `Origin` on the upgrade. The same mechanism serves cookie and bearer credentials, so secondary backends (UNH-25) reuse the same WebSocket authentication flow.
 - **Audio framing (`websocket`):** binary frames of mono PCM16 at the negotiated `sample_rate` in both directions, and JSON text frames for control (`auth`, `mute`, `flush` on barge-in, `ping`). Decide from the spike whether Opus through WebCodecs earns a second `encoding`.
 - **Single call per session with transfer:** starting a call while another device holds one ends the old call with `live.ended` (`reason: "transferred"`) and moves the controller's bounded memory to the new call.
 - **Ephemeral session SSE events (`GET /usp/v1/sessions/:id/events`, no `seq`, never replayed):**
@@ -64,12 +64,12 @@ With `webrtc`, media flows from the browser straight to the provider and the bac
 
 ### Spike (First, On Real Hardware)
 
-Run on an iPhone as a Home Screen app and in a Safari tab, for both transports, before freezing the contract: gesture audio unlock, echo cancellation with barge-in on the speaker (including Web Audio playback on the `websocket` path), AirPods HFP-to-A2DP teardown, Screen Wake Lock, lock and background behavior, microphone permission persistence across relaunch, and reconnect after a VPN drop. See Notes for what is already known.
+Run on an iPhone as a Home Screen app and in a Safari tab, for both transports, before freezing the contract: gesture audio unlock, echo cancellation with barge-in on the speaker (including Web Audio playback on the `websocket` path), AirPods HFP-to-A2DP teardown, Screen Wake Lock, lock and background behavior, microphone permission persistence across relaunch, and reconnect after a VPN drop. See Notes for what is already known. This spike needs a person with an iPhone: build a minimal throwaway harness first, prompt the user for the device measurements, then settle and implement the contract.
 
 ## Acceptance criteria
 
 - [ ] Real-hardware spike on an iPhone (Home Screen app and Safari tab) validates both `webrtc` and `websocket` transports: gesture audio unlock, echo cancellation with barge-in on the speaker, AirPods HFP-to-A2DP teardown, Screen Wake Lock, lock and background pause/resume, microphone permission persistence, and same-origin `wss:` under the existing `connect-src` policy; measured limits are recorded in docs/architecture.md §5 and as a note on UNH-16
-- [ ] docs/protocol.md and packages/protocol define the additive usp/1 `live_voice` contract without breaking existing backends or `voice_stt` dictation: capability negotiation, call lifecycle for both transports, single-use `audio_ticket` WebSocket authentication, audio framing, silent context staging, single-call transfer, ephemeral `live.*` events with reconnect state, and the required durable trace (`channel: "live_voice"` delegated messages plus a call-end transcript artifact)
+- [ ] docs/protocol.md and packages/protocol define the additive usp/1 `live_voice` contract (with regenerated schemas and passing contract tests) without breaking existing backends or `voice_stt` dictation: capability negotiation, call lifecycle for both transports, single-use `audio_ticket` WebSocket authentication, audio framing, silent context staging, single-call transfer, ephemeral `live.*` events with reconnect state, and the required durable trace (`channel: "live_voice"` delegated messages plus a call-end transcript artifact)
 - [ ] docs/security.md documents screen-only approvals, actions accepted only on user speech turns, voice context as a backend-authored egress channel, preserved same-origin `connect-src`, idle/disconnect/duration watchdogs, and classical DTLS-SRTP/ICE for third-party `webrtc` as an explicit operator opt-in versus hybrid-PQ-TLS `websocket` audio
 
 - [ ] docs/architecture.md §3 records the package boundary: contract and vendor-neutral helpers in `@unharness/protocol`, controller and provider adapters in a new `packages/live-voice`

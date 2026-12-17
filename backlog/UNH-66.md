@@ -7,10 +7,10 @@ labels: [pwa, ux]
 related: [UNH-15, UNH-25, UNH-83]
 rank: v
 created: 2026-12-16T22:34:43Z
-updated: 2026-12-17T19:47:48Z
+updated: 2026-12-17T20:04:53Z
 ---
 
-Once multi-session fleets arrive via secondary backends (UNH-25) and the ACP/Herdr coding-agent bridge (UNH-15), flat recency sorting becomes noisy for glanceable supervision:
+Once multi-session fleets arrive via secondary backends (UNH-25) and the coding-agent bridge (UNH-15, UNH-81, UNH-82), flat recency sorting becomes noisy for glanceable supervision:
 - Priority session grouping: add an optional Priority view in the session sidebar grouping sessions into Needs you, Ready to read (with Mark all read), Working, and Quiet (folded by default), persisted per browser.
 - Opt-in Peek tiles: add a toggleable Peek tiles surface (docked side column on wide desktop, swipeable top strip on narrow screens) showing 3-line live previews of active, waiting, unread, and pinned sessions. Clicking a tile swaps the session you left into that tile's slot so positions stay stable, and only tiles currently on screen subscribe to live previews.
 - Security invariant: Peek tiles never allow one-tap approval of truncated or unhashed commands; tapping a waiting tile always opens the full content-bound ApprovalCard with client-recomputed action_hash.

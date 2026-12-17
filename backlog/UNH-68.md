@@ -4,10 +4,10 @@ title: Add optional hands-free spoken replies with technical-prose normalization
 status: draft
 priority: low
 labels: [pwa, ux]
-related: [UNH-73, UNH-75]
+related: [UNH-73, UNH-75, UNH-76]
 rank: x
 created: 2026-12-16T22:34:44Z
-updated: 2026-12-17T19:47:48Z
+updated: 2026-12-17T20:04:53Z
 ---
 
 Extend Unharness's review-first voice recording with an optional hands-free spoken-reply mode for personal assistants:

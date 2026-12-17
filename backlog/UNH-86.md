@@ -6,7 +6,7 @@ priority: low
 labels: [protocol, pwa, ux]
 rank: n
 created: 2026-12-17T19:47:47Z
-updated: 2026-12-17T19:47:47Z
+updated: 2026-12-17T20:04:53Z
 ---
 
 In-thread search runs on the device: it matches loaded events and pages older history on demand, capped at 25 pages of 100 events (`apps/web/src/lib/useThreadSearch.ts`). A durable assistant accumulates months of history, a backend may retain less in its USP log than in its own transcript index, and nothing searches across sessions. Let a backend that has an index answer the query.
@@ -23,7 +23,7 @@ Implement both calls with SQLite FTS5 over durable message text, artifact titles
 
 ### Client
 
-- When the capability is present, thread search lists server matches beyond loaded history and jumps to a match by paging history to it, reusing the existing jump-to-message path. Without the capability, search behaves exactly as today.
+- When the capability is present, thread search lists server matches beyond loaded history and jumps to them without unbounded history loads—handling matches older than the client paging cap or outside USP log retention (for example via a bounded around-`seq` window fetch or an in-place snippet fallback). Without the capability, search behaves exactly as today.
 - `Cmd+K` gains a search across sessions that opens the match in its session.
 - Snippets are untrusted text: plain rendering, no Markdown, no links.
 - Update `docs/design.md` §3 in the same change. E2E: find a match older than loaded history in the `long-thread` scenario.
@@ -33,7 +33,7 @@ The personal agent already keeps an FTS5 transcript index it can serve this from
 ## Acceptance criteria
 
 - [ ] docs/protocol.md and packages/protocol define the `search` capability with session and cross-session search under the read scope, the query in a request body, bounded plain-text snippets, and paging; packages/reference-server implements it with SQLite FTS5 and conformance covers scope, bounds, paging, and deleted-message exclusion
-- [ ] With the capability, thread search lists matches beyond loaded history and jumps to them by paging history, and Cmd+K searches across sessions; without it, search behaves as today
+- [ ] With the capability, thread search lists matches beyond loaded history and jumps to them without unbounded history loads (handling matches beyond the client page cap or USP log retention), and Cmd+K searches across sessions; without it, search behaves as today
 - [ ] Query text never appears in a URL, snippets render as plain untrusted text, E2E finds a match older than loaded history in the long-thread scenario, and docs/design.md §3 is updated
 
 ## Definition of done

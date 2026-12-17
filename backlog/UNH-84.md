@@ -6,9 +6,10 @@ priority: medium
 labels: [protocol, ops]
 milestone: m8-public-release
 blocked_by: [UNH-76, UNH-83]
+related: [UNH-85]
 rank: j
 created: 2026-12-17T19:47:46Z
-updated: 2026-12-17T19:47:47Z
+updated: 2026-12-17T20:05:22Z
 ---
 
 `usp/1` is pre-release: it changes in place, with no version bump or compatibility shims, while development is single-user (`AGENTS.md`, `docs/protocol.md` Status). The first public release ends that. From the freeze on, every change within `usp/1` is additive and capability-gated, and third parties can build on the contract. Do this only after the Live Voice and general-client gates close, because both stages change the contract.
@@ -16,7 +17,7 @@ updated: 2026-12-17T19:47:47Z
 ### Before The Freeze
 
 - Audit the whole contract for pre-release leftovers and make the last breaking changes in one pass, with `../agent` updated in step: fields and paths kept only for compatibility, naming inconsistencies across events and endpoints, anything a client must understand that is not gated by a capability, and defaults that only make sense for the personal agent.
-- Add forward-compatibility checks to conformance: the client SDK tolerates unknown event types and fields, and a server ignores unknown request fields.
+- Add forward-compatibility checks to conformance: the client SDK tolerates unknown event types, fields, and enum values (such as future `scopes`, error `code`, artifact `kind`, or `status` values so post-freeze additive items like UNH-85 do not break frozen clients), and a server ignores unknown request fields.
 
 ### The Freeze
 
@@ -27,7 +28,7 @@ updated: 2026-12-17T19:47:47Z
 ## Acceptance criteria
 
 - [ ] A contract audit is recorded and its last breaking changes land in one pass with `../agent` updated in step and both repositories passing conformance
-- [ ] Conformance gains forward-compatibility checks (the client SDK tolerates unknown event types and fields; servers ignore unknown request fields) and reports the contract version it verified
+- [ ] Conformance gains forward-compatibility checks (the client SDK tolerates unknown event types, fields, and enum values; servers ignore unknown request fields) and reports the contract version it verified
 - [ ] docs/protocol.md Status declares stable usp/1 with the additive-only compatibility and deprecation policy, a contract changelog exists, and AGENTS.md here and in `../agent` replace the modify-in-place clause with the additive-only rule
 
 ## Definition of done

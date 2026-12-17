@@ -8,7 +8,7 @@ milestone: m6-live-voice
 blocked_by: [UNH-73]
 rank: "1"
 created: 2026-12-17T18:05:32Z
-updated: 2026-12-17T19:52:58Z
+updated: 2026-12-17T20:04:52Z
 ---
 
 Implement the reusable server-side **Live Voice** orchestration layer and multi-provider adapter seam so any USP backend (personal assistant daemon, coding-agent bridge, or third-party server) can attach a realtime voice model to its durable agent without rewriting call state management. Build against the contract and security boundaries settled in UNH-73.
@@ -17,7 +17,7 @@ Implement the reusable server-side **Live Voice** orchestration layer and multi-
 
 - New workspace package `packages/live-voice` (`@unharness/live-voice`): `LiveVoiceProvider`, `LiveCallController`, the provider adapters, the backend audio relay for the `websocket` transport, and a deterministic fake provider for tests and the reference scenario. It depends on `@unharness/protocol` for schemas.
 - `@unharness/protocol/server` gains only the vendor-neutral helpers: the call registry (single active call per session, transfer), and `audio_ticket` issue and verify (256-bit, hashed at rest, constant-time comparison, single use, 30-second expiry). Vendor code never enters the protocol package.
-- Add `packages/live-voice` to the stack table in `docs/architecture.md` §3.
+- Keep the `docs/architecture.md` §3 stack table (recorded in UNH-73) in sync with the landed `packages/live-voice` exports.
 
 ### Architecture (Porting Proven Patterns from `pi-live-codex`)
 
