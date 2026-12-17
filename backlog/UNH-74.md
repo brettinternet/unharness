@@ -8,7 +8,7 @@ milestone: m6-live-voice
 blocked_by: [UNH-73]
 rank: "1"
 created: 2026-12-17T18:05:32Z
-updated: 2026-12-17T19:47:47Z
+updated: 2026-12-17T19:52:58Z
 ---
 
 Implement the reusable server-side **Live Voice** orchestration layer and multi-provider adapter seam so any USP backend (personal assistant daemon, coding-agent bridge, or third-party server) can attach a realtime voice model to its durable agent without rewriting call state management. Build against the contract and security boundaries settled in UNH-73.
@@ -44,7 +44,7 @@ Implement the reusable server-side **Live Voice** orchestration layer and multi-
   - A deterministic `live-voice` scenario in `packages/reference-server`, driven by the fake provider, exercises both transports with no network access to any provider: call start, streamed `live.*` events, a delegation and approval round-trip, context staging, transfer, and the durable trace. Add its golden stream beside the others.
   - Conformance checks run only when `live_voice` is advertised: scopes and Origin checks on the lifecycle routes, ticket single use and expiry, the unauthenticated-socket timeout, single-call transfer, reconnect state, and the durable trace.
 
-When this lands, promote `../agent` BL-47 to `todo` (`bl -C ../agent set BL-47 status=todo`).
+When this lands, promote `../agent` BL-50 to `todo` (`bl -C ../agent set BL-50 status=todo`).
 
 ## Acceptance criteria
 

@@ -7,7 +7,7 @@ labels: [protocol, pwa, ux]
 milestone: m7-general-client
 rank: c
 created: 2026-12-17T19:47:45Z
-updated: 2026-12-17T19:47:47Z
+updated: 2026-12-17T19:52:59Z
 ---
 
 A sent attachment disappears from the conversation the moment the server echoes the message. The optimistic bubble shows the file names, but the echoed `message.created` carries only text, so every other device and every reload shows a bare bubble (the personal agent substitutes `[Attachment]`). A backend that cannot use a file type has no way to say so: the personal agent silently drops everything that is not an image. Close the loop in the contract, the reference server, and the client.
@@ -30,7 +30,7 @@ Store attachments as artifacts, echo them as parts, honor a configurable accepte
 - The offline outbox, failed-send recovery, `Remove from thread`, and the Artifacts index keep working with attachments.
 - Update `docs/design.md` §5 in the same change.
 
-When this lands, promote `../agent` BL-50 to `todo` (`bl -C ../agent set BL-50 status=todo`).
+When this lands, promote `../agent` BL-53 to `todo` (`bl -C ../agent set BL-53 status=todo`).
 
 ## Acceptance criteria
 

@@ -9,10 +9,10 @@ blocked_by: [UNH-73, UNH-74, UNH-75]
 related: [UNH-16, UNH-68]
 rank: "3"
 created: 2026-12-17T19:47:44Z
-updated: 2026-12-17T19:47:47Z
+updated: 2026-12-17T19:52:58Z
 ---
 
-Live Voice gate (`docs/architecture.md` §8, stage 6). With the contract (UNH-73), server (UNH-74), and client (UNH-75) in place, and the personal agent wired to a real provider (`../agent` BL-47, deployed), run Live Voice on a real iPhone Home Screen PWA and a desktop against the containerized personal agent. This is the first contact between the feature, a real voice provider, and iOS audio. Record what breaks and fix the protocol, helpers, client, or docs before the stage closes.
+Live Voice gate (`docs/architecture.md` §8, stage 6). With the contract (UNH-73), server (UNH-74), and client (UNH-75) in place, and the personal agent wired to a real provider (`../agent` BL-50, deployed), run Live Voice on a real iPhone Home Screen PWA and a desktop against the containerized personal agent. This is the first contact between the feature, a real voice provider, and iOS audio. Record what breaks and fix the protocol, helpers, client, or docs before the stage closes.
 
 This needs a person with the phone. An agent working this item prepares the checklist, the deployment, and any instrumentation, then prompts the user for each device step.
 

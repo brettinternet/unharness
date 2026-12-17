@@ -8,7 +8,7 @@ milestone: m7-general-client
 related: [UNH-15]
 rank: a
 created: 2026-12-16T22:34:44Z
-updated: 2026-12-17T19:47:47Z
+updated: 2026-12-17T19:52:59Z
 ---
 
 When a backend hits a provider 429, a subscription-window reset (such as a multi-hour rolling quota), or a transient provider failure it is retrying, treating it as a generic run failure hides the reset time and forces manual resending. Add an optional USP wait state so a run can pause and resume in the open:
@@ -17,7 +17,7 @@ When a backend hits a provider 429, a subscription-window reset (such as a multi
 - **Client UX:** render a calm live status line ('Waiting for <provider> limit · resets HH:MM' with Retry now when supported and Stop), show a distinct waiting state in the session list, and keep the composer unlocked so follow-ups queue normally behind the wait. A short retry backoff uses the same line and never notifies.
 - **Alignment:** shape the fields so ACP's quota error and Pi's `auto_retry_start` / `auto_retry_end` events map without loss (see Notes), and keep the naming consistent with the session-model contract in UNH-15.
 
-When this lands, promote `../agent` BL-51 to `todo` (`bl -C ../agent set BL-51 status=todo`).
+When this lands, promote `../agent` BL-54 to `todo` (`bl -C ../agent set BL-54 status=todo`).
 
 ## Acceptance criteria
 
