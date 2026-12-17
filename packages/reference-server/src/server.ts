@@ -111,6 +111,7 @@ export interface ReferenceServerCapabilitiesOverride {
   rename_session?: boolean;
   archive_session?: boolean;
   wait_status?: boolean;
+  plans?: boolean;
   steer?: boolean;
   follow_up?: boolean;
   stop?: boolean;
@@ -709,6 +710,7 @@ export async function startReferenceServer(
           rename_session: renameSessionCap,
           archive_session: archiveSessionCap,
           wait_status: options.capabilities?.wait_status ?? true,
+          plans: options.capabilities?.plans ?? true,
           steer: options.capabilities?.steer ?? true,
           follow_up: options.capabilities?.follow_up ?? true,
           stop: options.capabilities?.stop ?? true,

@@ -1788,4 +1788,112 @@ describe("Session lifecycle and multi-agent scenario (UNH-77)", () => {
     expect(restoredRow?.agent).toEqual({ id: "claude", label: "Claude Code" });
     expect(restoredRow?.capabilities?.steer).toBe(false);
   });
+
+  test("multi-agent scenario emits plan creation, updates, mid-run rewrite, removal, and restores plans from snapshot", async () => {
+    const handle = trackServer(
+      await startReferenceServer({
+        port: 0,
+        dbPath: ":memory:",
+        scenario: "multi-agent",
+        stepDelayMs: 10,
+        webDistDir: false,
+      }),
+    );
+
+    const user = await pairBearer(handle, "Plan Test Device", ["read", "send"]);
+    const authHeaders = {
+      Authorization: `Bearer ${user.token}`,
+      "Content-Type": "application/json",
+    };
+
+    // 1. Seeded plan on claude-unharness restores from session.snapshot with zero replayed plan.updated frames
+    const claudeFrames = await collectSseUntil(
+      `${handle.url}${USP_BASE_PATH}/sessions/claude-unharness/events`,
+      { Authorization: `Bearer ${user.token}` },
+      (frames) => frames.some((f) => f.event === "replay.complete"),
+    );
+    const claudeSnapFrame = claudeFrames.find((f) => f.event === "session.snapshot");
+    if (!claudeSnapFrame) throw new Error("Expected session.snapshot frame");
+    const claudeSnap = JSON.parse(claudeSnapFrame.data) as {
+      plan?: { plan_id: string; entries: Array<{ status: string }> };
+    };
+    expect(claudeSnap.plan?.plan_id).toBe("plan_ma_claude_01");
+    expect(claudeSnap.plan?.entries).toHaveLength(4);
+    expect(claudeFrames.filter((f) => f.event === "plan.updated")).toHaveLength(0);
+
+    // 2. Live run on main emits create (5 entries) -> updates -> mid-run rewrite (4 entries) -> completion -> plan.removed
+    const controller = new AbortController();
+    const res = await fetch(`${handle.url}${USP_BASE_PATH}/sessions/main/events`, {
+      headers: { Authorization: `Bearer ${user.token}`, Accept: "text/event-stream" },
+      signal: controller.signal,
+    });
+    expect(res.status).toBe(200);
+
+    const planUpdates: Array<{
+      id?: string;
+      plan_id: string;
+      entries: Array<{ id?: string; status: string }>;
+    }> = [];
+    const planRemovals: Array<{ id?: string; plan_id?: string }> = [];
+    let replayReady = false;
+    let runDone = false;
+
+    const body = res.body;
+    if (!body) throw new Error("Expected SSE response body");
+
+    const streamDone = (async () => {
+      try {
+        await parseSseStream(
+          body,
+          (frame) => {
+            if (frame.event === "replay.complete") {
+              replayReady = true;
+            } else if (frame.event === "plan.updated") {
+              const parsed = JSON.parse(frame.data) as {
+                plan_id: string;
+                entries: Array<{ id?: string; status: string }>;
+              };
+              planUpdates.push({ id: frame.id, ...parsed });
+            } else if (frame.event === "plan.removed") {
+              const parsed = JSON.parse(frame.data) as { plan_id?: string };
+              planRemovals.push({ id: frame.id, ...parsed });
+            } else if (frame.event === "run.finished") {
+              runDone = true;
+              controller.abort();
+            }
+          },
+          undefined,
+          controller.signal,
+        );
+      } catch {
+        // Expected on abort
+      }
+    })();
+
+    while (!replayReady) {
+      await Bun.sleep(5);
+    }
+
+    const sendRes = await fetch(`${handle.url}${USP_BASE_PATH}/sessions/main/messages`, {
+      method: "POST",
+      headers: authHeaders,
+      body: JSON.stringify({ idempotency_key: nextUuidV7(), text: "Run plan lifecycle" }),
+    });
+    expect(sendRes.status).toBe(202);
+
+    await streamDone;
+    expect(runDone).toBe(true);
+    // Create + progress updates + mid-run rewrite (5 -> 4 entries) + completion
+    expect(planUpdates.length).toBeGreaterThanOrEqual(5);
+    expect(planUpdates.every((u) => u.id === undefined)).toBe(true);
+    expect(planUpdates[0]?.entries).toHaveLength(5);
+    expect(planUpdates.some((u) => u.entries.length === 4 && u.entries[2]?.id === "s3_rev")).toBe(
+      true,
+    );
+    expect(
+      planUpdates[planUpdates.length - 1]?.entries.every((e) => e.status === "completed"),
+    ).toBe(true);
+    expect(planRemovals).toHaveLength(1);
+    expect(planRemovals[0]?.id).toBeUndefined();
+  });
 });

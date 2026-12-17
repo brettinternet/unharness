@@ -14,6 +14,7 @@ import { create } from "zustand";
 import { clearDraftEdits, purgeArtifactCache } from "../lib/artifact-helpers";
 import { type ComposerAttachment, revokeAttachmentPreviews } from "../lib/attachment-helpers";
 import type { OpenTarget } from "../lib/open-target";
+import { isPlanCompleted } from "../lib/plan-helpers";
 import { type AppRoute, getRouteSessionId } from "../lib/router";
 import type { ShareTargetPayload } from "../lib/share-target";
 import type {
@@ -435,6 +436,20 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
           !(action.event.data.question_id in existing.openQuestions)
         ) {
           liveAnnouncement = `Question: ${action.event.data.prompt}`;
+        } else if (
+          action.stream === "session" &&
+          action.event.event === "plan.updated" &&
+          action.sessionId === updated.activeSessionId
+        ) {
+          const prevPlan = existing.threads[action.sessionId]?.plan ?? null;
+          const nextPlan = action.event.data;
+          const wasCompleted =
+            prevPlan !== null && prevPlan.plan_id === nextPlan.plan_id && isPlanCompleted(prevPlan);
+          if (!wasCompleted && isPlanCompleted(nextPlan)) {
+            liveAnnouncement = nextPlan.title
+              ? `Plan completed: ${nextPlan.title}`
+              : "Plan completed";
+          }
         }
       }
 

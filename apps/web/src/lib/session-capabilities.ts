@@ -18,6 +18,7 @@ export interface ResolvedSessionCapabilities {
   voiceStt: boolean;
   deleteMessage: boolean;
   messageFeedback: boolean;
+  plans: boolean;
   renameSession: boolean;
   archiveSession: boolean;
 }
@@ -54,6 +55,7 @@ export function resolveSessionCapabilities(
     voiceStt: backendCaps.voice_stt === true,
     deleteMessage: pickBool(override?.delete_message, backendCaps.delete_message, false),
     messageFeedback: pickBool(override?.message_feedback, backendCaps.message_feedback, false),
+    plans: pickBool(override?.plans, backendCaps.plans, false),
     renameSession: pickBool(override?.rename_session, backendCaps.rename_session, false),
     archiveSession: pickBool(override?.archive_session, backendCaps.archive_session, false),
   };

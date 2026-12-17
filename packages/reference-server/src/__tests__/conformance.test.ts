@@ -70,6 +70,27 @@ describe("USP conformance suite against reference-server", () => {
           }
           handle.simulator.setSessionError(session, error);
         },
+        setPlan: async (sessionId, plan) => {
+          const session = handle.hub.getSession(sessionId);
+          if (session === null) {
+            throw new Error(`Unknown session "${sessionId}"`);
+          }
+          handle.simulator.setPlan(session, plan);
+        },
+        removePlan: async (sessionId, filter) => {
+          const session = handle.hub.getSession(sessionId);
+          if (session === null) {
+            throw new Error(`Unknown session "${sessionId}"`);
+          }
+          handle.simulator.removePlan(session, filter);
+        },
+        triggerPlanAutoClearRun: async (sessionId) => {
+          const session = handle.hub.getSession(sessionId);
+          if (session === null) {
+            throw new Error(`Unknown session "${sessionId}"`);
+          }
+          return handle.simulator.startPlanAutoClearRun(session);
+        },
       });
 
       const failures = report.checks.filter((c) => c.status === "fail");
@@ -94,6 +115,7 @@ describe("USP conformance suite against reference-server", () => {
       expect(report.checks.find((c) => c.id === "presence.device_presence")?.status).toBe("pass");
       expect(report.checks.find((c) => c.id === "wait_status.wait_lifecycle")?.status).toBe("pass");
       expect(report.checks.find((c) => c.id === "wait_status.session_error")?.status).toBe("pass");
+      expect(report.checks.find((c) => c.id === "plans.lifecycle")?.status).toBe("pass");
       expect(report.checks.find((c) => c.id === "sessions.create_session")?.status).toBe("pass");
       expect(report.checks.find((c) => c.id === "sessions.rename_session")?.status).toBe("pass");
       expect(report.checks.find((c) => c.id === "sessions.archive_session")?.status).toBe("pass");
@@ -109,7 +131,7 @@ describe("USP conformance suite against reference-server", () => {
       expect(
         report.checks.find((c) => c.id === "device_admin.revoke_closes_live_stream")?.status,
       ).toBe("pass");
-      expect(report.summary.passed).toBe(32);
+      expect(report.summary.passed).toBe(33);
     } finally {
       handle.stop();
     }
@@ -176,6 +198,7 @@ describe("USP conformance suite against reference-server", () => {
       expect(parsed.checks.find((c) => c.id === "search.contract")?.status).toBe("pass");
       expect(parsed.checks.find((c) => c.id === "presence.device_presence")?.status).toBe("pass");
       expect(parsed.checks.find((c) => c.id === "wait_status.wait_lifecycle")?.status).toBe("pass");
+      expect(parsed.checks.find((c) => c.id === "plans.lifecycle")?.status).toBe("pass");
       expect(parsed.checks.find((c) => c.id === "sessions.create_session")?.status).toBe("pass");
       expect(parsed.checks.find((c) => c.id === "sessions.rename_session")?.status).toBe("pass");
       expect(parsed.checks.find((c) => c.id === "sessions.archive_session")?.status).toBe("pass");
@@ -191,7 +214,7 @@ describe("USP conformance suite against reference-server", () => {
       expect(
         parsed.checks.find((c) => c.id === "device_admin.revoke_closes_live_stream")?.status,
       ).toBe("pass");
-      expect(parsed.summary.passed).toBe(31);
+      expect(parsed.summary.passed).toBe(32);
     } finally {
       handle.stop();
     }
@@ -233,6 +256,7 @@ describe("USP conformance suite against reference-server", () => {
           info.capabilities.delete_message = false;
           info.capabilities.message_feedback = false;
           info.capabilities.wait_status = false;
+          info.capabilities.plans = false;
           info.capabilities.create_session = false;
           info.capabilities.rename_session = false;
           info.capabilities.archive_session = false;
@@ -263,6 +287,7 @@ describe("USP conformance suite against reference-server", () => {
       expect(report.checks.find((c) => c.id === "presence.device_presence")?.status).toBe("skip");
       expect(report.checks.find((c) => c.id === "wait_status.wait_lifecycle")?.status).toBe("skip");
       expect(report.checks.find((c) => c.id === "wait_status.session_error")?.status).toBe("skip");
+      expect(report.checks.find((c) => c.id === "plans.lifecycle")?.status).toBe("skip");
       expect(report.checks.find((c) => c.id === "sessions.create_session")?.status).toBe("skip");
       expect(report.checks.find((c) => c.id === "sessions.rename_session")?.status).toBe("skip");
       expect(report.checks.find((c) => c.id === "sessions.archive_session")?.status).toBe("skip");

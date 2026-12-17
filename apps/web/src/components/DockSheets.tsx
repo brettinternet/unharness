@@ -26,19 +26,30 @@ export interface DockSheetsProps {
     onBatchApprove: () => void;
     content: ReactNode;
   };
+  planSheet?: {
+    open: boolean;
+    title: string;
+    progressLabel: string;
+    onClose: () => void;
+    content: ReactNode;
+  };
 }
 
 /** Mobile bottom sheets, lazily loaded so `@base-ui/react/dialog` stays out of initial JS. */
-export default function DockSheets({ approvalSheet, overflowSheet }: DockSheetsProps) {
+export default function DockSheets({ approvalSheet, overflowSheet, planSheet }: DockSheetsProps) {
   const approvalPopupRef = useRef<HTMLDivElement | null>(null);
   const approvalBackdropRef = useRef<HTMLDivElement | null>(null);
   const overflowPopupRef = useRef<HTMLDivElement | null>(null);
   const overflowBackdropRef = useRef<HTMLDivElement | null>(null);
+  const planPopupRef = useRef<HTMLDivElement | null>(null);
+  const planBackdropRef = useRef<HTMLDivElement | null>(null);
 
   const approvalPopupGuardCleanupRef = useRef<(() => void) | null>(null);
   const approvalBackdropGuardCleanupRef = useRef<(() => void) | null>(null);
   const overflowPopupGuardCleanupRef = useRef<(() => void) | null>(null);
   const overflowBackdropGuardCleanupRef = useRef<(() => void) | null>(null);
+  const planPopupGuardCleanupRef = useRef<(() => void) | null>(null);
+  const planBackdropGuardCleanupRef = useRef<(() => void) | null>(null);
 
   const setApprovalPopupRef = useCallback((node: HTMLDivElement | null) => {
     approvalPopupGuardCleanupRef.current?.();
@@ -76,6 +87,24 @@ export default function DockSheets({ approvalSheet, overflowSheet }: DockSheetsP
     overflowBackdropRef.current = node;
     if (node) {
       overflowBackdropGuardCleanupRef.current = attachNonPassiveTouchMoveGuard(node);
+    }
+  }, []);
+
+  const setPlanPopupRef = useCallback((node: HTMLDivElement | null) => {
+    planPopupGuardCleanupRef.current?.();
+    planPopupGuardCleanupRef.current = null;
+    planPopupRef.current = node;
+    if (node) {
+      planPopupGuardCleanupRef.current = attachScrollableSheetDragGuard(node);
+    }
+  }, []);
+
+  const setPlanBackdropRef = useCallback((node: HTMLDivElement | null) => {
+    planBackdropGuardCleanupRef.current?.();
+    planBackdropGuardCleanupRef.current = null;
+    planBackdropRef.current = node;
+    if (node) {
+      planBackdropGuardCleanupRef.current = attachNonPassiveTouchMoveGuard(node);
     }
   }, []);
 
@@ -156,6 +185,28 @@ export default function DockSheets({ approvalSheet, overflowSheet }: DockSheetsP
         },
       }),
     [applySheetDrag, clearSheetDrag, overflowSheet.onOpenChange],
+  );
+  const planSwipe = useMemo(
+    () =>
+      createIsolatedSheetDragHandlers({
+        axis: "y",
+        direction: "positive",
+        minFlickDistance: 64,
+        canStart: (event) => event.currentTarget.scrollTop <= 0,
+        getElement: () => planPopupRef.current,
+        getMaxDistance: () => planPopupRef.current?.getBoundingClientRect().height || 360,
+        onDragStart: (offsetPx, progress) => {
+          applySheetDrag(planPopupRef.current, planBackdropRef.current, offsetPx, progress);
+        },
+        onDragMove: (offsetPx, progress) => {
+          applySheetDrag(planPopupRef.current, planBackdropRef.current, offsetPx, progress);
+        },
+        onDragEnd: (committed) => {
+          clearSheetDrag(planPopupRef.current, planBackdropRef.current);
+          if (committed) planSheet?.onClose();
+        },
+      }),
+    [applySheetDrag, clearSheetDrag, planSheet?.onClose],
   );
 
   return (
@@ -243,6 +294,54 @@ export default function DockSheets({ approvalSheet, overflowSheet }: DockSheetsP
           </Dialog.Popup>
         </Dialog.Portal>
       </Dialog.Root>
+
+      {/* Mobile bottom sheet for the active session's agent plan (`docs/design.md` §4) */}
+      {planSheet ? (
+        <Dialog.Root
+          open={planSheet.open}
+          onOpenChange={(nextOpen) => {
+            if (!nextOpen) planSheet.onClose();
+          }}
+        >
+          <Dialog.Portal>
+            <Dialog.Backdrop
+              ref={setPlanBackdropRef}
+              data-testid="plan-sheet-backdrop"
+              onTouchStart={(event) => event.stopPropagation()}
+              onTouchMove={(event) => event.stopPropagation()}
+              className="dialog-sheet-backdrop fixed inset-0 z-40 touch-none overscroll-none bg-black/45"
+            />
+            <Dialog.Popup
+              ref={setPlanPopupRef}
+              data-testid="plan-bottom-sheet"
+              style={SHEET_SAFE_AREA_STYLE}
+              {...planSwipe}
+              className="dialog-sheet-panel fixed inset-x-0 bottom-0 z-50 max-h-[85dvh] w-full max-w-full overflow-y-auto overflow-x-hidden overscroll-contain rounded-t-2xl border-t border-[var(--border-subtle)] bg-[var(--surface-canvas)] p-4 shadow-xl"
+            >
+              <div className="mb-2 flex touch-none select-none justify-center" aria-hidden="true">
+                <span className="h-1 w-9 rounded-full bg-[var(--border-strong)]" />
+              </div>
+              <div className="mb-3 flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <Dialog.Title className="truncate text-base font-semibold text-[var(--text-primary)]">
+                    {planSheet.title}
+                  </Dialog.Title>
+                  <p className="text-xs font-medium tabular-nums text-[var(--text-muted)]">
+                    {planSheet.progressLabel}
+                  </p>
+                </div>
+                <Dialog.Close
+                  aria-label="Close plan"
+                  className="touch-target state-transition flex shrink-0 items-center justify-center rounded-xl text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)]"
+                >
+                  <CloseIcon />
+                </Dialog.Close>
+              </div>
+              {planSheet.content}
+            </Dialog.Popup>
+          </Dialog.Portal>
+        </Dialog.Root>
+      ) : null}
     </>
   );
 }

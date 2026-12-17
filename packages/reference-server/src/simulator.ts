@@ -12,6 +12,8 @@ import type {
   DurableEventType,
   MessageDisposition,
   MessagePart,
+  PlanEntry,
+  PlanRemovedEvent,
   ProblemDetails,
   QuestionOption,
   QuestionRequest,
@@ -22,6 +24,7 @@ import type {
   SendMessageRequest,
   SendMessageResponse,
   SessionError,
+  SessionPlan,
   StopResponse,
 } from "@unharness/protocol";
 import {
@@ -788,6 +791,73 @@ export class ReferenceSimulator {
     session.setSessionError(error);
   }
 
+  /** Replace the current active plan on a session (non-durable `plan.updated`). */
+  setPlan(session: SessionEventLog, plan: SessionPlan): SessionPlan {
+    return session.setPlan(plan);
+  }
+
+  /** Clear the current active plan on a session (non-durable `plan.removed`). */
+  removePlan(session: SessionEventLog, filter?: PlanRemovedEvent): boolean {
+    return session.removePlan(filter);
+  }
+
+  /**
+   * Programmatically start a run that emits a run-scoped plan and completes without sending
+   * `plan.removed`, verifying automatic clear on `run.finished` (used by conformance/tests).
+   */
+  startPlanAutoClearRun(session: SessionEventLog): string {
+    const runId = this.nextId("run");
+    const control = this.createRunControl(session.id, runId);
+    this.activeRuns.set(session.id, control);
+
+    this.appendDurable(session, "run.started", {
+      run_id: runId,
+      trigger: "user",
+      model: "reference-sim-v0",
+    });
+
+    const planId = this.nextId("plan");
+    session.setPlan({
+      plan_id: planId,
+      run_id: runId,
+      title: "Run-scoped plan",
+      entries: [
+        { id: "step_1", content: "Prepare workspace", status: "in_progress" },
+        { id: "step_2", content: "Finish run", status: "pending" },
+      ],
+      updated_at: new Date(this.now()).toISOString(),
+    });
+
+    void (async () => {
+      await this.sleepForRun(control, Math.max(this.stepDelayMs, 20));
+      if (control.stopped) {
+        return;
+      }
+      session.setPlan({
+        plan_id: planId,
+        run_id: runId,
+        title: "Run-scoped plan",
+        entries: [
+          { id: "step_1", content: "Prepare workspace", status: "completed" },
+          { id: "step_2", content: "Finish run", status: "completed" },
+        ],
+        updated_at: new Date(this.now()).toISOString(),
+      });
+      await this.sleepForRun(control, Math.max(this.stepDelayMs, 20));
+      if (control.stopped) {
+        return;
+      }
+      this.activeRuns.delete(session.id);
+      this.appendDurable(session, "run.finished", {
+        run_id: runId,
+        status: "completed",
+      });
+      this.drainNextQueuedMessage(session);
+    })();
+
+    return runId;
+  }
+
   /**
    * Programmatically start a run that enters a deterministic provider wait state
    * (used by conformance and integration tests).
@@ -1459,6 +1529,35 @@ export class ReferenceSimulator {
     }
 
     const introMsgId = this.nextId("msg");
+    const emitPlanLifecycle =
+      lower.includes("plan-demo") ||
+      lower.includes("plan-lifecycle") ||
+      lower.includes("plan-auto-clear") ||
+      session.getCapabilities()?.plans === true;
+    const keepPlanUntilFinish = lower.includes("plan-auto-clear");
+    const planId = emitPlanLifecycle ? this.nextId("plan") : null;
+    const updateRunPlan = (entries: PlanEntry[], title = "Implementation plan"): void => {
+      if (planId === null || control.stopped) return;
+      session.setPlan({
+        plan_id: planId,
+        run_id: control.runId,
+        title,
+        entries,
+        updated_at: new Date(this.now()).toISOString(),
+      });
+    };
+
+    if (emitPlanLifecycle) {
+      // 1. Create plan
+      updateRunPlan([
+        { id: "s1", content: "Inspect session context", status: "in_progress" },
+        { id: "s2", content: "Draft implementation changes", status: "pending" },
+        { id: "s3", content: "Run targeted checks", status: "pending" },
+        { id: "s4", content: "Verify snapshot recovery", status: "pending" },
+        { id: "s5", content: "Summarize result", status: "pending" },
+      ]);
+    }
+
     const thinking = `Analyzing request: "${prompt.slice(0, 80)}"`;
     session.emitThinkingDelta({ run_id: control.runId, message_id: introMsgId, delta: thinking });
     await this.sleepForRun(control, stepMs);
@@ -1572,6 +1671,17 @@ export class ReferenceSimulator {
       ],
     });
 
+    if (emitPlanLifecycle) {
+      // 2. Update as first entry completes
+      updateRunPlan([
+        { id: "s1", content: "Inspect session context", status: "completed" },
+        { id: "s2", content: "Draft implementation changes", status: "in_progress" },
+        { id: "s3", content: "Run targeted checks", status: "pending" },
+        { id: "s4", content: "Verify snapshot recovery", status: "pending" },
+        { id: "s5", content: "Summarize result", status: "pending" },
+      ]);
+    }
+
     // Optional deep subagent branch
     if (lower.includes("deep") || lower.includes("subagent")) {
       const subagentId = this.nextId("sub");
@@ -1655,6 +1765,32 @@ export class ReferenceSimulator {
         tool_call_id: toolCallId,
         text: "Reading today's events...",
       });
+      if (emitPlanLifecycle) {
+        // 3. Update as second entry completes, then rewrite the list mid-run
+        updateRunPlan([
+          { id: "s1", content: "Inspect session context", status: "completed" },
+          { id: "s2", content: "Draft implementation changes", status: "completed" },
+          { id: "s3", content: "Run targeted checks", status: "in_progress" },
+          { id: "s4", content: "Verify snapshot recovery", status: "pending" },
+          { id: "s5", content: "Summarize result", status: "pending" },
+        ]);
+        await this.sleepForRun(control, stepMs);
+        if (control.stopped) {
+          return;
+        }
+        // 4. Mid-run rewrite of the plan list (replaces entries whole)
+        updateRunPlan([
+          { id: "s1", content: "Inspect session context", status: "completed" },
+          { id: "s2", content: "Draft implementation changes", status: "completed" },
+          {
+            id: "s3_rev",
+            content: "Apply revised checks and verify edge cases",
+            status: "in_progress",
+            priority: "high",
+          },
+          { id: "s4_rev", content: "Summarize result", status: "pending" },
+        ]);
+      }
       await this.sleepForRun(control, stepMs);
       if (control.stopped) {
         return;
@@ -1758,6 +1894,29 @@ export class ReferenceSimulator {
 
     if (control.stopped) {
       return;
+    }
+
+    if (emitPlanLifecycle) {
+      // 5. Complete remaining entries
+      updateRunPlan([
+        { id: "s1", content: "Inspect session context", status: "completed" },
+        { id: "s2", content: "Draft implementation changes", status: "completed" },
+        {
+          id: "s3_rev",
+          content: "Apply revised checks and verify edge cases",
+          status: "completed",
+          priority: "high",
+        },
+        { id: "s4_rev", content: "Summarize result", status: "completed" },
+      ]);
+      await this.sleepForRun(control, stepMs);
+      if (control.stopped) {
+        return;
+      }
+      // 6. Explicit removal before run ends (unless testing auto-clear on run.finished)
+      if (!keepPlanUntilFinish && planId !== null) {
+        session.removePlan({ plan_id: planId, run_id: control.runId });
+      }
     }
 
     const finalMsgId = this.nextId("msg");

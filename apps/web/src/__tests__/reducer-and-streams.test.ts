@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import {
   type KnownSessionStreamEvent,
+  type ParsedSessionStreamEvent,
   parseBackendStreamEvent,
   parseSessionStreamEvent,
+  type SessionSummary,
   USP_BASE_PATH,
 } from "@unharness/protocol";
 import { UspSessionHub } from "@unharness/protocol/server";
@@ -805,5 +807,185 @@ describe("BackendStreamManager resume and connection state transitions", () => {
     });
     expect(state.sessions.main?.status).toBe("idle");
     expect(state.sessions.main?.error).toBeNull();
+  });
+
+  test("reduces non-durable plan.updated/plan.removed, snapshot restore, run.finished auto-clear, and announces completion only once", () => {
+    const backendId = "backend-plan-test";
+    const summary: SessionSummary = {
+      id: "main",
+      title: "Main",
+      status: "working",
+      epoch: "ep_plan",
+      unread_count: 0,
+      pending_approvals: 0,
+      open_questions: 0,
+      last_seq: 1,
+      read_seq: 1,
+      updated_at: "2026-12-17T10:00:00.000Z",
+    };
+    const store = useAppStore.getState();
+    store.resetAll();
+    store.upsertHomeBackendFromInfo("http://127.0.0.1:4174", {
+      protocol: "usp/1",
+      backend_id: backendId,
+      display_name: "Test",
+      default_busy_mode: "steer",
+      scopes: ["read", "send"],
+      commands: [],
+      capabilities: { plans: true },
+    });
+    store.setActiveSession(backendId, "main");
+
+    const apply = (event: ParsedSessionStreamEvent, epoch = "ep_plan") => {
+      useAppStore.getState().applyStreamEvent(backendId, {
+        stream: "session",
+        sessionId: "main",
+        epoch,
+        event,
+      });
+    };
+
+    // Initial snapshot restores session-level plan without adding thread rows
+    apply({
+      known: true,
+      durable: false,
+      event: "session.snapshot",
+      data: {
+        epoch: "ep_plan",
+        last_seq: 1,
+        session: summary,
+        events: [],
+        pending_approvals: [],
+        open_questions: [],
+        active_runs: [{ run_id: "run_1", trigger: "user", started_at: "2026-12-17T10:00:00.000Z" }],
+        plan: {
+          plan_id: "plan_1",
+          run_id: "run_1",
+          title: "Ship dock plans",
+          entries: [
+            { id: "e1", content: "Inspect state", status: "in_progress" },
+            { id: "e2", content: "Render dock line", status: "pending" },
+          ],
+          updated_at: "2026-12-17T10:00:01.000Z",
+        },
+      },
+    });
+    expect(useAppStore.getState().backends[backendId]?.threads.main?.plan?.plan_id).toBe("plan_1");
+    expect(useAppStore.getState().backends[backendId]?.threads.main?.events).toHaveLength(0);
+    expect(useAppStore.getState().liveAnnouncement).toBe("");
+
+    // Intermediate progress update does not announce and adds no thread rows
+    apply({
+      known: true,
+      durable: false,
+      event: "plan.updated",
+      data: {
+        plan_id: "plan_1",
+        run_id: "run_1",
+        title: "Ship dock plans",
+        entries: [
+          { id: "e1", content: "Inspect state", status: "completed" },
+          { id: "e2", content: "Render dock line", status: "in_progress" },
+        ],
+        updated_at: "2026-12-17T10:00:02.000Z",
+      },
+    });
+    expect(useAppStore.getState().liveAnnouncement).toBe("");
+    expect(useAppStore.getState().backends[backendId]?.threads.main?.events).toHaveLength(0);
+
+    // Transition to completed announces politely once
+    apply({
+      known: true,
+      durable: false,
+      event: "plan.updated",
+      data: {
+        plan_id: "plan_1",
+        run_id: "run_1",
+        title: "Ship dock plans",
+        entries: [
+          { id: "e1", content: "Inspect state", status: "completed" },
+          { id: "e2", content: "Render dock line", status: "completed" },
+        ],
+        updated_at: "2026-12-17T10:00:03.000Z",
+      },
+    });
+    expect(useAppStore.getState().liveAnnouncement).toBe("Plan completed: Ship dock plans");
+
+    // Duplicate completed emission does not re-announce
+    useAppStore.getState().announce("");
+    apply({
+      known: true,
+      durable: false,
+      event: "plan.updated",
+      data: {
+        plan_id: "plan_1",
+        run_id: "run_1",
+        title: "Ship dock plans",
+        entries: [
+          { id: "e1", content: "Inspect state", status: "completed" },
+          { id: "e2", content: "Render dock line", status: "completed" },
+        ],
+        updated_at: "2026-12-17T10:00:04.000Z",
+      },
+    });
+    expect(useAppStore.getState().liveAnnouncement).toBe("");
+
+    // run.finished automatically clears run_id-scoped plan even without plan.removed
+    apply({
+      known: true,
+      durable: true,
+      event: "run.finished",
+      data: {
+        seq: 2,
+        ts: "2026-12-17T10:00:05.000Z",
+        run_id: "run_1",
+        status: "completed",
+      },
+    });
+    expect(useAppStore.getState().backends[backendId]?.threads.main?.plan).toBeNull();
+
+    // Session-level plan (no run_id) survives run.finished and clears on plan.removed
+    apply({
+      known: true,
+      durable: false,
+      event: "plan.updated",
+      data: {
+        plan_id: "plan_session",
+        entries: [{ id: "s1", content: "Ongoing checklist", status: "in_progress" }],
+        updated_at: "2026-12-17T10:00:06.000Z",
+      },
+    });
+    apply({
+      known: true,
+      durable: true,
+      event: "run.finished",
+      data: {
+        seq: 3,
+        ts: "2026-12-17T10:00:07.000Z",
+        run_id: "run_2",
+        status: "completed",
+      },
+    });
+    expect(useAppStore.getState().backends[backendId]?.threads.main?.plan?.plan_id).toBe(
+      "plan_session",
+    );
+
+    // Mismatched plan_id on plan.removed is ignored; matching clears it
+    apply({
+      known: true,
+      durable: false,
+      event: "plan.removed",
+      data: { plan_id: "other_plan" },
+    });
+    expect(useAppStore.getState().backends[backendId]?.threads.main?.plan?.plan_id).toBe(
+      "plan_session",
+    );
+    apply({
+      known: true,
+      durable: false,
+      event: "plan.removed",
+      data: { plan_id: "plan_session" },
+    });
+    expect(useAppStore.getState().backends[backendId]?.threads.main?.plan).toBeNull();
   });
 });
