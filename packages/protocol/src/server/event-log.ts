@@ -81,6 +81,8 @@ export interface StreamOpenOptions {
   keepaliveIntervalMs?: number;
   signal?: AbortSignal;
   extraHeaders?: ExtraHeaders;
+  /** Optional owning device ID so revoking a device closes its open streams immediately. */
+  deviceId?: string;
 }
 
 function stripDurableFields<T extends { seq: number; ts: string }>(data: T): Omit<T, "seq" | "ts"> {
@@ -136,7 +138,7 @@ export class SessionEventLog {
   private readonly toolProgress = new Map<string, ToolProgressEvent>();
   private readonly pendingApprovals = new Map<string, ApprovalRequest>();
   private readonly openQuestions = new Map<string, QuestionRequest>();
-  private readonly subscribers = new Set<SseStreamHandle>();
+  private readonly subscribers = new Map<SseStreamHandle, string | null>();
   private sessionError: SessionError | null = null;
 
   constructor(options: SessionEventLogOptions) {
@@ -415,7 +417,7 @@ export class SessionEventLog {
     this.applyDurableSideEffects(envelope);
 
     const eventId = formatEventId(this.epoch, seq);
-    for (const sub of this.subscribers) {
+    for (const sub of this.subscribers.keys()) {
       sub.send(eventType, data, eventId);
     }
 
@@ -792,21 +794,33 @@ export class SessionEventLog {
     handle.send("replay.complete", { last_seq: this.lastSeq });
 
     if (!handle.isClosed()) {
-      this.subscribers.add(handle);
+      this.subscribers.set(handle, options.deviceId ?? null);
     }
 
     return handle.response(options.extraHeaders);
   }
 
+  /** Close all active session SSE subscribers belonging to a specific device. */
+  closeStreamsForDevice(deviceId: string): number {
+    let closed = 0;
+    for (const [sub, ownerDeviceId] of Array.from(this.subscribers.entries())) {
+      if (ownerDeviceId === deviceId) {
+        sub.close();
+        closed += 1;
+      }
+    }
+    return closed;
+  }
+
   /** Close all active session SSE subscribers. */
   closeAllStreams(): void {
-    for (const sub of Array.from(this.subscribers)) {
+    for (const sub of Array.from(this.subscribers.keys())) {
       sub.close();
     }
   }
 
   private broadcastLive(event: string, data: unknown): void {
-    for (const sub of this.subscribers) {
+    for (const sub of this.subscribers.keys()) {
       sub.send(event, data);
     }
   }
@@ -855,7 +869,7 @@ export class UspSessionHub {
   private readonly defaultMaxRetainedEvents?: number;
   private readonly defaultSnapshotEventLimit?: number;
   private readonly sessions = new Map<string, SessionEventLog>();
-  private readonly backendSubscribers = new Set<SseStreamHandle>();
+  private readonly backendSubscribers = new Map<SseStreamHandle, string | null>();
 
   constructor(options: UspSessionHubOptions = {}) {
     this.now = options.now ?? Date.now;
@@ -977,15 +991,30 @@ export class UspSessionHub {
     handle.send("sessions.snapshot", snapshot);
 
     if (!handle.isClosed()) {
-      this.backendSubscribers.add(handle);
+      this.backendSubscribers.set(handle, options.deviceId ?? null);
     }
 
     return handle.response(options.extraHeaders);
   }
 
+  /** Close all backend and session SSE streams belonging to a revoked device. */
+  closeStreamsForDevice(deviceId: string): number {
+    let closed = 0;
+    for (const [sub, ownerDeviceId] of Array.from(this.backendSubscribers.entries())) {
+      if (ownerDeviceId === deviceId) {
+        sub.close();
+        closed += 1;
+      }
+    }
+    for (const session of this.sessions.values()) {
+      closed += session.closeStreamsForDevice(deviceId);
+    }
+    return closed;
+  }
+
   /** Close all backend and session SSE subscribers. */
   closeAllStreams(): void {
-    for (const sub of Array.from(this.backendSubscribers)) {
+    for (const sub of Array.from(this.backendSubscribers.keys())) {
       sub.close();
     }
     for (const session of this.sessions.values()) {
@@ -994,7 +1023,7 @@ export class UspSessionHub {
   }
 
   private broadcastBackendEvent(event: string, data: unknown): void {
-    for (const sub of this.backendSubscribers) {
+    for (const sub of this.backendSubscribers.keys()) {
       sub.send(event, data);
     }
   }

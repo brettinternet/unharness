@@ -39,6 +39,7 @@ import {
   transitionThemeChange,
 } from "../lib/theme";
 import type { BackendState } from "../state/store";
+import { DeviceManagementSection } from "./DeviceManagementSection";
 import { ChevronLeftIcon, CloseIcon } from "./Icons";
 import { CONNECTION_LABEL } from "./SessionSwitcher";
 
@@ -287,12 +288,13 @@ export function SettingsView({
     getStoredThinkingVisibility,
   );
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const [deviceSubDialogOpen, setDeviceSubDialogOpen] = useState(false);
   const settingsDialogRef = useRef<HTMLDivElement | null>(null);
   const confirmDialogRef = useRef<HTMLDivElement | null>(null);
 
   useFocusTrap(settingsDialogRef, {
     active: true,
-    paused: confirmOpen,
+    paused: confirmOpen || deviceSubDialogOpen,
     fallbackFocusSelector: '[data-testid="nav-drawer-button"]',
   });
 
@@ -304,6 +306,7 @@ export function SettingsView({
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
+      if (deviceSubDialogOpen) return;
       event.preventDefault();
       event.stopPropagation();
       if (confirmOpen) {
@@ -314,7 +317,7 @@ export function SettingsView({
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [confirmOpen, unpairBusy, onClose]);
+  }, [confirmOpen, deviceSubDialogOpen, unpairBusy, onClose]);
 
   const swipeHandlers = useMemo(
     () =>
@@ -324,7 +327,8 @@ export function SettingsView({
         minStartX: getEdgeSwipeGuardPx,
         minFlickDistance: 64,
         ignoreHorizontalTargets: true,
-        canStart: () => !confirmOpen && !window.matchMedia("(min-width: 768px)").matches,
+        canStart: () =>
+          !confirmOpen && !deviceSubDialogOpen && !window.matchMedia("(min-width: 768px)").matches,
         getMaxDistance: () =>
           settingsDialogRef.current?.getBoundingClientRect().width || window.innerWidth || 390,
         getInitialOffset: () => readElementTransformOffset(settingsDialogRef.current, "x"),
@@ -559,6 +563,8 @@ export function SettingsView({
           </Section>
 
           <NotificationsSection backend={backend} />
+
+          <DeviceManagementSection backend={backend} onSubDialogChange={setDeviceSubDialogOpen} />
 
           <Section title="Connection">
             <Row label="Backend">{backend.displayName}</Row>

@@ -19,10 +19,13 @@ import {
   ALL_SCOPES,
   constantTimeEqual,
   DEFAULT_PAIRING_CODE_TTL_MS,
+  DEFAULT_PAIRING_SCOPES,
   type DeviceRecord,
   type DeviceStore,
   type MintedPairingCode,
   type MintPairingCodeOptions,
+  type PairingCodeRecord,
+  type PairingCodeStore,
   type PushSubscriptionRecord,
   type PushSubscriptionStore,
   randomBase64Url,
@@ -380,9 +383,64 @@ interface PushSubscriptionRow {
  * durable session events, lazy artifact bodies, approvals (with execution model),
  * questions, single-use approval grants, and Web Push subscriptions.
  */
+/**
+ * SQLite-backed `PairingCodeStore` for `@unharness/protocol/server` `DeviceRegistry`.
+ */
+export class SqlitePairingCodeStore implements PairingCodeStore {
+  private readonly db: Database;
+
+  constructor(db: Database) {
+    this.db = db;
+  }
+
+  save(record: PairingCodeRecord): void {
+    this.db
+      .query(
+        `INSERT INTO pairing_codes (code_hash, scopes_json, expires_at_ms, created_at_ms)
+         VALUES (?, ?, ?, ?)`,
+      )
+      .run(record.code_hash, JSON.stringify([...record.scopes]), record.expires_at_ms, Date.now());
+  }
+
+  consume(codeHash: string): PairingCodeRecord | null {
+    const txn = this.db.transaction((): PairingCodeRecord | null => {
+      const rows = this.db
+        .query("SELECT code_hash, scopes_json, expires_at_ms FROM pairing_codes")
+        .all() as Array<{
+        code_hash: string;
+        scopes_json: string;
+        expires_at_ms: number;
+      }>;
+
+      let matched: { code_hash: string; scopes_json: string; expires_at_ms: number } | null = null;
+      for (const row of rows) {
+        if (constantTimeEqual(row.code_hash, codeHash)) {
+          matched = row;
+        }
+      }
+      if (matched === null) {
+        return null;
+      }
+      this.db.query("DELETE FROM pairing_codes WHERE code_hash = ?").run(matched.code_hash);
+      return {
+        code_hash: matched.code_hash,
+        scopes: parseScopesJson(matched.scopes_json),
+        expires_at_ms: matched.expires_at_ms,
+      };
+    });
+    return txn.immediate();
+  }
+
+  pruneExpired(nowMs: number): number {
+    const result = this.db.query("DELETE FROM pairing_codes WHERE expires_at_ms <= ?").run(nowMs);
+    return result.changes;
+  }
+}
+
 export class ReferenceStore {
   readonly db: Database;
   readonly devices: SqliteDeviceStore;
+  readonly pairingCodes: SqlitePairingCodeStore;
   readonly pushSubscriptions: SqlitePushSubscriptionStore;
   readonly dbPath: string;
 
@@ -397,6 +455,7 @@ export class ReferenceStore {
     this.db.exec("PRAGMA foreign_keys = ON;");
     this.initSchema();
     this.devices = new SqliteDeviceStore(this.db);
+    this.pairingCodes = new SqlitePairingCodeStore(this.db);
     this.pushSubscriptions = new SqlitePushSubscriptionStore(this.db);
   }
 
@@ -549,7 +608,7 @@ export class ReferenceStore {
   // -------------------------------------------------------------------------
 
   async mintPairingCode(options: MintPairingCodeOptions = {}): Promise<MintedPairingCode> {
-    const rawScopes = options.scopes ?? ALL_SCOPES;
+    const rawScopes = options.scopes ?? DEFAULT_PAIRING_SCOPES;
     if (rawScopes.length === 0) {
       throw new TypeError("Pairing code must carry at least one scope");
     }

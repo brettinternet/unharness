@@ -54,6 +54,8 @@ export interface ConformanceRunnerOptions {
   readOnlyPairingLink?: string;
   /** Optional `send`-only pairing link/code for scope enforcement (`403 forbidden`). */
   sendOnlyPairingLink?: string;
+  /** Optional `admin`-scoped pairing link/code for `device_admin` conformance checks. */
+  adminPairingLink?: string;
   /** Optional expired pairing link/code for pairing-code expiration verification. */
   expiredPairingLink?: string;
   /** Optional known expired approval to verify per-item `expired` resolution status. */

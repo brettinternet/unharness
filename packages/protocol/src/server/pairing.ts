@@ -1,6 +1,7 @@
 import { type ProblemDetails, type Scope, ScopeSchema } from "../schemas/common";
 import {
   type CredentialKind,
+  type DeviceSummary,
   type PairRequest,
   PairRequestSchema,
   type PairResponse,
@@ -20,8 +21,24 @@ export const DEFAULT_SESSION_COOKIE_PATH = "/usp";
 /** Default persistent cookie lifetime (365 days; browsers cap at 400 days per RFC 6265bis). */
 export const DEFAULT_SESSION_COOKIE_MAX_AGE_SECONDS = 365 * 24 * 60 * 60;
 
+/** Default interactive pairing scopes (`admin` is never granted implicitly). */
+export const DEFAULT_PAIRING_SCOPES: readonly Scope[] = ["read", "send", "approve"] as const;
+
 /** All defined USP credential scopes. */
-export const ALL_SCOPES: readonly Scope[] = ["read", "send", "approve"] as const;
+export const ALL_SCOPES: readonly Scope[] = ["read", "send", "approve", "admin"] as const;
+
+/** Default per-device rate limit for `POST /usp/v1/devices/pairing-codes`. */
+export const DEFAULT_PAIRING_MINT_RATE_LIMIT = {
+  maxRequests: 10,
+  windowMs: 60_000,
+} as const;
+
+export interface PairingMintRateLimitOptions {
+  /** Maximum pairing codes a single admin device can mint per window (default: 10). */
+  maxRequests?: number;
+  /** Sliding window duration in milliseconds (default: 60_000). */
+  windowMs?: number;
+}
 
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 
@@ -241,11 +258,40 @@ export class InMemoryPairingCodeStore implements PairingCodeStore {
   }
 }
 
+export interface MintPairingCodeForDeviceOptions {
+  /**
+   * Requested scopes. Must be a non-empty subset of the caller's scopes.
+   * When omitted, defaults to the caller's scopes excluding `"admin"`.
+   */
+  scopes?: readonly Scope[];
+  /** Pairing code lifetime in ms (capped at `DEFAULT_PAIRING_CODE_TTL_MS` / 90s). */
+  ttlMs?: number;
+  /** Optional base URL used to construct `pair_url` (`<baseUrl>/#pair=<code>`). */
+  baseUrl?: string | URL;
+  now?: number;
+}
+
+export type MintPairingCodeForDeviceResult =
+  | {
+      ok: true;
+      minted: MintedPairingCode;
+      pair_url?: string;
+    }
+  | {
+      ok: false;
+      status: 400 | 403 | 429;
+      problem: ProblemDetails;
+      retryAfterSeconds?: number;
+    };
+
 export interface DeviceRegistryOptions {
   store?: DeviceStore;
   pairingStore?: PairingCodeStore;
   cookie?: CookieOptions;
   defaultPairingTtlMs?: number;
+  pairingMintRateLimit?: PairingMintRateLimitOptions;
+  /** Invoked whenever `revokeDevice` transitions an active device to revoked. */
+  onRevoke?: (deviceId: string) => void;
   now?: () => number;
 }
 
@@ -438,6 +484,10 @@ export class DeviceRegistry {
   private readonly pairingStore: PairingCodeStore;
   private readonly cookieOptions: CookieOptions;
   private readonly defaultPairingTtlMs: number;
+  private readonly mintMaxRequests: number;
+  private readonly mintWindowMs: number;
+  private readonly mintHistory = new Map<string, number[]>();
+  private readonly onRevoke?: (deviceId: string) => void;
   private readonly now: () => number;
 
   constructor(options: DeviceRegistryOptions = {}) {
@@ -445,12 +495,17 @@ export class DeviceRegistry {
     this.pairingStore = options.pairingStore ?? new InMemoryPairingCodeStore();
     this.cookieOptions = options.cookie ?? {};
     this.defaultPairingTtlMs = options.defaultPairingTtlMs ?? DEFAULT_PAIRING_CODE_TTL_MS;
+    this.mintMaxRequests =
+      options.pairingMintRateLimit?.maxRequests ?? DEFAULT_PAIRING_MINT_RATE_LIMIT.maxRequests;
+    this.mintWindowMs =
+      options.pairingMintRateLimit?.windowMs ?? DEFAULT_PAIRING_MINT_RATE_LIMIT.windowMs;
+    this.onRevoke = options.onRevoke;
     this.now = options.now ?? Date.now;
   }
 
   /** Mint a single-use, expiring 256-bit pairing code carrying the given scopes. */
   async mintPairingCode(options: MintPairingCodeOptions = {}): Promise<MintedPairingCode> {
-    const rawScopes = options.scopes ?? ALL_SCOPES;
+    const rawScopes = options.scopes ?? DEFAULT_PAIRING_SCOPES;
     if (rawScopes.length === 0) {
       throw new TypeError("Pairing code must carry at least one scope");
     }
@@ -712,9 +767,150 @@ export class DeviceRegistry {
     return { ok: true, device, authMode };
   }
 
+  /**
+   * Mint a pairing code on behalf of an authenticated `admin` device (`POST /devices/pairing-codes`).
+   *
+   * Enforces:
+   * - Caller holds `admin` scope (`403 forbidden` otherwise).
+   * - Per-device sliding-window rate limit (`429 rate_limited` with `retryAfterSeconds`).
+   * - Requested scopes never exceed the caller's scopes (`403 forbidden` on escalation).
+   * - `admin` is never granted implicitly when `options.scopes` is omitted.
+   * - TTL never exceeds `DEFAULT_PAIRING_CODE_TTL_MS` (90 seconds).
+   */
+  async mintPairingCodeForDevice(
+    caller: Pick<AuthenticatedDevice, "device_id" | "scopes">,
+    options: MintPairingCodeForDeviceOptions = {},
+  ): Promise<MintPairingCodeForDeviceResult> {
+    if (!hasScope(caller, "admin")) {
+      return {
+        ok: false,
+        status: 403,
+        problem: problemDetails(403, "forbidden", {
+          title: "Insufficient Scope",
+          detail: 'Credential is missing required scope "admin"',
+        }),
+      };
+    }
+
+    const nowMs = options.now ?? this.now();
+    const cutoff = nowMs - this.mintWindowMs;
+    const recent = (this.mintHistory.get(caller.device_id) ?? []).filter((ts) => ts > cutoff);
+    if (recent.length >= this.mintMaxRequests) {
+      this.mintHistory.set(caller.device_id, recent);
+      const oldest = recent[0] ?? nowMs;
+      const retryAfterSeconds = Math.max(1, Math.ceil((oldest + this.mintWindowMs - nowMs) / 1000));
+      return {
+        ok: false,
+        status: 429,
+        retryAfterSeconds,
+        problem: problemDetails(429, "rate_limited", {
+          title: "Too Many Pairing Codes",
+          detail: `Pairing code minting rate limit exceeded; try again in ${retryAfterSeconds}s`,
+        }),
+      };
+    }
+
+    let resolvedScopes: Scope[];
+    if (options.scopes === undefined) {
+      resolvedScopes = caller.scopes.filter((s) => s !== "admin");
+      if (resolvedScopes.length === 0) {
+        return {
+          ok: false,
+          status: 400,
+          problem: problemDetails(400, "invalid_request", {
+            title: "Explicit Scopes Required",
+            detail:
+              "Caller holds no non-admin scopes; pass scopes explicitly to mint a pairing code",
+          }),
+        };
+      }
+    } else {
+      if (options.scopes.length === 0) {
+        return {
+          ok: false,
+          status: 400,
+          problem: problemDetails(400, "invalid_request", {
+            title: "Invalid Scopes",
+            detail: "scopes must contain at least one valid USP scope",
+          }),
+        };
+      }
+      resolvedScopes = [];
+      for (const scope of options.scopes) {
+        const parsed = ScopeSchema.safeParse(scope);
+        if (!parsed.success) {
+          return {
+            ok: false,
+            status: 400,
+            problem: problemDetails(400, "invalid_request", {
+              title: "Invalid Scopes",
+              detail: `Unknown USP scope "${String(scope)}"`,
+            }),
+          };
+        }
+        if (!hasScope(caller, parsed.data)) {
+          return {
+            ok: false,
+            status: 403,
+            problem: problemDetails(403, "forbidden", {
+              title: "Scope Escalation Forbidden",
+              detail: `Requested scope "${parsed.data}" exceeds caller's scopes`,
+            }),
+          };
+        }
+        if (!resolvedScopes.includes(parsed.data)) {
+          resolvedScopes.push(parsed.data);
+        }
+      }
+    }
+
+    const ttlMs =
+      options.ttlMs !== undefined
+        ? Math.min(options.ttlMs, DEFAULT_PAIRING_CODE_TTL_MS)
+        : Math.min(this.defaultPairingTtlMs, DEFAULT_PAIRING_CODE_TTL_MS);
+
+    recent.push(nowMs);
+    this.mintHistory.set(caller.device_id, recent);
+
+    const minted = await this.mintPairingCode({
+      scopes: resolvedScopes,
+      ttlMs,
+      now: nowMs,
+    });
+
+    return {
+      ok: true,
+      minted,
+      ...(options.baseUrl !== undefined
+        ? { pair_url: formatPairingUrl(options.baseUrl, minted.code) }
+        : {}),
+    };
+  }
+
   /** Admin helper: list paired devices (omits `token_hash`). */
   listDevices(options: { includeRevoked?: boolean } = {}): PublicDeviceInfo[] {
     return this.store.list(options.includeRevoked ?? false).map(toPublicDevice);
+  }
+
+  /**
+   * Protocol helper for `GET /usp/v1/devices`: list active paired devices with `current` marker
+   * and zero token material.
+   */
+  listDeviceSummaries(callerDeviceId: string): DeviceSummary[] {
+    return this.store.list(false).map((record) => {
+      const summary: DeviceSummary = {
+        device_id: record.device_id,
+        device_name: record.device_name,
+        scopes: [...record.scopes],
+        credential: record.credential,
+        created_at: record.created_at,
+        current: record.device_id === callerDeviceId,
+      };
+      if (record.last_seen_at !== undefined) {
+        summary.last_seen_at = record.last_seen_at;
+      }
+      return summary;
+    });
   }
 
   /** Admin helper: inspect one paired device by ID (omits `token_hash`). */
@@ -726,7 +922,11 @@ export class DeviceRegistry {
   /** Admin & `DELETE /devices/current` helper: revoke a device credential by ID. */
   revokeDevice(deviceId: string, options: { now?: number } = {}): boolean {
     const revokedAt = new Date(options.now ?? this.now()).toISOString();
-    return this.store.revoke(deviceId, revokedAt);
+    const revoked = this.store.revoke(deviceId, revokedAt);
+    if (revoked) {
+      this.onRevoke?.(deviceId);
+    }
+    return revoked;
   }
 
   /** Prune expired unused pairing codes. */

@@ -1,5 +1,10 @@
 import type { Scope } from "@unharness/protocol";
-import { ALL_SCOPES, DeviceRegistry, formatPairingUrl } from "@unharness/protocol/server";
+import {
+  ALL_SCOPES,
+  DEFAULT_PAIRING_SCOPES,
+  DeviceRegistry,
+  formatPairingUrl,
+} from "@unharness/protocol/server";
 import { isScenarioName, NAMED_SCENARIOS, type ScenarioName } from "./scenarios";
 import { parsePort, readServerConfig, startReferenceServer } from "./server";
 import { ReferenceStore } from "./store";
@@ -208,7 +213,7 @@ export async function runCli(
     const store = new ReferenceStore(resolvedDbPath);
     try {
       const minted = await store.mintPairingCode({
-        scopes: flags.scopes ?? ALL_SCOPES,
+        scopes: flags.scopes ?? DEFAULT_PAIRING_SCOPES,
         ttlMs: flags.ttlSeconds !== undefined ? flags.ttlSeconds * 1000 : undefined,
       });
       const baseUrl =
@@ -319,7 +324,7 @@ export async function runCli(
 
   if (flags.pairOnStart) {
     const link = await handle.mintPairingCode({
-      scopes: flags.scopes ?? ALL_SCOPES,
+      scopes: flags.scopes ?? DEFAULT_PAIRING_SCOPES,
       baseUrl: flags.baseUrl ?? handle.url,
     });
     io.stdout(`pair: ${link.url}`);

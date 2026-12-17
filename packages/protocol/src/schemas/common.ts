@@ -35,7 +35,7 @@ export const ActionHashSchema = z
   .string()
   .check(z.regex(/^sha256:[0-9a-f]{64}$/, "action_hash must be sha256:<64 lowercase hex chars>"));
 
-export const ScopeSchema = z.enum(["read", "send", "approve"]);
+export const ScopeSchema = z.enum(["read", "send", "approve", "admin"]);
 export type Scope = z.infer<typeof ScopeSchema>;
 
 export const BusyModeSchema = z.enum(["steer", "follow_up"]);

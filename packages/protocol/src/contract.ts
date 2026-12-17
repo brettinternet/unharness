@@ -51,7 +51,14 @@ import {
   StopRequestSchema,
   StopResponseSchema,
 } from "./schemas/messages";
-import { PairRequestSchema, PairResponseSchema } from "./schemas/pairing";
+import {
+  CreatePairingCodeRequestSchema,
+  CreatePairingCodeResponseSchema,
+  DeviceSummarySchema,
+  ListDevicesResponseSchema,
+  PairRequestSchema,
+  PairResponseSchema,
+} from "./schemas/pairing";
 import {
   DeclarativePushMessageSchema,
   DevicePresenceRequestSchema,
@@ -189,6 +196,10 @@ export function generateOpenApiDocument(): JsonObject {
     LiveAudioServerFrame: toComponentSchema(LiveAudioServerFrameSchema),
     PairRequest: toComponentSchema(PairRequestSchema),
     PairResponse: toComponentSchema(PairResponseSchema),
+    DeviceSummary: toComponentSchema(DeviceSummarySchema),
+    ListDevicesResponse: toComponentSchema(ListDevicesResponseSchema),
+    CreatePairingCodeRequest: toComponentSchema(CreatePairingCodeRequestSchema),
+    CreatePairingCodeResponse: toComponentSchema(CreatePairingCodeResponseSchema),
     SessionSummary: toComponentSchema(SessionSummarySchema),
     ListSessionsResponse: toComponentSchema(ListSessionsResponseSchema),
     CreateSessionRequest: toComponentSchema(CreateSessionRequestSchema),
@@ -298,6 +309,14 @@ export function generateOpenApiDocument(): JsonObject {
     schema: { type: "string", minLength: 1 },
   };
 
+  const deviceIdParam: JsonObject = {
+    name: "device_id",
+    in: "path",
+    required: true,
+    description: "Opaque device identifier",
+    schema: { type: "string", minLength: 1 },
+  };
+
   const defaultAuthErrors: Record<string, JsonObject> = {
     "401": problemErrorResponse("Unauthorized"),
     "403": problemErrorResponse("Forbidden (missing required scope)"),
@@ -360,6 +379,56 @@ export function generateOpenApiDocument(): JsonObject {
           responses: {
             "204": { description: "Credential revoked" },
             "401": problemErrorResponse("Unauthorized"),
+          },
+        },
+      },
+      "/devices": {
+        get: {
+          operationId: "listDevices",
+          summary:
+            "List active paired devices without token material (requires device_admin capability and admin scope)",
+          responses: {
+            "200": {
+              description: "Active paired devices",
+              content: jsonContent("ListDevicesResponse"),
+            },
+            "501": problemErrorResponse("Capability unsupported"),
+            ...defaultAuthErrors,
+          },
+        },
+      },
+      "/devices/{device_id}": {
+        delete: {
+          operationId: "revokeDevice",
+          summary:
+            "Revoke a paired device, closing its live streams and deleting its push state (requires device_admin capability and admin scope)",
+          parameters: [deviceIdParam],
+          responses: {
+            "204": { description: "Device revoked" },
+            "404": problemErrorResponse("Device not found"),
+            "501": problemErrorResponse("Capability unsupported"),
+            ...defaultAuthErrors,
+          },
+        },
+      },
+      "/devices/pairing-codes": {
+        post: {
+          operationId: "createPairingCode",
+          summary:
+            "Mint a single-use expiring pairing code whose scopes never exceed the caller's (requires device_admin capability and admin scope)",
+          requestBody: {
+            required: false,
+            content: jsonContent("CreatePairingCodeRequest"),
+          },
+          responses: {
+            "201": {
+              description: "Minted pairing code and fragment URL",
+              content: jsonContent("CreatePairingCodeResponse"),
+            },
+            "400": problemErrorResponse("Invalid request"),
+            "429": problemErrorResponse("Rate limited"),
+            "501": problemErrorResponse("Capability unsupported"),
+            ...defaultAuthErrors,
           },
         },
       },

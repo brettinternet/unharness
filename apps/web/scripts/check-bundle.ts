@@ -141,6 +141,11 @@ const requiredLazyChunks: Array<{ label: string; pattern: RegExp; glob: string }
     pattern: /^mermaid-[A-Za-z0-9_-]+\.js$/,
     glob: "dist/assets/mermaid-*.js",
   },
+  {
+    label: "QR encoder",
+    pattern: /^qr-[A-Za-z0-9_-]+\.js$/,
+    glob: "dist/assets/qr-*.js",
+  },
 ];
 
 for (const { label, pattern, glob } of requiredLazyChunks) {

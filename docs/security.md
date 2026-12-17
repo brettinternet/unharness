@@ -69,9 +69,28 @@ Primary threats considered in design:
   token, stored on the backend only as `SHA-256(token)` and compared in constant time. Losing a
   phone means revoking only that device.
 - **Least-privilege scopes:** A credential carries the scopes its pairing code was minted with
-  (`read`, `send`, `approve`). Interactive devices hold all three. Tokens for Shortcuts and scripts
-  hold `send` alone, so a token that leaks from an automation tool can submit a prompt but cannot
-  read a thread, acknowledge an escalation, or approve an action.
+  (`read`, `send`, `approve`, and optionally `admin`). Ordinary interactive devices hold `read`,
+  `send`, and `approve`—pairing codes do not carry `admin` unless minted with it explicitly. Tokens
+  for Shortcuts and scripts hold `send` alone (never `admin`), so a token that leaks from an
+  automation tool can submit a prompt but cannot read a thread, acknowledge an escalation, approve
+  an action, or manage devices.
+- **Device management (`admin` scope) threat model:** A script or XSS executing inside an
+  `admin`-scoped device can enumerate paired devices (`GET /devices`), revoke other devices
+  including the operator's phone (`DELETE /devices/:device_id`, immediately severing live streams
+  and deleting push state), and mint new single-use pairing codes (`POST /devices/pairing-codes`)
+  up to its own scopes—potentially enrolling an attacker-controlled device—even when the home
+  credential itself is protected in an `HttpOnly` cookie. For this reason, `admin` is strictly
+  separate from `approve`: an `approve`-scoped device can only resolve individual server-proposed
+  tool invocations bound by `action_hash`, whereas `admin` can mint persistent credentials and
+  revoke other devices. Mitigations enforced in protocol and client:
+    - Pairing codes omit `admin` unless explicitly requested at mint time; ordinary daily devices
+      and all Shortcut/script tokens do not hold `admin`.
+    - Minted pairing codes can never exceed the minter's own scopes (`403 forbidden`), stay 256-bit
+      single-use with 90-second expiry, are stored hashed at rest, and are rate-limited per device.
+    - The client hides the Devices surface entirely without both `capabilities.device_admin` and
+      `admin` scope, gates pairing-link generation behind a deliberate gesture, renders QR codes
+      locally with zero network requests, and clears the QR and link immediately on expiry or
+      whenever the app is hidden.
 - **Fail-closed auth boundary:** `POST /usp/v1/pair` is the only unauthenticated `/usp/v1/*`
   endpoint. All other routes—including `GET /usp/v1/info`—return `401 unauthorized` without a valid
   device credential.

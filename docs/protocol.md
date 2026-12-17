@@ -71,6 +71,9 @@ Design lineage:
 | `GET /info`                                       | Yes                | Backend identity, protocol version (`usp/1`), capabilities             |
 | `POST /pair`                                      | Yes                | Exchange a one-time pairing code for a device credential               |
 | `DELETE /devices/current`                         | Yes                | Revoke the calling device's credential                                 |
+| `GET /devices`                                    | `device_admin`     | List active paired devices without token material (`admin` scope)      |
+| `DELETE /devices/:device_id`                      | `device_admin`     | Revoke a paired device, close streams, delete push state (`admin`)     |
+| `POST /devices/pairing-codes`                     | `device_admin`     | Mint a single-use pairing code bounded by caller's scopes (`admin`)    |
 | `GET /sessions`                                   | Yes                | Session index with attention and unread counts                         |
 | `GET /attention`                                  | Yes                | All pending approvals and open questions (one-shot fetch)              |
 | `GET /events`                                     | Yes                | Backend stream: session summaries + attention events                   |
@@ -133,6 +136,7 @@ Backends declare what they support; the client hides controls for anything absen
         "voice_stt": true,
         "delete_message": true,
         "message_feedback": true,
+        "device_admin": true,
         "live_voice": {
             "transports": ["websocket", "webrtc"],
             "voices": [{ "id": "ash", "label": "Ash" }],
@@ -206,19 +210,39 @@ backend uses the same pairing link and posts to that link's origin. If the clien
 with its home origin and opened with a `#pair=` fragment, it strips the fragment and asks for
 confirmation before replacing the active credential.
 
-`DELETE /devices/current` revokes the calling credential. Listing and revoking other devices is a
-backend admin action outside the protocol.
+`DELETE /devices/current` revokes the calling credential (closing its open streams and deleting its
+push subscriptions and preview keys).
 
-**Scopes.** A pairing code carries the scopes the backend minted it with, and the credential keeps
-them for life. Interactive devices get all three. A Shortcut or script gets `send` alone, so a
-leaked automation token can submit a prompt but cannot read a thread, silence an escalation, or
-approve an action.
+**In-App Device Management (`device_admin`).** When a backend advertises
+`capabilities.device_admin: true`, credentials holding the `admin` scope can manage other devices
+over USP:
+
+- `GET /devices` returns `{ "devices": [...] }` listing active paired devices (`device_id`,
+  `device_name`, `scopes`, `credential`, `created_at`, optional `last_seen_at`, and `current: true`
+  on the calling device). Token material (`token`, `token_hash`) is never returned.
+- `DELETE /devices/:device_id` immediately revokes the target device (`204 No Content`, or
+  `404 not_found` if unknown or already revoked), closes its open backend and session SSE streams,
+  and deletes its push subscriptions, sealed preview keys, and presence record.
+- `POST /devices/pairing-codes` accepts an optional `{ "scopes": [...] }` body and returns
+  `201 Created` (`Cache-Control: no-store`) with
+  `{ "code", "pair_url", "scopes", "expires_at" }`. The minted code keeps the same properties as
+  out-of-band pairing codes (256-bit random, single-use, 90-second expiry, stored hashed as
+  `SHA-256(code)`, rate-limited per device with `429 rate_limited`, and delivered in `pair_url` as
+  a `#pair=<code>` URL fragment). Requested scopes MUST NOT exceed the minter's own scopes
+  (`403 forbidden` on escalation), and `admin` is omitted by default unless explicitly requested.
+
+**Scopes.** A pairing code carries the scopes it was minted with, and the credential keeps them for
+life. Pairing codes do **not** carry `admin` unless minted with it explicitly. Ordinary interactive
+devices get `read`, `send`, and `approve`. A Shortcut or script gets `send` alone (never `admin`),
+so a leaked automation token can submit a prompt but cannot read a thread, silence an escalation,
+approve an action, or manage devices.
 
 | Scope     | Grants                                                                                                                      |
 | --------- | --------------------------------------------------------------------------------------------------------------------------- |
 | `read`    | Sessions, session options (`GET`), attention, both streams, history, artifacts, the read cursor, presence, and push subs    |
 | `send`    | Messages (including question answers and commands), stop, retry, transcription, session create/rename/archive/restore, opts |
 | `approve` | `POST /approvals/resolve`                                                                                                   |
+| `admin`   | `GET /devices`, `DELETE /devices/:device_id`, and `POST /devices/pairing-codes` (when `device_admin` is advertised)         |
 
 `DELETE /sessions/:id/messages/:message_id` and all Live Voice HTTP endpoints
 (`POST /sessions/:id/live/calls`, `POST /sessions/:id/live/calls/:call_id/context`,
