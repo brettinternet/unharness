@@ -1,36 +1,26 @@
-# Unharness
+<p align="center">
+  <img width="128" src="apps/web/public/icons/icon.svg" alt="Unharness logo" style="padding:0.5rem;">
+</p>
 
-An open, privacy-owned client and minimal Session Protocol (**USP**) for durable personal AI
-assistants and remote agents.
+<h1 align="center">Unharness</h1>
+
+<p align="center">
+  An open, privacy-owned client and minimal Session Protocol (<strong>USP</strong>) for durable personal AI assistants and remote agents.
+</p>
+
+<p align="center">
+  <a href="https://github.com/brettinternet/unharness/actions/workflows/ci.yaml"><img src="https://github.com/brettinternet/unharness/actions/workflows/ci.yaml/badge.svg" alt="CI"></a>
+</p>
 
 No central hub database. No built-in LLM runtime. No third-party custody over personal messages.
 Serve the static PWA same-origin from your own agent container, pair your phone in seconds, and
 steer, approve, or check in from anywhere.
 
-```text
-┌──────────────────────────────────────────────────────────┐
-│ Personal Assistant                        [main ▾]  [⚙]  │
-├──────────────────────────────────────────────────────────┤
-│ Scheduled · Morning briefing                             │
-│ ▸ Calendar, Mail · 12s · 4 steps                         │
-│                                                          │
-│ You have two conflicts before noon. I drafted a reschedule│
-│ note for Alex and queued a calendar update below.        │
-│                                                          │
-│                                  Move dentist to 3pm  ◄──│
-├──────────────────────────────────────────────────────────┤
-│ NEEDS YOU                                                │
-│ ⚠ Create calendar event · Personal · 9m left   [Review]  │
-├──────────────────────────────────────────────────────────┤
-│ Message or /command…  (Enter steers live)     [🎤] [Send] │
-└────────────────────────────┬─────────────────────────────┘
-                             │  USP (usp/1 · HTTP + resumable SSE)
-         ┌───────────────────┼───────────────────┐
-         ▼                   ▼                   ▼
-  Personal Agent      Household Container   Custom / Bridge
-  (Bun + SQLite ·     (1 isolated container  (Any language ·
-   self-hosted PWA)    per family member)     Phase 2 ACP/Herdr)
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshot-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/screenshot-light.png">
+  <img alt="Unharness PWA showing a content-bound approval card and Needs You dock" src="docs/assets/screenshot-light.png">
+</picture>
 
 ## Try it in 60 seconds
 
