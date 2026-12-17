@@ -1,0 +1,146 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://unharness.dev/schemas/usp/v1/events/session.options.updated.schema.json",
+  "title": "session.options.updated",
+  "type": "object",
+  "properties": {
+    "options": {
+      "type": "array",
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1
+              },
+              "description": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "const": "select"
+              },
+              "category": {
+                "type": "string",
+                "enum": [
+                  "model",
+                  "mode",
+                  "effort",
+                  "speed",
+                  "other"
+                ]
+              },
+              "value": {
+                "type": "string",
+                "minLength": 1
+              },
+              "choices": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "value": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "label": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "description": {
+                      "type": "string"
+                    },
+                    "group": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": [
+                    "value",
+                    "label"
+                  ],
+                  "additionalProperties": {}
+                }
+              },
+              "mutable_during_run": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "id",
+              "label",
+              "type",
+              "value",
+              "choices"
+            ],
+            "additionalProperties": {}
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1
+              },
+              "description": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "const": "boolean"
+              },
+              "category": {
+                "type": "string",
+                "enum": [
+                  "model",
+                  "mode",
+                  "effort",
+                  "speed",
+                  "other"
+                ]
+              },
+              "value": {
+                "type": "boolean"
+              },
+              "mutable_during_run": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "id",
+              "label",
+              "type",
+              "value"
+            ],
+            "additionalProperties": {}
+          }
+        ]
+      }
+    },
+    "changed_by": {
+      "type": "string",
+      "enum": [
+        "user",
+        "backend"
+      ]
+    },
+    "reason": {
+      "type": "string",
+      "maxLength": 500
+    }
+  },
+  "required": [
+    "options"
+  ],
+  "additionalProperties": {}
+}

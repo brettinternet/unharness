@@ -19,6 +19,14 @@ import {
   MessageRoleSchema,
 } from "./messages";
 import { QuestionRequestSchema, QuestionResolutionStatusSchema } from "./questions";
+import {
+  PlanRemovedEventSchema,
+  RunWaitSchema,
+  RunWaitUpdatedEventSchema,
+  SessionOptionSchema,
+  SessionOptionsUpdatedEventSchema,
+  SessionPlanSchema,
+} from "./session-model";
 import { SessionSummarySchema } from "./sessions";
 
 /** Base fields required on every durable session event. */
@@ -273,7 +281,7 @@ export const HistoryResponseSchema = z.looseObject({
 export type HistoryResponse = z.infer<typeof HistoryResponseSchema>;
 
 // ---------------------------------------------------------------------------
-// Live & control events (8)
+// Live & control events (12)
 // ---------------------------------------------------------------------------
 
 export const ActiveRunSchema = z.looseObject({
@@ -281,6 +289,7 @@ export const ActiveRunSchema = z.looseObject({
   trigger: RunTriggerSchema,
   model: z.optional(NonEmptyStringSchema),
   started_at: TimestampSchema,
+  wait: z.optional(RunWaitSchema),
 });
 export type ActiveRun = z.infer<typeof ActiveRunSchema>;
 
@@ -292,6 +301,8 @@ export const SessionSnapshotEventSchema = z.looseObject({
   pending_approvals: z.array(ApprovalRequestSchema),
   open_questions: z.array(QuestionRequestSchema),
   active_runs: z.array(ActiveRunSchema),
+  options: z.optional(z.array(SessionOptionSchema)),
+  plan: z.optional(z.nullable(SessionPlanSchema)),
 });
 export type SessionSnapshotEvent = z.infer<typeof SessionSnapshotEventSchema>;
 
@@ -344,6 +355,10 @@ export const LIVE_AND_CONTROL_EVENT_SCHEMAS = {
   "session.snapshot": SessionSnapshotEventSchema,
   "session.updated": SessionUpdatedEventSchema,
   "sessions.snapshot": SessionsSnapshotEventSchema,
+  "session.options.updated": SessionOptionsUpdatedEventSchema,
+  "plan.updated": SessionPlanSchema,
+  "plan.removed": PlanRemovedEventSchema,
+  "run.wait.updated": RunWaitUpdatedEventSchema,
   "message.partial": MessagePartialEventSchema,
   "text.delta": TextDeltaEventSchema,
   "thinking.delta": ThinkingDeltaEventSchema,
@@ -353,7 +368,7 @@ export const LIVE_AND_CONTROL_EVENT_SCHEMAS = {
 
 export type LiveOrControlEventType = keyof typeof LIVE_AND_CONTROL_EVENT_SCHEMAS;
 
-/** All 23 canonical USP SSE event schemas (used for per-event JSON Schema generation). */
+/** All 28 canonical USP SSE event schemas (used for per-event JSON Schema generation). */
 export const ALL_EVENT_SCHEMAS = {
   ...DURABLE_EVENT_SCHEMAS,
   ...LIVE_AND_CONTROL_EVENT_SCHEMAS,
@@ -365,6 +380,10 @@ export const SESSION_STREAM_EVENT_SCHEMAS = {
   ...DURABLE_EVENT_SCHEMAS,
   "session.snapshot": SessionSnapshotEventSchema,
   "session.updated": SessionUpdatedEventSchema,
+  "session.options.updated": SessionOptionsUpdatedEventSchema,
+  "plan.updated": SessionPlanSchema,
+  "plan.removed": PlanRemovedEventSchema,
+  "run.wait.updated": RunWaitUpdatedEventSchema,
   "message.partial": MessagePartialEventSchema,
   "text.delta": TextDeltaEventSchema,
   "thinking.delta": ThinkingDeltaEventSchema,

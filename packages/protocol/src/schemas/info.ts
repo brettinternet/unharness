@@ -6,6 +6,7 @@ import {
   ScopeSchema,
   USP_PROTOCOL_VERSION,
 } from "./common";
+import { CreateSessionCapabilitySchema } from "./session-model";
 
 export const CommandInfoSchema = z.looseObject({
   name: NonEmptyStringSchema,
@@ -21,7 +22,12 @@ export const PushCapabilitySchema = z.looseObject({
 export type PushCapability = z.infer<typeof PushCapabilitySchema>;
 
 export const CapabilitiesSchema = z.looseObject({
-  create_session: z.optional(z.boolean()),
+  create_session: z.optional(z.union([z.boolean(), CreateSessionCapabilitySchema])),
+  rename_session: z.optional(z.boolean()),
+  archive_session: z.optional(z.boolean()),
+  session_options: z.optional(z.boolean()),
+  plans: z.optional(z.boolean()),
+  wait_status: z.optional(z.boolean()),
   steer: z.optional(z.boolean()),
   follow_up: z.optional(z.boolean()),
   stop: z.optional(z.boolean()),

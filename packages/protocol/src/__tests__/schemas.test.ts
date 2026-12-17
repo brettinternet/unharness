@@ -1,10 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import {
   ALL_EVENT_SCHEMAS,
+  ArchiveSessionResponseSchema,
   ArtifactMetadataSchema,
   AttentionResponseSchema,
   CARD_ARTIFACT_MIME_TYPE,
   CardArtifactSchema,
+  CreateSessionRequestSchema,
   DeclarativePushMessageSchema,
   formatEventId,
   HistoryResponseSchema,
@@ -23,10 +25,16 @@ import {
   parseSessionStreamEvent,
   ResolveApprovalsRequestSchema,
   ResolveApprovalsResponseSchema,
+  RetryWaitRequestSchema,
+  RetryWaitResponseSchema,
   SendMessageRequestSchema,
   SendMessageResponseSchema,
+  SessionOptionsResponseSchema,
   SessionSnapshotEventSchema,
+  SessionSummarySchema,
+  SetSessionOptionRequestSchema,
   StopRequestSchema,
+  UpdateSessionRequestSchema,
   USP_PROTOCOL_VERSION,
 } from "../index";
 
@@ -421,7 +429,7 @@ describe("USP SSE events: durable vs live, unknown tolerance, and strict known v
   });
 
   test("tolerates unknown event types and unknown fields while rejecting malformed known events", () => {
-    const unknownSession = parseSessionStreamEvent("plan.updated", {
+    const unknownSession = parseSessionStreamEvent("future.unrecognized_event", {
       seq: 99,
       ts: VALID_TS,
       steps: ["step 1"],
@@ -493,7 +501,7 @@ describe("USP SSE events: durable vs live, unknown tolerance, and strict known v
       expect(sessionUpdated.value.durable).toBe(false);
     }
 
-    expect(Object.keys(ALL_EVENT_SCHEMAS).length).toBe(24);
+    expect(Object.keys(ALL_EVENT_SCHEMAS).length).toBe(28);
 
     const messageDeleted = parseSessionStreamEvent("message.deleted", {
       seq: 15,
@@ -702,5 +710,230 @@ describe("declarative card artifact schema (usp/1)", () => {
 
     // Invalid JSON fails cleanly via parseCardArtifact
     expect(parseCardArtifact("{broken").ok).toBe(false);
+  });
+});
+
+describe("multi-agent session model (additive, capability-gated)", () => {
+  const SELECT_MODEL_OPTION = {
+    id: "model",
+    label: "Model",
+    type: "select" as const,
+    category: "model" as const,
+    value: "claude-sonnet",
+    choices: [
+      { value: "claude-sonnet", label: "Sonnet" },
+      { value: "claude-opus", label: "Opus", description: "Higher reasoning" },
+    ],
+    mutable_during_run: false,
+  };
+
+  const BOOLEAN_FAST_OPTION = {
+    id: "fast",
+    label: "Fast mode",
+    type: "boolean" as const,
+    category: "speed" as const,
+    value: false,
+    mutable_during_run: true,
+  };
+
+  test("validates structured create_session capability and multi-agent session metadata/overrides", () => {
+    const info = InfoResponseSchema.parse({
+      protocol: USP_PROTOCOL_VERSION,
+      backend_id: "workstation-bridge",
+      display_name: "Workstation Bridge",
+      scopes: ["read", "send", "approve"],
+      capabilities: {
+        create_session: {
+          agents: [
+            { id: "claude", label: "Claude Code" },
+            { id: "pi", label: "Pi" },
+          ],
+          contexts: [
+            {
+              id: "unharness",
+              label: "unharness",
+              entries: [
+                { kind: "repo", value: "acme/unharness" },
+                { kind: "branch", value: "main" },
+                { kind: "host", value: "workstation.example.test" },
+              ],
+            },
+          ],
+          allow_title: true,
+          allow_initial_message: true,
+          options: [SELECT_MODEL_OPTION, BOOLEAN_FAST_OPTION],
+        },
+        rename_session: true,
+        archive_session: true,
+        session_options: true,
+        plans: true,
+        wait_status: true,
+      },
+    });
+    expect(typeof info.capabilities.create_session).toBe("object");
+
+    const session = SessionSummarySchema.parse({
+      ...VALID_SESSION_SUMMARY,
+      id: "sess_pi_1",
+      title: "Fix protocol schemas",
+      status: "idle",
+      default: false,
+      agent: { id: "pi", label: "Pi" },
+      context: [
+        { kind: "cwd", value: "/srv/repos/unharness" },
+        { kind: "repo", value: "acme/unharness" },
+        { kind: "branch", value: "feat/bridge" },
+      ],
+      capabilities: {
+        steer: true,
+        follow_up: true,
+        approvals: false,
+      },
+      commands: [{ name: "compact", description: "Compact session context" }],
+    });
+    expect(session.agent?.id).toBe("pi");
+    expect(session.capabilities?.approvals).toBe(false);
+    expect(session.commands).toHaveLength(1);
+  });
+
+  test("validates lifecycle requests (create with options, rename, archive)", () => {
+    const createReq = CreateSessionRequestSchema.parse({
+      idempotency_key: VALID_UUID_V7,
+      title: "Refactor adapter",
+      agent_id: "claude",
+      context_id: "unharness",
+      initial_message: "Inspect packages/protocol",
+      options: { model: "claude-opus", fast: true },
+    });
+    expect(createReq.agent_id).toBe("claude");
+
+    expect(UpdateSessionRequestSchema.safeParse({ title: "New title" }).success).toBe(true);
+    expect(UpdateSessionRequestSchema.safeParse({ title: "" }).success).toBe(false);
+    expect(UpdateSessionRequestSchema.safeParse({ title: "x".repeat(201) }).success).toBe(false);
+
+    const archived = ArchiveSessionResponseSchema.parse({
+      session: {
+        ...VALID_SESSION_SUMMARY,
+        status: "idle",
+        archived: true,
+        archived_at: VALID_TS,
+        pending_approvals: 0,
+        open_questions: 0,
+      },
+    });
+    expect(archived.session.archived).toBe(true);
+  });
+
+  test("validates session options, plans, waits, and actionable session errors as non-durable state", () => {
+    expect(
+      SessionOptionsResponseSchema.safeParse({
+        options: [SELECT_MODEL_OPTION, BOOLEAN_FAST_OPTION],
+      }).success,
+    ).toBe(true);
+    expect(SetSessionOptionRequestSchema.safeParse({ value: "claude-opus" }).success).toBe(true);
+    expect(SetSessionOptionRequestSchema.safeParse({ value: true }).success).toBe(true);
+    expect(SetSessionOptionRequestSchema.safeParse({ value: "" }).success).toBe(false);
+
+    const optionsEv = parseSessionStreamEvent("session.options.updated", {
+      options: [SELECT_MODEL_OPTION, BOOLEAN_FAST_OPTION],
+      changed_by: "backend",
+      reason: "Fell back to Sonnet due to capacity",
+    });
+    expect(optionsEv.ok).toBe(true);
+    if (optionsEv.ok) {
+      expect(optionsEv.value.known).toBe(true);
+      expect(optionsEv.value.durable).toBe(false);
+    }
+
+    const plan = {
+      plan_id: "plan_1",
+      run_id: "run_1",
+      title: "Bridge implementation",
+      entries: [
+        {
+          id: "e1",
+          content: "Write schemas",
+          status: "completed" as const,
+          priority: "high" as const,
+        },
+        { id: "e2", content: "Update docs", status: "in_progress" as const },
+      ],
+      updated_at: VALID_TS,
+    };
+    const planUpdated = parseSessionStreamEvent("plan.updated", plan);
+    expect(planUpdated.ok).toBe(true);
+    if (planUpdated.ok) {
+      expect(planUpdated.value.known).toBe(true);
+      expect(planUpdated.value.durable).toBe(false);
+    }
+    const planRemoved = parseSessionStreamEvent("plan.removed", { plan_id: "plan_1" });
+    expect(planRemoved.ok).toBe(true);
+    if (planRemoved.ok) {
+      expect(planRemoved.value.known).toBe(true);
+      expect(planRemoved.value.durable).toBe(false);
+    }
+
+    const wait = {
+      kind: "quota_reset" as const,
+      provider: "Anthropic",
+      pool: "5-hour limit",
+      reason: "5-hour subscription window exhausted",
+      reset_at: VALID_TS,
+      retry_now: true,
+    };
+    const waitEv = parseSessionStreamEvent("run.wait.updated", { run_id: "run_1", wait });
+    expect(waitEv.ok).toBe(true);
+    if (waitEv.ok) {
+      expect(waitEv.value.known).toBe(true);
+      expect(waitEv.value.durable).toBe(false);
+    }
+    expect(parseSessionStreamEvent("run.wait.updated", { run_id: "run_1", wait: null }).ok).toBe(
+      true,
+    );
+
+    expect(
+      RetryWaitRequestSchema.safeParse({ idempotency_key: VALID_UUID_V7, run_id: "run_1" }).success,
+    ).toBe(true);
+    expect(RetryWaitResponseSchema.safeParse({ retried: true }).success).toBe(true);
+
+    // Snapshot restores options, plan, wait, and actionable session error without durable events
+    const snapshot = SessionSnapshotEventSchema.parse({
+      epoch: "e7f3a1",
+      last_seq: 10,
+      session: {
+        ...VALID_SESSION_SUMMARY,
+        status: "waiting",
+        wait,
+        error: {
+          kind: "auth_required",
+          message: "Claude Code is signed out on the bridge host.",
+          hint: "Run `claude login` on the bridge host.",
+          recoverable: true,
+          updated_at: VALID_TS,
+        },
+      },
+      events: [],
+      pending_approvals: [],
+      open_questions: [],
+      active_runs: [{ run_id: "run_1", trigger: "user", started_at: VALID_TS, wait }],
+      options: [SELECT_MODEL_OPTION, BOOLEAN_FAST_OPTION],
+      plan,
+    });
+    expect(snapshot.options).toHaveLength(2);
+    expect(snapshot.plan?.plan_id).toBe("plan_1");
+    expect(snapshot.active_runs[0]?.wait?.kind).toBe("quota_reset");
+
+    // Rejects unbounded reason/message strings (> 500 chars)
+    expect(
+      SessionSummarySchema.safeParse({
+        ...VALID_SESSION_SUMMARY,
+        status: "error",
+        error: {
+          kind: "unavailable",
+          message: "x".repeat(501),
+          updated_at: VALID_TS,
+        },
+      }).success,
+    ).toBe(false);
   });
 });
