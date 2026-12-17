@@ -16,7 +16,7 @@ import {
   useState,
 } from "react";
 import { usePrefersReducedMotion } from "../lib/a11y";
-import { UspApiError } from "../lib/api";
+import { UspApiError } from "../lib/api-error";
 import {
   extractBoundArgsFields,
   formatExpiryCountdown,

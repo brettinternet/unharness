@@ -1,7 +1,6 @@
 import type { QuestionOption, QuestionRequest } from "@unharness/protocol";
 import { memo, useCallback, useState } from "react";
 import { useAnimatedPresence } from "../lib/motion";
-import { sendOrQueueMessage } from "../lib/outbox";
 import type { QuestionRow } from "../lib/timeline";
 import { ChevronDownIcon, ChevronRightIcon } from "./Icons";
 
@@ -34,18 +33,22 @@ export const QuestionCard = memo(function QuestionCard({
     (option: QuestionOption) => {
       if (!canSend || submittingOptionId !== null) return;
       setSubmittingOptionId(option.id);
-      const { promise } = sendOrQueueMessage({
-        backendId,
-        origin,
-        sessionId: question.session_id,
-        text: option.label,
-        replyTo: question.question_id,
-        optionId: option.id,
-        onUnauthorized,
-      });
-      void promise.finally(() => {
-        setSubmittingOptionId(null);
-      });
+      void import("../lib/outbox")
+        .then(
+          ({ sendOrQueueMessage }) =>
+            sendOrQueueMessage({
+              backendId,
+              origin,
+              sessionId: question.session_id,
+              text: option.label,
+              replyTo: question.question_id,
+              optionId: option.id,
+              onUnauthorized,
+            }).promise,
+        )
+        .finally(() => {
+          setSubmittingOptionId(null);
+        });
     },
     [
       backendId,

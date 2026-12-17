@@ -16,19 +16,14 @@ import {
   useRef,
   useState,
 } from "react";
-import { UspApiError } from "../lib/api";
+import { UspApiError } from "../lib/api-error";
 import {
   formatExpiryCountdown,
   formatResolutionResultMessage,
   getBatchApprovableItems,
   resolveApprovals,
 } from "../lib/approvals";
-import {
-  promoteQueuedFollowUpToSteer,
-  pullQueuedFollowUpToComposer,
-} from "../lib/queued-followups";
 import { navigateAppRoute } from "../lib/router";
-import { stopSessionWork } from "../lib/session-actions";
 import { focusComposerAtEnd } from "../lib/useArtifactCardActions";
 import { type BackendState, useAppStore } from "../state/store";
 import { CloseIcon } from "./Icons";
@@ -339,10 +334,13 @@ export const Dock = memo(function Dock({
     (targetId: string) => {
       if (!canStop || stoppingIds[targetId]) return;
       setStoppingIds((prev) => ({ ...prev, [targetId]: true }));
-      void stopSessionWork(backend.origin, sessionId, {
-        idempotency_key: generateUuidV7(),
-        target_id: targetId,
-      })
+      void import("../lib/session-actions")
+        .then(({ stopSessionWork }) =>
+          stopSessionWork(backend.origin, sessionId, {
+            idempotency_key: generateUuidV7(),
+            target_id: targetId,
+          }),
+        )
         .catch((err: unknown) => {
           if (err instanceof UspApiError && err.status === 401) {
             onUnauthorized?.();
@@ -364,19 +362,22 @@ export const Dock = memo(function Dock({
     (targetId: string, text: string) => {
       if (!canStop || !canSend || stoppingIds[targetId] || !text.trim()) return;
       setStoppingIds((prev) => ({ ...prev, [targetId]: true }));
-      void pullQueuedFollowUpToComposer({
-        backendId: backend.backendId,
-        origin: backend.origin,
-        sessionId,
-        targetId,
-        text,
-        getExistingDraft: () =>
-          useAppStore.getState().backends[backend.backendId]?.composerDrafts[sessionId] ?? "",
-        setDraft: (nextDraft) => {
-          useAppStore.getState().setComposerDraft(backend.backendId, sessionId, nextDraft);
-        },
-        focusComposer: focusComposerAtEnd,
-      })
+      void import("../lib/queued-followups")
+        .then(({ pullQueuedFollowUpToComposer }) =>
+          pullQueuedFollowUpToComposer({
+            backendId: backend.backendId,
+            origin: backend.origin,
+            sessionId,
+            targetId,
+            text,
+            getExistingDraft: () =>
+              useAppStore.getState().backends[backend.backendId]?.composerDrafts[sessionId] ?? "",
+            setDraft: (nextDraft) => {
+              useAppStore.getState().setComposerDraft(backend.backendId, sessionId, nextDraft);
+            },
+            focusComposer: focusComposerAtEnd,
+          }),
+        )
         .catch((err: unknown) => {
           if (err instanceof UspApiError && err.status === 401) {
             onUnauthorized?.();
@@ -398,14 +399,17 @@ export const Dock = memo(function Dock({
     (targetId: string, text: string) => {
       if (!canStop || !canSteer || !canSend || stoppingIds[targetId] || !text.trim()) return;
       setStoppingIds((prev) => ({ ...prev, [targetId]: true }));
-      void promoteQueuedFollowUpToSteer({
-        backendId: backend.backendId,
-        origin: backend.origin,
-        sessionId,
-        targetId,
-        text,
-        onUnauthorized,
-      })
+      void import("../lib/queued-followups")
+        .then(({ promoteQueuedFollowUpToSteer }) =>
+          promoteQueuedFollowUpToSteer({
+            backendId: backend.backendId,
+            origin: backend.origin,
+            sessionId,
+            targetId,
+            text,
+            onUnauthorized,
+          }),
+        )
         .then((res) => {
           if (res.promoted) {
             onMessageSent?.();

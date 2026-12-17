@@ -1,4 +1,5 @@
 import * as z from "zod/mini";
+import { type DurableEventType, isDurableEventType } from "../event-ids";
 import { ApprovalRequestSchema, ApprovalResolutionEventStatusSchema } from "./approvals";
 import { ArtifactMetadataSchema } from "./artifacts";
 import {
@@ -218,9 +219,9 @@ export const DURABLE_EVENT_SCHEMAS = {
   "artifact.created": ArtifactCreatedEventSchema,
   "run.finished": RunFinishedEventSchema,
   "marker.created": MarkerCreatedEventSchema,
-} as const;
+} as const satisfies Record<DurableEventType, z.core.$ZodType>;
 
-export type DurableEventType = keyof typeof DURABLE_EVENT_SCHEMAS;
+export { DURABLE_EVENT_TYPES, type DurableEventType, isDurableEventType } from "../event-ids";
 
 export type DurableEventDataMap = {
   [K in DurableEventType]: z.infer<(typeof DURABLE_EVENT_SCHEMAS)[K]>;
@@ -428,10 +429,6 @@ export type ParsedBackendStreamEvent =
   | { known: false; event: string; data: unknown };
 
 export type EventParseResult<T> = { ok: true; value: T } | { ok: false; error: z.core.$ZodError };
-
-export function isDurableEventType(event: string): event is DurableEventType {
-  return Object.hasOwn(DURABLE_EVENT_SCHEMAS, event);
-}
 
 export function isSessionStreamEventType(event: string): event is SessionStreamEventType {
   return Object.hasOwn(SESSION_STREAM_EVENT_SCHEMAS, event);

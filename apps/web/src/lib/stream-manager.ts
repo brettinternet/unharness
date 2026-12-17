@@ -16,7 +16,6 @@ import {
   toPersistedThreadRecord,
   useAppStore,
 } from "../state/store";
-import { flushOutboxForBackend } from "./outbox";
 import {
   deletePersistedOutboxItem,
   loadPersistedThread,
@@ -357,10 +356,7 @@ export class BackendStreamManager {
         } else if (event.event === "replay.complete") {
           this.dirtyThreadIds.add(sessionId);
           this.flushPersistence();
-          void flushOutboxForBackend(this.backendId, this.origin, {
-            fetchFn: this.fetchImpl,
-            onUnauthorized: this.onUnauthorized,
-          });
+          this.flushOutbox();
         } else if (event.durable) {
           if (event.event === "message.created" && typeof event.data.idempotency_key === "string") {
             void deletePersistedOutboxItem(this.backendId, event.data.idempotency_key);
@@ -374,7 +370,11 @@ export class BackendStreamManager {
           ) {
             this.dirtyBackendCache = true;
           }
-          this.schedulePersistence();
+          if (event.event === "message.deleted") {
+            this.flushPersistence();
+          } else {
+            this.schedulePersistence();
+          }
         } else if (event.event === "session.updated") {
           this.dirtyBackendCache = true;
           this.schedulePersistence();
@@ -388,14 +388,20 @@ export class BackendStreamManager {
     stream.start();
   }
 
+  private flushOutbox(): void {
+    void import("./outbox").then(({ flushOutboxForBackend }) =>
+      flushOutboxForBackend(this.backendId, this.origin, {
+        fetchFn: this.fetchImpl,
+        onUnauthorized: this.onUnauthorized,
+      }),
+    );
+  }
+
   private handleStreamOpen(): void {
     if (this.closed) return;
     this.consecutiveErrors = 0;
     useAppStore.getState().setConnectionState(this.backendId, "live");
-    void flushOutboxForBackend(this.backendId, this.origin, {
-      fetchFn: this.fetchImpl,
-      onUnauthorized: this.onUnauthorized,
-    });
+    this.flushOutbox();
   }
 
   private handleKeepaliveTimeout(): void {
@@ -534,10 +540,7 @@ export class BackendStreamManager {
 
     const onOnline = () => {
       this.reconnectNow();
-      void flushOutboxForBackend(this.backendId, this.origin, {
-        fetchFn: this.fetchImpl,
-        onUnauthorized: this.onUnauthorized,
-      });
+      this.flushOutbox();
     };
 
     const onOffline = () => {

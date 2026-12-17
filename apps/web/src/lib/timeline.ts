@@ -4,8 +4,8 @@ import {
   type ArtifactCreatedEvent,
   type ArtifactDraft,
   type ArtifactKind,
-  DURABLE_EVENT_SCHEMAS,
   type DurableEventEnvelope,
+  isDurableEventType,
   type KnownDurableEventEnvelope,
   type MessagePart,
   type MessageQueueStatus,
@@ -145,7 +145,7 @@ export function getRowTimestamp(row: TimelineRow): string | undefined {
 }
 
 function isKnownDurableEnvelope(env: DurableEventEnvelope): env is KnownDurableEventEnvelope {
-  return env.event in DURABLE_EVENT_SCHEMAS;
+  return isDurableEventType(env.event);
 }
 
 export function formatDurationMs(durationMs: number): string | null {

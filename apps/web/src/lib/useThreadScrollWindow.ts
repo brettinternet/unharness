@@ -15,7 +15,6 @@ import {
   type ThreadState,
 } from "../state/reducer";
 import { useAppStore } from "../state/store";
-import { advanceSessionReadCursor } from "./api";
 import type { LiveTailResult, TimelineRow } from "./timeline";
 
 /** Maximum settled timeline rows kept in the DOM at once (`docs/architecture.md` §4). */
@@ -449,11 +448,15 @@ export function useThreadScrollWindow({
     const targetSeq = Math.min(maxSeenSeq, session.last_seq);
     lastSentReadSeqRef.current = targetSeq;
 
-    void advanceSessionReadCursor(origin, sessionId, targetSeq).catch(() => {
-      if (lastSentReadSeqRef.current === targetSeq) {
-        lastSentReadSeqRef.current = session.read_seq;
-      }
-    });
+    void import("./api")
+      .then(({ advanceSessionReadCursor }) =>
+        advanceSessionReadCursor(origin, sessionId, targetSeq),
+      )
+      .catch(() => {
+        if (lastSentReadSeqRef.current === targetSeq) {
+          lastSentReadSeqRef.current = session.read_seq;
+        }
+      });
   }, [atLiveTail, origin, scrollContainerRef, session, sessionId]);
 
   const scheduleReadCursorCheck = useCallback(() => {
