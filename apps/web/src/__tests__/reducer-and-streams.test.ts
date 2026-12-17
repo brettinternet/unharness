@@ -7,7 +7,11 @@ import {
 } from "@unharness/protocol";
 import { UspSessionHub } from "@unharness/protocol/server";
 import { BackendStreamManager } from "../lib/stream-manager";
-import { createEmptyThreadState, reduceBackendEvent } from "../state/reducer";
+import {
+  createEmptyThreadState,
+  type ReducibleBackendState,
+  reduceBackendEvent,
+} from "../state/reducer";
 import {
   type BackendState,
   toPersistedBackendCacheRecord,
@@ -667,5 +671,138 @@ describe("BackendStreamManager resume and connection state transitions", () => {
     expect(
       useAppStore.getState().backends["home-unreach"]?.threads.main?.events.map((e) => e.data.seq),
     ).toEqual([1, 2]);
+  });
+
+  test("reduces run.wait.updated, snapshot wait restore, and actionable session error surface/clear", () => {
+    let state: ReducibleBackendState = {
+      activeSessionId: "main",
+      sessions: {
+        main: {
+          id: "main",
+          title: "Personal Assistant",
+          status: "working",
+          unread_count: 0,
+          pending_approvals: 0,
+          open_questions: 0,
+          updated_at: "2026-12-16T10:00:00.000Z",
+          epoch: "ep_wait",
+          last_seq: 1,
+          read_seq: 1,
+        },
+      },
+      threads: {
+        main: {
+          ...createEmptyThreadState("main"),
+          epoch: "ep_wait",
+          lastSeq: 1,
+          activeRuns: {
+            run_1: {
+              run_id: "run_1",
+              trigger: "user",
+              started_at: "2026-12-16T10:00:00.000Z",
+            },
+          },
+        },
+      },
+      pendingApprovals: {},
+      openQuestions: {},
+      dockItems: [],
+    };
+
+    const waitPayload = {
+      kind: "rate_limit" as const,
+      provider: "Acme Cloud",
+      pool: "requests_per_minute",
+      reason: "Rate limit reached; waiting for reset.",
+      reset_at: "2026-12-16T10:05:00.000Z",
+      retry_now: true,
+    };
+
+    // Enter wait via non-durable run.wait.updated
+    state = reduceBackendEvent(state, {
+      stream: "session",
+      sessionId: "main",
+      event: {
+        known: true,
+        durable: false,
+        event: "run.wait.updated",
+        data: { run_id: "run_1", wait: waitPayload },
+      },
+    });
+    expect(state.threads.main?.activeRuns.run_1?.wait).toEqual(waitPayload);
+
+    // Clear wait via run.wait.updated with wait: null
+    state = reduceBackendEvent(state, {
+      stream: "session",
+      sessionId: "main",
+      event: {
+        known: true,
+        durable: false,
+        event: "run.wait.updated",
+        data: { run_id: "run_1", wait: null },
+      },
+    });
+    expect(state.threads.main?.activeRuns.run_1?.wait).toBeUndefined();
+
+    // Reconnect snapshot restores both active_runs[].wait and SessionSummary.error
+    const sessionError = {
+      kind: "auth_required" as const,
+      message: "Agent CLI is signed out.",
+      hint: "Run `agent auth login` on the host.",
+      recoverable: true,
+      updated_at: "2026-12-16T10:06:00.000Z",
+    };
+    const baseSummary = state.sessions.main;
+    if (!baseSummary) throw new Error("Expected main session");
+    state = reduceBackendEvent(state, {
+      stream: "session",
+      sessionId: "main",
+      event: {
+        known: true,
+        durable: false,
+        event: "session.snapshot",
+        data: {
+          epoch: "ep_wait",
+          last_seq: 1,
+          session: {
+            ...baseSummary,
+            status: "error",
+            error: sessionError,
+          },
+          events: [],
+          pending_approvals: [],
+          open_questions: [],
+          active_runs: [
+            {
+              run_id: "run_1",
+              trigger: "user",
+              started_at: "2026-12-16T10:00:00.000Z",
+              wait: waitPayload,
+            },
+          ],
+        },
+      },
+    });
+    expect(state.threads.main?.activeRuns.run_1?.wait).toEqual(waitPayload);
+    expect(state.sessions.main?.status).toBe("error");
+    expect(state.sessions.main?.error).toEqual(sessionError);
+
+    // Clearing error via session.updated clears SessionSummary.error
+    state = reduceBackendEvent(state, {
+      stream: "session",
+      sessionId: "main",
+      event: {
+        known: true,
+        durable: false,
+        event: "session.updated",
+        data: {
+          ...baseSummary,
+          status: "idle",
+          error: null,
+        },
+      },
+    });
+    expect(state.sessions.main?.status).toBe("idle");
+    expect(state.sessions.main?.error).toBeNull();
   });
 });

@@ -245,10 +245,13 @@ export function Shell({
   const headerTitle = activeSession?.title || backend.displayName;
   const unreadCount = activeSession?.unread_count ?? 0;
   const hasActiveRuns = activeThread ? Object.keys(activeThread.activeRuns).length > 0 : false;
-  const isRunActive = hasActiveRuns || activeSession?.status === "working";
+  const isRunActive =
+    hasActiveRuns || activeSession?.status === "working" || activeSession?.status === "waiting";
   const canRead = backend.scopes.includes("read");
   const canSend = backend.scopes.includes("send");
   const canApprove = backend.scopes.includes("approve") && backend.capabilities.approvals !== false;
+  const canStop = canSend && backend.capabilities.stop === true;
+  const canRetryWait = canSend && backend.capabilities.wait_status === true;
   const canDeleteMessage = backend.capabilities.delete_message === true && canRead && canSend;
   const canFeedbackMessage = backend.capabilities.message_feedback === true && canRead && canSend;
 
@@ -517,6 +520,48 @@ export function Shell({
     [backend.origin, noticeManager, onUnauthorized, sessionId],
   );
 
+  const handleRetryWait = useCallback(
+    async (runId?: string) => {
+      try {
+        const { retrySessionWait } = await import("../lib/session-actions");
+        await retrySessionWait(backend.origin, sessionId, {
+          ...(runId !== undefined ? { run_id: runId } : {}),
+        });
+      } catch (err) {
+        if (err instanceof UspApiError && err.status === 401) {
+          onUnauthorized?.();
+          return;
+        }
+        noticeManager.push({
+          id: `wait-retry-error:${sessionId}`,
+          message: err instanceof Error ? err.message : "Could not retry right now",
+        });
+      }
+    },
+    [backend.origin, noticeManager, onUnauthorized, sessionId],
+  );
+
+  const handleStopWait = useCallback(
+    async (runId?: string) => {
+      try {
+        const { stopSessionWork } = await import("../lib/session-actions");
+        await stopSessionWork(backend.origin, sessionId, {
+          ...(runId !== undefined ? { target_id: runId } : {}),
+        });
+      } catch (err) {
+        if (err instanceof UspApiError && err.status === 401) {
+          onUnauthorized?.();
+          return;
+        }
+        noticeManager.push({
+          id: `wait-stop-error:${sessionId}`,
+          message: err instanceof Error ? err.message : "Could not stop wait",
+        });
+      }
+    },
+    [backend.origin, noticeManager, onUnauthorized, sessionId],
+  );
+
   const settingsPresence = useAnimatedPresence(settingsOpen);
 
   const { handleReviseDraft: handleReviseDraftFromViewer, cardActions: viewerCardActions } =
@@ -667,6 +712,8 @@ export function Shell({
                 openQuestions={backend.openQuestions}
                 canApprove={canApprove}
                 canSend={canSend}
+                canRetryWait={canRetryWait}
+                canStop={canStop}
                 replyTargetQuestionId={replyTarget?.question_id ?? null}
                 clearedThroughSeq={clearedThroughSeq}
                 scrollContainerRef={scrollContainerRef}
@@ -676,6 +723,8 @@ export function Shell({
                 onQuote={canSend ? handleQuoteText : undefined}
                 onDeleteMessage={canDeleteMessage ? handleDeleteMessage : undefined}
                 onFeedbackMessage={canFeedbackMessage ? handleFeedbackMessage : undefined}
+                onRetryWait={canRetryWait ? handleRetryWait : undefined}
+                onStopWait={canStop ? handleStopWait : undefined}
                 onBindQuestionToComposer={handleBindQuestionToComposer}
                 onJumpToLatestChange={handleJumpToLatestChange}
                 onUnauthorized={onUnauthorized}

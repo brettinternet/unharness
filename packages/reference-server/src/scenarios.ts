@@ -8,6 +8,7 @@ export const NAMED_SCENARIOS = [
   "approval-race",
   "proactive-briefing",
   "offline-resume",
+  "wait-and-errors",
 ] as const;
 
 export type ScenarioName = (typeof NAMED_SCENARIOS)[number];
@@ -760,6 +761,69 @@ async function seedOfflineResume(ctx: ScenarioSeedContext): Promise<void> {
   });
 }
 
+/**
+ * `wait-and-errors`: Multi-session scenario for provider wait states (`rate_limit`,
+ * `quota_reset`, `retry_backoff`) and actionable session/agent-health errors (`auth_required`).
+ */
+async function seedWaitAndErrors(ctx: ScenarioSeedContext): Promise<void> {
+  const main = createPersistedSession(ctx, {
+    id: "main",
+    title: "Personal Assistant",
+    epoch: "ep_wait_errors_main",
+    default: true,
+  });
+
+  ctx.simulator.appendDurable(
+    main,
+    "message.created",
+    {
+      message_id: "msg_we_01",
+      role: "assistant",
+      origin: "proactive",
+      parts: [
+        {
+          type: "text",
+          text: "Wait and error scenario ready. Send `wait-rate-limit`, `wait-quota-reset`, or `wait-retry-backoff` to simulate provider waits.",
+        },
+      ],
+    },
+    { ts: ctx.tick() },
+  );
+  persistReadSeq(ctx, main, main.getLastSeq());
+
+  const agentAuth = createPersistedSession(ctx, {
+    id: "agent-auth",
+    title: "Signed-out Agent",
+    epoch: "ep_wait_errors_auth",
+  });
+
+  ctx.simulator.appendDurable(
+    agentAuth,
+    "message.created",
+    {
+      message_id: "msg_we_auth_01",
+      role: "assistant",
+      origin: "proactive",
+      parts: [
+        {
+          type: "text",
+          text: "Session connected to local coding agent.",
+        },
+      ],
+    },
+    { ts: ctx.tick() },
+  );
+  persistReadSeq(ctx, agentAuth, agentAuth.getLastSeq());
+
+  ctx.simulator.setSessionError(agentAuth, {
+    kind: "auth_required",
+    message: "Coding agent CLI is signed out on this host.",
+    hint: "Run `agent auth login` on the host machine, then send a message to reconnect.",
+    recoverable: true,
+    updated_at: ctx.tick(),
+  });
+}
+
 export async function seedScenario(
   scenario: ScenarioName | undefined,
   options: {
@@ -799,6 +863,9 @@ export async function seedScenario(
         break;
       case "offline-resume":
         await seedOfflineResume(ctx);
+        break;
+      case "wait-and-errors":
+        await seedWaitAndErrors(ctx);
         break;
       case undefined:
         await seedDefaultSession(ctx);

@@ -1,8 +1,8 @@
 import type { ApprovalRequest, QuestionRequest, SessionSummary } from "@unharness/protocol";
 
-export type SessionStateKind = "working" | "needs_you" | "error" | "unread" | "idle";
+export type SessionStateKind = "working" | "waiting" | "needs_you" | "error" | "unread" | "idle";
 
-export type SessionStateShape = "quadrant" | "pause" | "cross" | "solid" | "hollow";
+export type SessionStateShape = "quadrant" | "clock" | "pause" | "cross" | "solid" | "hollow";
 
 export interface SessionStateMarkInfo {
   kind: SessionStateKind;
@@ -12,7 +12,7 @@ export interface SessionStateMarkInfo {
 
 /**
  * Map a session's status and counts to a single colorblind-safe geometric state mark.
- * Priority: Needs You (action required) > Error > Working > Unread > Idle.
+ * Priority: Needs You (action required) > Error > Waiting > Working > Unread > Idle.
  */
 export function resolveSessionStateMark(input: {
   status: SessionSummary["status"];
@@ -24,6 +24,9 @@ export function resolveSessionStateMark(input: {
   }
   if (input.status === "error") {
     return { kind: "error", shape: "cross", label: "Error" };
+  }
+  if (input.status === "waiting") {
+    return { kind: "waiting", shape: "clock", label: "Waiting" };
   }
   if (input.status === "working") {
     return { kind: "working", shape: "quadrant", label: "Working" };

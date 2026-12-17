@@ -189,6 +189,13 @@ describe("shape-coded session state marks", () => {
       label: "Error",
     });
     expect(
+      resolveSessionStateMark({ status: "waiting", needsYouCount: 0, unreadCount: 3 }),
+    ).toEqual({
+      kind: "waiting",
+      shape: "clock",
+      label: "Waiting",
+    });
+    expect(
       resolveSessionStateMark({ status: "working", needsYouCount: 0, unreadCount: 3 }),
     ).toEqual({
       kind: "working",
@@ -230,6 +237,15 @@ describe("shape-coded session state marks", () => {
     expect(errorHtml).toContain('aria-label="Error"');
     expect(errorHtml).toContain('data-shape="cross"');
     expect(errorHtml).toContain("<path");
+
+    const waitingHtml = renderToStaticMarkup(
+      createElement(SessionStateMark, { status: "waiting", needsYouCount: 0, unreadCount: 0 }),
+    );
+    expect(waitingHtml).toContain('aria-label="Waiting"');
+    expect(waitingHtml).toContain('data-state="waiting"');
+    expect(waitingHtml).toContain('data-shape="clock"');
+    expect(waitingHtml).toContain("<circle");
+    expect(waitingHtml).toContain("<path");
 
     const unreadHtml = renderToStaticMarkup(
       createElement(SessionStateMark, { status: "idle", needsYouCount: 0, unreadCount: 4 }),

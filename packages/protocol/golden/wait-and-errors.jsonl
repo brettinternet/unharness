@@ -1,0 +1,2 @@
+{"id":"ep_wait_errors_main:1","event":"message.created","data":{"message_id":"msg_we_01","role":"assistant","origin":"proactive","parts":[{"type":"text","text":"Wait and error scenario ready. Send `wait-rate-limit`, `wait-quota-reset`, or `wait-retry-backoff` to simulate provider waits."}],"seq":1,"ts":"2026-12-14T15:00:01.000Z"}}
+{"event":"replay.complete","data":{"last_seq":1}}
