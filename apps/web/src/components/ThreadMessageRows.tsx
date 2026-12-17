@@ -549,7 +549,7 @@ function CompactMessageRow({
       <div
         className={
           isUserBubble
-            ? "flex max-w-full flex-row-reverse items-center justify-start gap-1"
+            ? "flex w-full flex-row-reverse items-center justify-start gap-1"
             : "flex items-start gap-1.5"
         }
       >

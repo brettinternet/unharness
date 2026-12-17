@@ -676,4 +676,71 @@ describe("E2E: thread reading and steering ergonomics (UNH-36)", () => {
       },
     );
   }, 30000);
+
+  test("keeps short user bubbles single-line on mobile while capping long bubbles at 85% row width", async () => {
+    await withScenario(
+      browser,
+      {
+        viewport: { width: 390, height: 844 },
+        beforeNavigate: async (server) => {
+          const session = server.hub.getSession("main");
+          if (!session) throw new Error("Missing main session");
+
+          session.appendDurable("message.created", {
+            message_id: "msg_user_short",
+            role: "user",
+            origin: "user",
+            parts: [{ type: "text", text: "Try again" }],
+          });
+          session.appendDurable("message.created", {
+            message_id: "msg_user_long",
+            role: "user",
+            origin: "user",
+            parts: [
+              {
+                type: "text",
+                text: "This is a much longer user message that should wrap cleanly inside the 85% maximum bubble width on mobile screens.",
+              },
+            ],
+          });
+        },
+      },
+      async ({ page }) => {
+        await page
+          .locator('[data-message-id="msg_user_short"]')
+          .waitFor({ state: "visible", timeout: 10000 });
+
+        const metrics = await page.evaluate(() => {
+          const measureBubble = (messageId: string) => {
+            const row = document.querySelector<HTMLElement>(`[data-message-id="${messageId}"]`);
+            if (!row) throw new Error(`Missing row ${messageId}`);
+            const bubble = row.querySelector<HTMLElement>(":scope > div > div");
+            if (!bubble?.firstChild) throw new Error(`Missing bubble ${messageId}`);
+            const range = document.createRange();
+            range.selectNodeContents(bubble.firstChild);
+            const lineRects = Array.from(range.getClientRects()).filter((r) => r.width > 0);
+            const uniqueLineYs = new Set(lineRects.map((r) => Math.round(r.y)));
+            const rowRect = row.getBoundingClientRect();
+            const bubbleRect = bubble.getBoundingClientRect();
+            return {
+              lineCount: uniqueLineYs.size,
+              rowWidth: rowRect.width,
+              bubbleWidth: bubbleRect.width,
+              rightDelta: Math.abs(rowRect.right - bubbleRect.right),
+            };
+          };
+          return {
+            short: measureBubble("msg_user_short"),
+            long: measureBubble("msg_user_long"),
+          };
+        });
+
+        expect(metrics.short.lineCount).toBe(1);
+        expect(metrics.short.rightDelta).toBeLessThanOrEqual(1);
+        expect(metrics.long.lineCount).toBeGreaterThan(1);
+        expect(metrics.long.bubbleWidth).toBeLessThanOrEqual(metrics.long.rowWidth * 0.85 + 1);
+        expect(metrics.long.rightDelta).toBeLessThanOrEqual(1);
+      },
+    );
+  }, 30000);
 });
