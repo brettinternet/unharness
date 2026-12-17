@@ -1,14 +1,14 @@
 ---
 id: UNH-79
 title: Show agent plans in the dock
-status: todo
+status: done
 priority: medium
 labels: [protocol, pwa, ux]
 milestone: m7-general-client
 blocked_by: [UNH-15, UNH-77]
 rank: "9"
 created: 2026-12-17T19:47:44Z
-updated: 2026-12-17T20:41:26Z
+updated: 2026-12-17T22:28:06Z
 ---
 
 Coding agents keep a plan (a short list of steps with a status each) and revise it as they work. It is the fastest answer to "what is it doing and how far along is it", which is the Glance job in `docs/design.md` §1. USP has no place for it yet, so a bridge would have to drop it or dump it into the thread as prose. Build the plan surface against the `plan.updated` and `plan.removed` contract settled in UNH-15.
@@ -30,16 +30,23 @@ Coding agents keep a plan (a short list of steps with a status each) and revise 
 
 ## Acceptance criteria
 
-- [ ] The `multi-agent` reference scenario emits plan creation, updates, a mid-run rewrite, and removal; a reconnecting device restores the current plan from the snapshot; conformance covers plans when advertised
-- [ ] The dock shows one collapsed plan line with progress for the active session that expands to entries with status (in place on desktop, bottom sheet on a phone), updates without layout or scroll movement, respects the one-third viewport limit, and adds no rows to the thread
-- [ ] Assistive tech gets a labeled list and a polite announcement only on plan completion, the surface is still under prefers-reduced-motion, E2E covers update and removal, and docs/design.md §4 is updated
+- [x] The `multi-agent` reference scenario emits plan creation, updates, a mid-run rewrite, and removal; a reconnecting device restores the current plan from the snapshot; conformance covers plans when advertised
+  Evidence: bun test packages/protocol packages/reference-server (110 pass, 0 fail): multi-agent scenario emits plan creation, updates, mid-run rewrite, completion, and removal; session.snapshot restores plan with zero replayed plan.updated frames; plans.lifecycle conformance check passes when plans is advertised (28/28) and skips when capabilities.plans is false
+- [x] The dock shows one collapsed plan line with progress for the active session that expands to entries with status (in place on desktop, bottom sheet on a phone), updates without layout or scroll movement, respects the one-third viewport limit, and adds no rows to the thread
+  Evidence: bun test e2e/dock-plans.test.ts (2 pass, 0 fail) & bun test apps/web (192 pass, 0 fail): dock shows collapsed Plan · X of Y line with current step in Background work, expands in place on desktop and as bottom sheet on mobile, updates with zero height/scroll jump and zero thread rows, and respects 1/3 viewport limit
+- [x] Assistive tech gets a labeled list and a polite announcement only on plan completion, the surface is still under prefers-reduced-motion, E2E covers update and removal, and docs/design.md §4 is updated
+  Evidence: bun test e2e/dock-plans.test.ts (2 pass, 0 fail) & apps/web/src/__tests__/reducer-and-streams.test.ts: labeled <ol> list with status labels, polite live announcement fires only on plan completion, zero animations under prefers-reduced-motion, E2E covers update/removal, and docs/design.md §4 updated
 
 ## Definition of done
 
-- [ ] task ci passes on the final commit
-- [ ] Every checked acceptance criterion has --evidence naming the verification command and its result
-- [ ] No test was deleted, skipped, or weakened
-- [ ] User-visible behavior or protocol changes are reflected in README.md or docs/ in the same change
+- [x] task ci passes on the final commit
+  Evidence: task ci passed on commit 51786d1 (security, biome, shellcheck, prettier, typecheck, 192 web tests, 25 reference-server tests, 85 protocol tests, web bundle 140.96 KB / 150 KB gzip, 55/55 Playwright E2E tests)
+- [x] Every checked acceptance criterion has --evidence naming the verification command and its result
+  Evidence: All 3 acceptance criteria checked with concrete commands and results above
+- [x] No test was deleted, skipped, or weakened
+  Evidence: git diff fb0ab99..51786d1: only added tests (conformance plans.lifecycle, multi-agent plan lifecycle, reducer/store plan tests, e2e/dock-plans.test.ts); zero tests deleted, skipped, or weakened
+- [x] User-visible behavior or protocol changes are reflected in README.md or docs/ in the same change
+  Evidence: docs/design.md §4 updated in commit 51786d1 to document the dock plan surface
 
 ## Notes
 
