@@ -53,12 +53,21 @@ Mobile                               Desktop (>1 session + artifact open)
   more than one, pinned sessions first (client-local), then recency, with a compact colorblind-safe
   shape-coded state mark (stepping 4-quadrant square for working, clock ring for waiting, pause
   bars for Needs You, cross for error, solid for unread, hollow for idle; still under
-  `prefers-reduced-motion`) without
-  reordering rows. `Cmd+K` opens the command palette in both
-  single-session and multi-session modes (switching sessions when there is more than one, and
-  jumping to Session artifacts & links, Search thread, or Settings); on touch devices it opens
-  without auto-focusing the search input so recent sessions and quick actions remain visible above
-  the fold until Search is tapped, while desktop keyboards autofocus immediately.
+  `prefers-reduced-motion`) without reordering rows. Each session row shows its agent and working
+  context only when the listed sessions differ in them, so a single-assistant backend looks
+  unchanged. When the backend advertises `create_session`, a **New Session** control appears in the
+  drawer/sidebar header and in `Cmd+K` (disabled while unreachable): backends declaring creation
+  fields open a creation sheet with only those fields, while backends needing none create the
+  session at once and focus the composer. When `rename_session` or `archive_session` is advertised,
+  session rows expose an action menu (context menu on desktop, long-press on touch, or the row's
+  keyboard-focusable `⋯` trigger) for in-place rename and archive with an Undo notice; archived
+  sessions move into a folded `Archived` group at the end of the list, stay reachable via `Cmd+K`
+  and deep links as read-only threads with a one-tap Restore bar, and never count toward unread or
+  Needs You badges. `Cmd+K` opens the command palette in both single-session and multi-session modes
+  (switching sessions, including archived ones, starting a New Session when supported, and jumping
+  to Session artifacts & links, Search thread, or Settings); on touch devices it opens without
+  auto-focusing the search input so recent sessions and quick actions remain visible above the fold
+  until Search is tapped, while desktop keyboards autofocus immediately.
   A compact session Artifacts & Links index (accessible from the header, drawer/sidebar, or
   `Cmd+K`) lists user-facing artifacts/drafts and deduplicated safe `http:`/`https:` links from
   settled messages behind segmented `Artifacts` / `Links` tabs when both exist (or directly when
@@ -407,7 +416,7 @@ ordinary state, not an error screen.
 | `Cmd+.`         | Stop the run                                                         |
 | `/`             | Focus composer and list commands                                     |
 | `Cmd+F`         | Search in thread                                                     |
-| `Cmd+K`         | Command palette (sessions & quick actions)                           |
+| `Cmd+K`         | Command palette (sessions, New Session & quick actions)              |
 | `Cmd+Shift+Y`   | Focus the Needs You dock                                             |
 | `j` / `k` / `v` | Next/previous diff file and toggle Viewed in ArtifactViewer          |
-| `Esc`           | Close an overlay; never stops a run                                  |
+| `Esc`           | Close an overlay or cancel inline rename; never stops a run          |

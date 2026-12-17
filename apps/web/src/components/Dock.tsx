@@ -24,6 +24,7 @@ import {
   resolveApprovals,
 } from "../lib/approvals";
 import { navigateAppRoute } from "../lib/router";
+import { resolveSessionCapabilities } from "../lib/session-capabilities";
 import { focusComposerAtEnd } from "../lib/useArtifactCardActions";
 import { type BackendState, useAppStore } from "../state/store";
 import { CloseIcon } from "./Icons";
@@ -101,11 +102,17 @@ export const Dock = memo(function Dock({
   const [stoppingIds, setStoppingIds] = useState<Record<string, boolean>>({});
   const pendingOpenTarget = useAppStore((state) => state.pendingOpenTarget);
 
+  const activeSession = backend.sessions[sessionId];
+  const sessionCaps = useMemo(
+    () => resolveSessionCapabilities(backend.capabilities, backend.defaultBusyMode, activeSession),
+    [activeSession, backend.capabilities, backend.defaultBusyMode],
+  );
+
   const canSend = backend.scopes.includes("send");
-  const canStop = canSend && backend.capabilities.stop === true;
-  const canSteer = canSend && backend.capabilities.steer === true;
-  const canApprove = backend.scopes.includes("approve") && backend.capabilities.approvals !== false;
-  const canBatchApprove = canApprove && backend.capabilities.batch_approvals === true;
+  const canStop = canSend && sessionCaps.stop;
+  const canSteer = canSend && sessionCaps.steer;
+  const canApprove = backend.scopes.includes("approve") && sessionCaps.approvals;
+  const canBatchApprove = canApprove && sessionCaps.batchApprovals;
 
   const approvals = useMemo(
     () => Object.values(backend.pendingApprovals),

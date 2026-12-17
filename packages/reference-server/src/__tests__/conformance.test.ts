@@ -84,7 +84,10 @@ describe("USP conformance suite against reference-server", () => {
       expect(report.checks.find((c) => c.id === "presence.device_presence")?.status).toBe("pass");
       expect(report.checks.find((c) => c.id === "wait_status.wait_lifecycle")?.status).toBe("pass");
       expect(report.checks.find((c) => c.id === "wait_status.session_error")?.status).toBe("pass");
-      expect(report.summary.passed).toBe(21);
+      expect(report.checks.find((c) => c.id === "sessions.create_session")?.status).toBe("pass");
+      expect(report.checks.find((c) => c.id === "sessions.rename_session")?.status).toBe("pass");
+      expect(report.checks.find((c) => c.id === "sessions.archive_session")?.status).toBe("pass");
+      expect(report.summary.passed).toBe(24);
     } finally {
       handle.stop();
     }
@@ -138,7 +141,10 @@ describe("USP conformance suite against reference-server", () => {
       expect(parsed.checks.find((c) => c.id === "messages.message_feedback")?.status).toBe("pass");
       expect(parsed.checks.find((c) => c.id === "presence.device_presence")?.status).toBe("pass");
       expect(parsed.checks.find((c) => c.id === "wait_status.wait_lifecycle")?.status).toBe("pass");
-      expect(parsed.summary.passed).toBe(20);
+      expect(parsed.checks.find((c) => c.id === "sessions.create_session")?.status).toBe("pass");
+      expect(parsed.checks.find((c) => c.id === "sessions.rename_session")?.status).toBe("pass");
+      expect(parsed.checks.find((c) => c.id === "sessions.archive_session")?.status).toBe("pass");
+      expect(parsed.summary.passed).toBe(23);
     } finally {
       handle.stop();
     }
@@ -180,6 +186,9 @@ describe("USP conformance suite against reference-server", () => {
           info.capabilities.delete_message = false;
           info.capabilities.message_feedback = false;
           info.capabilities.wait_status = false;
+          info.capabilities.create_session = false;
+          info.capabilities.rename_session = false;
+          info.capabilities.archive_session = false;
           return new Response(JSON.stringify(info), {
             status: 200,
             headers: { "Content-Type": "application/json" },
@@ -203,8 +212,56 @@ describe("USP conformance suite against reference-server", () => {
       expect(report.checks.find((c) => c.id === "presence.device_presence")?.status).toBe("skip");
       expect(report.checks.find((c) => c.id === "wait_status.wait_lifecycle")?.status).toBe("skip");
       expect(report.checks.find((c) => c.id === "wait_status.session_error")?.status).toBe("skip");
+      expect(report.checks.find((c) => c.id === "sessions.create_session")?.status).toBe("skip");
+      expect(report.checks.find((c) => c.id === "sessions.rename_session")?.status).toBe("skip");
+      expect(report.checks.find((c) => c.id === "sessions.archive_session")?.status).toBe("skip");
     } finally {
       proxy.stop(true);
+      handle.stop();
+    }
+  });
+
+  test("multi-agent scenario passes lifecycle conformance checks with backend-declared creation options", async () => {
+    const handle = await startReferenceServer({
+      hostname: "127.0.0.1",
+      port: 0,
+      dbPath: ":memory:",
+      scenario: "multi-agent",
+      stepDelayMs: 15,
+      keepaliveIntervalMs: 60_000,
+    });
+    try {
+      const primary = await handle.mintPairingCode({ scopes: ["read", "send", "approve"] });
+      const report = await runConformanceSuite({
+        baseUrl: handle.url,
+        pairingLink: primary.url,
+        mintPairingCode: async (opts) => {
+          const minted = await handle.mintPairingCode(opts);
+          return { code: minted.code, scopes: minted.scopes };
+        },
+        createPendingApproval: async (sessionId) => {
+          await handle.simulator.requestApproval(
+            {
+              session_id: sessionId,
+              tool_name: "conformance_probe",
+              args: { probe: true },
+              title: "Pending conformance probe",
+              risk: "normal",
+              warnings: [],
+              expires_at: new Date(Date.now() + 60_000).toISOString(),
+              options: [{ id: "allow", label: "Allow", kind: "allow_once" }],
+            },
+            "direct_host",
+          );
+        },
+      });
+      expect(report.checks.filter((c) => c.status === "fail")).toEqual([]);
+      expect(report.ok).toBe(true);
+      expect(report.summary.failed).toBe(0);
+      expect(report.checks.find((c) => c.id === "sessions.create_session")?.status).toBe("pass");
+      expect(report.checks.find((c) => c.id === "sessions.rename_session")?.status).toBe("pass");
+      expect(report.checks.find((c) => c.id === "sessions.archive_session")?.status).toBe("pass");
+    } finally {
       handle.stop();
     }
   });

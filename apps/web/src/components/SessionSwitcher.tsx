@@ -1,107 +1,480 @@
-import { memo } from "react";
-import type { OrderedSessions, SessionListItem } from "../lib/sessions";
+import type { SessionSummary } from "@unharness/protocol";
+import {
+  type KeyboardEvent,
+  memo,
+  type PointerEvent,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
+import {
+  formatSessionContext,
+  type OrderedSessions,
+  type SessionListItem,
+  type SessionMetadataVisibility,
+} from "../lib/sessions";
 import type { ConnectionState } from "../state/reducer";
-import { CloseIcon, LayersIcon, SettingsIcon, SidebarIcon } from "./Icons";
+import {
+  ChevronDownIcon,
+  ChevronRightIcon,
+  CloseIcon,
+  LayersIcon,
+  MoreHorizontalIcon,
+  PlusIcon,
+  SettingsIcon,
+  SidebarIcon,
+} from "./Icons";
 import { SessionStateMark } from "./SessionStateMark";
+
+const LONG_PRESS_MS = 500;
+const LONG_PRESS_SLOP_PX = 10;
 
 interface SessionListProps {
   ordered: OrderedSessions;
   activeSessionId: string;
+  metadataVisibility: SessionMetadataVisibility;
   onSelect: (sessionId: string) => void;
   onTogglePin: (sessionId: string) => void;
+  canRenameSession?: (session: SessionSummary) => boolean;
+  canArchiveSession?: (session: SessionSummary) => boolean;
+  onRenameSession?: (sessionId: string, nextTitle: string) => void | Promise<void>;
+  onArchiveSession?: (sessionId: string) => void | Promise<void>;
+  onRestoreSession?: (sessionId: string) => void | Promise<void>;
 }
 
 const SessionRow = memo(function SessionRow({
   item,
   active,
+  metadataVisibility,
   onSelect,
   onTogglePin,
+  canRename,
+  canArchive,
+  canRestore,
+  onRenameSession,
+  onArchiveSession,
+  onRestoreSession,
 }: {
   item: SessionListItem;
   active: boolean;
+  metadataVisibility: SessionMetadataVisibility;
   onSelect: (sessionId: string) => void;
   onTogglePin: (sessionId: string) => void;
+  canRename: boolean;
+  canArchive: boolean;
+  canRestore: boolean;
+  onRenameSession?: (sessionId: string, nextTitle: string) => void | Promise<void>;
+  onArchiveSession?: (sessionId: string) => void | Promise<void>;
+  onRestoreSession?: (sessionId: string) => void | Promise<void>;
 }) {
   const { session, pinned, needsYouCount } = item;
-  const unread = session.unread_count;
+  const unread = session.archived ? 0 : session.unread_count;
+  const hasActions = canRename || canArchive || canRestore;
+
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [renaming, setRenaming] = useState(false);
+  const [draftTitle, setDraftTitle] = useState(session.title);
+
+  const rowButtonRef = useRef<HTMLButtonElement | null>(null);
+  const menuButtonRef = useRef<HTMLButtonElement | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  const renameInputRef = useRef<HTMLInputElement | null>(null);
+  const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const longPressOriginRef = useRef<{ x: number; y: number } | null>(null);
+  const longPressTriggeredRef = useRef(false);
+  const restoreFocusRef = useRef<HTMLElement | null>(null);
+  const renameDoneRef = useRef(false);
+
+  const cancelLongPress = useCallback(() => {
+    if (longPressTimerRef.current !== null) {
+      clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+    longPressOriginRef.current = null;
+  }, []);
+
+  useEffect(() => cancelLongPress, [cancelLongPress]);
+
+  // Close row menu on outside click or Escape.
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onPointerDown = (event: globalThis.PointerEvent) => {
+      const target = event.target as Node | null;
+      if (menuRef.current?.contains(target) || menuButtonRef.current?.contains(target)) {
+        return;
+      }
+      setMenuOpen(false);
+    };
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        setMenuOpen(false);
+        const target = restoreFocusRef.current ?? menuButtonRef.current ?? rowButtonRef.current;
+        target?.focus();
+      }
+    };
+    document.addEventListener("pointerdown", onPointerDown, true);
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown, true);
+      window.removeEventListener("keydown", onKeyDown, true);
+    };
+  }, [menuOpen]);
+
+  // Focus first menuitem when menu opens.
+  useEffect(() => {
+    if (!menuOpen) return;
+    queueMicrotask(() => {
+      const first = menuRef.current?.querySelector<HTMLElement>('[role="menuitem"]');
+      first?.focus();
+    });
+  }, [menuOpen]);
+
+  // Focus and select inline rename input when renaming begins.
+  useEffect(() => {
+    if (!renaming) return;
+    queueMicrotask(() => {
+      renameInputRef.current?.focus();
+      renameInputRef.current?.select();
+    });
+  }, [renaming]);
+
+  const openMenu = (triggerEl: HTMLElement | null) => {
+    if (!hasActions) return;
+    restoreFocusRef.current = triggerEl;
+    setMenuOpen(true);
+  };
+
+  const beginRename = () => {
+    setMenuOpen(false);
+    renameDoneRef.current = false;
+    setDraftTitle(session.title);
+    setRenaming(true);
+  };
+
+  const commitRename = () => {
+    if (renameDoneRef.current) return;
+    renameDoneRef.current = true;
+    const trimmed = draftTitle.trim();
+    setRenaming(false);
+    if (trimmed.length > 0 && trimmed !== session.title && onRenameSession) {
+      void onRenameSession(session.id, trimmed);
+    }
+    queueMicrotask(() => {
+      rowButtonRef.current?.focus();
+    });
+  };
+
+  const cancelRename = () => {
+    if (renameDoneRef.current) return;
+    renameDoneRef.current = true;
+    setRenaming(false);
+    setDraftTitle(session.title);
+    queueMicrotask(() => {
+      rowButtonRef.current?.focus();
+    });
+  };
+
+  const handleRowPointerDown = (event: PointerEvent<HTMLButtonElement>) => {
+    if (!hasActions || event.pointerType === "mouse") return;
+    longPressTriggeredRef.current = false;
+    longPressOriginRef.current = { x: event.clientX, y: event.clientY };
+    longPressTimerRef.current = setTimeout(() => {
+      longPressTimerRef.current = null;
+      longPressOriginRef.current = null;
+      longPressTriggeredRef.current = true;
+      try {
+        navigator.vibrate?.(10);
+      } catch {
+        // Ignore vibrate errors.
+      }
+      openMenu(rowButtonRef.current);
+    }, LONG_PRESS_MS);
+  };
+
+  const handleRowPointerMove = (event: PointerEvent<HTMLButtonElement>) => {
+    const origin = longPressOriginRef.current;
+    if (!origin) return;
+    if (Math.hypot(event.clientX - origin.x, event.clientY - origin.y) > LONG_PRESS_SLOP_PX) {
+      cancelLongPress();
+    }
+  };
+
+  const handleMenuKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const items = Array.from(
+      menuRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [],
+    );
+    if (items.length === 0) return;
+    const currentIndex = items.indexOf(document.activeElement as HTMLElement);
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      items[(currentIndex + 1) % items.length]?.focus();
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      items[(currentIndex - 1 + items.length) % items.length]?.focus();
+    } else if (event.key === "Home") {
+      event.preventDefault();
+      items[0]?.focus();
+    } else if (event.key === "End") {
+      event.preventDefault();
+      items[items.length - 1]?.focus();
+    }
+  };
+
+  const agentLabel = metadataVisibility.showAgent ? (session.agent?.label ?? "") : "";
+  const contextLabel = metadataVisibility.showContext ? formatSessionContext(session.context) : "";
+  const metaParts: string[] = [];
+  if (agentLabel) metaParts.push(agentLabel);
+  if (contextLabel) metaParts.push(contextLabel);
+  const metaLine = metaParts.join(" · ");
 
   return (
     <div
       data-testid="session-row"
       data-session-id={session.id}
       data-pinned={pinned ? "true" : "false"}
+      data-archived={session.archived ? "true" : "false"}
       data-status={session.status}
-      className={`group flex items-center gap-1 rounded-xl pr-1 ${
+      className={`group relative flex items-center gap-0.5 rounded-xl pr-1 ${
         active
           ? "bg-[var(--surface-subtle)] text-[var(--text-primary)]"
           : "text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
       }`}
     >
-      <button
-        type="button"
-        aria-current={active ? "page" : undefined}
-        onClick={() => onSelect(session.id)}
-        className="touch-target flex min-w-0 flex-1 items-center gap-2 rounded-xl px-2.5 py-2 text-left text-sm font-medium"
-      >
-        <SessionStateMark
-          status={session.status}
-          needsYouCount={needsYouCount}
-          unreadCount={unread}
-        />
-        <span className="min-w-0 flex-1 truncate">{session.title || session.id}</span>
-        {needsYouCount > 0 ? (
-          <span
-            data-testid="session-needs-you-badge"
-            className="inline-flex shrink-0 items-center rounded-full bg-[var(--attention-subtle)] px-1.5 py-0.5 text-xs font-semibold text-[var(--attention)]"
-          >
-            {needsYouCount}
-            <span className="sr-only"> needs you</span>
-          </span>
-        ) : null}
-        {unread > 0 ? (
-          <span
-            data-testid="session-unread-badge"
-            className="inline-flex shrink-0 items-center rounded-full bg-[var(--accent-subtle)] px-1.5 py-0.5 text-xs font-medium text-[var(--accent)]"
-          >
-            {unread}
-            <span className="sr-only"> unread</span>
-          </span>
-        ) : null}
-      </button>
-
-      <button
-        type="button"
-        data-testid="session-pin-button"
-        aria-label={pinned ? `Unpin ${session.title}` : `Pin ${session.title}`}
-        aria-pressed={pinned}
-        onClick={(event) => {
-          event.stopPropagation();
-          onTogglePin(session.id);
-        }}
-        className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-xs transition-opacity ${
-          pinned
-            ? "text-[var(--accent)] opacity-100"
-            : "text-[var(--text-muted)] opacity-60 hover:opacity-100 md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100"
-        }`}
-      >
-        <svg
-          width="14"
-          height="14"
-          viewBox="0 0 16 16"
-          fill={pinned ? "currentColor" : "none"}
-          stroke="currentColor"
-          strokeWidth="1.5"
-          aria-hidden="true"
+      {renaming ? (
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            commitRename();
+          }}
+          className="flex min-w-0 flex-1 items-center px-2 py-1"
         >
-          <path d="M9.5 2.5L13.5 6.5L11 9L11.5 12L8 8.5L3.5 13L3 12.5L7.5 8L4 4.5L7 5L9.5 2.5Z" />
-        </svg>
-      </button>
+          <input
+            ref={renameInputRef}
+            type="text"
+            data-testid="session-rename-input"
+            aria-label="Rename session"
+            maxLength={200}
+            value={draftTitle}
+            onChange={(event) => setDraftTitle(event.target.value)}
+            onBlur={commitRename}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") {
+                event.preventDefault();
+                event.stopPropagation();
+                cancelRename();
+              }
+            }}
+            className="min-h-[36px] w-full rounded-lg border border-[var(--accent)] bg-[var(--surface-canvas)] px-2 text-sm text-[var(--text-primary)] outline-none"
+          />
+        </form>
+      ) : (
+        <button
+          ref={rowButtonRef}
+          type="button"
+          aria-current={active ? "page" : undefined}
+          onContextMenu={(event) => {
+            if (!hasActions) return;
+            event.preventDefault();
+            openMenu(rowButtonRef.current);
+          }}
+          onPointerDown={handleRowPointerDown}
+          onPointerMove={handleRowPointerMove}
+          onPointerUp={cancelLongPress}
+          onPointerCancel={cancelLongPress}
+          onClick={() => {
+            if (longPressTriggeredRef.current) {
+              longPressTriggeredRef.current = false;
+              return;
+            }
+            onSelect(session.id);
+          }}
+          className="touch-target flex min-w-0 flex-1 items-center gap-2 rounded-xl px-2.5 py-2 text-left text-sm font-medium"
+        >
+          <SessionStateMark
+            status={session.status}
+            needsYouCount={needsYouCount}
+            unreadCount={unread}
+          />
+          <span className="flex min-w-0 flex-1 flex-col">
+            <span className="truncate">{session.title || session.id}</span>
+            {metaLine ? (
+              <span
+                data-testid="session-row-meta"
+                className="truncate text-xs font-normal text-[var(--text-muted)]"
+              >
+                {metaLine}
+              </span>
+            ) : null}
+          </span>
+          {needsYouCount > 0 ? (
+            <span
+              data-testid="session-needs-you-badge"
+              className="inline-flex shrink-0 items-center rounded-full bg-[var(--attention-subtle)] px-1.5 py-0.5 text-xs font-semibold text-[var(--attention)]"
+            >
+              {needsYouCount}
+              <span className="sr-only"> needs you</span>
+            </span>
+          ) : null}
+          {unread > 0 ? (
+            <span
+              data-testid="session-unread-badge"
+              className="inline-flex shrink-0 items-center rounded-full bg-[var(--accent-subtle)] px-1.5 py-0.5 text-xs font-medium text-[var(--accent)]"
+            >
+              {unread}
+              <span className="sr-only"> unread</span>
+            </span>
+          ) : null}
+        </button>
+      )}
+
+      {!renaming && hasActions ? (
+        <button
+          ref={menuButtonRef}
+          type="button"
+          data-testid="session-row-menu-button"
+          aria-label={`Actions for ${session.title || session.id}`}
+          aria-haspopup="menu"
+          aria-expanded={menuOpen}
+          onClick={(event) => {
+            event.stopPropagation();
+            if (menuOpen) {
+              setMenuOpen(false);
+            } else {
+              openMenu(menuButtonRef.current);
+            }
+          }}
+          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-[var(--text-muted)] opacity-60 transition-opacity hover:bg-[var(--surface-canvas)] hover:text-[var(--text-primary)] hover:opacity-100 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100 focus-visible:opacity-100"
+        >
+          <MoreHorizontalIcon size={15} />
+        </button>
+      ) : null}
+
+      {!renaming && !session.archived ? (
+        <button
+          type="button"
+          data-testid="session-pin-button"
+          aria-label={pinned ? `Unpin ${session.title}` : `Pin ${session.title}`}
+          aria-pressed={pinned}
+          onClick={(event) => {
+            event.stopPropagation();
+            onTogglePin(session.id);
+          }}
+          className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-xs transition-opacity ${
+            pinned
+              ? "text-[var(--accent)] opacity-100"
+              : "text-[var(--text-muted)] opacity-60 hover:opacity-100 md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100"
+          }`}
+        >
+          <svg
+            width="14"
+            height="14"
+            viewBox="0 0 16 16"
+            fill={pinned ? "currentColor" : "none"}
+            stroke="currentColor"
+            strokeWidth="1.5"
+            aria-hidden="true"
+          >
+            <path d="M9.5 2.5L13.5 6.5L11 9L11.5 12L8 8.5L3.5 13L3 12.5L7.5 8L4 4.5L7 5L9.5 2.5Z" />
+          </svg>
+        </button>
+      ) : null}
+
+      {menuOpen ? (
+        <div
+          ref={menuRef}
+          role="menu"
+          data-testid="session-row-menu"
+          aria-label={`Session actions for ${session.title || session.id}`}
+          onKeyDown={handleMenuKeyDown}
+          className="absolute right-2 top-full z-30 mt-1 min-w-[140px] rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-1 shadow-lg"
+        >
+          {canRename ? (
+            <button
+              type="button"
+              role="menuitem"
+              data-testid="session-action-rename"
+              onClick={beginRename}
+              className="touch-target flex w-full items-center rounded-lg px-3 text-left text-sm text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] focus-visible:bg-[var(--surface-subtle)]"
+            >
+              Rename
+            </button>
+          ) : null}
+          {canArchive ? (
+            <button
+              type="button"
+              role="menuitem"
+              data-testid="session-action-archive"
+              onClick={() => {
+                setMenuOpen(false);
+                void onArchiveSession?.(session.id);
+              }}
+              className="touch-target flex w-full items-center rounded-lg px-3 text-left text-sm text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] focus-visible:bg-[var(--surface-subtle)]"
+            >
+              Archive
+            </button>
+          ) : null}
+          {canRestore ? (
+            <button
+              type="button"
+              role="menuitem"
+              data-testid="session-action-restore"
+              onClick={() => {
+                setMenuOpen(false);
+                void onRestoreSession?.(session.id);
+              }}
+              className="touch-target flex w-full items-center rounded-lg px-3 text-left text-sm text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] focus-visible:bg-[var(--surface-subtle)]"
+            >
+              Restore
+            </button>
+          ) : null}
+        </div>
+      ) : null}
     </div>
   );
 });
 
-function SessionGroups({ ordered, activeSessionId, onSelect, onTogglePin }: SessionListProps) {
+function SessionGroups({
+  ordered,
+  activeSessionId,
+  metadataVisibility,
+  onSelect,
+  onTogglePin,
+  canRenameSession,
+  canArchiveSession,
+  onRenameSession,
+  onArchiveSession,
+  onRestoreSession,
+}: SessionListProps) {
+  const [archivedOpen, setArchivedOpen] = useState(false);
   const showGroupLabels = ordered.pinned.length > 0 && ordered.recent.length > 0;
+
+  const renderRow = (item: SessionListItem) => {
+    const s = item.session;
+    const canRename = Boolean(onRenameSession && canRenameSession?.(s));
+    const allowArchiveCap = Boolean(canArchiveSession?.(s));
+    const canArchive = Boolean(onArchiveSession && allowArchiveCap && !s.archived && !s.default);
+    const canRestore = Boolean(onRestoreSession && allowArchiveCap && s.archived === true);
+    return (
+      <SessionRow
+        key={s.id}
+        item={item}
+        active={s.id === activeSessionId}
+        metadataVisibility={metadataVisibility}
+        onSelect={onSelect}
+        onTogglePin={onTogglePin}
+        canRename={canRename}
+        canArchive={canArchive}
+        canRestore={canRestore}
+        onRenameSession={onRenameSession}
+        onArchiveSession={onArchiveSession}
+        onRestoreSession={onRestoreSession}
+      />
+    );
+  };
+
   return (
     <div className="flex flex-col gap-3">
       {ordered.pinned.length > 0 ? (
@@ -113,15 +486,7 @@ function SessionGroups({ ordered, activeSessionId, onSelect, onTogglePin }: Sess
           {showGroupLabels ? (
             <div className="px-2.5 pb-1 text-xs font-medium text-[var(--text-muted)]">Pinned</div>
           ) : null}
-          {ordered.pinned.map((item) => (
-            <SessionRow
-              key={item.session.id}
-              item={item}
-              active={item.session.id === activeSessionId}
-              onSelect={onSelect}
-              onTogglePin={onTogglePin}
-            />
-          ))}
+          {ordered.pinned.map(renderRow)}
         </section>
       ) : null}
 
@@ -134,15 +499,29 @@ function SessionGroups({ ordered, activeSessionId, onSelect, onTogglePin }: Sess
           {showGroupLabels ? (
             <div className="px-2.5 pb-1 text-xs font-medium text-[var(--text-muted)]">Recent</div>
           ) : null}
-          {ordered.recent.map((item) => (
-            <SessionRow
-              key={item.session.id}
-              item={item}
-              active={item.session.id === activeSessionId}
-              onSelect={onSelect}
-              onTogglePin={onTogglePin}
-            />
-          ))}
+          {ordered.recent.map(renderRow)}
+        </section>
+      ) : null}
+
+      {ordered.archived.length > 0 ? (
+        <section
+          aria-label="Archived sessions"
+          data-session-group="archived"
+          className="flex flex-col gap-0.5 pt-1"
+        >
+          <button
+            type="button"
+            data-testid="archived-sessions-toggle"
+            aria-expanded={archivedOpen}
+            onClick={() => setArchivedOpen((prev) => !prev)}
+            className="touch-target flex w-full items-center gap-1.5 rounded-xl px-2.5 text-left text-xs font-medium text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
+          >
+            {archivedOpen ? <ChevronDownIcon size={14} /> : <ChevronRightIcon size={14} />}
+            <span>Archived ({ordered.archived.length})</span>
+          </button>
+          {archivedOpen ? (
+            <div className="flex flex-col gap-0.5">{ordered.archived.map(renderRow)}</div>
+          ) : null}
         </section>
       ) : null}
     </div>
@@ -152,6 +531,9 @@ function SessionGroups({ ordered, activeSessionId, onSelect, onTogglePin }: Sess
 export interface NavContentProps extends SessionListProps {
   hasMultipleSessions: boolean;
   status: ConnectionState;
+  canCreateSession?: boolean;
+  creatingSession?: boolean;
+  onCreateSession?: () => void;
   artifactCount?: number;
   linkCount?: number;
   onOpenArtifactIndex?: () => void;
@@ -172,13 +554,22 @@ export const CONNECTION_LABEL: Record<ConnectionState, string> = {
 export function NavContent({
   hasMultipleSessions,
   status,
+  canCreateSession = false,
+  creatingSession = false,
+  onCreateSession,
   artifactCount = 0,
   linkCount = 0,
   onOpenArtifactIndex,
   ordered,
   activeSessionId,
+  metadataVisibility,
   onSelect,
   onTogglePin,
+  canRenameSession,
+  canArchiveSession,
+  onRenameSession,
+  onArchiveSession,
+  onRestoreSession,
   onOpenPalette,
   onOpenSettings,
   onCollapseSidebar,
@@ -197,13 +588,27 @@ export function NavContent({
       : linkCount > 0
         ? "Session links"
         : "Session artifacts";
+  const createDisabled = status === "unreachable" || creatingSession;
+
   return (
     <>
-      <div className="flex h-12 shrink-0 items-center gap-2 border-b border-[var(--border-subtle)] px-3">
-        <img src="/icons/icon.svg" alt="" className="h-6 w-6 rounded-md" />
+      <div className="flex h-12 shrink-0 items-center gap-1 border-b border-[var(--border-subtle)] px-3">
+        <img src="/icons/icon.svg" alt="" className="mr-1 h-6 w-6 rounded-md" />
         <span className="min-w-0 flex-1 truncate text-sm font-semibold text-[var(--text-primary)]">
           Unharness
         </span>
+        {canCreateSession && onCreateSession ? (
+          <button
+            type="button"
+            data-testid="new-session-button"
+            aria-label="New session"
+            disabled={createDisabled}
+            onClick={onCreateSession}
+            className="touch-target state-transition flex items-center justify-center rounded-xl text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)] disabled:opacity-40"
+          >
+            <PlusIcon size={18} />
+          </button>
+        ) : null}
         {hasMultipleSessions ? (
           <button
             type="button"
@@ -238,12 +643,18 @@ export function NavContent({
         ) : null}
       </div>
       <nav aria-label="Sessions" className="min-h-0 flex-1 overflow-y-auto p-2">
-        {hasMultipleSessions ? (
+        {hasMultipleSessions || ordered.archived.length > 0 ? (
           <SessionGroups
             ordered={ordered}
             activeSessionId={activeSessionId}
+            metadataVisibility={metadataVisibility}
             onSelect={onSelect}
             onTogglePin={onTogglePin}
+            canRenameSession={canRenameSession}
+            canArchiveSession={canArchiveSession}
+            onRenameSession={onRenameSession}
+            onArchiveSession={onArchiveSession}
+            onRestoreSession={onRestoreSession}
           />
         ) : null}
       </nav>

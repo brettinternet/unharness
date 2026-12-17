@@ -413,9 +413,16 @@ export class ReferenceSimulator {
     const text = req.text ?? "";
 
     // 1. Intercept listed slash commands regardless of run state (USP §4).
-    const parsedCommand = this.matchCommand(text);
+    const sessionCommands = session.getCommands() ?? REFERENCE_COMMANDS;
+    const parsedCommand = this.matchCommand(text, sessionCommands);
     if (parsedCommand !== null && req.reply_to === undefined) {
-      return this.handleCommand(session, req, parsedCommand.name, parsedCommand.args);
+      return this.handleCommand(
+        session,
+        req,
+        parsedCommand.name,
+        parsedCommand.args,
+        sessionCommands,
+      );
     }
 
     // 2. Question answer (bypasses busy mode checks per USP §4 & §6).
@@ -448,7 +455,31 @@ export class ReferenceSimulator {
       return { ok: true, status: 202, body: { message_id: messageId, disposition: "started" } };
     }
 
-    const mode = req.mode ?? this.defaultBusyMode;
+    const sessionCaps = session.getCapabilities();
+    const canSteer = sessionCaps?.steer !== false;
+    const canFollowUp = sessionCaps?.follow_up !== false;
+    const effectiveDefaultMode = sessionCaps?.default_busy_mode ?? this.defaultBusyMode;
+    let mode = req.mode ?? effectiveDefaultMode;
+
+    if (req.mode === undefined) {
+      if (mode === "steer" && !canSteer && canFollowUp) {
+        mode = "follow_up";
+      } else if (mode === "follow_up" && !canFollowUp && canSteer) {
+        mode = "steer";
+      }
+    }
+
+    if ((mode === "steer" && !canSteer) || (mode === "follow_up" && !canFollowUp)) {
+      return {
+        ok: false,
+        status: 409,
+        problem: problemDetails(409, "run_active", {
+          title: "Run Active",
+          detail: `Session "${session.id}" does not support "${mode}" while a run is active`,
+        }),
+      };
+    }
+
     if (mode === "steer") {
       this.appendDurable(session, "message.created", {
         message_id: messageId,
@@ -477,7 +508,10 @@ export class ReferenceSimulator {
     return { ok: true, status: 202, body: { message_id: messageId, disposition: "queued" } };
   }
 
-  private matchCommand(text: string): { name: string; args: string } | null {
+  private matchCommand(
+    text: string,
+    commands: readonly CommandInfo[],
+  ): { name: string; args: string } | null {
     const trimmed = text.trim();
     if (!trimmed.startsWith("/")) {
       return null;
@@ -487,7 +521,7 @@ export class ReferenceSimulator {
       return null;
     }
     const name = match[1].toLowerCase();
-    const isListed = REFERENCE_COMMANDS.some((cmd) => cmd.name === name);
+    const isListed = commands.some((cmd) => cmd.name.toLowerCase() === name);
     if (!isListed) {
       return null;
     }
@@ -499,6 +533,7 @@ export class ReferenceSimulator {
     req: SendMessageRequest,
     name: string,
     args: string,
+    commands: readonly CommandInfo[],
   ): SimulatorMessageResult {
     const userMessageId = this.nextId("msg");
     this.appendDurable(session, "message.created", {
@@ -532,13 +567,21 @@ export class ReferenceSimulator {
         label: "Earlier turns compacted into summary",
       });
       replyText = "Compacted earlier turns in this session.";
-    } else {
-      const list = REFERENCE_COMMANDS.map((c) =>
-        c.args_hint
-          ? `/${c.name} ${c.args_hint} — ${c.description}`
-          : `/${c.name} — ${c.description}`,
-      ).join("\n");
+    } else if (name === "help") {
+      const list = commands
+        .map((c) =>
+          c.args_hint
+            ? `/${c.name} ${c.args_hint} — ${c.description}`
+            : `/${c.name} — ${c.description}`,
+        )
+        .join("\n");
       replyText = `Available commands:\n${list}`;
+    } else {
+      const matched = commands.find((c) => c.name.toLowerCase() === name);
+      replyText =
+        args.length > 0
+          ? `Ran /${name} (${args}): ${matched?.description ?? "done"}.`
+          : `Ran /${name}: ${matched?.description ?? "done"}.`;
     }
 
     this.appendDurable(session, "message.created", {
@@ -841,6 +884,46 @@ export class ReferenceSimulator {
       status: "stopped",
     });
     this.drainNextQueuedMessage(session);
+  }
+
+  /**
+   * Archive cleanup per USP §4.1: cancel queued follow-ups, stop any active run,
+   * and withdraw all pending approvals and open questions for the session.
+   */
+  async archiveSession(session: SessionEventLog): Promise<void> {
+    const queue = this.queuedMessages.get(session.id);
+    if (queue !== undefined) {
+      this.queuedMessages.delete(session.id);
+      for (const item of queue) {
+        this.appendDurable(session, "message.updated", {
+          message_id: item.messageId,
+          status: "canceled",
+        });
+      }
+    }
+
+    const active = this.activeRuns.get(session.id);
+    if (active !== undefined) {
+      await this.stopActiveRun(session, active);
+    }
+
+    for (const approval of session.getPendingApprovals()) {
+      await this.hub.approvals.withdrawApproval(approval.approval_id);
+    }
+
+    for (const question of session.getOpenQuestions()) {
+      const stored = this.store.getQuestion(question.question_id);
+      if (stored !== null && stored.state === "open") {
+        stored.state = "withdrawn";
+        stored.resolved_at = this.nowIso();
+        this.store.saveQuestion(stored);
+      }
+      this.appendDurable(session, "question.resolved", {
+        session_id: session.id,
+        question_id: question.question_id,
+        status: "withdrawn",
+      });
+    }
   }
 
   /**

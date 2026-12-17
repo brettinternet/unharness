@@ -28,6 +28,7 @@ import {
 } from "../lib/attachment-helpers";
 import { createSwipeHandlers } from "../lib/gestures";
 import type { RecoveredQueuedMessage } from "../lib/queued-followups";
+import { resolveSessionCapabilities, resolveSessionCommands } from "../lib/session-capabilities";
 import { savePersistedDraft } from "../lib/storage";
 import { useComposerFeatures } from "../lib/useComposerFeatures";
 import { mergeTranscriptIntoDraft } from "../lib/voice-draft";
@@ -114,15 +115,25 @@ export function Composer({
   const clearComposerAttachments = useAppStore((state) => state.clearComposerAttachments);
   const setComposerError = useAppStore((state) => state.setComposerError);
 
+  const activeSession = backend.sessions[sessionId];
+  const sessionCaps = useMemo(
+    () => resolveSessionCapabilities(backend.capabilities, backend.defaultBusyMode, activeSession),
+    [activeSession, backend.capabilities, backend.defaultBusyMode],
+  );
+  const sessionCommands = useMemo(
+    () => resolveSessionCommands(backend.commands, activeSession),
+    [activeSession, backend.commands],
+  );
+
   const draft = backend.composerDrafts[sessionId] ?? "";
   const attachments = backend.composerAttachments[sessionId] ?? EMPTY_ATTACHMENTS;
   const composerError = backend.composerErrors[sessionId] ?? null;
   const hasContent = draft.trim().length > 0 || attachments.length > 0;
   const canSend = backend.scopes.includes("send");
-  const canStop = canSend && backend.capabilities.stop === true;
-  const canSteer = canSend && backend.capabilities.steer === true;
-  const canFollowUp = canSend && backend.capabilities.follow_up === true;
-  const canVoice = canSend && backend.capabilities.voice_stt === true;
+  const canStop = canSend && sessionCaps.stop;
+  const canSteer = canSend && sessionCaps.steer;
+  const canFollowUp = canSend && sessionCaps.followUp;
+  const canVoice = canSend && sessionCaps.voiceStt;
 
   const applyDraft = useCallback(
     (nextValue: string) => {
@@ -138,12 +149,12 @@ export function Composer({
   );
 
   const allCommands = useMemo<CommandInfo[]>(() => {
-    if (!onClearScreen) return backend.commands;
-    if (backend.commands.some((cmd) => cmd.name.toLowerCase() === "clear")) {
-      return backend.commands;
+    if (!onClearScreen) return [...sessionCommands];
+    if (sessionCommands.some((cmd) => cmd.name.toLowerCase() === "clear")) {
+      return [...sessionCommands];
     }
-    return [...backend.commands, CLEAR_COMMAND];
-  }, [backend.commands, onClearScreen]);
+    return [...sessionCommands, CLEAR_COMMAND];
+  }, [onClearScreen, sessionCommands]);
 
   const matchingCommands = useMemo<CommandInfo[]>(() => {
     if (allCommands.length === 0 || paletteDismissed) return [];

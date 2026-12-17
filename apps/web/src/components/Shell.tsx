@@ -1,4 +1,10 @@
-import type { MessageFeedbackRequest, QuestionRequest } from "@unharness/protocol";
+import {
+  type CreateSessionRequest,
+  generateUuidV7,
+  type MessageFeedbackRequest,
+  type QuestionRequest,
+  type SessionSummary,
+} from "@unharness/protocol";
 import {
   lazy,
   Suspense,
@@ -14,7 +20,12 @@ import { clearClearedThroughSeq, getClearedThroughSeq, setClearedThroughSeq } fr
 import { useAnimatedPresence } from "../lib/motion";
 import { NoticeManager } from "../lib/notices";
 import { type AppRoute, getRouteSessionId, navigateAppRoute } from "../lib/router";
-import { countNeedsYouBySession, orderSessions } from "../lib/sessions";
+import { resolveCreateSessionSpec, resolveSessionCapabilities } from "../lib/session-capabilities";
+import {
+  computeSessionMetadataVisibility,
+  countNeedsYouBySession,
+  orderSessions,
+} from "../lib/sessions";
 import { savePersistedBackend, savePersistedDraft } from "../lib/storage";
 import { insertQuoteIntoDraft } from "../lib/thread-ergonomics";
 import { buildSettledTimeline } from "../lib/timeline";
@@ -56,6 +67,9 @@ const ArtifactIndexSheet = lazy(() =>
 const Dock = lazy(() => import("./Dock").then((m) => ({ default: m.Dock })));
 const SettingsView = lazy(() =>
   import("./SettingsView").then((m) => ({ default: m.SettingsView })),
+);
+const NewSessionSheet = lazy(() =>
+  import("./NewSessionSheet").then((m) => ({ default: m.NewSessionSheet })),
 );
 
 const SIDEBAR_STORAGE_KEY = "unharness:sidebar-open";
@@ -105,6 +119,9 @@ export function Shell({
   const settingsPushedInAppRef = useRef(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [newSessionOpen, setNewSessionOpen] = useState(false);
+  const [creatingSession, setCreatingSession] = useState(false);
+  const [createSessionError, setCreateSessionError] = useState<string | null>(null);
   const [explicitReplyQuestionId, setExplicitReplyQuestionId] = useState<string | null>(null);
   const [dismissedQuestionIds, setDismissedQuestionIds] = useState<ReadonlySet<string>>(
     () => new Set(),
@@ -164,11 +181,16 @@ export function Shell({
     [backend.sessions, backend.pinnedSessionIds, backend.sessionRecency, needsYouBySession],
   );
 
+  const metadataVisibility = useMemo(
+    () => computeSessionMetadataVisibility(Object.values(backend.sessions)),
+    [backend.sessions],
+  );
+
   const otherSessionAttention = useMemo(() => {
     let attention = 0;
     let unread = 0;
     for (const s of Object.values(backend.sessions)) {
-      if (s.id === sessionId) continue;
+      if (s.id === sessionId || s.archived) continue;
       attention += needsYouBySession[s.id] ?? 0;
       unread += s.unread_count;
     }
@@ -243,17 +265,41 @@ export function Shell({
   const activeSession = backend.sessions[sessionId];
   const activeThread = backend.threads[sessionId];
   const headerTitle = activeSession?.title || backend.displayName;
-  const unreadCount = activeSession?.unread_count ?? 0;
+  const unreadCount = activeSession?.archived ? 0 : (activeSession?.unread_count ?? 0);
   const hasActiveRuns = activeThread ? Object.keys(activeThread.activeRuns).length > 0 : false;
   const isRunActive =
     hasActiveRuns || activeSession?.status === "working" || activeSession?.status === "waiting";
   const canRead = backend.scopes.includes("read");
   const canSend = backend.scopes.includes("send");
-  const canApprove = backend.scopes.includes("approve") && backend.capabilities.approvals !== false;
-  const canStop = canSend && backend.capabilities.stop === true;
+  const activeSessionCaps = useMemo(
+    () => resolveSessionCapabilities(backend.capabilities, backend.defaultBusyMode, activeSession),
+    [activeSession, backend.capabilities, backend.defaultBusyMode],
+  );
+  const createSessionSpec = useMemo(
+    () => resolveCreateSessionSpec(backend.capabilities.create_session),
+    [backend.capabilities.create_session],
+  );
+  const canCreateSession = canSend && createSessionSpec.supported;
+  const canRenameSessionFor = useCallback(
+    (target: SessionSummary) =>
+      canSend &&
+      resolveSessionCapabilities(backend.capabilities, backend.defaultBusyMode, target)
+        .renameSession,
+    [backend.capabilities, backend.defaultBusyMode, canSend],
+  );
+  const canArchiveSessionFor = useCallback(
+    (target: SessionSummary) =>
+      canSend &&
+      resolveSessionCapabilities(backend.capabilities, backend.defaultBusyMode, target)
+        .archiveSession,
+    [backend.capabilities, backend.defaultBusyMode, canSend],
+  );
+
+  const canApprove = backend.scopes.includes("approve") && activeSessionCaps.approvals;
+  const canStop = canSend && activeSessionCaps.stop;
   const canRetryWait = canSend && backend.capabilities.wait_status === true;
-  const canDeleteMessage = backend.capabilities.delete_message === true && canRead && canSend;
-  const canFeedbackMessage = backend.capabilities.message_feedback === true && canRead && canSend;
+  const canDeleteMessage = activeSessionCaps.deleteMessage && canRead && canSend;
+  const canFeedbackMessage = activeSessionCaps.messageFeedback && canRead && canSend;
 
   const totalNeedsYouCount =
     Object.keys(backend.pendingApprovals).length + Object.keys(backend.openQuestions).length;
@@ -269,7 +315,11 @@ export function Shell({
   }, [hasDockItems]);
 
   const totalUnreadCount = useMemo(
-    () => Object.values(backend.sessions).reduce((sum, s) => sum + Math.max(0, s.unread_count), 0),
+    () =>
+      Object.values(backend.sessions).reduce(
+        (sum, s) => sum + (s.archived ? 0 : Math.max(0, s.unread_count)),
+        0,
+      ),
     [backend.sessions],
   );
 
@@ -310,7 +360,12 @@ export function Shell({
 
   const effectiveThreadJumpTarget = search.activeTarget ?? artifacts.jumpTarget;
   const anyOverlayOpen =
-    settingsOpen || drawerOpen || paletteOpen || artifacts.open !== null || artifacts.indexOpen;
+    settingsOpen ||
+    drawerOpen ||
+    paletteOpen ||
+    newSessionOpen ||
+    artifacts.open !== null ||
+    artifacts.indexOpen;
 
   const handleTogglePalette = useCallback(() => {
     setPaletteOpen((prev) => !prev);
@@ -588,16 +643,191 @@ export function Shell({
     useAppStore.getState().setRoute(nextRoute);
   }, [sessionId]);
 
+  const applySessionSummary = useCallback(
+    (summary: SessionSummary) => {
+      useAppStore.getState().applyStreamEvent(backend.backendId, {
+        stream: "backend",
+        event: {
+          known: true,
+          event: "session.updated",
+          data: summary,
+        },
+      });
+    },
+    [backend.backendId],
+  );
+
+  const handleSubmitNewSession = useCallback(
+    async (request: CreateSessionRequest) => {
+      if (creatingSession || backend.connectionState === "unreachable") return;
+      setCreatingSession(true);
+      setCreateSessionError(null);
+      try {
+        const { createSession } = await import("../lib/session-actions");
+        const res = await createSession(backend.origin, request);
+        applySessionSummary(res.session);
+        setNewSessionOpen(false);
+        handleSelectSession(res.session.id);
+        useAppStore.getState().announce(`Created session ${res.session.title}`);
+        requestAnimationFrame(() => focusComposerAtEnd());
+      } catch (err) {
+        if (err instanceof UspApiError && err.status === 401) {
+          onUnauthorized?.();
+          return;
+        }
+        const message = err instanceof Error ? err.message : "Could not create session";
+        if (newSessionOpen) {
+          setCreateSessionError(message);
+        } else {
+          noticeManager.push({
+            id: `create-session-error:${Date.now()}`,
+            message,
+          });
+        }
+      } finally {
+        setCreatingSession(false);
+      }
+    },
+    [
+      applySessionSummary,
+      backend.connectionState,
+      backend.origin,
+      creatingSession,
+      handleSelectSession,
+      newSessionOpen,
+      noticeManager,
+      onUnauthorized,
+    ],
+  );
+
+  const handleStartNewSession = useCallback(() => {
+    if (!canCreateSession || creatingSession || backend.connectionState === "unreachable") return;
+    if (!createSessionSpec.hasFormFields) {
+      void handleSubmitNewSession({ idempotency_key: generateUuidV7() });
+      return;
+    }
+    setCreateSessionError(null);
+    setNewSessionOpen(true);
+  }, [
+    backend.connectionState,
+    canCreateSession,
+    createSessionSpec.hasFormFields,
+    creatingSession,
+    handleSubmitNewSession,
+  ]);
+
+  const handleRenameSession = useCallback(
+    async (targetSessionId: string, nextTitle: string) => {
+      try {
+        const { renameSession } = await import("../lib/session-actions");
+        const res = await renameSession(backend.origin, targetSessionId, nextTitle);
+        applySessionSummary(res.session);
+        useAppStore.getState().announce(`Renamed session to ${res.session.title}`);
+      } catch (err) {
+        if (err instanceof UspApiError && err.status === 401) {
+          onUnauthorized?.();
+          return;
+        }
+        noticeManager.push({
+          id: `rename-error:${targetSessionId}`,
+          message: err instanceof Error ? err.message : "Could not rename session",
+        });
+      }
+    },
+    [applySessionSummary, backend.origin, noticeManager, onUnauthorized],
+  );
+
+  const handleRestoreSession = useCallback(
+    async (targetSessionId: string) => {
+      try {
+        const { restoreSession } = await import("../lib/session-actions");
+        const res = await restoreSession(backend.origin, targetSessionId);
+        applySessionSummary(res.session);
+        useAppStore.getState().announce(`Restored session ${res.session.title}`);
+      } catch (err) {
+        if (err instanceof UspApiError && err.status === 401) {
+          onUnauthorized?.();
+          return;
+        }
+        noticeManager.push({
+          id: `restore-error:${targetSessionId}`,
+          message: err instanceof Error ? err.message : "Could not restore session",
+        });
+      }
+    },
+    [applySessionSummary, backend.origin, noticeManager, onUnauthorized],
+  );
+
+  const handleArchiveSession = useCallback(
+    async (targetSessionId: string) => {
+      try {
+        const { archiveSession } = await import("../lib/session-actions");
+        const res = await archiveSession(backend.origin, targetSessionId);
+        applySessionSummary(res.session);
+        useAppStore.getState().announce(`Archived session ${res.session.title}`);
+        noticeManager.push({
+          id: `archive:${targetSessionId}`,
+          message: `Archived "${res.session.title}"`,
+          action: {
+            label: "Undo",
+            onAction: () => {
+              void handleRestoreSession(targetSessionId);
+            },
+          },
+        });
+        if (targetSessionId === sessionId) {
+          const allSessions = Object.values(
+            useAppStore.getState().backends[backend.backendId]?.sessions ?? {},
+          );
+          const next =
+            allSessions.find((s) => s.default && !s.archived) ??
+            allSessions.find((s) => !s.archived && s.id !== targetSessionId);
+          if (next) {
+            handleSelectSession(next.id);
+          }
+        }
+      } catch (err) {
+        if (err instanceof UspApiError && err.status === 401) {
+          onUnauthorized?.();
+          return;
+        }
+        noticeManager.push({
+          id: `archive-error:${targetSessionId}`,
+          message: err instanceof Error ? err.message : "Could not archive session",
+        });
+      }
+    },
+    [
+      applySessionSummary,
+      backend.backendId,
+      backend.origin,
+      handleRestoreSession,
+      handleSelectSession,
+      noticeManager,
+      onUnauthorized,
+      sessionId,
+    ],
+  );
+
   const navProps = {
     hasMultipleSessions,
     status: backend.connectionState,
+    canCreateSession,
+    creatingSession,
+    onCreateSession: handleStartNewSession,
     artifactCount: artifacts.entries.length,
     linkCount: artifacts.links.length,
     onOpenArtifactIndex: () => artifacts.setIndexOpen(true),
     ordered: orderedSessions,
     activeSessionId: sessionId,
+    metadataVisibility,
     onSelect: handleSelectSession,
     onTogglePin: handleTogglePin,
+    canRenameSession: canRenameSessionFor,
+    canArchiveSession: canArchiveSessionFor,
+    onRenameSession: handleRenameSession,
+    onArchiveSession: handleArchiveSession,
+    onRestoreSession: handleRestoreSession,
     onOpenPalette: () => setPaletteOpen(true),
     onOpenSettings: handleOpenSettings,
   };
@@ -781,21 +1011,45 @@ export function Shell({
           </Suspense>
         ) : null}
 
-        {/* Region 3: Composer (always unlocked, single thumb-zone action button) */}
-        <Composer
-          backend={backend}
-          sessionId={sessionId}
-          isRunActive={isRunActive}
-          hiddenOnMobile={search.open}
-          replyTarget={replyTarget}
-          replyTargetSessionTitle={replyTargetSessionTitle}
-          onFocus={handleComposerFocus}
-          onClearScreen={handleClearScreen}
-          onDismissReplyTarget={handleDismissReplyTarget}
-          onMessageSent={handleMessageSent}
-          onReplySent={handleReplySent}
-          onUnauthorized={onUnauthorized}
-        />
+        {/* Region 3: Composer (always unlocked, single thumb-zone action button; archived sessions offer Restore) */}
+        {activeSession?.archived ? (
+          <footer
+            data-testid="archived-session-bar"
+            className="shrink-0 border-t border-[var(--border-subtle)] bg-[var(--surface-elevated)]"
+            style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
+          >
+            <div className="mx-auto flex w-full max-w-[var(--column-max-width)] items-center justify-between gap-3 px-3 py-2 sm:px-4">
+              <span className="truncate text-sm text-[var(--text-secondary)]">
+                Archived session
+              </span>
+              {canArchiveSessionFor(activeSession) ? (
+                <button
+                  type="button"
+                  data-testid="archived-session-restore-button"
+                  onClick={() => void handleRestoreSession(activeSession.id)}
+                  className="touch-target state-transition shrink-0 rounded-xl bg-[var(--accent)] px-4 text-sm font-semibold text-white hover:opacity-90"
+                >
+                  Restore
+                </button>
+              ) : null}
+            </div>
+          </footer>
+        ) : (
+          <Composer
+            backend={backend}
+            sessionId={sessionId}
+            isRunActive={isRunActive}
+            hiddenOnMobile={search.open}
+            replyTarget={replyTarget}
+            replyTargetSessionTitle={replyTargetSessionTitle}
+            onFocus={handleComposerFocus}
+            onClearScreen={handleClearScreen}
+            onDismissReplyTarget={handleDismissReplyTarget}
+            onMessageSent={handleMessageSent}
+            onReplySent={handleReplySent}
+            onUnauthorized={onUnauthorized}
+          />
+        )}
 
         {/* Polite live region for future approval/question announcements (`docs/design.md` §10) */}
         <div aria-live="polite" aria-atomic="true" className="sr-only">
@@ -864,6 +1118,10 @@ export function Shell({
             hasMultipleSessions={hasMultipleSessions}
             ordered={orderedSessions}
             activeSessionId={sessionId}
+            metadataVisibility={metadataVisibility}
+            canCreateSession={canCreateSession}
+            createDisabled={backend.connectionState === "unreachable" || creatingSession}
+            onCreateSession={handleStartNewSession}
             artifactCount={artifacts.entries.length}
             linkCount={artifacts.links.length}
             onOpenArtifactIndex={() => artifacts.setIndexOpen(true)}
@@ -871,6 +1129,22 @@ export function Shell({
             onOpenSettings={handleOpenSettings}
             onSelect={handleSelectSession}
             onClose={() => setPaletteOpen(false)}
+          />
+        </Suspense>
+      ) : null}
+      {newSessionOpen && createSessionSpec.spec ? (
+        <Suspense fallback={null}>
+          <NewSessionSheet
+            open={newSessionOpen}
+            spec={createSessionSpec.spec}
+            disabled={backend.connectionState === "unreachable"}
+            busy={creatingSession}
+            error={createSessionError}
+            onSubmit={handleSubmitNewSession}
+            onClose={() => {
+              setNewSessionOpen(false);
+              setCreateSessionError(null);
+            }}
           />
         </Suspense>
       ) : null}

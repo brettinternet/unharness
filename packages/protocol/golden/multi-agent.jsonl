@@ -1,0 +1,2 @@
+{"id":"ep_ma_main:1","event":"message.created","data":{"message_id":"msg_ma_main_01","role":"assistant","origin":"proactive","parts":[{"type":"text","text":"Pi session ready in acme/unharness (main). Mid-run steering and `/diff` are enabled."}],"seq":1,"ts":"2026-12-14T15:00:01.000Z"}}
+{"event":"replay.complete","data":{"last_seq":1}}

@@ -1,3 +1,10 @@
+import type {
+  AgentIdentity,
+  CommandInfo,
+  CreateSessionCapability,
+  SessionCapabilitiesOverride,
+  SessionContextEntry,
+} from "@unharness/protocol";
 import type { SessionEventLog, UspSessionHub } from "@unharness/protocol/server";
 import type { ReferenceSimulator } from "./simulator";
 import type { ReferenceStore } from "./store";
@@ -9,7 +16,95 @@ export const NAMED_SCENARIOS = [
   "proactive-briefing",
   "offline-resume",
   "wait-and-errors",
+  "multi-agent",
 ] as const;
+
+export interface MultiAgentProfile {
+  agent: AgentIdentity;
+  capabilities: SessionCapabilitiesOverride;
+  commands: readonly CommandInfo[];
+}
+
+export const MULTI_AGENT_PROFILES = {
+  pi: {
+    agent: { id: "pi", label: "Pi" },
+    capabilities: {
+      default_busy_mode: "steer",
+      steer: true,
+      follow_up: true,
+      stop: true,
+      approvals: true,
+      questions: true,
+    },
+    commands: [
+      { name: "status", description: "Show Pi session status" },
+      { name: "new", description: "Start a fresh Pi context", args_hint: "[handoff note]" },
+      { name: "diff", description: "Summarize current git diff" },
+    ],
+  },
+  claude: {
+    agent: { id: "claude", label: "Claude Code" },
+    capabilities: {
+      default_busy_mode: "follow_up",
+      steer: false,
+      follow_up: true,
+      stop: true,
+      approvals: true,
+      questions: true,
+    },
+    commands: [
+      { name: "status", description: "Show Claude Code session status" },
+      { name: "compact", description: "Compact earlier turns in this session" },
+      { name: "review", description: "Review working tree changes" },
+    ],
+  },
+} as const satisfies Record<string, MultiAgentProfile>;
+
+export const MULTI_AGENT_CREATE_CAPABILITY: CreateSessionCapability = {
+  agents: [MULTI_AGENT_PROFILES.pi.agent, MULTI_AGENT_PROFILES.claude.agent],
+  contexts: [
+    {
+      id: "unharness",
+      label: "unharness",
+      entries: [
+        { kind: "repo", value: "acme/unharness" },
+        { kind: "branch", value: "main" },
+        { kind: "host", value: "workstation.example.test" },
+      ],
+    },
+    {
+      id: "homelab",
+      label: "homelab",
+      entries: [
+        { kind: "repo", value: "acme/homelab" },
+        { kind: "branch", value: "ops" },
+        { kind: "host", value: "nas.example.test" },
+      ],
+    },
+  ],
+  allow_title: true,
+  allow_initial_message: true,
+  options: [
+    {
+      id: "model",
+      label: "Model",
+      type: "select",
+      category: "model",
+      value: "sonnet",
+      choices: [
+        { value: "sonnet", label: "Sonnet" },
+        { value: "opus", label: "Opus" },
+      ],
+    },
+    {
+      id: "fast",
+      label: "Fast mode",
+      type: "boolean",
+      category: "speed",
+      value: false,
+    },
+  ],
+};
 
 export type ScenarioName = (typeof NAMED_SCENARIOS)[number];
 
@@ -36,6 +131,12 @@ function createPersistedSession(
     title: string;
     epoch: string;
     default?: boolean;
+    archived?: boolean;
+    archivedAt?: string;
+    agent?: AgentIdentity;
+    context?: readonly SessionContextEntry[];
+    capabilities?: SessionCapabilitiesOverride;
+    commands?: readonly CommandInfo[];
   },
 ): SessionEventLog {
   const session = ctx.hub.createSession({
@@ -43,6 +144,12 @@ function createPersistedSession(
     title: options.title,
     epoch: options.epoch,
     default: options.default,
+    archived: options.archived,
+    archivedAt: options.archivedAt,
+    agent: options.agent,
+    context: options.context,
+    capabilities: options.capabilities,
+    commands: options.commands,
   });
   const summary = session.getSummary();
   ctx.store.saveSession({
@@ -50,6 +157,12 @@ function createPersistedSession(
     title: summary.title,
     status: summary.status,
     is_default: summary.default === true,
+    archived: summary.archived === true,
+    archived_at: summary.archived_at ?? null,
+    agent: summary.agent,
+    context: summary.context,
+    capabilities: summary.capabilities,
+    commands: summary.commands,
     epoch: summary.epoch,
     last_seq: summary.last_seq,
     read_seq: summary.read_seq,
@@ -824,6 +937,113 @@ async function seedWaitAndErrors(ctx: ScenarioSeedContext): Promise<void> {
   });
 }
 
+/**
+ * `multi-agent`: Deterministic multi-agent fixture with sessions from two agents
+ * (`Pi` with steer + `diff`, `Claude Code` without steer + `review`), distinct working
+ * contexts, and per-session capability and command overrides.
+ */
+async function seedMultiAgent(ctx: ScenarioSeedContext): Promise<void> {
+  const pi = MULTI_AGENT_PROFILES.pi;
+  const claude = MULTI_AGENT_PROFILES.claude;
+
+  const main = createPersistedSession(ctx, {
+    id: "main",
+    title: "Pi · unharness",
+    epoch: "ep_ma_main",
+    default: true,
+    agent: pi.agent,
+    context: [
+      { kind: "repo", value: "acme/unharness" },
+      { kind: "branch", value: "main" },
+      { kind: "host", value: "workstation.example.test" },
+    ],
+    capabilities: pi.capabilities,
+    commands: pi.commands,
+  });
+
+  ctx.simulator.appendDurable(
+    main,
+    "message.created",
+    {
+      message_id: "msg_ma_main_01",
+      role: "assistant",
+      origin: "proactive",
+      parts: [
+        {
+          type: "text",
+          text: "Pi session ready in acme/unharness (main). Mid-run steering and `/diff` are enabled.",
+        },
+      ],
+    },
+    { ts: ctx.tick() },
+  );
+  persistReadSeq(ctx, main, main.getLastSeq());
+
+  const claudeSession = createPersistedSession(ctx, {
+    id: "claude-unharness",
+    title: "Claude · unharness",
+    epoch: "ep_ma_claude",
+    agent: claude.agent,
+    context: [
+      { kind: "repo", value: "acme/unharness" },
+      { kind: "branch", value: "feat/session-lifecycle" },
+      { kind: "host", value: "workstation.example.test" },
+    ],
+    capabilities: claude.capabilities,
+    commands: claude.commands,
+  });
+
+  ctx.simulator.appendDurable(
+    claudeSession,
+    "message.created",
+    {
+      message_id: "msg_ma_claude_01",
+      role: "assistant",
+      origin: "proactive",
+      parts: [
+        {
+          type: "text",
+          text: "Claude Code session ready in acme/unharness (feat/session-lifecycle). Steering is disabled; use follow-up queuing or `/review`.",
+        },
+      ],
+    },
+    { ts: ctx.tick() },
+  );
+  persistReadSeq(ctx, claudeSession, claudeSession.getLastSeq());
+
+  const homelabSession = createPersistedSession(ctx, {
+    id: "pi-homelab",
+    title: "Pi · homelab",
+    epoch: "ep_ma_homelab",
+    agent: pi.agent,
+    context: [
+      { kind: "repo", value: "acme/homelab" },
+      { kind: "branch", value: "ops" },
+      { kind: "host", value: "nas.example.test" },
+    ],
+    capabilities: pi.capabilities,
+    commands: pi.commands,
+  });
+
+  ctx.simulator.appendDurable(
+    homelabSession,
+    "message.created",
+    {
+      message_id: "msg_ma_homelab_01",
+      role: "assistant",
+      origin: "proactive",
+      parts: [
+        {
+          type: "text",
+          text: "Pi session ready in acme/homelab (ops) on nas.example.test.",
+        },
+      ],
+    },
+    { ts: ctx.tick() },
+  );
+  persistReadSeq(ctx, homelabSession, homelabSession.getLastSeq());
+}
+
 export async function seedScenario(
   scenario: ScenarioName | undefined,
   options: {
@@ -866,6 +1086,9 @@ export async function seedScenario(
         break;
       case "wait-and-errors":
         await seedWaitAndErrors(ctx);
+        break;
+      case "multi-agent":
+        await seedMultiAgent(ctx);
         break;
       case undefined:
         await seedDefaultSession(ctx);
