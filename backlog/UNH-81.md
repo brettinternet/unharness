@@ -8,7 +8,7 @@ milestone: m7-general-client
 blocked_by: [UNH-15, UNH-69, UNH-77, UNH-78, UNH-79]
 rank: d
 created: 2026-12-17T19:47:45Z
-updated: 2026-12-17T19:47:47Z
+updated: 2026-12-17T20:41:26Z
 ---
 
 Build `packages/bridge`: a standalone CLI and daemon that exposes coding agents over USP, following the seam in `docs/architecture.md` §1 "Bridge Seam" and the contract, architecture, and security model settled in UNH-15. This item delivers the whole bridge with its first adapter, so one install covers every agent that speaks ACP and works as a home backend for someone without a personal assistant (`docs/architecture.md` §6, topology 4). Joining a personal assistant as a secondary backend follows in UNH-25.
@@ -56,3 +56,7 @@ A bridge guide (install, configure, pair, `doctor`, per-agent setup), a README s
 - [ ] Every checked acceptance criterion has --evidence naming the verification command and its result
 - [ ] No test was deleted, skipped, or weakened
 - [ ] User-visible behavior or protocol changes are reflected in README.md or docs/ in the same change
+
+## Notes
+
+Reconciled with settled UNH-15 contract (no criterion adjustments needed): implement AgentAdapter/AdapterSession, SQLite durable log + ACP v2 replayFrom / ACP v1 native_event_key deduplication, idle shutdown, crash recovery by resume, daemon + home-backend modes, doorbell policy, and content-free attention_webhook per docs/architecture.md §9, docs/protocol.md §10.1-10.2, and docs/security.md §8. Note from real-agent spike: explicitly configure safe permission mode at session start because Claude Code ACP defaulted to mode 'auto' when unconstrained.

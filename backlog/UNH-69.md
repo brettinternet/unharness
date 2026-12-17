@@ -8,7 +8,7 @@ milestone: m7-general-client
 blocked_by: [UNH-15]
 rank: a
 created: 2026-12-16T22:34:44Z
-updated: 2026-12-17T20:18:04Z
+updated: 2026-12-17T20:41:26Z
 ---
 
 When a backend hits a provider 429, a subscription-window reset (such as a multi-hour rolling quota), or a transient provider failure it is retrying, treating it as a generic run failure hides the reset time and forces manual resending. Similarly, when a coding agent in `packages/bridge` (UNH-81) is signed out or unhealthy, showing only a silent error mark in the session list leaves the user guessing why sends fail. Implement both surfaces in the reference server, conformance suite, and client against the wait and agent-health contract settled in UNH-15:
@@ -36,3 +36,5 @@ When this lands, promote `../agent` BL-54 to `todo` (`bl -C ../agent set BL-54 s
 ## Notes
 
 ACP has a Draft Quotas and Limits RFD (2026-12-07, https://agentclientprotocol.com/rfds/quotas-and-limits): `quota/status` returns pools of meters (`usedPercent`, `limit`, `remaining`, `window`, `resetsAt`), and a `Quota exceeded` error names the limit reached and when it resets. Shape `reset_at` and the reason so the bridge (UNH-15) maps that error without loss. Provider retry backoff fits the same wait state: Pi emits `auto_retry_start` (`attempt`, `maxAttempts`, `delayMs`) and `auto_retry_end`.
+
+Reconciled with settled UNH-15 contract (no criterion adjustments needed): implement Capabilities.wait_status, SessionStatus 'waiting', RunWait (kind: rate_limit|quota_reset|retry_backoff, provider, pool, bounded reason <=500 chars, reset_at, attempt/max_attempts, retry_now), non-durable run.wait.updated, POST /sessions/:id/retry, ActiveRun.wait, SessionSummary.wait, and SessionError (kind: auth_required|agent_crashed|quota_exceeded|unavailable|other, bounded message/hint <=500 chars) on SessionSummary.error per docs/protocol.md §4.4.

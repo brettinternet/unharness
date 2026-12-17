@@ -9,7 +9,7 @@ blocked_by: [UNH-15]
 related: [UNH-78, UNH-79, UNH-81]
 rank: "5"
 created: 2026-12-17T19:47:44Z
-updated: 2026-12-17T19:47:47Z
+updated: 2026-12-17T20:41:26Z
 ---
 
 `create_session` is in the contract, but `apps/web` has no way to create a session, and USP has no rename or archive at all. Both the personal agent's multi-session work (`../agent` BL-14) and the bridge's daemon mode (UNH-81) need them. Build the lifecycle once, generically, against the contract settled in UNH-15, and prove it on the reference server before either backend adopts it.
@@ -44,3 +44,7 @@ When this lands, promote `../agent` BL-14 to `todo` (`bl -C ../agent set BL-14 s
 - [ ] Every checked acceptance criterion has --evidence naming the verification command and its result
 - [ ] No test was deleted, skipped, or weakened
 - [ ] User-visible behavior or protocol changes are reflected in README.md or docs/ in the same change
+
+## Notes
+
+Reconciled with settled UNH-15 contract (no criterion adjustments needed): implement Capabilities.create_session (boolean | CreateSessionCapability with agents, contexts, allow_title, allow_initial_message, options), rename_session, archive_session, POST /sessions (agent_id, context_id, initial_message, options), PATCH /sessions/:id, POST /sessions/:id/archive (rejects default session with 409, withdraws pending attention, stops active runs), POST /sessions/:id/restore, and SessionSummary metadata/overrides (agent, context[], archived/archived_at, capabilities, commands[]) per docs/protocol.md §2.2 and §4.1.

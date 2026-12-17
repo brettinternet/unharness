@@ -8,7 +8,7 @@ milestone: m7-general-client
 blocked_by: [UNH-15, UNH-77]
 rank: "8"
 created: 2026-12-17T19:47:44Z
-updated: 2026-12-17T19:52:58Z
+updated: 2026-12-17T20:41:26Z
 ---
 
 Changing the model or reasoning effort today means typing a command such as `/think high` and remembering its arguments. Coding agents expose the same choices as structured options (ACP session config options: model, mode, thought level, speed). Give every backend one generic, compact control for them, built against the contract settled in UNH-15.
@@ -42,3 +42,7 @@ When this lands, promote `../agent` BL-55 to `todo` (`bl -C ../agent set BL-55 s
 - [ ] Every checked acceptance criterion has --evidence naming the verification command and its result
 - [ ] No test was deleted, skipped, or weakened
 - [ ] User-visible behavior or protocol changes are reflected in README.md or docs/ in the same change
+
+## Notes
+
+Reconciled with settled UNH-15 contract (no criterion adjustments needed): implement Capabilities.session_options, GET /sessions/:id/options, PUT /sessions/:id/options/:option_id (returning full updated SessionOption[]), SessionOption (select|boolean, category: model|mode|effort|speed|other, mutable_during_run), non-durable session.options.updated, SessionSnapshotEvent.options, and CreateSessionCapability.options per docs/protocol.md §4.2.

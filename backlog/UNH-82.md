@@ -8,7 +8,7 @@ milestone: m7-general-client
 blocked_by: [UNH-81]
 rank: e
 created: 2026-12-17T19:47:45Z
-updated: 2026-12-17T19:47:47Z
+updated: 2026-12-17T20:41:26Z
 ---
 
 Complete the bridge's adapter tiers (`docs/architecture.md` §1 "Bridge Seam") on the `AgentAdapter` interface from UNH-81.
@@ -52,3 +52,7 @@ The fallback for any CLI with no structured interface:
 - [ ] Every checked acceptance criterion has --evidence naming the verification command and its result
 - [ ] No test was deleted, skipped, or weakened
 - [ ] User-visible behavior or protocol changes are reflected in README.md or docs/ in the same change
+
+## Notes
+
+Reconciled with settled UNH-15 contract (no criterion adjustments needed): implement Pi RPC and text-only exec adapters on AgentAdapter per docs/protocol.md §10.3-10.4, docs/architecture.md §9, and docs/security.md §8 (Pi requires operator opt-in allow_unprompted_tools: true and sets SessionSummary.capabilities.approvals: false; exec uses shell: false operator-configured argv with prompt on stdin and bridge-side follow-up queue).

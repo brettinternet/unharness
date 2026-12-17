@@ -8,7 +8,7 @@ milestone: m7-general-client
 blocked_by: [UNH-15, UNH-77]
 rank: "9"
 created: 2026-12-17T19:47:44Z
-updated: 2026-12-17T19:47:47Z
+updated: 2026-12-17T20:41:26Z
 ---
 
 Coding agents keep a plan (a short list of steps with a status each) and revise it as they work. It is the fastest answer to "what is it doing and how far along is it", which is the Glance job in `docs/design.md` §1. USP has no place for it yet, so a bridge would have to drop it or dump it into the thread as prose. Build the plan surface against the `plan.updated` and `plan.removed` contract settled in UNH-15.
@@ -40,3 +40,7 @@ Coding agents keep a plan (a short list of steps with a status each) and revise 
 - [ ] Every checked acceptance criterion has --evidence naming the verification command and its result
 - [ ] No test was deleted, skipped, or weakened
 - [ ] User-visible behavior or protocol changes are reflected in README.md or docs/ in the same change
+
+## Notes
+
+Reconciled with settled UNH-15 contract (no criterion adjustments needed): implement Capabilities.plans, non-durable plan.updated (SessionPlan: plan_id, run_id?, title?, entries[], updated_at) and plan.removed, SessionSnapshotEvent.plan restoration, and automatic clear on run.finished for run_id-scoped plans per docs/protocol.md §4.3.
