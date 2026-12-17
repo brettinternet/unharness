@@ -1,12 +1,12 @@
 ---
 id: UNH-73
 title: Design multi-provider Live Voice architecture, USP contract, and iOS WebRTC spike
-status: draft
+status: todo
 priority: low
 labels: [protocol, security, voice, ux]
 related: [UNH-68, UNH-16]
 created: 2026-12-17T18:05:08Z
-updated: 2026-12-17T18:05:32Z
+updated: 2026-12-17T18:15:31Z
 ---
 
 Design a provider-agnostic **Live Voice** architecture for Unharness where a fast, full-duplex realtime voice model acts as the conversational front stage and delegates memory, tools, artifacts, and durable work to the backend's durable agent—similar to `pi-live-codex`, while preserving Unharness's thin client, security invariants, and existing review-first `voice_stt` dictation.

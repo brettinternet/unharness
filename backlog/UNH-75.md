@@ -1,13 +1,13 @@
 ---
 id: UNH-75
 title: Add ergonomic Live Voice PWA UX coexisting with voice_stt dictation
-status: draft
+status: todo
 priority: low
 labels: [pwa, ux, voice]
 blocked_by: [UNH-73, UNH-74]
 related: [UNH-68, UNH-16]
 created: 2026-12-17T18:05:32Z
-updated: 2026-12-17T18:05:32Z
+updated: 2026-12-17T18:15:32Z
 ---
 
 Add an ergonomic, lazy-loaded **Live Voice** experience in `apps/web` that coexists cleanly with Unharness's existing review-first `VoiceRecorder` (`voice_stt`) dictation—never replacing or degrading local transcription—and stays within the `< 150 KB` initial JS bundle budget.

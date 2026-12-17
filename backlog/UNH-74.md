@@ -1,12 +1,12 @@
 ---
 id: UNH-74
 title: Build server-side Live Voice controller, provider adapter interface, and reference-server scenario
-status: draft
+status: todo
 priority: low
 labels: [protocol, security, voice]
 blocked_by: [UNH-73]
 created: 2026-12-17T18:05:32Z
-updated: 2026-12-17T18:05:32Z
+updated: 2026-12-17T18:15:31Z
 ---
 
 Implement the reusable server-side **Live Voice** orchestration layer and multi-provider adapter seam in `@unharness/protocol/server` so any USP backend (personal assistant daemon, coding-agent bridge, or third-party server) can attach a realtime voice model to its durable agent without rewriting call state management.
