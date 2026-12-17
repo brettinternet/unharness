@@ -11,6 +11,9 @@ import {
   SendMessageResponseSchema,
   USP_BASE_PATH,
 } from "@unharness/protocol";
+import { UspApiError } from "./api-error";
+
+export { UspApiError };
 
 export type FetchLike = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
 
@@ -18,28 +21,6 @@ export type HomeInfoResult =
   | { status: "ok"; info: InfoResponse }
   | { status: "unauthorized" }
   | { status: "unreachable"; message: string };
-
-export class UspApiError extends Error {
-  readonly status: number;
-  readonly code: string;
-  readonly problem?: ProblemDetails;
-  readonly retryAfterSeconds?: number;
-
-  constructor(
-    status: number,
-    code: string,
-    message: string,
-    problem?: ProblemDetails,
-    retryAfterSeconds?: number,
-  ) {
-    super(message);
-    this.name = "UspApiError";
-    this.status = status;
-    this.code = code;
-    this.problem = problem;
-    this.retryAfterSeconds = retryAfterSeconds;
-  }
-}
 
 /** Parse an HTTP `Retry-After` header (delta-seconds or HTTP-date) into positive seconds. */
 export function parseRetryAfterSeconds(

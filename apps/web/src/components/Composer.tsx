@@ -18,7 +18,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { UspApiError } from "../lib/api";
+import { UspApiError } from "../lib/api-error";
 import {
   type ComposerAttachment,
   enqueueAttachmentWork,
@@ -27,21 +27,18 @@ import {
   validateAttachmentsLimit,
 } from "../lib/attachment-helpers";
 import { createSwipeHandlers } from "../lib/gestures";
-import { sendOrQueueMessage } from "../lib/outbox";
-import {
-  formatRecoveredQueueSummary,
-  type RecoveredQueuedMessage,
-  sendRecoveredQueuedMessages,
-  stopRunAndRecoverQueued,
-} from "../lib/queued-followups";
+import type { RecoveredQueuedMessage } from "../lib/queued-followups";
 import { savePersistedDraft } from "../lib/storage";
 import { useComposerFeatures } from "../lib/useComposerFeatures";
 import { mergeTranscriptIntoDraft } from "../lib/voice-draft";
 import { type BackendState, useAppStore } from "../state/store";
 import { ComposerActionButton } from "./ComposerActionButton";
-import { ComposerCommandPalette } from "./ComposerCommandPalette";
 import { ComposerPlusMenu } from "./ComposerPlusMenu";
 import { CloseIcon, MicIcon } from "./Icons";
+
+const ComposerCommandPalette = lazy(() =>
+  import("./ComposerCommandPalette").then((m) => ({ default: m.ComposerCommandPalette })),
+);
 
 const AttachmentChips = lazy(() =>
   import("./AttachmentChips").then((m) => ({ default: m.AttachmentChips })),
@@ -316,30 +313,34 @@ export function Composer({
       setComposerError(backend.backendId, sessionId, null);
 
       if (replyTarget) {
-        sendOrQueueMessage({
-          backendId: backend.backendId,
-          origin: backend.origin,
-          sessionId: replyTarget.session_id,
-          text,
-          attachments: protocolAttachments,
-          input: inputSource,
-          replyTo: replyTarget.question_id,
-          onUnauthorized,
+        void import("../lib/outbox").then(({ sendOrQueueMessage }) => {
+          sendOrQueueMessage({
+            backendId: backend.backendId,
+            origin: backend.origin,
+            sessionId: replyTarget.session_id,
+            text,
+            attachments: protocolAttachments,
+            input: inputSource,
+            replyTo: replyTarget.question_id,
+            onUnauthorized,
+          });
         });
         if (replyTarget.session_id === sessionId) onMessageSent?.();
         onReplySent?.(replyTarget.question_id);
         return;
       }
 
-      sendOrQueueMessage({
-        backendId: backend.backendId,
-        origin: backend.origin,
-        sessionId,
-        text,
-        attachments: protocolAttachments,
-        mode,
-        input: inputSource,
-        onUnauthorized,
+      void import("../lib/outbox").then(({ sendOrQueueMessage }) => {
+        sendOrQueueMessage({
+          backendId: backend.backendId,
+          origin: backend.origin,
+          sessionId,
+          text,
+          attachments: protocolAttachments,
+          mode,
+          input: inputSource,
+          onUnauthorized,
+        });
       });
       onMessageSent?.();
     },
@@ -382,18 +383,20 @@ export function Composer({
 
     const stopPromise =
       queuedItems.length > 0
-        ? stopRunAndRecoverQueued({
-            origin: backend.origin,
-            sessionId,
-            queuedItems,
-          }).then((result) => {
-            if (result.recovered.length > 0) {
-              setRecoveredQueuedBySession((prev) => ({
-                ...prev,
-                [sessionId]: [...(prev[sessionId] ?? []), ...result.recovered],
-              }));
-            }
-          })
+        ? import("../lib/queued-followups").then(({ stopRunAndRecoverQueued }) =>
+            stopRunAndRecoverQueued({
+              origin: backend.origin,
+              sessionId,
+              queuedItems,
+            }).then((result) => {
+              if (result.recovered.length > 0) {
+                setRecoveredQueuedBySession((prev) => ({
+                  ...prev,
+                  [sessionId]: [...(prev[sessionId] ?? []), ...result.recovered],
+                }));
+              }
+            }),
+          )
         : import("../lib/session-actions").then(({ stopSessionWork }) =>
             stopSessionWork(backend.origin, sessionId, {
               idempotency_key: generateUuidV7(),
@@ -426,18 +429,21 @@ export function Composer({
 
   const handleSendRecoveredQueued = useCallback(() => {
     if (!canSend || recoveredQueued.length === 0) return;
-    const dispatched = sendRecoveredQueuedMessages({
-      backendId: backend.backendId,
-      origin: backend.origin,
-      sessionId,
-      items: recoveredQueued,
-      canFollowUp,
-      onUnauthorized,
-    });
+    const itemsToSend = recoveredQueued;
     handleDismissRecoveredQueued();
-    if (dispatched > 0) {
-      onMessageSent?.();
-    }
+    void import("../lib/queued-followups").then(({ sendRecoveredQueuedMessages }) => {
+      const dispatched = sendRecoveredQueuedMessages({
+        backendId: backend.backendId,
+        origin: backend.origin,
+        sessionId,
+        items: itemsToSend,
+        canFollowUp,
+        onUnauthorized,
+      });
+      if (dispatched > 0) {
+        onMessageSent?.();
+      }
+    });
   }, [
     backend.backendId,
     backend.origin,
@@ -634,11 +640,13 @@ export function Composer({
         ) : null}
 
         {paletteOpen && !features.historySearchOpen ? (
-          <ComposerCommandPalette
-            commands={matchingCommands}
-            activeIndex={activeCommandIdx}
-            onSelect={(cmd) => selectCommand(cmd, "activate")}
-          />
+          <Suspense fallback={null}>
+            <ComposerCommandPalette
+              commands={matchingCommands}
+              activeIndex={activeCommandIdx}
+              onSelect={(cmd) => selectCommand(cmd, "activate")}
+            />
+          </Suspense>
         ) : null}
 
         {recoveredQueued.length > 0 ? (
@@ -649,7 +657,9 @@ export function Composer({
           >
             <span className="min-w-0 flex-1 truncate">
               <span className="font-semibold text-[var(--text-secondary)]">Queued:</span>{" "}
-              {formatRecoveredQueueSummary(recoveredQueued)}
+              {recoveredQueued.length === 1
+                ? (recoveredQueued[0]?.text ?? "")
+                : `${recoveredQueued.length} queued messages paused · ${recoveredQueued[0]?.text ?? ""}`}
             </span>
             <div className="flex shrink-0 items-center gap-1">
               {canSend ? (

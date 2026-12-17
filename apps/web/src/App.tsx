@@ -1,13 +1,12 @@
 import { lazy, Suspense, useCallback, useEffect, useRef } from "react";
 import { Shell } from "./components/Shell";
-import { fetchHomeInfo, UspApiError } from "./lib/api";
+import { UspApiError } from "./lib/api-error";
 import { hydrateDraftEdits } from "./lib/artifact-helpers";
 import { consumeOpenTargetFragment, type OpenTarget } from "./lib/open-target";
-import { flushOutboxForBackend } from "./lib/outbox";
 import { checkHomeOriginTransport, consumePairingFragment } from "./lib/pairing-boot";
 import { type AppRoute, getRouteSessionId, navigateAppRoute, parseAppRoute } from "./lib/router";
 import { consumeColdStartSnapshot, purgeBackendStorage, savePersistedBackend } from "./lib/storage";
-import { BackendStreamManager } from "./lib/stream-manager";
+import type { BackendStreamManager } from "./lib/stream-manager";
 import { toPersistedBackendRecord, useAppStore } from "./state/store";
 
 const ReplaceCredentialDialog = lazy(() =>
@@ -49,7 +48,10 @@ export function App() {
     store.setPairRetryAfterUntil(null);
 
     try {
-      const { detectDeviceName, pairHomeBackend } = await import("./lib/pairing");
+      const [{ detectDeviceName, pairHomeBackend }, { fetchHomeInfo }] = await Promise.all([
+        import("./lib/pairing"),
+        import("./lib/api"),
+      ]);
       const pairRes = await pairHomeBackend(origin, {
         code,
         deviceName: detectDeviceName(),
@@ -105,6 +107,7 @@ export function App() {
         }
       }
 
+      const { fetchHomeInfo } = await import("./lib/api");
       const infoRes = await fetchHomeInfo(origin);
 
       if (infoRes.status === "ok") {
@@ -118,7 +121,9 @@ export function App() {
         if (existing?.connectionState === "unreachable") {
           streamManagerRef.current?.reconnectNow();
         }
-        void flushOutboxForBackend(infoRes.info.backend_id, origin);
+        void import("./lib/outbox").then(({ flushOutboxForBackend }) =>
+          flushOutboxForBackend(infoRes.info.backend_id, origin),
+        );
 
         if (incomingPairCode !== null) {
           // Active credential already exists: ask for confirmation before replacing it.
@@ -285,23 +290,30 @@ export function App() {
       return;
     }
 
-    const manager = new BackendStreamManager({
-      backendId: homeBackendId,
-      origin: homeBackendOrigin,
-      auth: { mode: "cookie" },
-      onUnauthorized: () => {
-        void (async () => {
-          await purgeBackendStorage(homeBackendId);
-          useAppStore.getState().purgeBackend(homeBackendId);
-        })();
-      },
+    let disposed = false;
+    let manager: BackendStreamManager | null = null;
+
+    void import("./lib/stream-manager").then(({ BackendStreamManager: StreamManager }) => {
+      if (disposed) return;
+      manager = new StreamManager({
+        backendId: homeBackendId,
+        origin: homeBackendOrigin,
+        auth: { mode: "cookie" },
+        onUnauthorized: () => {
+          void (async () => {
+            await purgeBackendStorage(homeBackendId);
+            useAppStore.getState().purgeBackend(homeBackendId);
+          })();
+        },
+      });
+      streamManagerRef.current = manager;
+      manager.start();
     });
-    streamManagerRef.current = manager;
-    manager.start();
 
     return () => {
-      manager.close();
-      if (streamManagerRef.current === manager) {
+      disposed = true;
+      manager?.close();
+      if (manager && streamManagerRef.current === manager) {
         streamManagerRef.current = null;
       }
     };

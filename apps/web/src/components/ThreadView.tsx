@@ -17,7 +17,6 @@ import {
   useRef,
   useState,
 } from "react";
-import { editFailedOptimisticMessage, retryFailedOptimisticMessage } from "../lib/outbox";
 import {
   formatDayDividerLabel,
   getLocalDayKey,
@@ -445,22 +444,26 @@ export const ThreadView = memo(function ThreadView({
 
   const handleRetryOptimistic = useCallback(
     (idempotencyKey: string) => {
-      void retryFailedOptimisticMessage({
-        backendId,
-        origin,
-        sessionId,
-        idempotencyKey,
-        onUnauthorized,
-      });
+      void import("../lib/outbox").then(({ retryFailedOptimisticMessage }) =>
+        retryFailedOptimisticMessage({
+          backendId,
+          origin,
+          sessionId,
+          idempotencyKey,
+          onUnauthorized,
+        }),
+      );
     },
     [backendId, onUnauthorized, origin, sessionId],
   );
 
   const handleEditOptimistic = useCallback(
     (idempotencyKey: string) => {
-      if (editFailedOptimisticMessage(backendId, sessionId, idempotencyKey)) {
-        focusComposerAtEnd();
-      }
+      void import("../lib/outbox").then(({ editFailedOptimisticMessage }) => {
+        if (editFailedOptimisticMessage(backendId, sessionId, idempotencyKey)) {
+          focusComposerAtEnd();
+        }
+      });
     },
     [backendId, sessionId],
   );

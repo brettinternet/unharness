@@ -9,7 +9,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { UspApiError } from "../lib/api";
+import { UspApiError } from "../lib/api-error";
 import { clearClearedThroughSeq, getClearedThroughSeq, setClearedThroughSeq } from "../lib/clear";
 import { useAnimatedPresence } from "../lib/motion";
 import { NoticeManager } from "../lib/notices";
@@ -31,9 +31,12 @@ import { Composer } from "./Composer";
 import { EdgeNoticeToast } from "./EdgeNoticeToast";
 import { ArrowDownIcon } from "./Icons";
 import type { DrawerDragHandle } from "./SessionDrawer";
-import { SessionSidebar } from "./SessionSwitcher";
 import { ShellHeader } from "./ShellHeader";
 import { ThreadView } from "./ThreadView";
+
+const SessionSidebar = lazy(() =>
+  import("./SessionSwitcher").then((m) => ({ default: m.SessionSidebar })),
+);
 
 const SessionDrawer = lazy(() =>
   import("./SessionDrawer").then((m) => ({ default: m.SessionDrawer })),
@@ -576,7 +579,16 @@ export function Shell({
         Skip to composer
       </a>
       {sidebarOpen ? (
-        <SessionSidebar {...navProps} onCollapseSidebar={handleToggleDesktopSidebar} />
+        <Suspense
+          fallback={
+            <aside
+              aria-hidden="true"
+              className="hidden md:flex md:w-60 md:shrink-0 md:flex-col border-r border-[var(--border-subtle)] bg-[var(--surface-canvas)]"
+            />
+          }
+        >
+          <SessionSidebar {...navProps} onCollapseSidebar={handleToggleDesktopSidebar} />
+        </Suspense>
       ) : null}
 
       <div

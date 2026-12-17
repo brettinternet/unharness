@@ -1,9 +1,13 @@
 import * as z from "zod/mini";
 
-export const USP_PROTOCOL_VERSION = "usp/1" as const;
-export const USP_BASE_PATH = "/usp/v1" as const;
-
-export type UspProtocolVersion = typeof USP_PROTOCOL_VERSION;
+export {
+  formatEventId,
+  type ParsedEventId,
+  parseEventId,
+  USP_BASE_PATH,
+  USP_PROTOCOL_VERSION,
+  type UspProtocolVersion,
+} from "../event-ids";
 
 export const NonEmptyStringSchema = z.string().check(z.minLength(1));
 
@@ -25,38 +29,6 @@ export const EpochSchema = z
 export const EventIdSchema = z
   .string()
   .check(z.regex(/^[^:\s]+:[0-9]+$/, "Event ID must be formatted as <epoch>:<seq>"));
-
-export interface ParsedEventId {
-  epoch: string;
-  seq: number;
-}
-
-export function formatEventId(epoch: string, seq: number): string {
-  if (!EpochSchema.safeParse(epoch).success) {
-    throw new TypeError(`Invalid epoch: ${JSON.stringify(epoch)}`);
-  }
-  if (!Number.isSafeInteger(seq) || seq < 0) {
-    throw new TypeError(`Invalid sequence number: ${String(seq)}`);
-  }
-  return `${epoch}:${seq}`;
-}
-
-export function parseEventId(id: string): ParsedEventId | null {
-  const sep = id.indexOf(":");
-  if (sep <= 0 || sep !== id.lastIndexOf(":")) {
-    return null;
-  }
-  const epoch = id.slice(0, sep);
-  const seqStr = id.slice(sep + 1);
-  if (!/^[^:\s]+$/.test(epoch) || !/^(0|[1-9][0-9]*)$/.test(seqStr)) {
-    return null;
-  }
-  const seq = Number(seqStr);
-  if (!Number.isSafeInteger(seq)) {
-    return null;
-  }
-  return { epoch, seq };
-}
 
 /** Content-bound approval hash: `"sha256:" + 64 lowercase hex chars`. */
 export const ActionHashSchema = z

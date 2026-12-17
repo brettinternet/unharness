@@ -4,8 +4,6 @@ import {
   type StopRequest,
   type StopResponse,
 } from "@unharness/protocol";
-import { sendOrQueueMessage } from "./outbox";
-import { stopSessionWork } from "./session-actions";
 import { savePersistedDraft } from "./storage";
 
 export interface RecoveredQueuedMessage {
@@ -67,7 +65,7 @@ export async function pullQueuedFollowUpToComposer(params: {
   const trimmed = params.text.trim();
   if (!trimmed) return { pulled: false };
 
-  const stopWork = params.stopWork ?? stopSessionWork;
+  const stopWork = params.stopWork ?? (await import("./session-actions")).stopSessionWork;
   const res = await stopWork(params.origin, params.sessionId, {
     idempotency_key: generateUuidV7(),
     target_id: params.targetId,
@@ -97,7 +95,7 @@ export async function promoteQueuedFollowUpToSteer(params: {
   const trimmed = params.text.trim();
   if (!trimmed) return { promoted: false };
 
-  const stopWork = params.stopWork ?? stopSessionWork;
+  const stopWork = params.stopWork ?? (await import("./session-actions")).stopSessionWork;
   const res = await stopWork(params.origin, params.sessionId, {
     idempotency_key: generateUuidV7(),
     target_id: params.targetId,
@@ -106,7 +104,7 @@ export async function promoteQueuedFollowUpToSteer(params: {
     return { promoted: false };
   }
 
-  const sendMessage = params.sendMessage ?? sendOrQueueMessage;
+  const sendMessage = params.sendMessage ?? (await import("./outbox")).sendOrQueueMessage;
   sendMessage({
     backendId: params.backendId,
     origin: params.origin,
@@ -129,7 +127,7 @@ export async function stopRunAndRecoverQueued(params: {
   queuedItems: readonly QueuedFollowUpItem[];
   stopWork?: StopWorkFn;
 }): Promise<{ stopped: boolean; recovered: RecoveredQueuedMessage[] }> {
-  const stopWork = params.stopWork ?? stopSessionWork;
+  const stopWork = params.stopWork ?? (await import("./session-actions")).stopSessionWork;
   const recovered: RecoveredQueuedMessage[] = [];
 
   for (const item of params.queuedItems) {
@@ -162,7 +160,11 @@ export function sendRecoveredQueuedMessages(params: {
   const texts = params.items.map((item) => item.text.trim()).filter((text) => text.length > 0);
   if (texts.length === 0) return 0;
 
-  const sendMessage = params.sendMessage ?? sendOrQueueMessage;
+  const sendMessage: SendFollowUpFn =
+    params.sendMessage ??
+    ((sendParams) => {
+      void import("./outbox").then(({ sendOrQueueMessage }) => sendOrQueueMessage(sendParams));
+    });
   if (texts.length === 1 || !params.canFollowUp) {
     sendMessage({
       backendId: params.backendId,
