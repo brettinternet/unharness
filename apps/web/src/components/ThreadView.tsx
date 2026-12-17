@@ -83,6 +83,7 @@ export interface ThreadViewProps {
   session: SessionSummary | undefined;
   thread: ThreadState | undefined;
   settledResult?: SettledTimelineResult;
+  detachedHistory?: boolean;
   searchQuery?: string;
   searchTarget?: ThreadSearchTarget | null;
   pendingApprovals?: Readonly<Record<string, ApprovalRequest>>;
@@ -311,6 +312,7 @@ export const ThreadView = memo(function ThreadView({
   session,
   thread,
   settledResult: providedSettledResult,
+  detachedHistory = false,
   searchQuery = "",
   searchTarget = null,
   pendingApprovals,
@@ -353,8 +355,9 @@ export const ThreadView = memo(function ThreadView({
     [providedSettledResult, thread?.events, thread?.messageStatuses],
   );
 
-  const hasLiveDrafts = thread ? Object.keys(thread.drafts).length > 0 : false;
-  const hasLiveToolProgress = thread ? Object.keys(thread.toolProgress).length > 0 : false;
+  const hasLiveDrafts = !detachedHistory && thread ? Object.keys(thread.drafts).length > 0 : false;
+  const hasLiveToolProgress =
+    !detachedHistory && thread ? Object.keys(thread.toolProgress).length > 0 : false;
   const shouldMergeTrailingActivity =
     settledResult.trailingOpenActivity && (hasLiveDrafts || hasLiveToolProgress);
 
@@ -374,22 +377,23 @@ export const ThreadView = memo(function ThreadView({
 
   const settledRows = useMemo(
     () =>
-      clearedThroughSeq > 0
+      !detachedHistory && clearedThroughSeq > 0
         ? allSettledRows.filter((row) => row.endSeq > clearedThroughSeq)
         : allSettledRows,
-    [allSettledRows, clearedThroughSeq],
+    [allSettledRows, clearedThroughSeq, detachedHistory],
   );
 
   // 2. Build live tail (recomputed on rAF delta flushes without touching settled rows).
   const liveTail = useMemo(
     () =>
-      thread
+      !detachedHistory && thread
         ? buildLiveTail(thread.drafts, thread.toolProgress, trailingActivityForMerge)
         : { mergedActivity: null, draftRows: [] },
-    [thread, trailingActivityForMerge],
+    [detachedHistory, thread, trailingActivityForMerge],
   );
 
   const optimisticMessages = useMemo(() => {
+    if (detachedHistory) return [];
     const raw = thread?.optimisticMessages ?? [];
     if (raw.length === 0) return raw;
     const settledKeys = new Set<string>();
@@ -407,17 +411,17 @@ export const ThreadView = memo(function ThreadView({
         !settledKeys.has(opt.idempotencyKey) &&
         (opt.messageId === undefined || !settledIds.has(opt.messageId)),
     );
-  }, [settledResult.rows, thread?.optimisticMessages]);
+  }, [detachedHistory, settledResult.rows, thread?.optimisticMessages]);
 
   const activeProviderWait = useMemo(
-    () => resolveActiveProviderWait(thread, session),
-    [session, thread],
+    () => (detachedHistory ? null : resolveActiveProviderWait(thread, session)),
+    [detachedHistory, session, thread],
   );
-  const sessionError = session?.error ?? null;
+  const sessionError = detachedHistory ? null : (session?.error ?? null);
 
   const waitingRunStartedAt = useMemo(
     () =>
-      activeProviderWait !== null
+      detachedHistory || activeProviderWait !== null
         ? null
         : getWaitingRunStartedAt({
             thread,
@@ -429,6 +433,7 @@ export const ThreadView = memo(function ThreadView({
           }),
     [
       activeProviderWait,
+      detachedHistory,
       liveTail,
       openQuestions,
       pendingApprovals,
@@ -455,7 +460,7 @@ export const ThreadView = memo(function ThreadView({
     origin,
     sessionId,
     session,
-    thread,
+    thread: detachedHistory ? undefined : thread,
     allSettledRows,
     settledRows,
     hasFoldedHistory,
@@ -656,7 +661,8 @@ export const ThreadView = memo(function ThreadView({
       data-rendered-rows={renderedRowCount}
       data-window-start={effectiveStart}
       data-window-end={effectiveEnd}
-      data-has-more-history={thread?.hasMoreHistory ? "true" : "false"}
+      data-has-more-history={!detachedHistory && thread?.hasMoreHistory ? "true" : "false"}
+      data-detached-history={detachedHistory ? "true" : "false"}
       className="relative flex flex-col gap-[var(--thread-row-gap)]"
     >
       {hasFoldedHistory ? (

@@ -71,6 +71,12 @@ import {
 } from "./schemas/push";
 import { QuestionOptionSchema, QuestionRequestSchema } from "./schemas/questions";
 import {
+  SearchMatchKindSchema,
+  SearchMatchSchema,
+  SearchRequestSchema,
+  SearchResponseSchema,
+} from "./schemas/search";
+import {
   AgentIdentitySchema,
   BooleanSessionOptionSchema,
   CreateSessionCapabilitySchema,
@@ -211,6 +217,10 @@ export function generateOpenApiDocument(): JsonObject {
     ReadCursorRequest: toComponentSchema(ReadCursorRequestSchema),
     ReadCursorResponse: toComponentSchema(ReadCursorResponseSchema),
     HistoryResponse: toComponentSchema(HistoryResponseSchema),
+    SearchMatchKind: toComponentSchema(SearchMatchKindSchema),
+    SearchRequest: toComponentSchema(SearchRequestSchema),
+    SearchMatch: toComponentSchema(SearchMatchSchema),
+    SearchResponse: toComponentSchema(SearchResponseSchema),
     MessagePart: toComponentSchema(MessagePartSchema),
     Attachment: toComponentSchema(AttachmentSchema),
     ClientContext: toComponentSchema(ClientContextSchema),
@@ -586,6 +596,48 @@ export function generateOpenApiDocument(): JsonObject {
             "404": problemErrorResponse("Session not found"),
             "409": problemErrorResponse("No retryable wait active or idempotency conflict"),
             "501": problemErrorResponse("wait_status capability unsupported"),
+            ...defaultAuthErrors,
+          },
+        },
+      },
+      "/search": {
+        post: {
+          operationId: "searchBackendHistory",
+          summary:
+            "Search durable message text, artifact titles, and activity summaries across all sessions (requires search capability and read scope; query in JSON body, never in URL)",
+          requestBody: {
+            required: true,
+            content: jsonContent("SearchRequest"),
+          },
+          responses: {
+            "200": {
+              description: "Bounded plain-text search matches with cursor pagination",
+              content: jsonContent("SearchResponse"),
+            },
+            "400": problemErrorResponse("Invalid search query, limit, or cursor"),
+            "501": problemErrorResponse("search capability unsupported"),
+            ...defaultAuthErrors,
+          },
+        },
+      },
+      "/sessions/{id}/search": {
+        post: {
+          operationId: "searchSessionHistory",
+          summary:
+            "Search durable message text, artifact titles, and activity summaries within one session (requires search capability and read scope; query in JSON body, never in URL)",
+          parameters: [sessionIdParam],
+          requestBody: {
+            required: true,
+            content: jsonContent("SearchRequest"),
+          },
+          responses: {
+            "200": {
+              description: "Bounded plain-text search matches with cursor pagination",
+              content: jsonContent("SearchResponse"),
+            },
+            "400": problemErrorResponse("Invalid search query, limit, or cursor"),
+            "404": problemErrorResponse("Session not found"),
+            "501": problemErrorResponse("search capability unsupported"),
             ...defaultAuthErrors,
           },
         },

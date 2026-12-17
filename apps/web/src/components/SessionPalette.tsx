@@ -1,3 +1,4 @@
+import type { SearchMatch } from "@unharness/protocol";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useFocusTrap } from "../lib/a11y";
 import {
@@ -7,9 +8,13 @@ import {
   type SessionListItem,
   type SessionMetadataVisibility,
 } from "../lib/sessions";
+import { formatFullTimestamp } from "../lib/thread-ergonomics";
 import { isCoarsePointerDevice } from "../lib/touch-feedback";
 import { LayersIcon, PlusIcon, SearchIcon, SettingsIcon } from "./Icons";
 import { SessionStateMark } from "./SessionStateMark";
+
+const PALETTE_SEARCH_DEBOUNCE_MS = 160;
+const PALETTE_SEARCH_LIMIT = 10;
 
 /**
  * Returns `true` when opening the command palette should immediately focus the search input.
@@ -31,9 +36,12 @@ export interface SessionPaletteProps {
   onCreateSession?: () => void;
   artifactCount?: number;
   linkCount?: number;
+  canSearchBackend?: boolean;
+  origin?: string;
   onOpenArtifactIndex?: () => void;
   onOpenSearch?: () => void;
   onOpenSettings?: () => void;
+  onSelectSearchMatch?: (match: SearchMatch) => void;
   onSelect: (sessionId: string) => void;
   onClose: () => void;
 }
@@ -53,7 +61,12 @@ interface PaletteSessionItem {
   readonly item: SessionListItem;
 }
 
-type PaletteEntry = PaletteSessionItem | PaletteActionItem;
+interface PaletteSearchMatchItem {
+  readonly kind: "search_match";
+  readonly match: SearchMatch;
+}
+
+type PaletteEntry = PaletteSessionItem | PaletteActionItem | PaletteSearchMatchItem;
 
 export function SessionPalette({
   open,
@@ -66,14 +79,19 @@ export function SessionPalette({
   onCreateSession,
   artifactCount = 0,
   linkCount = 0,
+  canSearchBackend = false,
+  origin,
   onOpenArtifactIndex,
   onOpenSearch,
   onOpenSettings,
+  onSelectSearchMatch,
   onSelect,
   onClose,
 }: SessionPaletteProps) {
   const [query, setQuery] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);
+  const [searchMatches, setSearchMatches] = useState<readonly SearchMatch[]>([]);
+  const [searchLoading, setSearchLoading] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const autofocusInput = open && shouldAutofocusPaletteInput();
@@ -82,6 +100,52 @@ export function SessionPalette({
     active: open,
     initialFocus: autofocusInput ? "first" : "container",
   });
+
+  const sessionTitlesById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const item of ordered.all) {
+      map.set(item.session.id, item.session.title || item.session.id);
+    }
+    return map;
+  }, [ordered.all]);
+
+  useEffect(() => {
+    const trimmed = query.trim();
+    if (!open || !canSearchBackend || !origin || trimmed.length === 0) {
+      setSearchMatches([]);
+      setSearchLoading(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    setSearchLoading(true);
+
+    const timer = setTimeout(() => {
+      void import("../lib/session-actions")
+        .then(({ searchBackend }) =>
+          searchBackend(
+            origin,
+            { query: trimmed, limit: PALETTE_SEARCH_LIMIT },
+            { signal: controller.signal },
+          ),
+        )
+        .then((response) => {
+          if (controller.signal.aborted) return;
+          setSearchMatches(response.matches);
+          setSearchLoading(false);
+        })
+        .catch(() => {
+          if (controller.signal.aborted) return;
+          setSearchMatches([]);
+          setSearchLoading(false);
+        });
+    }, PALETTE_SEARCH_DEBOUNCE_MS);
+
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [canSearchBackend, open, origin, query]);
 
   const entries = useMemo<PaletteEntry[]>(() => {
     const q = query.trim().toLowerCase();
@@ -146,10 +210,17 @@ export function SessionPalette({
       }
     }
 
+    if (canSearchBackend && q.length > 0) {
+      for (const match of searchMatches) {
+        list.push({ kind: "search_match", match });
+      }
+    }
+
     return list;
   }, [
     artifactCount,
     canCreateSession,
+    canSearchBackend,
     createDisabled,
     hasMultipleSessions,
     linkCount,
@@ -160,6 +231,7 @@ export function SessionPalette({
     ordered.allIncludingArchived,
     ordered.archived.length,
     query,
+    searchMatches,
   ]);
 
   useEffect(() => {
@@ -197,6 +269,8 @@ export function SessionPalette({
     onClose();
     if (target.kind === "session") {
       onSelect(target.item.session.id);
+    } else if (target.kind === "search_match") {
+      onSelectSearchMatch?.(target.match);
     } else {
       target.run();
     }
@@ -262,12 +336,22 @@ export function SessionPalette({
             setQuery(event.target.value);
             setSelectedIndex(0);
           }}
-          placeholder={hasMultipleSessions ? "Switch session or jump to…" : "Jump to…"}
+          placeholder={
+            canSearchBackend
+              ? hasMultipleSessions
+                ? "Switch session, jump, or search history…"
+                : "Jump or search history…"
+              : hasMultipleSessions
+                ? "Switch session or jump to…"
+                : "Jump to…"
+          }
           className="w-full border-b border-[var(--border-subtle)] bg-transparent px-4 py-3 text-base text-[var(--text-primary)] outline-none placeholder:text-[var(--text-muted)]"
         />
         <div id="session-palette-list" role="listbox" className="max-h-72 overflow-y-auto p-1.5">
           {entries.length === 0 ? (
-            <div className="px-3 py-4 text-center text-sm text-[var(--text-muted)]">No matches</div>
+            <div className="px-3 py-4 text-center text-sm text-[var(--text-muted)]">
+              {searchLoading ? "Searching…" : "No matches"}
+            </div>
           ) : (
             entries.map((entry, idx) => {
               const isSelected = idx === selectedIndex;
@@ -325,6 +409,48 @@ export function SessionPalette({
                         {item.session.unread_count}
                       </span>
                     ) : null}
+                  </button>
+                );
+              }
+
+              if (entry.kind === "search_match") {
+                const { match } = entry;
+                const firstSearchAfterOther = idx > 0 && entries[idx - 1]?.kind !== "search_match";
+                const sessionTitle =
+                  sessionTitlesById.get(match.session_id) ??
+                  match.session_title ??
+                  match.session_id;
+                const timeLabel = formatFullTimestamp(match.ts);
+                return (
+                  <button
+                    key={`${match.session_id}:${match.seq}:${match.kind}`}
+                    type="button"
+                    role="option"
+                    aria-selected={isSelected}
+                    data-testid="palette-search-match"
+                    data-session-id={match.session_id}
+                    data-seq={match.seq}
+                    onMouseEnter={() => setSelectedIndex(idx)}
+                    onClick={() => commitSelection(idx)}
+                    className={`state-transition flex w-full flex-col gap-0.5 rounded-xl px-3 py-2 text-left ${
+                      firstSearchAfterOther
+                        ? "mt-1 border-t border-[var(--border-subtle)] pt-2"
+                        : ""
+                    } ${
+                      isSelected
+                        ? "bg-[var(--surface-subtle)] text-[var(--text-primary)]"
+                        : "text-[var(--text-secondary)]"
+                    }`}
+                  >
+                    <span className="flex w-full items-center justify-between gap-2 text-xs text-[var(--text-muted)]">
+                      <span className="truncate font-medium text-[var(--text-secondary)]">
+                        {sessionTitle}
+                      </span>
+                      {timeLabel ? <span className="shrink-0">{timeLabel}</span> : null}
+                    </span>
+                    <span className="line-clamp-2 text-sm text-[var(--text-primary)]">
+                      {match.snippet}
+                    </span>
                   </button>
                 );
               }

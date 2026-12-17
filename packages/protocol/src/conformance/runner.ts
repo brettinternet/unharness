@@ -14,6 +14,7 @@ import { runDeviceAdminChecks } from "./checks/device-admin";
 import { runMessageFeedbackCheck } from "./checks/message-feedback";
 import { runMessageChecks } from "./checks/messages";
 import { runPresenceCheck } from "./checks/presence";
+import { runSearchChecks } from "./checks/search";
 import { runSessionLifecycleChecks } from "./checks/session-lifecycle";
 import { runStreamChecks } from "./checks/streams";
 import { runWaitStatusChecks } from "./checks/wait-status";
@@ -104,6 +105,7 @@ export async function runConformanceSuite(
     await runMessageChecks(ctx);
     await runDeleteMessageCheck(ctx);
     await runMessageFeedbackCheck(ctx);
+    await runSearchChecks(ctx);
     await runPresenceCheck(ctx);
     await runWaitStatusChecks(ctx);
     await runSessionLifecycleChecks(ctx);

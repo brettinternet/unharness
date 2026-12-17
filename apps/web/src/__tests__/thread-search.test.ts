@@ -1,6 +1,15 @@
 import { describe, expect, it } from "bun:test";
-import type { DurableEventEnvelope } from "@unharness/protocol";
-import { searchTimelineRows, stepSearchIndex } from "../lib/search";
+import type { DurableEventEnvelope, SearchMatch } from "@unharness/protocol";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { ThreadSearchBar } from "../components/ThreadSearchBar";
+import {
+  findRowKeyForSearchMatch,
+  mergeSearchMatches,
+  searchTimelineRows,
+  stepSearchIndex,
+} from "../lib/search";
+import { searchBackend, searchSession } from "../lib/session-actions";
 import { buildSettledTimeline } from "../lib/timeline";
 
 const TS = "2026-12-16T00:00:00.000Z";
@@ -136,5 +145,114 @@ describe("stepSearchIndex", () => {
     expect(stepSearchIndex(0, 3, "prev")).toBe(2);
     expect(stepSearchIndex(2, 3, "next")).toBe(0);
     expect(stepSearchIndex(0, 3, "next")).toBe(1);
+  });
+});
+
+describe("server-side history search helpers", () => {
+  it("sends query strictly in POST JSON body and never in URL", async () => {
+    const calls: Array<{ url: string; method?: string; body?: string }> = [];
+    const mockFetch: typeof fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      calls.push({
+        url: String(input),
+        method: init?.method,
+        body: typeof init?.body === "string" ? init.body : undefined,
+      });
+      return new Response(JSON.stringify({ matches: [], has_more: false }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }) as typeof fetch;
+
+    await searchSession(
+      "https://agent.example.test",
+      "main",
+      { query: "private secret query", limit: 15 },
+      { fetchFn: mockFetch },
+    );
+    await searchBackend(
+      "https://agent.example.test",
+      { query: "another secret query", limit: 10 },
+      { fetchFn: mockFetch },
+    );
+
+    expect(calls).toHaveLength(2);
+    expect(calls[0]?.method).toBe("POST");
+    expect(calls[0]?.url).toBe("https://agent.example.test/usp/v1/sessions/main/search");
+    expect(calls[0]?.url).not.toContain("secret");
+    expect(JSON.parse(calls[0]?.body ?? "{}")).toEqual({
+      query: "private secret query",
+      limit: 15,
+    });
+
+    expect(calls[1]?.method).toBe("POST");
+    expect(calls[1]?.url).toBe("https://agent.example.test/usp/v1/search");
+    expect(calls[1]?.url).not.toContain("secret");
+    expect(JSON.parse(calls[1]?.body ?? "{}")).toEqual({
+      query: "another secret query",
+      limit: 10,
+    });
+  });
+
+  it("maps server matches to timeline rows and deduplicates paged matches", () => {
+    const settled = buildSettledTimeline(makeEvents());
+    expect(findRowKeyForSearchMatch(settled.rows, { seq: 5, message_id: "msg_a1" })).toBe(
+      "msg:msg_a1:5",
+    );
+    expect(findRowKeyForSearchMatch(settled.rows, { seq: 3 })).toBe("activity:2");
+    expect(findRowKeyForSearchMatch(settled.rows, { seq: 999 })).toBeNull();
+
+    const m1: SearchMatch = {
+      session_id: "main",
+      seq: 5,
+      ts: TS,
+      kind: "message",
+      message_id: "msg_a1",
+      snippet: "snippet one",
+    };
+    const m2: SearchMatch = {
+      session_id: "main",
+      seq: 1,
+      ts: TS,
+      kind: "message",
+      message_id: "msg_u1",
+      snippet: "snippet two",
+    };
+    expect(mergeSearchMatches([m1], [m1, m2])).toEqual([m1, m2]);
+  });
+
+  it("renders server snippets strictly as plain untrusted text (no HTML, no Markdown, no links)", () => {
+    const untrusted: SearchMatch = {
+      session_id: "main",
+      seq: 5,
+      ts: TS,
+      kind: "message",
+      message_id: "msg_a1",
+      snippet: "<img src=x onerror=alert(1)> [click](https://evil.example) **bold**",
+    };
+
+    const html = renderToStaticMarkup(
+      createElement(ThreadSearchBar, {
+        query: "click",
+        matchCount: 0,
+        activeIndex: -1,
+        hasMoreHistory: false,
+        loadingOlder: false,
+        focusSeq: 0,
+        canServerSearch: true,
+        serverMatches: [untrusted],
+        serverResultsExpanded: true,
+        onQueryChange: () => {},
+        onPrev: () => {},
+        onNext: () => {},
+        onLoadOlder: () => {},
+        onClose: () => {},
+      }),
+    );
+
+    expect(html).not.toContain("<img");
+    expect(html).not.toContain("<a ");
+    expect(html).not.toContain("<strong>");
+    expect(html).toContain("&lt;img src=x onerror=alert(1)&gt;");
+    expect(html).toContain("[click](https://evil.example) **bold**");
   });
 });

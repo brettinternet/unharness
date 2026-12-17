@@ -13,6 +13,9 @@ import {
   type RetryWaitRequest,
   type RetryWaitResponse,
   RetryWaitResponseSchema,
+  type SearchRequest,
+  type SearchResponse,
+  SearchResponseSchema,
   type StopRequest,
   type StopResponse,
   StopResponseSchema,
@@ -325,4 +328,63 @@ export async function restoreSession(
     throw new UspApiError(502, "invalid_response", "Invalid restore session payload from backend");
   }
   return parsed.data;
+}
+
+async function postSearchRequest(
+  origin: string,
+  path: string,
+  request: SearchRequest,
+  options: { signal?: AbortSignal; fetchFn?: FetchLike } = {},
+): Promise<SearchResponse> {
+  const fetchFn = options.fetchFn ?? fetch;
+  const url = buildHomeEndpoint(origin, path);
+  const response = await fetchFn(url, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "application/json",
+    },
+    body: JSON.stringify(request),
+    signal: options.signal,
+  });
+
+  if (!response.ok) {
+    const problem = await readProblem(response);
+    throw new UspApiError(
+      response.status,
+      problem?.code ?? "search_failed",
+      problem?.detail ?? problem?.title ?? `Search failed (HTTP ${response.status})`,
+      problem,
+    );
+  }
+
+  const json: unknown = await response.json();
+  const parsed = SearchResponseSchema.safeParse(json);
+  if (!parsed.success) {
+    throw new UspApiError(502, "invalid_response", "Invalid /search payload from backend");
+  }
+  return parsed.data;
+}
+
+export async function searchSession(
+  origin: string,
+  sessionId: string,
+  request: SearchRequest,
+  options: { signal?: AbortSignal; fetchFn?: FetchLike } = {},
+): Promise<SearchResponse> {
+  return postSearchRequest(
+    origin,
+    `/sessions/${encodeURIComponent(sessionId)}/search`,
+    request,
+    options,
+  );
+}
+
+export async function searchBackend(
+  origin: string,
+  request: SearchRequest,
+  options: { signal?: AbortSignal; fetchFn?: FetchLike } = {},
+): Promise<SearchResponse> {
+  return postSearchRequest(origin, "/search", request, options);
 }

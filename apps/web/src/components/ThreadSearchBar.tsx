@@ -1,4 +1,6 @@
+import type { SearchMatch } from "@unharness/protocol";
 import { useEffect, useRef } from "react";
+import { formatFullTimestamp } from "../lib/thread-ergonomics";
 import { ChevronDownIcon, ChevronUpIcon, CloseIcon, SearchIcon } from "./Icons";
 
 export interface ThreadSearchBarProps {
@@ -9,10 +11,20 @@ export interface ThreadSearchBarProps {
   loadingOlder: boolean;
   focusSeq: number;
   suspendGlobalEscape?: boolean;
+  canServerSearch?: boolean;
+  serverMatches?: readonly SearchMatch[];
+  serverHasMore?: boolean;
+  serverLoading?: boolean;
+  serverLoadingMore?: boolean;
+  serverResultsExpanded?: boolean;
+  jumpingToMatch?: boolean;
   onQueryChange: (query: string) => void;
   onPrev: () => void;
   onNext: () => void;
   onLoadOlder: () => void;
+  onSelectServerMatch?: (match: SearchMatch) => void;
+  onLoadMoreServerMatches?: () => void;
+  onToggleServerResults?: (expanded: boolean) => void;
   onClose: () => void;
 }
 
@@ -24,10 +36,20 @@ export function ThreadSearchBar({
   loadingOlder,
   focusSeq,
   suspendGlobalEscape = false,
+  canServerSearch = false,
+  serverMatches = [],
+  serverHasMore = false,
+  serverLoading = false,
+  serverLoadingMore = false,
+  serverResultsExpanded = false,
+  jumpingToMatch = false,
   onQueryChange,
   onPrev,
   onNext,
   onLoadOlder,
+  onSelectServerMatch,
+  onLoadMoreServerMatches,
+  onToggleServerResults,
   onClose,
 }: ThreadSearchBarProps) {
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -62,6 +84,12 @@ export function ThreadSearchBar({
       ? `${activeIndex + 1} / ${matchCount}`
       : "0 / 0";
 
+  const showServerResults =
+    canServerSearch &&
+    hasQuery &&
+    serverResultsExpanded &&
+    (serverLoading || serverMatches.length > 0);
+
   return (
     <search
       aria-label="Search thread"
@@ -78,6 +106,11 @@ export function ThreadSearchBar({
             aria-label="Search in thread"
             placeholder="Search…"
             value={query}
+            onFocus={() => {
+              if (canServerSearch && hasQuery && serverMatches.length > 0) {
+                onToggleServerResults?.(true);
+              }
+            }}
             onChange={(event) => onQueryChange(event.target.value)}
             onKeyDown={(event) => {
               if (event.key === "Escape") {
@@ -109,6 +142,19 @@ export function ThreadSearchBar({
             </span>
           ) : null}
         </div>
+
+        {canServerSearch && hasQuery && serverMatches.length > 0 && !serverResultsExpanded ? (
+          <button
+            type="button"
+            data-testid="thread-search-server-toggle"
+            aria-label="Show history matches"
+            onClick={() => onToggleServerResults?.(true)}
+            className="touch-target state-transition shrink-0 rounded-xl px-2.5 text-xs font-medium text-[var(--accent)] hover:bg-[var(--accent-subtle)]"
+          >
+            {serverMatches.length}
+            {serverHasMore ? "+" : ""}
+          </button>
+        ) : null}
 
         {hasQuery && hasMoreHistory ? (
           <button
@@ -155,6 +201,59 @@ export function ThreadSearchBar({
           <CloseIcon size={18} />
         </button>
       </div>
+
+      {showServerResults ? (
+        <div
+          data-testid="thread-search-server-results"
+          className="mx-auto max-h-60 w-full max-w-[var(--column-max-width)] overflow-y-auto border-t border-[var(--border-subtle)] px-3 py-1.5 sm:px-4"
+        >
+          {serverLoading && serverMatches.length === 0 ? (
+            <div className="px-2 py-2 text-xs text-[var(--text-muted)]">Searching…</div>
+          ) : (
+            <div
+              role="listbox"
+              aria-label="History search matches"
+              className="flex flex-col gap-0.5"
+            >
+              {serverMatches.map((match) => {
+                const timeLabel = formatFullTimestamp(match.ts);
+                return (
+                  <button
+                    key={`${match.session_id}:${match.seq}:${match.kind}`}
+                    type="button"
+                    role="option"
+                    aria-selected={false}
+                    disabled={jumpingToMatch}
+                    data-testid="thread-search-server-match"
+                    data-seq={match.seq}
+                    data-kind={match.kind}
+                    onClick={() => onSelectServerMatch?.(match)}
+                    className="state-transition flex w-full flex-col gap-0.5 rounded-xl px-2.5 py-2 text-left hover:bg-[var(--surface-subtle)] disabled:opacity-60"
+                  >
+                    <span className="line-clamp-2 text-sm text-[var(--text-primary)]">
+                      {match.snippet}
+                    </span>
+                    {timeLabel ? (
+                      <span className="text-xs text-[var(--text-muted)]">{timeLabel}</span>
+                    ) : null}
+                  </button>
+                );
+              })}
+              {serverHasMore && onLoadMoreServerMatches ? (
+                <button
+                  type="button"
+                  data-testid="thread-search-server-load-more"
+                  disabled={serverLoadingMore}
+                  onClick={onLoadMoreServerMatches}
+                  className="touch-target state-transition mt-1 w-full rounded-xl py-1.5 text-center text-xs font-medium text-[var(--accent)] hover:bg-[var(--accent-subtle)] disabled:opacity-50"
+                >
+                  {serverLoadingMore ? "…" : "Load more"}
+                </button>
+              ) : null}
+            </div>
+          )}
+        </div>
+      ) : null}
     </search>
   );
 }

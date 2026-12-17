@@ -933,6 +933,164 @@
         }
       }
     },
+    "/search": {
+      "post": {
+        "operationId": "searchBackendHistory",
+        "summary": "Search durable message text, artifact titles, and activity summaries across all sessions (requires search capability and read scope; query in JSON body, never in URL)",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SearchRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Bounded plain-text search matches with cursor pagination",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SearchResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid search query, limit, or cursor",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden (missing required scope)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "search capability unsupported",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/sessions/{id}/search": {
+      "post": {
+        "operationId": "searchSessionHistory",
+        "summary": "Search durable message text, artifact titles, and activity summaries within one session (requires search capability and read scope; query in JSON body, never in URL)",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Opaque session identifier",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SearchRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Bounded plain-text search matches with cursor pagination",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SearchResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid search query, limit, or cursor",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden (missing required scope)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Session not found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "search capability unsupported",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/attention": {
       "get": {
         "operationId": "getAttention",
@@ -3494,6 +3652,9 @@
           "device_admin": {
             "type": "boolean"
           },
+          "search": {
+            "type": "boolean"
+          },
           "live_voice": {
             "anyOf": [
               {
@@ -3912,6 +4073,9 @@
             "type": "boolean"
           },
           "message_feedback": {
+            "type": "boolean"
+          },
+          "search": {
             "type": "boolean"
           },
           "session_options": {
@@ -4893,6 +5057,9 @@
               "device_admin": {
                 "type": "boolean"
               },
+              "search": {
+                "type": "boolean"
+              },
               "live_voice": {
                 "anyOf": [
                   {
@@ -5696,6 +5863,9 @@
               "message_feedback": {
                 "type": "boolean"
               },
+              "search": {
+                "type": "boolean"
+              },
               "session_options": {
                 "type": "boolean"
               },
@@ -5999,6 +6169,9 @@
                       "type": "boolean"
                     },
                     "message_feedback": {
+                      "type": "boolean"
+                    },
+                    "search": {
                       "type": "boolean"
                     },
                     "session_options": {
@@ -6357,6 +6530,9 @@
                   "message_feedback": {
                     "type": "boolean"
                   },
+                  "search": {
+                    "type": "boolean"
+                  },
                   "session_options": {
                     "type": "boolean"
                   },
@@ -6680,6 +6856,9 @@
                   "message_feedback": {
                     "type": "boolean"
                   },
+                  "search": {
+                    "type": "boolean"
+                  },
                   "session_options": {
                     "type": "boolean"
                   },
@@ -6987,6 +7166,9 @@
                     "type": "boolean"
                   },
                   "message_feedback": {
+                    "type": "boolean"
+                  },
+                  "search": {
                     "type": "boolean"
                   },
                   "session_options": {
@@ -8616,6 +8798,175 @@
         },
         "required": [
           "events",
+          "has_more"
+        ],
+        "additionalProperties": {}
+      },
+      "SearchMatchKind": {
+        "type": "string",
+        "enum": [
+          "message",
+          "artifact",
+          "activity"
+        ]
+      },
+      "SearchRequest": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50
+          },
+          "cursor": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "additionalProperties": {}
+      },
+      "SearchMatch": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "session_title": {
+            "type": "string"
+          },
+          "seq": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "ts": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "message",
+              "artifact",
+              "activity"
+            ]
+          },
+          "message_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "user",
+              "assistant",
+              "system"
+            ]
+          },
+          "artifact_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "snippet": {
+            "type": "string",
+            "maxLength": 300
+          }
+        },
+        "required": [
+          "session_id",
+          "seq",
+          "ts",
+          "kind",
+          "snippet"
+        ],
+        "additionalProperties": {}
+      },
+      "SearchResponse": {
+        "type": "object",
+        "properties": {
+          "matches": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "session_id": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "session_title": {
+                  "type": "string"
+                },
+                "seq": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+                },
+                "ts": {
+                  "type": "string",
+                  "format": "date-time",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "message",
+                    "artifact",
+                    "activity"
+                  ]
+                },
+                "message_id": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "role": {
+                  "type": "string",
+                  "enum": [
+                    "user",
+                    "assistant",
+                    "system"
+                  ]
+                },
+                "artifact_id": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "snippet": {
+                  "type": "string",
+                  "maxLength": 300
+                }
+              },
+              "required": [
+                "session_id",
+                "seq",
+                "ts",
+                "kind",
+                "snippet"
+              ],
+              "additionalProperties": {}
+            }
+          },
+          "has_more": {
+            "type": "boolean"
+          },
+          "next_cursor": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          }
+        },
+        "required": [
+          "matches",
           "has_more"
         ],
         "additionalProperties": {}
@@ -14089,6 +14440,9 @@
                   "message_feedback": {
                     "type": "boolean"
                   },
+                  "search": {
+                    "type": "boolean"
+                  },
                   "session_options": {
                     "type": "boolean"
                   },
@@ -16067,6 +16421,9 @@
               "message_feedback": {
                 "type": "boolean"
               },
+              "search": {
+                "type": "boolean"
+              },
               "session_options": {
                 "type": "boolean"
               },
@@ -16370,6 +16727,9 @@
                       "type": "boolean"
                     },
                     "message_feedback": {
+                      "type": "boolean"
+                    },
+                    "search": {
                       "type": "boolean"
                     },
                     "session_options": {

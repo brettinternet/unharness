@@ -1,3 +1,4 @@
+import type { SearchMatch } from "@unharness/protocol";
 import type { ArtifactRef, TimelineRow } from "./timeline";
 
 export type ThreadSearchMatchSource = "text" | "artifact" | "activity" | "card";
@@ -167,4 +168,47 @@ export function stepSearchIndex(
     return direction === "prev" ? total - 1 : 0;
   }
   return direction === "prev" ? (currentIndex - 1 + total) % total : (currentIndex + 1) % total;
+}
+
+/**
+ * Locate the settled timeline row key corresponding to a server `SearchMatch` (`message_id`
+ * takes precedence over `seq` range).
+ */
+export function findRowKeyForSearchMatch(
+  rows: readonly TimelineRow[],
+  match: { seq: number; message_id?: string },
+): string | null {
+  if (match.message_id) {
+    for (const row of rows) {
+      if (row.kind === "message" && row.messageId === match.message_id) {
+        return row.key;
+      }
+    }
+  }
+  for (const row of rows) {
+    if (row.startSeq <= match.seq && match.seq <= row.endSeq) {
+      return row.key;
+    }
+  }
+  return null;
+}
+
+/**
+ * Append paginated server `SearchMatch` items while deduplicating by `(session_id, seq, kind)`.
+ */
+export function mergeSearchMatches(
+  existing: readonly SearchMatch[],
+  incoming: readonly SearchMatch[],
+): SearchMatch[] {
+  if (incoming.length === 0) return [...existing];
+  const seen = new Set(existing.map((m) => `${m.session_id}:${m.seq}:${m.kind}`));
+  const merged = [...existing];
+  for (const match of incoming) {
+    const key = `${match.session_id}:${match.seq}:${match.kind}`;
+    if (!seen.has(key)) {
+      seen.add(key);
+      merged.push(match);
+    }
+  }
+  return merged;
 }

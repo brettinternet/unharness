@@ -207,4 +207,195 @@ describe("E2E: in-thread content search", () => {
       },
     );
   }, 30000);
+
+  test("server-side history search in long-thread finds match older than loaded history without unbounded paging, keeps query out of URLs, renders plain-text snippets, and supports Cmd+K cross-session search", async () => {
+    await withScenario(
+      browser,
+      {
+        scenario: "long-thread",
+        viewport: { width: 1100, height: 760 },
+      },
+      async ({ server, page }) => {
+        await page.waitForFunction(
+          () =>
+            Number(
+              document.querySelector<HTMLElement>('[data-testid="thread-items"]')?.dataset
+                .eventCount ?? 0,
+            ) >= 100,
+          { timeout: 15000 },
+        );
+
+        const requestUrls: string[] = [];
+        let historyRequestCount = 0;
+        page.on("request", (req) => {
+          const url = req.url();
+          requestUrls.push(url);
+          if (url.includes("/history")) {
+            historyRequestCount += 1;
+          }
+        });
+
+        // Open thread search and query a match at the beginning of the 2,000-event long-thread.
+        const modifier = process.platform === "darwin" ? "Meta" : "Control";
+        await page.keyboard.press(`${modifier}+KeyF`);
+        const searchInput = page.locator('[data-testid="thread-search-input"]');
+        await searchInput.waitFor({ state: "visible" });
+        await searchInput.fill("item #5");
+
+        const serverMatch = page.locator('[data-testid="thread-search-server-match"]').first();
+        await serverMatch.waitFor({ state: "visible", timeout: 10000 });
+        await serverMatch.click();
+
+        // Jumps to the older match via one bounded around-seq history fetch without unbounded paging.
+        const historyBanner = page.locator('[data-testid="history-window-banner"]');
+        await historyBanner.waitFor({ state: "visible", timeout: 10000 });
+        expect(historyRequestCount).toBe(1);
+
+        const jumpedRowText = await page.evaluate(() => {
+          const active = document.querySelector<HTMLElement>('[data-search-match="active"]');
+          return active?.textContent ?? "";
+        });
+        expect(jumpedRowText.toLowerCase()).toContain("item #5");
+
+        // Returning to latest exits the detached historical window cleanly.
+        await page.locator('[data-testid="history-window-return"]').click();
+        await historyBanner.waitFor({ state: "hidden" });
+
+        // Close thread search before testing Cmd+K cross-session search.
+        await page.keyboard.press("Escape");
+        await page.locator('[data-testid="thread-search-bar"]').waitFor({ state: "hidden" });
+
+        // Seed a second session with untrusted Markdown/HTML-like text.
+        const token = await mintBearerToken(server);
+        const createRes = await fetch(`${server.url}/usp/v1/sessions`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+          body: JSON.stringify({ idempotency_key: Bun.randomUUIDv7(), title: "Ops Archive" }),
+        });
+        expect(createRes.status).toBe(201);
+        const created = (await createRes.json()) as { session: { id: string } };
+        const opsSession = server.hub.getSession(created.session.id);
+        if (!opsSession) throw new Error("Expected ops session");
+        server.simulator.appendDurable(opsSession, "message.created", {
+          message_id: "msg_ops_cross_1",
+          role: "assistant",
+          origin: "user",
+          parts: [
+            {
+              type: "text",
+              text: "Cross-session probe: <b>raw</b> [evil](https://evil.example) nebulaCrossProbe",
+            },
+          ],
+        });
+
+        // Open Cmd+K, search across sessions, verify plain-text snippet, and jump to that session.
+        await page.keyboard.press(`${modifier}+KeyK`);
+        const paletteInput = page.locator('[data-testid="session-palette-input"]');
+        await paletteInput.waitFor({ state: "visible" });
+        await paletteInput.fill("nebulaCrossProbe");
+
+        const paletteMatch = page.locator('[data-testid="palette-search-match"]').first();
+        await paletteMatch.waitFor({ state: "visible", timeout: 10000 });
+
+        // Verify snippet is plain untrusted text: zero <a> or <b> tags inside the match button.
+        const snippetSafety = await paletteMatch.evaluate((el) => ({
+          hasAnchor: el.querySelector("a") !== null,
+          hasBold: el.querySelector("b") !== null,
+          text: el.textContent ?? "",
+        }));
+        expect(snippetSafety.hasAnchor).toBe(false);
+        expect(snippetSafety.hasBold).toBe(false);
+        expect(snippetSafety.text).toContain("<b>raw</b>");
+        expect(snippetSafety.text).toContain("[evil](https://evil.example)");
+
+        await paletteMatch.click();
+        await page.waitForFunction(
+          () =>
+            (document.querySelector('[data-region="thread"]')?.textContent ?? "").includes(
+              "nebulaCrossProbe",
+            ),
+          { timeout: 10000 },
+        );
+
+        // Query text must NEVER appear in any request URL.
+        for (const reqUrl of requestUrls) {
+          expect(reqUrl.toLowerCase()).not.toContain("item%20%235");
+          expect(reqUrl.toLowerCase()).not.toContain("nebulacrossprobe");
+        }
+      },
+    );
+  }, 30000);
+
+  test("server-side search falls back to plain-text snippet outside log retention and stays local when capability is absent", async () => {
+    // 1. Outside USP log retention -> in-place plain-text snippet fallback
+    await withScenario(
+      browser,
+      {
+        scenario: "long-thread",
+        viewport: { width: 1100, height: 760 },
+        serverOptions: { maxRetainedEvents: 100 },
+      },
+      async ({ page }) => {
+        await page.waitForFunction(
+          () =>
+            Number(
+              document.querySelector<HTMLElement>('[data-testid="thread-items"]')?.dataset
+                .eventCount ?? 0,
+            ) >= 100,
+          { timeout: 15000 },
+        );
+
+        const modifier = process.platform === "darwin" ? "Meta" : "Control";
+        await page.keyboard.press(`${modifier}+KeyF`);
+        await page.locator('[data-testid="thread-search-input"]').fill("item #5");
+
+        const serverMatch = page.locator('[data-testid="thread-search-server-match"]').first();
+        await serverMatch.waitFor({ state: "visible", timeout: 10000 });
+        await serverMatch.click();
+
+        const fallback = page.locator('[data-testid="search-snippet-fallback"]');
+        await fallback.waitFor({ state: "visible", timeout: 10000 });
+        expect((await fallback.textContent())?.toLowerCase() ?? "").toContain("item #5");
+
+        await page.locator('[data-testid="search-snippet-fallback-close"]').click();
+        await fallback.waitFor({ state: "hidden" });
+      },
+    );
+
+    // 2. Without search capability -> no /search calls and no server results tray
+    await withScenario(
+      browser,
+      {
+        scenario: "long-thread",
+        viewport: { width: 1100, height: 760 },
+        serverOptions: { search: false },
+      },
+      async ({ page }) => {
+        await page.waitForFunction(
+          () =>
+            Number(
+              document.querySelector<HTMLElement>('[data-testid="thread-items"]')?.dataset
+                .eventCount ?? 0,
+            ) >= 100,
+          { timeout: 15000 },
+        );
+
+        let searchRequests = 0;
+        page.on("request", (req) => {
+          const url = req.url();
+          if (url.includes("/usp/v1/") && url.includes("/search")) {
+            searchRequests += 1;
+          }
+        });
+
+        const modifier = process.platform === "darwin" ? "Meta" : "Control";
+        await page.keyboard.press(`${modifier}+KeyF`);
+        await page.locator('[data-testid="thread-search-input"]').fill("item #5");
+        await page.waitForTimeout(350);
+
+        expect(searchRequests).toBe(0);
+        expect(await page.locator('[data-testid="thread-search-server-results"]').count()).toBe(0);
+      },
+    );
+  }, 30000);
 });
