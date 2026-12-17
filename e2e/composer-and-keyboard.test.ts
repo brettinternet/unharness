@@ -30,18 +30,26 @@ describe("E2E: modern composer, + menu, and mobile keyboard pinning", () => {
       },
       async ({ server, page }) => {
         const action = page.locator('[data-testid="composer-action-button"]');
+        const card = page.locator('[data-testid="composer-card"]');
         const input = page.locator("#composer-input");
         const plus = page.locator('[data-testid="composer-plus-button"]');
         const menu = page.locator('[role="menu"]');
         const mic = page.locator('[data-testid="voice-record-button"]');
 
-        // Idle: textarea mounted, no action button.
+        // Idle: textarea mounted, no action button, compact pill.
         expect(await input.count()).toBe(1);
         expect(await action.count()).toBe(0);
+        expect(await card.getAttribute("data-expanded")).toBe("false");
+        const idleCardBox = await card.boundingBox();
 
-        // + menu opens with items, Esc closes it, outside press closes it.
+        // + menu opens with items without expanding the empty pill; Esc and outside press close it.
         await plus.click();
         await menu.waitFor({ state: "visible" });
+        expect(await card.getAttribute("data-expanded")).toBe("false");
+        const menuOpenCardBox = await card.boundingBox();
+        expect(
+          idleCardBox && menuOpenCardBox && menuOpenCardBox.height === idleCardBox.height,
+        ).toBe(true);
         expect(await page.locator('[data-testid="attach-camera-button"]').isVisible()).toBe(true);
         expect(await page.locator('[data-testid="attach-file-button"]').isVisible()).toBe(true);
         await page.keyboard.press("Escape");

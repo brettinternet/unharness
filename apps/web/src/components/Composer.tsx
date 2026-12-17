@@ -555,13 +555,7 @@ export function Composer({
   const showStop = !hasContent && isRunActive && canStop;
   const showAction = hasContent || showStop;
   const expanded =
-    focused ||
-    hasContent ||
-    isRunActive ||
-    voiceActive ||
-    menuOpen ||
-    features.historySearchOpen ||
-    showStop;
+    focused || hasContent || isRunActive || voiceActive || features.historySearchOpen || showStop;
 
   const plusCls = expanded ? "col-start-1 row-start-2" : "col-start-1 row-start-1 md:row-start-2";
   const inputCls = expanded
