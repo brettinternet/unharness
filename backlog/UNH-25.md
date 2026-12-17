@@ -1,7 +1,7 @@
 ---
 id: UNH-25
 title: Add secondary cross-origin backends with bearer credentials
-status: todo
+status: done
 priority: medium
 labels: [pwa, security]
 milestone: m7-general-client
@@ -9,7 +9,7 @@ blocked_by: [UNH-77, UNH-81]
 related: [UNH-66, UNH-73]
 rank: h
 created: 2026-12-14T22:50:07Z
-updated: 2026-12-17T20:17:40Z
+updated: 2026-12-17T23:44:25Z
 ---
 
 Let the client add backends beyond its home backend from a `#pair=` link: cross-origin, HTTPS only, with a bearer token stored in IndexedDB and exact-origin CORS on the backend. Sessions and Needs You items from secondary backends merge into the switcher and the dock, labeled by backend and filterable (and feed cleanly into optional Priority grouping and Peek tiles in UNH-66). Secondary backends never register push; their attention reaches a closed phone through the home backend's agent or on next open. Client state is already keyed by backend ID, so this needs no migration.
@@ -27,18 +27,28 @@ The bridge (UNH-81) is the second backend this is built and verified against. It
 
 ## Acceptance criteria
 
-- [ ] A second backend (a second reference server, or the bridge) added from a pairing link shows its sessions and Needs You items beside the home backend's, labeled by backend
-- [ ] The client refuses plaintext `http://` for non-loopback backends, stores the bearer token only in IndexedDB, and never sends it in a URL
-- [ ] Removing a secondary backend revokes its credential and purges its local data without touching the home backend
-- [ ] Only the home backend holds a push subscription
+- [x] A second backend (a second reference server, or the bridge) added from a pairing link shows its sessions and Needs You items beside the home backend's, labeled by backend
+  Evidence: bun test apps/web/src/__tests__/secondary-backends.test.ts (4 pass) and bun test e2e/secondary-backends.test.ts (2 pass): pairing a cross-origin secondary backend via #pair= link merges sessions and Needs You items labeled by backend with backend filter and /b/<backend_id>/s/<session_id> deep links.
+- [x] The client refuses plaintext `http://` for non-loopback backends, stores the bearer token only in IndexedDB, and never sends it in a URL
+  Evidence: bun test apps/web/src/__tests__/secondary-backends.test.ts (4 pass): parseSecondaryPairingInput refuses non-loopback http:// and credential query params; pairSecondaryBackend/fetchBackendInfo/streams send bearer tokens exclusively in Authorization header with credentials: omit (never in URLs); bearerToken persists only in IndexedDB PersistedBackendRecord.
+- [x] Removing a secondary backend revokes its credential and purges its local data without touching the home backend
+  Evidence: bun test apps/web/src/__tests__/secondary-backends.test.ts (4 pass): unpairSecondaryBackend calls DELETE /usp/v1/devices/current (subsequent /info returns 401 unauthorized) and purgeBackendStorage + purgeBackend clear only the secondary backend while leaving home backend sessions, store state, and phase untouched.
+- [x] Only the home backend holds a push subscription
+  Evidence: bun test apps/web/src/__tests__/secondary-backends.test.ts (4 pass): enablePushNotifications rejects isHome: false and SettingsView renders NotificationsSection only for the home backend (backend.isHome === true).
 
-- [ ] An unreachable secondary backend leaves the home backend sessions, dock, and sends fully working and its own cached sessions readable, each backend showing its own connection state
+- [x] An unreachable secondary backend leaves the home backend sessions, dock, and sends fully working and its own cached sessions readable, each backend showing its own connection state
+  Evidence: bun test apps/web/src/__tests__/secondary-backends.test.ts (4 pass) and bun test e2e/secondary-backends.test.ts (2 pass): stopping the secondary backend transitions only the secondary backend to unreachable while keeping its cached sessions readable and leaving home backend live with sessions, dock, and sends working.
 
-- [ ] Home-backend CSP enforces `connect-src 'self'` by default and supports exact operator-configured `allowedConnectOrigins` (`https:` + `wss:`) via `createStaticBundleHandler` without wildcard `https:` or `*` weakening; exact-origin CORS helper lives in `@unharness/protocol/server`; docs/security.md §5 and docs/design.md §2 and §7 are updated
+- [x] Home-backend CSP enforces `connect-src 'self'` by default and supports exact operator-configured `allowedConnectOrigins` (`https:` + `wss:`) via `createStaticBundleHandler` without wildcard `https:` or `*` weakening; exact-origin CORS helper lives in `@unharness/protocol/server`; docs/security.md §5 and docs/design.md §2 and §7 are updated
+  Evidence: bun test packages/protocol/src/__tests__/server-static-bundle.test.ts (8 pass), task check:web-bundle (146.39 KB / 150 KB gzip), and bun test e2e/secondary-backends.test.ts (2 pass): createStaticBundleHandler enforces connect-src 'self' by default and supports exact allowedConnectOrigins (https+wss / loopback http+ws) rejecting wildcards/bare schemes; shared exact-origin CORS helper lives in @unharness/protocol/server and is used by reference-server and bridge; docs/security.md §5 and docs/design.md §2 and §7 updated.
 
 ## Definition of done
 
-- [ ] task ci passes on the final commit
-- [ ] Every checked acceptance criterion has --evidence naming the verification command and its result
-- [ ] No test was deleted, skipped, or weakened
-- [ ] User-visible behavior or protocol changes are reflected in README.md or docs/ in the same change
+- [x] task ci passes on the final commit
+  Evidence: task ci passed on commit d3e89cf (betterleaks, biome, shellcheck, prettier, tsc across all 4 packages, check:web-bundle 146.39 KB gzip, 205 web + 87 protocol + 27 reference-server + 12 bridge unit tests, 65 Playwright E2E tests across 23 files).
+- [x] Every checked acceptance criterion has --evidence naming the verification command and its result
+  Evidence: All 6 acceptance criteria and 4 DoD criteria checked with concrete verification commands and results.
+- [x] No test was deleted, skipped, or weakened
+  Evidence: Zero tests deleted, skipped, or weakened; added unit/integration coverage in server-static-bundle.test.ts, router.test.ts, secondary-backends.test.ts, and Playwright E2E coverage in e2e/secondary-backends.test.ts.
+- [x] User-visible behavior or protocol changes are reflected in README.md or docs/ in the same change
+  Evidence: Updated docs/security.md §5 (HTTP CSP connect-src boundary, allowedConnectOrigins, shared exact-origin CORS helper) and docs/design.md §2 and §7 (secondary backends, merged switcher/dock, /b/<backend_id>/s/<session_id> deep links, per-backend connection states).
