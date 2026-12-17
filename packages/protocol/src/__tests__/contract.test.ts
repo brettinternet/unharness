@@ -39,7 +39,7 @@ describe("USP generated JSON Schema and OpenAPI 3.2 contract", () => {
     }
   });
 
-  test("generates OpenAPI 3.2.0 covering all USP endpoints and 28 per-event JSON Schemas", () => {
+  test("generates OpenAPI 3.2.0 covering all USP endpoints and 32 per-event JSON Schemas", () => {
     const openapi = generateOpenApiDocument() as {
       openapi: string;
       jsonSchemaDialect: string;
@@ -67,13 +67,19 @@ describe("USP generated JSON Schema and OpenAPI 3.2 contract", () => {
       "/sessions/{id}/history",
       "/sessions/{id}/messages",
       "/sessions/{id}/messages/{message_id}",
+      "/sessions/{id}/messages/{message_id}/feedback",
       "/sessions/{id}/read",
       "/sessions/{id}/stop",
+      "/sessions/{id}/live/calls",
+      "/sessions/{id}/live/calls/{call_id}",
+      "/sessions/{id}/live/calls/{call_id}/context",
+      "/sessions/{id}/live/calls/{call_id}/audio",
       "/approvals/resolve",
       "/artifacts/{id}",
       "/transcribe",
       "/push/subscriptions",
       "/push/subscriptions/{id}",
+      "/presence",
     ];
     for (const path of expectedPaths) {
       expect(openapi.paths[path]).toBeDefined();

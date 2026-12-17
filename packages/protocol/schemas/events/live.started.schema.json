@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://unharness.dev/schemas/usp/v1/events/live.started.schema.json",
+  "title": "live.started",
+  "type": "object",
+  "properties": {
+    "call_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "device_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "transport": {
+      "type": "string",
+      "enum": [
+        "webrtc",
+        "websocket"
+      ]
+    },
+    "voice": {
+      "type": "string",
+      "minLength": 1
+    }
+  },
+  "required": [
+    "call_id",
+    "device_id",
+    "transport"
+  ],
+  "additionalProperties": {}
+}

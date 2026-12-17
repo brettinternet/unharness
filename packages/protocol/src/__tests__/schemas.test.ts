@@ -6,11 +6,16 @@ import {
   AttentionResponseSchema,
   CARD_ARTIFACT_MIME_TYPE,
   CardArtifactSchema,
+  CreateLiveCallRequestSchema,
+  CreateLiveCallResponseSchema,
   CreateSessionRequestSchema,
   DeclarativePushMessageSchema,
   formatEventId,
   HistoryResponseSchema,
   InfoResponseSchema,
+  LIVE_VOICE_CHANNEL,
+  LiveAudioClientFrameSchema,
+  LiveAudioServerFrameSchema,
   PairRequestSchema,
   PairResponseSchema,
   ProblemDetailsSchema,
@@ -33,6 +38,8 @@ import {
   SessionSnapshotEventSchema,
   SessionSummarySchema,
   SetSessionOptionRequestSchema,
+  StageLiveCallContextRequestSchema,
+  StageLiveCallContextResponseSchema,
   StopRequestSchema,
   UpdateSessionRequestSchema,
   USP_PROTOCOL_VERSION,
@@ -501,7 +508,7 @@ describe("USP SSE events: durable vs live, unknown tolerance, and strict known v
       expect(sessionUpdated.value.durable).toBe(false);
     }
 
-    expect(Object.keys(ALL_EVENT_SCHEMAS).length).toBe(28);
+    expect(Object.keys(ALL_EVENT_SCHEMAS).length).toBe(32);
 
     const messageDeleted = parseSessionStreamEvent("message.deleted", {
       seq: 15,
@@ -935,5 +942,242 @@ describe("multi-agent session model (additive, capability-gated)", () => {
         },
       }).success,
     ).toBe(false);
+  });
+});
+
+describe("Live Voice additive usp/1 contract schemas", () => {
+  const VALID_TICKET = "A".repeat(43);
+
+  test("validates GET /info live_voice capability negotiation alongside voice_stt", () => {
+    expect(
+      InfoResponseSchema.safeParse({
+        protocol: USP_PROTOCOL_VERSION,
+        backend_id: "acme-personal",
+        display_name: "Personal Assistant",
+        scopes: ["read", "send", "approve"],
+        capabilities: {
+          voice_stt: true,
+          live_voice: {
+            transports: ["websocket", "webrtc"],
+            voices: [
+              { id: "ash", label: "Ash" },
+              { id: "coral", label: "Coral" },
+            ],
+            default_voice: "ash",
+            context_staging: true,
+          },
+        },
+      }).success,
+    ).toBe(true);
+
+    // live_voice: false and omitted live_voice remain valid for existing backends
+    expect(
+      InfoResponseSchema.safeParse({
+        protocol: USP_PROTOCOL_VERSION,
+        backend_id: "acme-personal",
+        display_name: "Personal Assistant",
+        scopes: ["read", "send"],
+        capabilities: { voice_stt: true, live_voice: false },
+      }).success,
+    ).toBe(true);
+
+    // Empty transports array is rejected
+    expect(
+      InfoResponseSchema.safeParse({
+        protocol: USP_PROTOCOL_VERSION,
+        backend_id: "acme-personal",
+        display_name: "Personal Assistant",
+        scopes: ["read", "send"],
+        capabilities: { live_voice: { transports: [] } },
+      }).success,
+    ).toBe(false);
+  });
+
+  test("validates call lifecycle requests/responses for webrtc and websocket transports", () => {
+    // WebRTC create requires sdp_offer
+    expect(
+      CreateLiveCallRequestSchema.safeParse({
+        idempotency_key: VALID_UUID_V7,
+        transport: "webrtc",
+        voice: "ash",
+        sdp_offer: "v=0\r\no=- 1 2 IN IP4 127.0.0.1\r\n",
+      }).success,
+    ).toBe(true);
+    expect(
+      CreateLiveCallRequestSchema.safeParse({
+        idempotency_key: VALID_UUID_V7,
+        transport: "webrtc",
+      }).success,
+    ).toBe(false);
+
+    expect(
+      CreateLiveCallResponseSchema.safeParse({
+        call_id: "call_01",
+        transport: "webrtc",
+        sdp_answer: "v=0\r\no=- 2 2 IN IP4 127.0.0.1\r\n",
+        expires_at: VALID_TS,
+      }).success,
+    ).toBe(true);
+
+    // WebSocket create returns single-use 256-bit audio_ticket and PCM16 framing
+    expect(
+      CreateLiveCallRequestSchema.safeParse({
+        idempotency_key: VALID_UUID_V7,
+        transport: "websocket",
+      }).success,
+    ).toBe(true);
+
+    expect(
+      CreateLiveCallResponseSchema.safeParse({
+        call_id: "call_02",
+        transport: "websocket",
+        audio_path: "/usp/v1/sessions/main/live/calls/call_02/audio",
+        audio_ticket: VALID_TICKET,
+        sample_rate: 24000,
+        encoding: "pcm16",
+        expires_at: VALID_TS,
+      }).success,
+    ).toBe(true);
+
+    // Rejects short audio_ticket (< 256 bits)
+    expect(
+      CreateLiveCallResponseSchema.safeParse({
+        call_id: "call_02",
+        transport: "websocket",
+        audio_path: "/usp/v1/sessions/main/live/calls/call_02/audio",
+        audio_ticket: "too-short",
+        sample_rate: 24000,
+        encoding: "pcm16",
+      }).success,
+    ).toBe(false);
+  });
+
+  test("validates silent context staging and rejects empty payloads", () => {
+    expect(
+      StageLiveCallContextRequestSchema.safeParse({
+        idempotency_key: VALID_UUID_V7,
+        text: "Reference invoice #42",
+      }).success,
+    ).toBe(true);
+
+    expect(
+      StageLiveCallContextRequestSchema.safeParse({
+        idempotency_key: VALID_UUID_V7,
+        attachments: [{ name: "photo.jpg", mime_type: "image/jpeg", data: "YWJj" }],
+      }).success,
+    ).toBe(true);
+
+    expect(
+      StageLiveCallContextRequestSchema.safeParse({
+        idempotency_key: VALID_UUID_V7,
+        text: "   ",
+      }).success,
+    ).toBe(false);
+
+    expect(
+      StageLiveCallContextResponseSchema.safeParse({
+        staged_id: "stg_01",
+        call_id: "call_01",
+      }).success,
+    ).toBe(true);
+  });
+
+  test("validates WebSocket audio control frames for auth, mute, flush, ping, ready, pong, and error", () => {
+    expect(
+      LiveAudioClientFrameSchema.safeParse({ type: "auth", ticket: VALID_TICKET }).success,
+    ).toBe(true);
+    expect(LiveAudioClientFrameSchema.safeParse({ type: "auth", ticket: "short" }).success).toBe(
+      false,
+    );
+    expect(LiveAudioClientFrameSchema.safeParse({ type: "mute", muted: true }).success).toBe(true);
+    expect(LiveAudioClientFrameSchema.safeParse({ type: "flush" }).success).toBe(true);
+    expect(LiveAudioClientFrameSchema.safeParse({ type: "ping", ts: VALID_TS }).success).toBe(true);
+
+    expect(
+      LiveAudioServerFrameSchema.safeParse({
+        type: "ready",
+        call_id: "call_02",
+        sample_rate: 24000,
+        encoding: "pcm16",
+      }).success,
+    ).toBe(true);
+    expect(LiveAudioServerFrameSchema.safeParse({ type: "flush" }).success).toBe(true);
+    expect(LiveAudioServerFrameSchema.safeParse({ type: "pong", ts: VALID_TS }).success).toBe(true);
+    expect(
+      LiveAudioServerFrameSchema.safeParse({
+        type: "error",
+        code: "unauthorized",
+        message: "Ticket expired",
+      }).success,
+    ).toBe(true);
+  });
+
+  test("validates ephemeral live.* SSE events as non-durable and durable live_voice trace messages", () => {
+    const liveEvents = [
+      [
+        "live.started",
+        { call_id: "call_01", device_id: "dev_phone", transport: "websocket", voice: "ash" },
+      ],
+      [
+        "live.transcript",
+        {
+          call_id: "call_01",
+          role: "user",
+          text: "Check my calendar for tomorrow",
+          finalized: true,
+          turn_id: "turn_01",
+        },
+      ],
+      [
+        "live.status",
+        {
+          call_id: "call_01",
+          phase: "delegating",
+          queued_delegations: 1,
+          active_background_count: 1,
+          muted: false,
+        },
+      ],
+      ["live.ended", { call_id: "call_01", reason: "transferred" }],
+    ] as const;
+
+    for (const [event, data] of liveEvents) {
+      const parsed = parseSessionStreamEvent(event, data);
+      expect(parsed.ok).toBe(true);
+      if (parsed.ok) {
+        expect(parsed.value.known).toBe(true);
+        expect(parsed.value.durable).toBe(false);
+      }
+    }
+
+    // Durable trace: delegated turn with channel: "live_voice" and call-end system transcript artifact
+    const delegatedTurn = parseSessionStreamEvent("message.created", {
+      seq: 50,
+      ts: VALID_TS,
+      message_id: "msg_lv_1",
+      role: "user",
+      origin: "user",
+      channel: LIVE_VOICE_CHANNEL,
+      disposition: "started",
+      parts: [{ type: "text", text: "Check tomorrow's calendar for conflicts." }],
+    });
+    expect(delegatedTurn.ok).toBe(true);
+    if (delegatedTurn.ok) {
+      expect(delegatedTurn.value.durable).toBe(true);
+    }
+
+    const callEndTranscript = parseSessionStreamEvent("message.created", {
+      seq: 51,
+      ts: VALID_TS,
+      message_id: "msg_lv_end",
+      role: "system",
+      origin: "user",
+      channel: LIVE_VOICE_CHANNEL,
+      parts: [{ type: "artifact", artifact_id: "art_transcript_01" }],
+    });
+    expect(callEndTranscript.ok).toBe(true);
+    if (callEndTranscript.ok) {
+      expect(callEndTranscript.value.durable).toBe(true);
+    }
   });
 });

@@ -51,10 +51,10 @@ Design lineage:
   validation on the server to prevent same-site CSRF across sibling hosts (such as `*.ts.net`). A
   credential acts only within its scopes (§2.1); anything else returns `403 forbidden`.
 - **Idempotency:** Requests that create effects (`messages`, `stop`, `approvals/resolve`, session
-  creation) carry an `idempotency_key` (UUIDv7), scoped per `(device_id, route)`. A retry with the
-  same key and payload returns the original result (reusing a key with a different payload returns
-  `409 invalid_request`), so mobile reconnects never duplicate messages or approvals.
-  `POST /push/subscriptions` is idempotent by `(device_id, endpoint)`.
+  creation, live call creation, live context staging) carry an `idempotency_key` (UUIDv7), scoped
+  per `(device_id, route)`. A retry with the same key and payload returns the original result
+  (reusing a key with a different payload returns `409 invalid_request`), so mobile reconnects never
+  duplicate messages or approvals. `POST /push/subscriptions` is idempotent by `(device_id, endpoint)`.
 - **Errors:** RFC 9457 Problem Details (`application/problem+json`) with a stable `code`:
   `unauthorized`, `forbidden`, `not_found`, `invalid_request`, `pairing_invalid`, `run_active`,
   `question_closed`, `capability_unsupported`, `payload_too_large`, `rate_limited`.
@@ -87,6 +87,10 @@ Design lineage:
 | `PUT /sessions/:id/options/:option_id`            | `session_options`  | Set a session option and receive the full updated options list         |
 | `POST /sessions/:id/retry`                        | `wait_status`      | Retry an active retryable provider wait immediately                    |
 | `POST /sessions/:id/stop`                         | `stop`             | Stop the active run, a subagent or tool, or a queued message           |
+| `POST /sessions/:id/live/calls`                   | `live_voice`       | Start or transfer a full-duplex Live Voice call (`webrtc`/`websocket`) |
+| `POST /sessions/:id/live/calls/:call_id/context`  | `live_voice`       | Stage silent notes or attachments for the next spoken delegation       |
+| `DELETE /sessions/:id/live/calls/:call_id`        | `live_voice`       | End an active Live Voice call and append its transcript artifact       |
+| `WS /sessions/:id/live/calls/:call_id/audio`      | `live_voice`       | Full-duplex WebSocket PCM16 audio + JSON control (`websocket` mode)    |
 | `POST /approvals/resolve`                         | `approvals`        | Resolve one or more approvals with echoed `action_hash`                |
 | `GET /artifacts/:id`                              | `artifacts`        | Fetch a full artifact body (ETag, size bounds)                         |
 | `POST /transcribe`                                | `voice_stt`        | Upload recorded audio, receive a transcript                            |
@@ -127,6 +131,12 @@ Backends declare what they support; the client hides controls for anything absen
         "voice_stt": true,
         "delete_message": true,
         "message_feedback": true,
+        "live_voice": {
+            "transports": ["websocket", "webrtc"],
+            "voices": [{ "id": "ash", "label": "Ash" }],
+            "default_voice": "ash",
+            "context_staging": true
+        },
         "push": { "vapid_public_key": "BExamplePublicKey...", "sealed_previews": true }
     }
 }
@@ -204,9 +214,12 @@ approve an action.
 | `send`    | Messages (including question answers and commands), stop, retry, transcription, session create/rename/archive/restore, opts |
 | `approve` | `POST /approvals/resolve`                                                                                                   |
 
-`DELETE /sessions/:id/messages/:message_id` requires **both** `read` and `send` scopes so an
-interactive user credential can remove messages while a `send`-only Shortcut token cannot wipe
-thread history. `GET /info` and `DELETE /devices/current` accept any valid credential.
+`DELETE /sessions/:id/messages/:message_id` and all Live Voice HTTP endpoints
+(`POST /sessions/:id/live/calls`, `POST /sessions/:id/live/calls/:call_id/context`,
+`DELETE /sessions/:id/live/calls/:call_id`) require **both** `read` and `send` scopes so an
+interactive user credential can manage threads and calls while a `send`-only Shortcut token cannot
+wipe thread history or hijack a call. `GET /info` and `DELETE /devices/current` accept any valid
+credential.
 
 ### 2.2 Session Index
 
@@ -295,7 +308,8 @@ reused sequence numbers.
 2. The server replays durable events after `seq`. If the header is absent, from another epoch, ahead
    of the log, or older than retention, the server sends `session.snapshot` instead.
 3. For every assistant message still streaming, the server sends `message.partial` with the content
-   so far, and for every running tool its latest `tool.progress`.
+   so far, and for every running tool its latest `tool.progress`. If a Live Voice call is currently
+   active on the session, the server also sends `live.started` and the latest `live.status`.
 4. The server sends `replay.complete` (`{"last_seq": N}`); everything after is live. The stream
    stays open for client-initiated runs **and** server-originated events (schedules, alerts,
    finished background work, resolutions from other devices).
@@ -348,6 +362,10 @@ replayed):
 | `text.delta`              | `run_id`, `message_id`, `delta`                                                                                                                                                                                                                                                 |
 | `thinking.delta`          | `run_id`, `message_id`, `delta`                                                                                                                                                                                                                                                 |
 | `tool.progress`           | `tool_call_id`, `text`, `run_id?`                                                                                                                                                                                                                                               |
+| `live.started`            | `call_id`, `device_id`, `transport` (`webrtc\|websocket`), `voice?`                                                                                                                                                                                                             |
+| `live.transcript`         | `call_id`, `role` (`user\|assistant`), `text`, `finalized`, `turn_id`                                                                                                                                                                                                           |
+| `live.status`             | `call_id`, `phase` (`connecting\|listening\|thinking\|speaking\|delegating\|paused`), `queued_delegations`, `active_background_count`, `muted?`                                                                                                                                 |
+| `live.ended`              | `call_id`, `reason` (`ended\|transferred\|idle_timeout\|max_duration\|disconnected\|error`), `error?`                                                                                                                                                                           |
 | `replay.complete`         | `last_seq`                                                                                                                                                                                                                                                                      |
 
 Because `session.snapshot` is synthesized on connect as of `last_seq` and `session.updated` carries
@@ -897,3 +915,111 @@ over strict LF-only JSONL.
 | Bridge-side follow-up queue                        | `follow_up: true`, `steer: false` (queued messages start next process after exit)                | Lossless |
 | Tool calls, approvals, questions, options, plans   | Not supported (`approvals: false`, `questions: false`, `session_options: false`, `plans: false`) | Unmapped |
 | Conversation memory                                | Whatever the configured command maintains itself (e.g. a resume flag in operator config)         | Lossy    |
+
+## 11. Live Voice
+
+Live Voice lets a fast, full-duplex realtime voice model front the durable agent while keeping
+provider credentials, prompts, sideband control, and agent orchestration strictly on the backend.
+It is additive and coexists with review-first `voice_stt` dictation (§8): backends that omit
+`capabilities.live_voice` or set it to `false` are unaffected.
+
+### Capability Negotiation
+
+`GET /info` advertises `capabilities.live_voice` when enabled:
+
+```json
+{
+    "transports": ["websocket", "webrtc"],
+    "voices": [
+        { "id": "ash", "label": "Ash" },
+        { "id": "coral", "label": "Coral" }
+    ],
+    "default_voice": "ash",
+    "context_staging": true
+}
+```
+
+- `transports` lists only the transports the operator enabled (`"websocket"` and/or `"webrtc"`, at
+  least one). A backend MUST advertise `"webrtc"` only when its operator explicitly opted into
+  classical DTLS-SRTP/ICE media (`docs/security.md` §9).
+- `voices` and `default_voice` are optional operator-configured voice choices.
+- `context_staging: true` enables `POST /sessions/:id/live/calls/:call_id/context`.
+
+### Call Lifecycle & Single-Call Transfer
+
+All Live Voice HTTP routes require both `read` and `send` scopes plus exact `Origin` /
+`Sec-Fetch-Site: same-origin` validation on cookie auth, and return `501 capability_unsupported`
+when `live_voice` or the requested transport is disabled.
+
+- **`POST /sessions/:id/live/calls`** (requires `idempotency_key`): starts or transfers a call on
+  session `:id` and returns `201 Created`.
+    - For `transport: "webrtc"`, the request carries `{ idempotency_key, transport: "webrtc",
+voice?, sdp_offer }` and returns `{ call_id, transport: "webrtc", sdp_answer, expires_at? }`.
+      Media flows directly between the browser and the provider while the backend brokers SDP and
+      holds the provider sideband.
+    - For `transport: "websocket"`, the request carries `{ idempotency_key, transport: "websocket",
+voice? }` and returns `{ call_id, transport: "websocket", audio_path, audio_ticket,
+sample_rate, encoding, expires_at? }`. The backend relays audio between the same-origin
+      WebSocket and the provider (or a self-hosted model).
+- **Single call per session with transfer:** A session holds at most one active call. Starting a
+  new call while another device holds one ends the previous call with ephemeral `live.ended`
+  (`reason: "transferred"`), closes its provider connection, and moves the controller's bounded
+  conversational memory to the new call.
+- **`DELETE /sessions/:id/live/calls/:call_id`** closes the provider session, releases the
+  single-call lock, emits `live.ended` (`reason: "ended"`), appends the call-end transcript
+  artifact, and returns `204 No Content` (idempotent if already ended).
+
+### WebSocket Authentication & Audio Framing (`transport: "websocket"`)
+
+Browsers cannot attach an `Authorization` header to `new WebSocket(...)`, and credentials MUST
+NEVER appear in URLs:
+
+1. `POST /sessions/:id/live/calls` mints a single-use 256-bit random `audio_ticket` (43-character
+   unpadded base64url), stored on the server only as `SHA-256(audio_ticket)` and expiring within
+   30 seconds.
+2. The client opens `WS /usp/v1/sessions/:id/live/calls/:call_id/audio` (same-origin `wss:`). The
+   server validates exact `Origin` on the HTTP Upgrade request and fails closed with `403` on
+   mismatch or omission.
+3. Immediately after open, the client sends the ticket as the first JSON text frame:
+   `{"type": "auth", "ticket": "<audio_ticket>"}`. The server verifies the ticket in constant time,
+   consumes it atomically once, and replies with
+   `{"type": "ready", "call_id": "...", "sample_rate": 24000, "encoding": "pcm16"}`. If no valid
+   `auth` frame arrives within 5 seconds (or the ticket is invalid, expired, or reused), the server
+   closes the socket with code `4401`. This flow is identical for cookie and bearer credentials, so
+   secondary backends reuse it unchanged.
+
+Once authenticated, the WebSocket carries:
+
+- **Binary frames:** mono little-endian signed 16-bit PCM (`pcm16`) at the negotiated `sample_rate`
+  in both directions.
+- **JSON text frames (control):**
+    - Client -> server: `{"type": "auth", "ticket": "..."}`, `{"type": "mute", "muted": true|false}`,
+      `{"type": "flush"}` (barge-in: interrupts assistant audio), `{"type": "ping", "ts"?: "..."}`.
+    - Server -> client: `{"type": "ready", "call_id": "...", "sample_rate": 24000, "encoding": "pcm16"}`,
+      `{"type": "flush"}` (drop queued client playback buffers immediately),
+      `{"type": "pong", "ts"?: "..."}`, `{"type": "error", "code": "...", "message": "..."}`.
+
+### Silent Context Staging
+
+`POST /sessions/:id/live/calls/:call_id/context` (gated by `context_staging: true`, requires
+`idempotency_key`, `text` and/or `attachments` bounded by `max_attachment_bytes`) stages reference
+notes or images for the next spoken delegation without starting an agent turn or interrupting the
+call. It returns `202 Accepted` with `{"staged_id": "...", "call_id": "..."}`.
+
+### Ephemeral `live.*` Events & Durable Trace
+
+- **Ephemeral session SSE events (`GET /sessions/:id/events`):** `live.started`, `live.transcript`,
+  `live.status`, and `live.ended` carry no `seq` or SSE `id` and are never persisted or replayed.
+  Rapid conversational chatter stays out of the durable timeline. On connect or resume, if a call
+  is active, the server re-sends `live.started` and the latest `live.status` before
+  `replay.complete` so every device mirrors who holds the call.
+- **Required durable trace:**
+    - Every delegated or steering turn submitted by the voice model appends an ordinary durable
+      `message.created` with `role: "user"`, `origin: "user"`, `channel: "live_voice"`, and the
+      delegated task as its text part, so the thread records why the agent acted and clients label
+      the bubble as spoken. (The controller also passes the user's verbatim finalized transcript to
+      the backend for provenance.)
+    - Ending a call creates a Markdown transcript artifact (`kind: "markdown"`,
+      `mime_type: "text/markdown"`, titled with the call's duration, emitting `artifact.created`)
+      and appends one durable `message.created` (`role: "system"`, `origin: "user"`,
+      `channel: "live_voice"`) with an `artifact` part referencing it.

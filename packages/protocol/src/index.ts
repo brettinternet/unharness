@@ -19,6 +19,7 @@ export * from "./schemas/artifacts";
 export * from "./schemas/common";
 export * from "./schemas/events";
 export * from "./schemas/info";
+export * from "./schemas/live-voice";
 export * from "./schemas/messages";
 export * from "./schemas/pairing";
 export * from "./schemas/push";

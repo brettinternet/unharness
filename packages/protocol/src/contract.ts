@@ -31,6 +31,16 @@ import {
   PushCapabilitySchema,
 } from "./schemas/info";
 import {
+  CreateLiveCallRequestSchema,
+  CreateLiveCallResponseSchema,
+  LiveAudioClientFrameSchema,
+  LiveAudioServerFrameSchema,
+  LiveVoiceCapabilitySchema,
+  LiveVoiceVoiceSchema,
+  StageLiveCallContextRequestSchema,
+  StageLiveCallContextResponseSchema,
+} from "./schemas/live-voice";
+import {
   AttachmentSchema,
   ClientContextSchema,
   MessageFeedbackRequestSchema,
@@ -149,6 +159,8 @@ export function generateOpenApiDocument(): JsonObject {
   const componentSchemas: Record<string, JsonObject> = {
     ProblemDetails: toComponentSchema(ProblemDetailsSchema),
     CommandInfo: toComponentSchema(CommandInfoSchema),
+    LiveVoiceVoice: toComponentSchema(LiveVoiceVoiceSchema),
+    LiveVoiceCapability: toComponentSchema(LiveVoiceCapabilitySchema),
     PushCapability: toComponentSchema(PushCapabilitySchema),
     Capabilities: toComponentSchema(CapabilitiesSchema),
     CreateSessionCapability: toComponentSchema(CreateSessionCapabilitySchema),
@@ -169,6 +181,12 @@ export function generateOpenApiDocument(): JsonObject {
     RetryWaitResponse: toComponentSchema(RetryWaitResponseSchema),
     SessionError: toComponentSchema(SessionErrorSchema),
     InfoResponse: toComponentSchema(InfoResponseSchema),
+    CreateLiveCallRequest: toComponentSchema(CreateLiveCallRequestSchema),
+    CreateLiveCallResponse: toComponentSchema(CreateLiveCallResponseSchema),
+    StageLiveCallContextRequest: toComponentSchema(StageLiveCallContextRequestSchema),
+    StageLiveCallContextResponse: toComponentSchema(StageLiveCallContextResponseSchema),
+    LiveAudioClientFrame: toComponentSchema(LiveAudioClientFrameSchema),
+    LiveAudioServerFrame: toComponentSchema(LiveAudioServerFrameSchema),
     PairRequest: toComponentSchema(PairRequestSchema),
     PairResponse: toComponentSchema(PairResponseSchema),
     SessionSummary: toComponentSchema(SessionSummarySchema),
@@ -269,6 +287,14 @@ export function generateOpenApiDocument(): JsonObject {
     in: "path",
     required: true,
     description: "Opaque session identifier",
+    schema: { type: "string", minLength: 1 },
+  };
+
+  const liveCallIdParam: JsonObject = {
+    name: "call_id",
+    in: "path",
+    required: true,
+    description: "Opaque live voice call identifier",
     schema: { type: "string", minLength: 1 },
   };
 
@@ -725,6 +751,86 @@ export function generateOpenApiDocument(): JsonObject {
             "409": problemErrorResponse("Idempotency conflict"),
             "501": problemErrorResponse("Stop target unsupported"),
             ...defaultAuthErrors,
+          },
+        },
+      },
+      "/sessions/{id}/live/calls": {
+        post: {
+          operationId: "createLiveCall",
+          summary:
+            "Start or transfer a Live Voice call on a session (requires live_voice capability and read + send scopes)",
+          parameters: [sessionIdParam],
+          requestBody: {
+            required: true,
+            content: jsonContent("CreateLiveCallRequest"),
+          },
+          responses: {
+            "201": {
+              description:
+                "Live Voice call established (returns SDP answer for webrtc or single-use audio_ticket for websocket)",
+              content: jsonContent("CreateLiveCallResponse"),
+            },
+            "400": problemErrorResponse("Invalid live call request or malformed SDP offer"),
+            "404": problemErrorResponse("Session not found"),
+            "409": problemErrorResponse("Idempotency key reused with different payload"),
+            "501": problemErrorResponse("live_voice capability or requested transport unsupported"),
+            ...defaultAuthErrors,
+          },
+        },
+      },
+      "/sessions/{id}/live/calls/{call_id}/context": {
+        post: {
+          operationId: "stageLiveCallContext",
+          summary:
+            "Stage silent reference context (notes or attachments) for the next spoken delegation without starting a turn",
+          parameters: [sessionIdParam, liveCallIdParam],
+          requestBody: {
+            required: true,
+            content: jsonContent("StageLiveCallContextRequest"),
+          },
+          responses: {
+            "202": {
+              description: "Silent context staged for the active live call",
+              content: jsonContent("StageLiveCallContextResponse"),
+            },
+            "400": problemErrorResponse("Invalid context payload"),
+            "404": problemErrorResponse("Session or active live call not found"),
+            "409": problemErrorResponse("Idempotency key reused with different payload"),
+            "413": problemErrorResponse("Attachment or request payload too large"),
+            "501": problemErrorResponse("live_voice or context_staging capability unsupported"),
+            ...defaultAuthErrors,
+          },
+        },
+      },
+      "/sessions/{id}/live/calls/{call_id}": {
+        delete: {
+          operationId: "endLiveCall",
+          summary:
+            "End an active Live Voice call, close the provider session, release the lock, and append the transcript artifact",
+          parameters: [sessionIdParam, liveCallIdParam],
+          responses: {
+            "204": { description: "Live Voice call ended (idempotent if already ended)" },
+            "404": problemErrorResponse("Session not found"),
+            "501": problemErrorResponse("live_voice capability unsupported"),
+            ...defaultAuthErrors,
+          },
+        },
+      },
+      "/sessions/{id}/live/calls/{call_id}/audio": {
+        get: {
+          operationId: "connectLiveCallAudio",
+          summary:
+            "Upgrade to a full-duplex WebSocket carrying mono PCM16 binary audio frames and JSON control frames (authenticated via first-frame single-use audio_ticket, never URL credentials)",
+          security: [],
+          parameters: [sessionIdParam, liveCallIdParam],
+          responses: {
+            "101": {
+              description:
+                "Switching Protocols to WebSocket. Client sends LiveAudioClientFrame (`auth`) within 5 seconds; server replies with LiveAudioServerFrame (`ready`) or closes with 4401.",
+            },
+            "403": problemErrorResponse("Forbidden origin on WebSocket upgrade"),
+            "404": problemErrorResponse("Session or active live call not found"),
+            "501": problemErrorResponse("websocket live_voice transport unsupported"),
           },
         },
       },
