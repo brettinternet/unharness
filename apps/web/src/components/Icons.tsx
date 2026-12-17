@@ -199,3 +199,11 @@ export const ThumbsDownIcon = (p: IconProps) => (
     <path d="M9 18.1 10 14H4.2a2 2 0 0 1-1.9-2.6l2.3-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.8a2 2 0 0 0-1.8 1.1L12 21.5a3.1 3.1 0 0 1-3-3.4Z" />
   </Svg>
 );
+export const SlidersIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M4 6h16M4 12h16M4 18h16" />
+    <circle cx="9" cy="6" r="2" fill="var(--surface-composer)" />
+    <circle cx="15" cy="12" r="2" fill="var(--surface-composer)" />
+    <circle cx="11" cy="18" r="2" fill="var(--surface-composer)" />
+  </Svg>
+);

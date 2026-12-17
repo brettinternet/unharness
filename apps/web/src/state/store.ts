@@ -8,6 +8,7 @@ import type {
   InfoResponse,
   QuestionRequest,
   Scope,
+  SessionOption,
   SessionSummary,
 } from "@unharness/protocol";
 import { create } from "zustand";
@@ -159,6 +160,12 @@ export interface AppStoreState {
     options?: { revokePreviews?: boolean },
   ) => void;
   setComposerError: (backendId: string, sessionId: string, message: string | null) => void;
+  setSessionOptions: (
+    backendId: string,
+    sessionId: string,
+    options: readonly SessionOption[],
+    bumpVersion?: boolean,
+  ) => void;
   addOptimisticMessage: (backendId: string, sessionId: string, message: OptimisticMessage) => void;
   updateOptimisticMessage: (
     backendId: string,
@@ -679,6 +686,31 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
           [backendId]: {
             ...existing,
             composerErrors: nextErrors,
+          },
+        },
+      };
+    }),
+
+  setSessionOptions: (backendId, sessionId, options, bumpVersion = false) =>
+    set((state) => {
+      const existing = state.backends[backendId];
+      if (!existing) return state;
+      const currentThread = existing.threads[sessionId] ?? createEmptyThreadState(sessionId);
+      return {
+        backends: {
+          ...state.backends,
+          [backendId]: {
+            ...existing,
+            threads: {
+              ...existing.threads,
+              [sessionId]: {
+                ...currentThread,
+                options: options.slice(),
+                optionsVersion: bumpVersion
+                  ? (currentThread.optionsVersion ?? 0) + 1
+                  : currentThread.optionsVersion,
+              },
+            },
           },
         },
       };

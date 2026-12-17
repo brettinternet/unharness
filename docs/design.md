@@ -313,6 +313,14 @@ reflect pending Needs You and unread attention counts, clearing automatically on
   quiet `Show earlier messages` control at the top to restore it anytime and an edge notice toast
   offering `Undo` (whose dismiss timer pauses on pointer hover or keyboard focus, protects labeled
   Undo actions from eviction by routine notices, and also confirms `Remove from thread` feedback).
+- **Session options:** When a backend or session advertises `session_options` with declared options,
+  one quiet control in the composer card summarizes the active values (for example model and effort)
+  and opens a lazy-loaded popover on desktop or bottom sheet on a phone; the same list is reachable
+  from the `+` menu and searchable by option and value in `Cmd+K`. Options group by category hint in
+  the backend's order (`boolean` options render as switches), apply optimistically with rollback and
+  a quiet notice on failure, and update in place with a quiet notice when changed by the backend or
+  another device. Options with `mutable_during_run !== false` remain editable during an active run;
+  when no options are declared, no control renders at all.
 - **Same-frame optimistic feedback:** User messages appear immediately with a client-generated
   `idempotency_key` and reconcile when echoed on the SSE stream. If a send fails with a client
   error, the bubble offers Retry (reusing the same `idempotency_key`), Edit in composer (restoring
@@ -425,17 +433,17 @@ ordinary state, not an error screen.
 
 ## 11. Keyboard
 
-| Key             | Action                                                               |
-| --------------- | -------------------------------------------------------------------- |
-| `Enter`         | Send; steer while a run is active                                    |
-| `Shift+Enter`   | Newline                                                              |
-| `Opt+Enter`     | Queue a follow-up                                                    |
-| `↑` / `↓`       | Recall sent prompts in composer; move through Needs You when focused |
-| `Ctrl+R`        | Incremental search over recent sent prompts                          |
-| `Cmd+.`         | Stop the run                                                         |
-| `/`             | Focus composer and list commands                                     |
-| `Cmd+F`         | Search in thread                                                     |
-| `Cmd+K`         | Command palette (sessions, New Session & quick actions)              |
-| `Cmd+Shift+Y`   | Focus the Needs You dock                                             |
-| `j` / `k` / `v` | Next/previous diff file and toggle Viewed in ArtifactViewer          |
-| `Esc`           | Close an overlay or cancel inline rename; never stops a run          |
+| Key             | Action                                                                   |
+| --------------- | ------------------------------------------------------------------------ |
+| `Enter`         | Send; steer while a run is active                                        |
+| `Shift+Enter`   | Newline                                                                  |
+| `Opt+Enter`     | Queue a follow-up                                                        |
+| `↑` / `↓`       | Recall sent prompts in composer; move through Needs You when focused     |
+| `Ctrl+R`        | Incremental search over recent sent prompts                              |
+| `Cmd+.`         | Stop the run                                                             |
+| `/`             | Focus composer and list commands                                         |
+| `Cmd+F`         | Search in thread                                                         |
+| `Cmd+K`         | Command palette (sessions, New Session, session options & quick actions) |
+| `Cmd+Shift+Y`   | Focus the Needs You dock                                                 |
+| `j` / `k` / `v` | Next/previous diff file and toggle Viewed in ArtifactViewer              |
+| `Esc`           | Close an overlay or cancel inline rename; never stops a run              |

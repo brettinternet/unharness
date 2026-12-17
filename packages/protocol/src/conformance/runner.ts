@@ -17,6 +17,7 @@ import { runPlanChecks } from "./checks/plans";
 import { runPresenceCheck } from "./checks/presence";
 import { runSearchChecks } from "./checks/search";
 import { runSessionLifecycleChecks } from "./checks/session-lifecycle";
+import { runSessionOptionsChecks } from "./checks/session-options";
 import { runStreamChecks } from "./checks/streams";
 import { runWaitStatusChecks } from "./checks/wait-status";
 import {
@@ -111,6 +112,7 @@ export async function runConformanceSuite(
     await runWaitStatusChecks(ctx);
     await runPlanChecks(ctx);
     await runSessionLifecycleChecks(ctx);
+    await runSessionOptionsChecks(ctx);
     await runDeviceAdminChecks(ctx);
     await runApprovalChecks(ctx);
   } finally {

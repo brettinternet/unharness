@@ -1,15 +1,18 @@
 import { useEffect, useRef } from "react";
-import { CameraIcon, PaperclipIcon, PlusIcon, SlashIcon } from "./Icons";
+import { CameraIcon, PaperclipIcon, PlusIcon, SlashIcon, SlidersIcon } from "./Icons";
 
 export interface ComposerPlusMenuProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   hasCommands: boolean;
+  hasOptions?: boolean;
+  optionsSummary?: string;
   hidden: boolean;
   className: string;
   onCamera: () => void;
   onAttachFile: () => void;
   onCommands: () => void;
+  onOptions?: () => void;
 }
 
 const MENU_ITEM_CLS =
@@ -19,11 +22,14 @@ export function ComposerPlusMenu({
   open,
   onOpenChange,
   hasCommands,
+  hasOptions = false,
+  optionsSummary,
   hidden,
   className,
   onCamera,
   onAttachFile,
   onCommands,
+  onOptions,
 }: ComposerPlusMenuProps) {
   const menuWrapRef = useRef<HTMLDivElement | null>(null);
   const plusButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -113,6 +119,26 @@ export function ComposerPlusMenu({
             >
               <SlashIcon size={20} />
               Commands
+            </button>
+          ) : null}
+          {hasOptions && onOptions ? (
+            <button
+              type="button"
+              role="menuitem"
+              data-testid="plus-menu-options-button"
+              onClick={() => {
+                onOpenChange(false);
+                onOptions();
+              }}
+              className={MENU_ITEM_CLS}
+            >
+              <SlidersIcon size={18} />
+              <span className="flex-1 truncate">Options</span>
+              {optionsSummary ? (
+                <span className="max-w-[8rem] truncate text-xs text-[var(--text-muted)]">
+                  {optionsSummary}
+                </span>
+              ) : null}
             </button>
           ) : null}
         </div>

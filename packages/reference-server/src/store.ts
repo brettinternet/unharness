@@ -1122,6 +1122,12 @@ export class ReferenceStore {
     this.db.query("UPDATE sessions SET read_seq = ? WHERE id = ?").run(readSeq, sessionId);
   }
 
+  updateSessionOptions(sessionId: string, options: Record<string, SessionOptionValue>): void {
+    this.db
+      .query("UPDATE sessions SET options_json = ? WHERE id = ?")
+      .run(JSON.stringify(options), sessionId);
+  }
+
   appendEvent(
     sessionId: string,
     seq: number,

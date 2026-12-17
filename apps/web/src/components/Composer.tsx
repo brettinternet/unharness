@@ -4,6 +4,8 @@ import {
   type CommandInfo,
   generateUuidV7,
   type QuestionRequest,
+  type SessionOption,
+  type SessionOptionValue,
 } from "@unharness/protocol";
 import {
   type ChangeEvent,
@@ -30,13 +32,14 @@ import {
 import { createSwipeHandlers } from "../lib/gestures";
 import type { RecoveredQueuedMessage } from "../lib/queued-followups";
 import { resolveSessionCapabilities, resolveSessionCommands } from "../lib/session-capabilities";
+import { formatOptionsButtonSummary } from "../lib/session-options";
 import { savePersistedDraft } from "../lib/storage";
 import { useComposerFeatures } from "../lib/useComposerFeatures";
 import { mergeTranscriptIntoDraft } from "../lib/voice-draft";
 import { type BackendState, useAppStore } from "../state/store";
 import { ComposerActionButton } from "./ComposerActionButton";
 import { ComposerPlusMenu } from "./ComposerPlusMenu";
-import { CloseIcon, MicIcon } from "./Icons";
+import { ChevronDownIcon, CloseIcon, MicIcon, SlidersIcon } from "./Icons";
 
 const ComposerCommandPalette = lazy(() =>
   import("./ComposerCommandPalette").then((m) => ({ default: m.ComposerCommandPalette })),
@@ -57,8 +60,12 @@ const ComposerQuoteLayer = lazy(() =>
 const VoiceRecorder = lazy(() =>
   import("./VoiceRecorder").then((m) => ({ default: m.VoiceRecorder })),
 );
+const SessionOptionsPicker = lazy(() =>
+  import("./SessionOptionsPicker").then((m) => ({ default: m.SessionOptionsPicker })),
+);
 
 const EMPTY_ATTACHMENTS: readonly ComposerAttachment[] = [];
+const EMPTY_OPTIONS: readonly SessionOption[] = [];
 const CLEAR_COMMAND: CommandInfo = {
   name: "clear",
   description: "Clear screen (keeps history)",
@@ -71,6 +78,9 @@ export interface ComposerProps {
   hiddenOnMobile?: boolean;
   replyTarget?: QuestionRequest | null;
   replyTargetSessionTitle?: string;
+  optionsOpen?: boolean;
+  onOptionsOpenChange?: (open: boolean) => void;
+  onChangeSessionOption?: (optionId: string, value: SessionOptionValue) => void;
   onFocus?: () => void;
   onClearScreen?: () => void;
   onDismissReplyTarget?: () => void;
@@ -86,6 +96,9 @@ export function Composer({
   hiddenOnMobile = false,
   replyTarget = null,
   replyTargetSessionTitle,
+  optionsOpen: controlledOptionsOpen,
+  onOptionsOpenChange,
+  onChangeSessionOption,
   onFocus,
   onClearScreen,
   onDismissReplyTarget,
@@ -97,6 +110,7 @@ export function Composer({
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
+  const optionsButtonRef = useRef<HTMLButtonElement | null>(null);
   const stopBusyRef = useRef(false);
 
   const [stopBusy, setStopBusy] = useState(false);
@@ -106,6 +120,18 @@ export function Composer({
   const [draftInput, setDraftInput] = useState<ClientContext["input"]>("text");
   const [focused, setFocused] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [localOptionsOpen, setLocalOptionsOpen] = useState(false);
+  const optionsOpen = controlledOptionsOpen ?? localOptionsOpen;
+  const setOptionsOpen = useCallback(
+    (next: boolean) => {
+      if (onOptionsOpenChange) {
+        onOptionsOpenChange(next);
+      } else {
+        setLocalOptionsOpen(next);
+      }
+    },
+    [onOptionsOpenChange],
+  );
   const [recoveredQueuedBySession, setRecoveredQueuedBySession] = useState<
     Record<string, RecoveredQueuedMessage[]>
   >({});
@@ -117,6 +143,7 @@ export function Composer({
   const setComposerError = useAppStore((state) => state.setComposerError);
 
   const activeSession = backend.sessions[sessionId];
+  const activeThread = backend.threads[sessionId];
   const sessionCaps = useMemo(
     () => resolveSessionCapabilities(backend.capabilities, backend.defaultBusyMode, activeSession),
     [activeSession, backend.capabilities, backend.defaultBusyMode],
@@ -124,6 +151,14 @@ export function Composer({
   const sessionCommands = useMemo(
     () => resolveSessionCommands(backend.commands, activeSession),
     [activeSession, backend.commands],
+  );
+  const sessionOptions = sessionCaps.sessionOptions
+    ? (activeThread?.options ?? EMPTY_OPTIONS)
+    : EMPTY_OPTIONS;
+  const hasSessionOptions = sessionOptions.length > 0;
+  const optionsSummary = useMemo(
+    () => (hasSessionOptions ? formatOptionsButtonSummary(sessionOptions) : ""),
+    [hasSessionOptions, sessionOptions],
   );
 
   const draft = backend.composerDrafts[sessionId] ?? "";
@@ -745,8 +780,22 @@ export function Composer({
         <div
           data-testid="composer-card"
           data-expanded={expanded ? "true" : "false"}
-          className="state-transition rounded-[1.625rem] border border-[var(--border-strong)] bg-[var(--surface-composer)] px-2 py-1.5 [box-shadow:var(--shadow-composer)] focus-within:border-[var(--border-composer-focus)]"
+          className="state-transition relative rounded-[1.625rem] border border-[var(--border-strong)] bg-[var(--surface-composer)] px-2 py-1.5 [box-shadow:var(--shadow-composer)] focus-within:border-[var(--border-composer-focus)]"
         >
+          {optionsOpen && hasSessionOptions && onChangeSessionOption ? (
+            <Suspense fallback={null}>
+              <SessionOptionsPicker
+                open={optionsOpen}
+                options={sessionOptions}
+                isRunActive={isRunActive}
+                canSend={canSend}
+                onChangeOption={onChangeSessionOption}
+                onClose={() => setOptionsOpen(false)}
+                triggerRef={optionsButtonRef}
+              />
+            </Suspense>
+          ) : null}
+
           <div className="px-1 empty:hidden">
             {attachments.length > 0 ? (
               <Suspense fallback={null}>
@@ -765,20 +814,45 @@ export function Composer({
           </div>
 
           <div className={`grid items-end gap-x-1 ${gridCls}`}>
-            {canSend ? (
-              <ComposerPlusMenu
-                open={menuOpen}
-                onOpenChange={setMenuOpen}
-                hasCommands={allCommands.length > 0}
-                hidden={voiceActive}
-                className={plusCls}
-                onCamera={() => cameraInputRef.current?.click()}
-                onAttachFile={() => fileInputRef.current?.click()}
-                onCommands={() => {
-                  updateDraft(`${draft}/`);
-                  textareaRef.current?.focus();
-                }}
-              />
+            {canSend || hasSessionOptions ? (
+              <div className={`flex items-center gap-1 ${voiceActive ? "hidden" : ""} ${plusCls}`}>
+                {canSend ? (
+                  <ComposerPlusMenu
+                    open={menuOpen}
+                    onOpenChange={setMenuOpen}
+                    hasCommands={allCommands.length > 0}
+                    hasOptions={hasSessionOptions}
+                    optionsSummary={optionsSummary}
+                    hidden={voiceActive}
+                    className=""
+                    onCamera={() => cameraInputRef.current?.click()}
+                    onAttachFile={() => fileInputRef.current?.click()}
+                    onCommands={() => {
+                      updateDraft(`${draft}/`);
+                      textareaRef.current?.focus();
+                    }}
+                    onOptions={() => setOptionsOpen(true)}
+                  />
+                ) : null}
+                {hasSessionOptions ? (
+                  <button
+                    ref={optionsButtonRef}
+                    type="button"
+                    data-testid="composer-options-button"
+                    aria-label={`Session options: ${optionsSummary}`}
+                    aria-haspopup="dialog"
+                    aria-expanded={optionsOpen}
+                    onClick={() => setOptionsOpen(!optionsOpen)}
+                    className={`${
+                      expanded ? "inline-flex" : "hidden md:inline-flex"
+                    } touch-target state-transition max-w-[14rem] items-center gap-1.5 rounded-full px-2.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)] sm:min-h-9`}
+                  >
+                    <SlidersIcon size={14} className="shrink-0 opacity-75" />
+                    <span className="truncate">{optionsSummary}</span>
+                    <ChevronDownIcon size={12} className="shrink-0 opacity-60" />
+                  </button>
+                ) : null}
+              </div>
             ) : null}
 
             <div className={`relative ${voiceActive ? "hidden" : inputCls}`}>

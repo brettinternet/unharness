@@ -12,12 +12,15 @@ import {
   type ParsedBackendStreamEvent,
   type ParsedSessionStreamEvent,
   type QuestionRequest,
+  type SessionOption,
+  type SessionOptionsChangedBy,
   type SessionPlan,
   type SessionSnapshotEvent,
   type SessionSummary,
 } from "@unharness/protocol";
 import { seedLocalArtifact } from "../lib/artifact-helpers";
 import { base64ToBytes } from "../lib/attachment-helpers";
+import { summarizeOptionsDiff } from "../lib/session-options";
 
 export type ConnectionState = "live" | "reconnecting" | "unreachable";
 
@@ -71,6 +74,15 @@ export interface LiveToolProgress {
   text: string;
 }
 
+export interface SessionOptionsUpdateNotice {
+  id: number;
+  changedBy?: SessionOptionsChangedBy;
+  reason?: string;
+  summary: string;
+}
+
+let nextOptionsUpdateNoticeId = 1;
+
 export interface ThreadState {
   sessionId: string;
   epoch: string | null;
@@ -90,6 +102,12 @@ export interface ThreadState {
   messageStatuses: Record<string, MessageQueueStatus>;
   /** Same-frame optimistic user messages reconciled via `idempotency_key` (or `message_id`). */
   optimisticMessages: OptimisticMessage[];
+  /** Backend-declared session options (`session.snapshot.options` & `session.options.updated`); non-durable. */
+  options?: SessionOption[];
+  /** Monotonic counter bumped on authoritative option snapshots/updates for optimistic rollback safety. */
+  optionsVersion?: number;
+  /** Latest non-durable `session.options.updated` notification metadata for quiet notices. */
+  lastOptionsUpdate?: SessionOptionsUpdateNotice;
   /** True when older durable events may exist before `events[0]?.data.seq`. */
   hasMoreHistory: boolean;
   /** True between stream open/snapshot and `replay.complete`. */
@@ -732,6 +750,9 @@ function applySessionSnapshot<T extends ReducibleBackendState>(
     lastEventId: formatEventId(snapshot.epoch, authoritativeLastSeq),
     activeRuns,
     plan: snapshot.plan ?? null,
+    options: snapshot.options !== undefined ? snapshot.options.slice() : existing.options,
+    optionsVersion:
+      snapshot.options !== undefined ? (existing.optionsVersion ?? 0) + 1 : existing.optionsVersion,
     hasMoreHistory: (nextThread.events[0]?.data.seq ?? 1) > 1,
   };
 
@@ -1052,7 +1073,37 @@ function applySessionStreamEvent<T extends ReducibleBackendState>(
       };
     }
 
-    case "session.options.updated":
+    case "session.options.updated": {
+      const existing = backend.threads[sessionId] ?? createEmptyThreadState(sessionId);
+      const nextOptions = event.data.options.slice();
+      const diff = summarizeOptionsDiff(existing.options, nextOptions);
+      const shouldRecordNotice =
+        event.data.changed_by === "backend" ||
+        event.data.reason !== undefined ||
+        (event.data.changed_by === "user" && diff !== null);
+      const lastOptionsUpdate = shouldRecordNotice
+        ? {
+            id: nextOptionsUpdateNoticeId++,
+            changedBy: event.data.changed_by,
+            reason: event.data.reason,
+            summary: event.data.reason ?? diff ?? "Options updated",
+          }
+        : existing.lastOptionsUpdate;
+
+      return {
+        ...backend,
+        threads: {
+          ...backend.threads,
+          [sessionId]: {
+            ...existing,
+            options: nextOptions,
+            optionsVersion: (existing.optionsVersion ?? 0) + 1,
+            lastOptionsUpdate,
+          },
+        },
+      };
+    }
+
     case "live.started":
     case "live.transcript":
     case "live.status":

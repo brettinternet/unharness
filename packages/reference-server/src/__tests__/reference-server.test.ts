@@ -7,6 +7,7 @@ import {
   type AttentionResponse,
   CARD_ARTIFACT_MIME_TYPE,
   CardArtifactSchema,
+  generateUuidV7,
   type HistoryResponse,
   type InfoResponse,
   type ListSessionsResponse,
@@ -1895,5 +1896,164 @@ describe("Session lifecycle and multi-agent scenario (UNH-77)", () => {
     ).toBe(true);
     expect(planRemovals).toHaveLength(1);
     expect(planRemovals[0]?.id).toBeUndefined();
+  });
+});
+
+describe("Session options on multi-agent scenario (UNH-78)", () => {
+  test("supports dependent options, mid-run mutability enforcement, server-initiated model fallback, and SQLite persistence", async () => {
+    const dbPath = makeTempDbPath("session-options.sqlite");
+    const handle = trackServer(
+      await startReferenceServer({
+        port: 0,
+        dbPath,
+        scenario: "multi-agent",
+        stepDelayMs: 30,
+        webDistDir: false,
+      }),
+    );
+
+    const minted = await handle.mintPairingCode({ scopes: ["read", "send"] });
+    const pairRes = await fetch(`${handle.url}${USP_BASE_PATH}/pair`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        code: minted.code,
+        device_name: "Options Test",
+        credential: "bearer",
+      }),
+    });
+    const { token } = (await pairRes.json()) as { token: string };
+    const headers = {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+    };
+
+    // 1. Dependent options: switching model to opus updates effort choices to include max
+    const opusRes = await fetch(`${handle.url}${USP_BASE_PATH}/sessions/main/options/model`, {
+      method: "PUT",
+      headers,
+      body: JSON.stringify({ value: "opus" }),
+    });
+    expect(opusRes.status).toBe(200);
+    const opusBody = (await opusRes.json()) as {
+      options: Array<{ id: string; value: unknown; choices?: Array<{ value: string }> }>;
+    };
+    const opusEffort = opusBody.options.find((o) => o.id === "effort");
+    expect(opusEffort?.choices?.map((c) => c.value)).toEqual(["medium", "high", "max"]);
+
+    const maxRes = await fetch(`${handle.url}${USP_BASE_PATH}/sessions/main/options/effort`, {
+      method: "PUT",
+      headers,
+      body: JSON.stringify({ value: "max" }),
+    });
+    expect(maxRes.status).toBe(200);
+
+    // Switching model to haiku narrows effort choices and coerces "max" -> "low"
+    const haikuRes = await fetch(`${handle.url}${USP_BASE_PATH}/sessions/main/options/model`, {
+      method: "PUT",
+      headers,
+      body: JSON.stringify({ value: "haiku" }),
+    });
+    expect(haikuRes.status).toBe(200);
+    const haikuBody = (await haikuRes.json()) as {
+      options: Array<{ id: string; value: unknown; choices?: Array<{ value: string }> }>;
+    };
+    const haikuEffort = haikuBody.options.find((o) => o.id === "effort");
+    expect(haikuEffort?.choices?.map((c) => c.value)).toEqual(["low", "medium"]);
+    expect(haikuEffort?.value).toBe("low");
+
+    // 2. Mid-run mutability: start a slow run; mutable_during_run=false ("mode") -> 409 run_active, while "fast" -> 200
+    const slowRes = await fetch(`${handle.url}${USP_BASE_PATH}/sessions/main/messages`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ idempotency_key: generateUuidV7(), text: "slow run check" }),
+    });
+    expect(slowRes.status).toBe(202);
+
+    const lockedRes = await fetch(`${handle.url}${USP_BASE_PATH}/sessions/main/options/mode`, {
+      method: "PUT",
+      headers,
+      body: JSON.stringify({ value: "plan" }),
+    });
+    expect(lockedRes.status).toBe(409);
+    const lockedProblem = (await lockedRes.json()) as { code: string };
+    expect(lockedProblem.code).toBe("run_active");
+
+    const fastRes = await fetch(`${handle.url}${USP_BASE_PATH}/sessions/main/options/fast`, {
+      method: "PUT",
+      headers,
+      body: JSON.stringify({ value: true }),
+    });
+    expect(fastRes.status).toBe(200);
+
+    // Stop slow run cleanly
+    await fetch(`${handle.url}${USP_BASE_PATH}/sessions/main/stop`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ idempotency_key: generateUuidV7() }),
+    });
+
+    // 3. Server-initiated mid-run model fallback emits non-durable session.options.updated with changed_by="backend"
+    const controller = new AbortController();
+    const sseRes = await fetch(`${handle.url}${USP_BASE_PATH}/sessions/main/events`, {
+      headers: { Authorization: `Bearer ${token}` },
+      signal: controller.signal,
+    });
+    expect(sseRes.status).toBe(200);
+    expect(sseRes.body).not.toBeNull();
+    if (sseRes.body === null) {
+      throw new Error("Expected SSE response body");
+    }
+    const fallbackEvents: Array<{
+      changed_by?: string;
+      reason?: string;
+      options: Array<{ id: string; value: unknown }>;
+    }> = [];
+    const readerDone = parseSseStream(sseRes.body, (frame) => {
+      if (frame.event === "session.options.updated") {
+        const parsed = JSON.parse(frame.data) as {
+          changed_by?: string;
+          reason?: string;
+          options: Array<{ id: string; value: unknown }>;
+        };
+        fallbackEvents.push(parsed);
+        if (parsed.changed_by === "backend") {
+          controller.abort();
+        }
+      }
+    }).catch(() => {});
+
+    await fetch(`${handle.url}${USP_BASE_PATH}/sessions/main/messages`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ idempotency_key: generateUuidV7(), text: "trigger fallback now" }),
+    });
+    await readerDone;
+
+    const backendUpdate = fallbackEvents.find((ev) => ev.changed_by === "backend");
+    expect(backendUpdate).toBeDefined();
+    expect(backendUpdate?.reason).toContain("Sonnet 4");
+    expect(backendUpdate?.options.find((o) => o.id === "model")?.value).toBe("sonnet");
+
+    // 4. SQLite persistence across restart
+    handle.stop();
+    const restarted = trackServer(
+      await startReferenceServer({
+        port: 0,
+        dbPath,
+        scenario: "multi-agent",
+        stepDelayMs: 5,
+        webDistDir: false,
+      }),
+    );
+    const afterRestart = await fetch(`${restarted.url}${USP_BASE_PATH}/sessions/main/options`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    expect(afterRestart.status).toBe(200);
+    const persisted = (await afterRestart.json()) as {
+      options: Array<{ id: string; value: unknown }>;
+    };
+    expect(persisted.options.find((o) => o.id === "model")?.value).toBe("sonnet");
+    expect(persisted.options.find((o) => o.id === "fast")?.value).toBe(true);
   });
 });

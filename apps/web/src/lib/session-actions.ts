@@ -16,6 +16,9 @@ import {
   type SearchRequest,
   type SearchResponse,
   SearchResponseSchema,
+  type SessionOptionsResponse,
+  SessionOptionsResponseSchema,
+  type SessionOptionValue,
   type StopRequest,
   type StopResponse,
   StopResponseSchema,
@@ -387,4 +390,68 @@ export async function searchBackend(
   options: { signal?: AbortSignal; fetchFn?: FetchLike } = {},
 ): Promise<SearchResponse> {
   return postSearchRequest(origin, "/search", request, options);
+}
+
+export async function fetchSessionOptions(
+  origin: string,
+  sessionId: string,
+  fetchFn: FetchLike = fetch,
+): Promise<SessionOptionsResponse> {
+  const url = buildHomeEndpoint(origin, `/sessions/${encodeURIComponent(sessionId)}/options`);
+  const response = await fetchFn(url, {
+    method: "GET",
+    credentials: "same-origin",
+    headers: { Accept: "application/json" },
+  });
+
+  if (!response.ok) {
+    const problem = await readProblem(response);
+    throw new UspApiError(
+      response.status,
+      problem?.code ?? "invalid_request",
+      problem?.detail ?? problem?.title ?? `Fetch session options failed (HTTP ${response.status})`,
+      problem,
+    );
+  }
+
+  const parsed = SessionOptionsResponseSchema.safeParse(await response.json());
+  if (!parsed.success) {
+    throw new UspApiError(502, "invalid_response", "Invalid /options payload from backend");
+  }
+  return parsed.data;
+}
+
+export async function setSessionOption(
+  origin: string,
+  sessionId: string,
+  optionId: string,
+  value: SessionOptionValue,
+  fetchFn: FetchLike = fetch,
+): Promise<SessionOptionsResponse> {
+  const url = buildHomeEndpoint(
+    origin,
+    `/sessions/${encodeURIComponent(sessionId)}/options/${encodeURIComponent(optionId)}`,
+  );
+  const response = await fetchFn(url, {
+    method: "PUT",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    body: JSON.stringify({ value }),
+  });
+
+  if (!response.ok) {
+    const problem = await readProblem(response);
+    throw new UspApiError(
+      response.status,
+      problem?.code ?? "invalid_request",
+      problem?.detail ?? problem?.title ?? `Update session option failed (HTTP ${response.status})`,
+      problem,
+    );
+  }
+
+  const parsed = SessionOptionsResponseSchema.safeParse(await response.json());
+  if (!parsed.success) {
+    throw new UspApiError(502, "invalid_response", "Invalid /options update payload from backend");
+  }
+  return parsed.data;
 }
