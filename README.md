@@ -137,15 +137,15 @@ adapter authors in any language.
 
 ## Documentation
 
-| Doc                                                      | Covers                                                                             |
-| -------------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| [`docs/deployment.md`](docs/deployment.md)               | Hardened household containers, Traefik/Tailscale, PQ TLS/SSH, iPhone PWA + push    |
-| [`docs/agent-integration.md`](docs/agent-integration.md) | Wiring a durable personal agent onto USP, same-origin serving, Mac host MCP bridge |
-| [`docs/protocol.md`](docs/protocol.md)                   | Stable `usp/1` wire contract (normative schemas in `packages/protocol/schemas/`)   |
-| [`docs/security.md`](docs/security.md)                   | Threat model, PQ transport, scoped auth, `action_hash`, CSP, content-free push     |
-| [`docs/design.md`](docs/design.md)                       | Layout, thread, Needs You dock, composer, approvals, offline states, shortcuts     |
-| [`docs/architecture.md`](docs/architecture.md)           | Home backend model, monorepo stack, performance budgets, pitfalls, non-goals       |
-| [`docs/ios-shortcut.md`](docs/ios-shortcut.md)           | iOS Share Sheet & Action Button Shortcut recipe with `send`-only bearer tokens     |
+| Doc                                                      | Covers                                                                                |
+| -------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| [`docs/deployment.md`](docs/deployment.md)               | Hardened household containers, Traefik/Tailscale, PQ TLS/SSH, iPhone PWA + push       |
+| [`docs/agent-integration.md`](docs/agent-integration.md) | Wiring a durable personal agent onto USP, same-origin serving, Mac host MCP bridge    |
+| [`docs/protocol.md`](docs/protocol.md)                   | Pre-release `usp/1` wire contract (normative schemas in `packages/protocol/schemas/`) |
+| [`docs/security.md`](docs/security.md)                   | Threat model, PQ transport, scoped auth, `action_hash`, CSP, content-free push        |
+| [`docs/design.md`](docs/design.md)                       | Layout, thread, Needs You dock, composer, approvals, offline states, shortcuts        |
+| [`docs/architecture.md`](docs/architecture.md)           | Home backend model, monorepo stack, performance budgets, pitfalls, non-goals          |
+| [`docs/ios-shortcut.md`](docs/ios-shortcut.md)           | iOS Share Sheet & Action Button Shortcut recipe with `send`-only bearer tokens        |
 
 ## Development
 

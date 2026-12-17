@@ -72,8 +72,11 @@ Treat every tracked file and commit as public-safe:
 - Record concrete verification evidence on each acceptance criterion (`bl ac ID check N --evidence ...`)
   before completing with `bl done ID --session SESSION`.
 - Priority is horizon, following the delivery order in `docs/architecture.md` §8: `high` is work up
-  to the next gate, `medium` is the rest of the road to cutover, and `low` is everything after.
-  Re-rank when a gate closes.
+  to the next gate, `medium` is the rest of the road to the public release, and `low` is everything
+  after. Re-rank when a gate closes.
+- `todo` is decided work whose order is encoded in `blocked_by`; `draft` waits on a decision or on
+  evidence. Gate items need a person with real hardware: finish everything else in the item, then
+  prompt the user for the device steps.
 
 ## Git & Worktrees
 

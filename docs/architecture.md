@@ -16,7 +16,7 @@ heavy central hub (Postgres + Redis), Unharness inverts the seam:
    on token streaming, mid-run steering, content-bound approvals, deep subagent work, and
    unsolicited proactive messages.
 3. **CLI agents** (`pi`, `claude`, `codex`) plug into the _exact same_ client later through an
-   optional adapter (`packages/bridge` over ACP / Herdr).
+   optional bridge (`packages/bridge`) that runs them headless behind an adapter seam.
 4. **The client needs no central broker.** It connects straight to its home backend. Client state is
    keyed by backend from the start, so secondary backends (a coding-agent bridge, a household
    container) are added later without a migration.
@@ -36,7 +36,7 @@ heavy central hub (Postgres + Redis), Unharness inverts the seam:
          ▼                                                       ▼
   ┌──────────────────────────────┐            ┌──────────────────────────────┐
   │ BACKEND #1: Native Daemon    │            │ BACKEND #2: Optional Bridge  │
-  │ Durable Personal Agent       │            │ (Phase 2: ACP / Herdr)       │
+  │ Durable Personal Agent       │            │ (ACP + native adapters)      │
   │ • Bun + SQLite (1 container  │            │ • Exposes pi / claude /      │
   │   per household member)      │            │   codex over USP             │
   │ • Thin host MCP bridges      │            │ • Optional daemon mode to    │
@@ -53,6 +53,22 @@ VAPID key. The first release talks to the home backend only. Secondary backends,
 are added cross-origin with bearer tokens and stay live while the client is open; attention from
 them reaches a closed phone through the home backend's agent (for example, a personal assistant that
 already watches coding sessions) or on next open.
+
+### Bridge Seam
+
+The bridge owns the agent processes it exposes and runs them headless, so every session yields
+structured events and content-bound approvals. Adapters come in three tiers:
+
+1. **ACP** (v1 and v2, negotiated per connection): one adapter for every agent with an ACP interface.
+2. **Native** (Pi RPC first): where ACP loses fidelity that USP can carry, such as mid-run steer and
+   queued follow-ups.
+3. **`exec`:** a configured command that takes a prompt and streams text, for any other CLI. It has
+   no tools, approvals, or steering.
+
+The bridge does not attach to interactive terminal sessions. Scraping a pane cannot bind an approval
+to the arguments that will run, so supervising terminal agents (through Herdr, for example) stays
+with a personal assistant's own tools. A session moves between a terminal and the client by resuming
+its ID, not by live attach.
 
 ## 2. Explicit Non-Goals (Anti-Bloat Guardrails)
 
@@ -78,7 +94,7 @@ Single-language TypeScript monorepo on **Bun workspaces** with zero external dat
 | `packages/protocol`         | TypeScript (strict), Zod 4 (`zod/mini` in the client), `fetch`-based SSE reader | Canonical USP schemas (JSON Schema + OpenAPI 3.2 output), client SDK, server helpers, conformance |
 | `packages/reference-server` | Bun `Bun.serve` + `bun:sqlite`                                                  | Reference USP backend on the server helpers, with named scenarios for dev, E2E, perf, and demos   |
 | `apps/web`                  | Vite, React 19, TypeScript, Tailwind CSS v4, Base UI, Zustand, PWA              | Snappy Desktop + Mobile PWA (installable on iOS/macOS/Linux/Android, same-origin embeddable)      |
-| `packages/bridge` _(Ph. 2)_ | Bun + ACP / Herdr adapter                                                       | Optional CLI/daemon exposing coding agents (`pi`, `claude`, `codex`) over USP                     |
+| `packages/bridge` _(Ph. 2)_ | Bun + ACP, native (Pi RPC), and `exec` adapters                                 | Optional CLI/daemon exposing coding agents (`pi`, `claude`, `codex`) over USP                     |
 | `apps/ios` _(Ph. 2)_        | SwiftUI (iOS / iPadOS / macOS)                                                  | Thin native Apple client over USP with APNs doorbell, Live Activities, PQ Face ID                 |
 
 **Server helpers** (`@unharness/protocol/server`) own the parts every backend otherwise gets subtly
@@ -191,7 +207,7 @@ assistive tech, and reverse-scroll virtualization is still unreliable on iOS Saf
    container.
 3. **Personal Assistant + Remote Coding Fleet (Phase 2):** Client connects to both the personal
    agent container (home) and an optional `packages/bridge` instance running on a workstation
-   (exposing `pi`, `claude`, and `codex` sessions via ACP / Herdr), merging them into one view.
+   (exposing `pi`, `claude`, and `codex` sessions through its adapters), merging them into one view.
 4. **Coding Agents Only (Phase 2):** For people without a personal assistant, the bridge itself is
    the home backend: it serves the PWA, prints a pairing QR, and sends doorbells when an agent needs
    an answer or approval.
@@ -230,5 +246,16 @@ before the client is polished. Each stage ends with a gate on real hardware.
    runs before any push code is built on its assumptions.
 4. **Cutover:** Drafts and artifacts, voice, and attachments. Both channels run side by side until
    two weeks pass without needing Telegram; then `usp/1` is declared.
-5. **Expansion:** Multi-session navigation, secondary backends, the coding-agent bridge, and a
-   native client.
+5. **Expansion:** Multi-session navigation and daily-use polish.
+6. **Live Voice:** A realtime voice model fronts the durable agent over both audio transports. The
+   gate is a call from an iPhone Home Screen PWA that delegates work to the personal agent and
+   resolves an approval on screen mid-call.
+7. **General client:** The multi-agent session model, the coding-agent bridge, and secondary
+   backends. The gate is a week of running a coding agent beside the personal assistant in one
+   client, from a phone.
+8. **Public release:** Freeze `usp/1`, publish the packages, and ship the landing page and demo.
+   The gate is the personal agent building from the published packages alone and passing
+   conformance.
+
+A native client, a sandbox origin for interactive widgets, and interactive cards wait for evidence
+from these stages.

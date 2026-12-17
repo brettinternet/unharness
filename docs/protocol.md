@@ -5,9 +5,11 @@ Backend**.
 
 ## Status
 
-**Stable `usp/1`** under `/usp/v1`. Declared after live real-device cutover against the personal
-agent container on iPhone Home Screen PWA and desktop Chrome. Future changes within `usp/1` are
-strictly additive (unknown event types and unknown fields are tolerated by clients). The normative
+**Pre-release `usp/1`** under `/usp/v1`. Declared after live real-device cutover against the
+personal agent container on iPhone Home Screen PWA and desktop Chrome, and still in single-user
+development: the contract changes in place, with no version bump or compatibility shims, until the
+first public release freezes it. From that freeze on, changes within `usp/1` are strictly additive
+(unknown event types and unknown fields are tolerated by clients). The normative
 machine-readable contract is generated from `packages/protocol` and committed under
 `packages/protocol/schemas/` (per-event JSON Schema Draft 2020-12 in `events/*.schema.json` and
 OpenAPI 3.2 in `openapi.json`).
