@@ -54,6 +54,26 @@ import {
 } from "./schemas/push";
 import { QuestionOptionSchema, QuestionRequestSchema } from "./schemas/questions";
 import {
+  AgentIdentitySchema,
+  BooleanSessionOptionSchema,
+  CreateSessionCapabilitySchema,
+  PlanEntrySchema,
+  RetryWaitRequestSchema,
+  RetryWaitResponseSchema,
+  RunWaitSchema,
+  SelectSessionOptionSchema,
+  SessionCapabilitiesOverrideSchema,
+  SessionContextEntrySchema,
+  SessionContextOptionSchema,
+  SessionErrorSchema,
+  SessionOptionChoiceSchema,
+  SessionOptionSchema,
+  SessionOptionsResponseSchema,
+  SessionPlanSchema,
+  SetSessionOptionRequestSchema,
+} from "./schemas/session-model";
+import {
+  ArchiveSessionResponseSchema,
   AttentionResponseSchema,
   CreateSessionRequestSchema,
   CreateSessionResponseSchema,
@@ -61,6 +81,8 @@ import {
   ReadCursorRequestSchema,
   ReadCursorResponseSchema,
   SessionSummarySchema,
+  UpdateSessionRequestSchema,
+  UpdateSessionResponseSchema,
 } from "./schemas/sessions";
 
 export const JSON_SCHEMA_DRAFT_2020_12 = "https://json-schema.org/draft/2020-12/schema" as const;
@@ -129,6 +151,23 @@ export function generateOpenApiDocument(): JsonObject {
     CommandInfo: toComponentSchema(CommandInfoSchema),
     PushCapability: toComponentSchema(PushCapabilitySchema),
     Capabilities: toComponentSchema(CapabilitiesSchema),
+    CreateSessionCapability: toComponentSchema(CreateSessionCapabilitySchema),
+    AgentIdentity: toComponentSchema(AgentIdentitySchema),
+    SessionContextEntry: toComponentSchema(SessionContextEntrySchema),
+    SessionContextOption: toComponentSchema(SessionContextOptionSchema),
+    SessionCapabilitiesOverride: toComponentSchema(SessionCapabilitiesOverrideSchema),
+    SessionOptionChoice: toComponentSchema(SessionOptionChoiceSchema),
+    SelectSessionOption: toComponentSchema(SelectSessionOptionSchema),
+    BooleanSessionOption: toComponentSchema(BooleanSessionOptionSchema),
+    SessionOption: toComponentSchema(SessionOptionSchema),
+    SessionOptionsResponse: toComponentSchema(SessionOptionsResponseSchema),
+    SetSessionOptionRequest: toComponentSchema(SetSessionOptionRequestSchema),
+    PlanEntry: toComponentSchema(PlanEntrySchema),
+    SessionPlan: toComponentSchema(SessionPlanSchema),
+    RunWait: toComponentSchema(RunWaitSchema),
+    RetryWaitRequest: toComponentSchema(RetryWaitRequestSchema),
+    RetryWaitResponse: toComponentSchema(RetryWaitResponseSchema),
+    SessionError: toComponentSchema(SessionErrorSchema),
     InfoResponse: toComponentSchema(InfoResponseSchema),
     PairRequest: toComponentSchema(PairRequestSchema),
     PairResponse: toComponentSchema(PairResponseSchema),
@@ -136,6 +175,9 @@ export function generateOpenApiDocument(): JsonObject {
     ListSessionsResponse: toComponentSchema(ListSessionsResponseSchema),
     CreateSessionRequest: toComponentSchema(CreateSessionRequestSchema),
     CreateSessionResponse: toComponentSchema(CreateSessionResponseSchema),
+    UpdateSessionRequest: toComponentSchema(UpdateSessionRequestSchema),
+    UpdateSessionResponse: toComponentSchema(UpdateSessionResponseSchema),
+    ArchiveSessionResponse: toComponentSchema(ArchiveSessionResponseSchema),
     AttentionResponse: toComponentSchema(AttentionResponseSchema),
     ReadCursorRequest: toComponentSchema(ReadCursorRequestSchema),
     ReadCursorResponse: toComponentSchema(ReadCursorResponseSchema),
@@ -322,6 +364,133 @@ export function generateOpenApiDocument(): JsonObject {
             "400": problemErrorResponse("Invalid request"),
             "409": problemErrorResponse("Idempotency key reused with different payload"),
             "501": problemErrorResponse("Capability unsupported"),
+            ...defaultAuthErrors,
+          },
+        },
+      },
+      "/sessions/{id}": {
+        patch: {
+          operationId: "updateSession",
+          summary: "Rename a session (requires rename_session capability and send scope)",
+          parameters: [sessionIdParam],
+          requestBody: {
+            required: true,
+            content: jsonContent("UpdateSessionRequest"),
+          },
+          responses: {
+            "200": {
+              description: "Updated session summary",
+              content: jsonContent("UpdateSessionResponse"),
+            },
+            "400": problemErrorResponse("Invalid title"),
+            "404": problemErrorResponse("Session not found"),
+            "501": problemErrorResponse("rename_session capability unsupported"),
+            ...defaultAuthErrors,
+          },
+        },
+      },
+      "/sessions/{id}/archive": {
+        post: {
+          operationId: "archiveSession",
+          summary:
+            "Archive a session, stopping active runs and withdrawing pending attention (requires archive_session capability and send scope)",
+          parameters: [sessionIdParam],
+          responses: {
+            "200": {
+              description: "Archived session summary",
+              content: jsonContent("ArchiveSessionResponse"),
+            },
+            "404": problemErrorResponse("Session not found"),
+            "409": problemErrorResponse("Cannot archive the default session"),
+            "501": problemErrorResponse("archive_session capability unsupported"),
+            ...defaultAuthErrors,
+          },
+        },
+      },
+      "/sessions/{id}/restore": {
+        post: {
+          operationId: "restoreSession",
+          summary:
+            "Restore an archived session (requires archive_session capability and send scope)",
+          parameters: [sessionIdParam],
+          responses: {
+            "200": {
+              description: "Restored session summary",
+              content: jsonContent("ArchiveSessionResponse"),
+            },
+            "404": problemErrorResponse("Session not found"),
+            "501": problemErrorResponse("archive_session capability unsupported"),
+            ...defaultAuthErrors,
+          },
+        },
+      },
+      "/sessions/{id}/options": {
+        get: {
+          operationId: "getSessionOptions",
+          summary:
+            "Fetch backend-declared options and current values for a session (requires session_options capability and read scope)",
+          parameters: [sessionIdParam],
+          responses: {
+            "200": {
+              description: "Session options",
+              content: jsonContent("SessionOptionsResponse"),
+            },
+            "404": problemErrorResponse("Session not found"),
+            "501": problemErrorResponse("session_options capability unsupported"),
+            ...defaultAuthErrors,
+          },
+        },
+      },
+      "/sessions/{id}/options/{option_id}": {
+        put: {
+          operationId: "setSessionOption",
+          summary:
+            "Set a session option and receive the full updated options list (requires session_options capability and send scope)",
+          parameters: [
+            sessionIdParam,
+            {
+              name: "option_id",
+              in: "path",
+              required: true,
+              description: "Opaque session option identifier",
+              schema: { type: "string", minLength: 1 },
+            },
+          ],
+          requestBody: {
+            required: true,
+            content: jsonContent("SetSessionOptionRequest"),
+          },
+          responses: {
+            "200": {
+              description: "Full updated list of session options (including dependent changes)",
+              content: jsonContent("SessionOptionsResponse"),
+            },
+            "400": problemErrorResponse("Invalid option value"),
+            "404": problemErrorResponse("Session or option not found"),
+            "409": problemErrorResponse("Option cannot be changed while a run is active"),
+            "501": problemErrorResponse("session_options capability unsupported"),
+            ...defaultAuthErrors,
+          },
+        },
+      },
+      "/sessions/{id}/retry": {
+        post: {
+          operationId: "retrySessionWait",
+          summary:
+            "Retry an active retryable provider wait immediately (requires wait_status capability and send scope)",
+          parameters: [sessionIdParam],
+          requestBody: {
+            required: true,
+            content: jsonContent("RetryWaitRequest"),
+          },
+          responses: {
+            "200": {
+              description: "Retry trigger result",
+              content: jsonContent("RetryWaitResponse"),
+            },
+            "404": problemErrorResponse("Session not found"),
+            "409": problemErrorResponse("No retryable wait active or idempotency conflict"),
+            "501": problemErrorResponse("wait_status capability unsupported"),
             ...defaultAuthErrors,
           },
         },

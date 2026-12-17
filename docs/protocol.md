@@ -79,7 +79,13 @@ Design lineage:
 | `DELETE /sessions/:id/messages/:message_id`       | `delete_message`   | Permanently remove a settled message from the session timeline         |
 | `PUT /sessions/:id/messages/:message_id/feedback` | `message_feedback` | Rate (or clear the rating of) a proactive assistant message with +1/-1 |
 | `POST /sessions/:id/read`                         | Yes                | Advance the read cursor (syncs badges, acknowledges escalations)       |
-| `POST /sessions`                                  | `create_session`   | Create a session                                                       |
+| `POST /sessions`                                  | `create_session`   | Create a session (with optional backend-declared options)              |
+| `PATCH /sessions/:id`                             | `rename_session`   | Rename a session                                                       |
+| `POST /sessions/:id/archive`                      | `archive_session`  | Archive a session (stops active work, withdraws attention)             |
+| `POST /sessions/:id/restore`                      | `archive_session`  | Restore an archived session                                            |
+| `GET /sessions/:id/options`                       | `session_options`  | Fetch backend-declared options and current values for a session        |
+| `PUT /sessions/:id/options/:option_id`            | `session_options`  | Set a session option and receive the full updated options list         |
+| `POST /sessions/:id/retry`                        | `wait_status`      | Retry an active retryable provider wait immediately                    |
 | `POST /sessions/:id/stop`                         | `stop`             | Stop the active run, a subagent or tool, or a queued message           |
 | `POST /approvals/resolve`                         | `approvals`        | Resolve one or more approvals with echoed `action_hash`                |
 | `GET /artifacts/:id`                              | `artifacts`        | Fetch a full artifact body (ETag, size bounds)                         |
@@ -106,6 +112,11 @@ Backends declare what they support; the client hides controls for anything absen
     ],
     "capabilities": {
         "create_session": false,
+        "rename_session": false,
+        "archive_session": false,
+        "session_options": false,
+        "plans": false,
+        "wait_status": false,
         "steer": true,
         "follow_up": true,
         "stop": true,
@@ -122,6 +133,38 @@ Backends declare what they support; the client hides controls for anything absen
 ```
 
 `scopes` are those of the calling credential (§2.1). `commands` are optional (§4).
+
+All multi-agent session capabilities (`create_session` options object, `rename_session`,
+`archive_session`, `session_options`, `plans`, `wait_status`) are additive and optional: a backend
+advertising none of them behaves identically to a single-assistant backend. `create_session` accepts
+either a boolean (`false` = unsupported, `true` = immediate creation with no form fields) or a
+structured object declaring only the creation fields the backend offers:
+
+```json
+{
+    "agents": [
+        { "id": "claude", "label": "Claude Code" },
+        { "id": "pi", "label": "Pi" }
+    ],
+    "contexts": [
+        {
+            "id": "unharness",
+            "label": "unharness",
+            "entries": [
+                { "kind": "repo", "value": "acme/unharness" },
+                { "kind": "branch", "value": "main" },
+                { "kind": "host", "value": "workstation.example.test" }
+            ]
+        }
+    ],
+    "allow_title": true,
+    "allow_initial_message": true,
+    "options": []
+}
+```
+
+The client renders only the fields declared in `create_session` and selects contexts solely by
+backend-declared `context_id`—never sending a free-form command or an unvalidated filesystem path.
 
 ### 2.1 Pairing & Devices
 
@@ -155,11 +198,11 @@ them for life. Interactive devices get all three. A Shortcut or script gets `sen
 leaked automation token can submit a prompt but cannot read a thread, silence an escalation, or
 approve an action.
 
-| Scope     | Grants                                                                                                   |
-| --------- | -------------------------------------------------------------------------------------------------------- |
-| `read`    | Sessions, attention, both streams, history, artifacts, the read cursor, presence, and push subscriptions |
-| `send`    | Messages (including question answers and commands), stop, transcription, and session creation            |
-| `approve` | `POST /approvals/resolve`                                                                                |
+| Scope     | Grants                                                                                                                      |
+| --------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `read`    | Sessions, session options (`GET`), attention, both streams, history, artifacts, the read cursor, presence, and push subs    |
+| `send`    | Messages (including question answers and commands), stop, retry, transcription, session create/rename/archive/restore, opts |
+| `approve` | `POST /approvals/resolve`                                                                                                   |
 
 `DELETE /sessions/:id/messages/:message_id` requires **both** `read` and `send` scopes so an
 interactive user credential can remove messages while a `send`-only Shortcut token cannot wipe
@@ -189,9 +232,24 @@ thread history. `GET /info` and `DELETE /devices/current` accept any valid crede
 }
 ```
 
-- `status`: `idle | working | error`. Attention is derived, never stored: a session needs you when
-  `pending_approvals + open_questions > 0`.
+- `status`: `idle | working | waiting | error`. Attention is derived, never stored: a session needs
+  you when `pending_approvals + open_questions > 0`.
 - `default: true` marks the session the client opens on launch. Pins are client-local.
+- **Optional multi-agent metadata and per-session overrides** (omitted by single-assistant backends):
+    - `agent`: `{"id": "...", "label": "..."}` identifying the agent backing the session.
+    - `context[]`: short context entries `{"kind": "cwd" | "repo" | "branch" | "host" | "other", "value": "...", "label"?: "..."}`.
+    - `archived` / `archived_at`: lifecycle state when `archive_session` is supported.
+    - `capabilities`: partial per-session capability override (`default_busy_mode`, `steer`,
+      `follow_up`, `stop`, `approvals`, `questions`, `artifacts`, `delete_message`,
+      `message_feedback`, `session_options`, `plans`, `rename_session`, `archive_session`) that wins
+      over `GET /info` for this session. For example, an ACP v1 session sets `steer: false` while a
+      Pi RPC session sets `steer: true, follow_up: true, approvals: false`.
+    - `commands[]`: per-session command list that replaces `GET /info`'s `commands[]` when present
+      (an empty array means no commands for this session; omitted inherits `info.commands`). Mid-run
+      updates (such as ACP `available_commands_update`) broadcast a live `session.updated`.
+    - `wait`: current provider wait metadata (`RunWait` or `null`) when `status` is `waiting` (§4.3).
+    - `error`: actionable session/agent-health error (`SessionError` or `null`, bounded plain text)
+      when the session's agent is signed out, crashed, or unhealthy (§4.3).
 
 `GET /attention` returns `{"pending_approvals": [...], "open_questions": [...]}` across all
 sessions, with `session_id` on every item. A service worker without a sealed preview (§9) uses it
@@ -278,15 +336,19 @@ Durable events (persisted in the session log; all carry `seq`, `ts`, and SSE `id
 Live & control events (never persisted in the durable log, never allocate a new `seq`, never
 replayed):
 
-| Event Type         | Key Fields                                                                                                                                                                                                                                      |
-| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `session.snapshot` | `epoch`, `last_seq`, `session`, `events[]` (recent durable event envelopes up to `last_seq`), `pending_approvals[]`, `open_questions[]`, `active_runs[]` (`run_id`, `trigger`, `model?`, `started_at`) (sent with SSE `id: <epoch>:<last_seq>`) |
-| `session.updated`  | Full session summary matching `GET /sessions` (`id`, `title`, `status`, `unread_count`, `pending_approvals`, `open_questions`, `read_seq`, `last_seq`, …)                                                                                       |
-| `message.partial`  | `run_id`, `message_id`, `parts[]` (content so far)                                                                                                                                                                                              |
-| `text.delta`       | `run_id`, `message_id`, `delta`                                                                                                                                                                                                                 |
-| `thinking.delta`   | `run_id`, `message_id`, `delta`                                                                                                                                                                                                                 |
-| `tool.progress`    | `tool_call_id`, `text`, `run_id?`                                                                                                                                                                                                               |
-| `replay.complete`  | `last_seq`                                                                                                                                                                                                                                      |
+| Event Type                | Key Fields                                                                                                                                                                                                                                                                      |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `session.snapshot`        | `epoch`, `last_seq`, `session`, `events[]` (recent durable event envelopes up to `last_seq`), `pending_approvals[]`, `open_questions[]`, `active_runs[]` (`run_id`, `trigger`, `model?`, `started_at`, `wait?`), `options[]?`, `plan?` (sent with SSE `id: <epoch>:<last_seq>`) |
+| `session.updated`         | Full session summary matching `GET /sessions` (`id`, `title`, `status`, `unread_count`, `pending_approvals`, `open_questions`, `read_seq`, `last_seq`, …)                                                                                                                       |
+| `session.options.updated` | `options[]`, `changed_by?` (`user\|backend`), `reason?` (replaces session options in place without allocating a `seq`)                                                                                                                                                          |
+| `plan.updated`            | `plan_id`, `run_id?`, `title?`, `entries[]` (`id?`, `content`, `status`, `priority?`), `updated_at` (replaceable plan state, never persisted in durable log)                                                                                                                    |
+| `plan.removed`            | `plan_id?`, `run_id?` (clears current plan state)                                                                                                                                                                                                                               |
+| `run.wait.updated`        | `run_id`, `wait` (`RunWait` or `null`; live provider wait state, never persisted in durable log)                                                                                                                                                                                |
+| `message.partial`         | `run_id`, `message_id`, `parts[]` (content so far)                                                                                                                                                                                                                              |
+| `text.delta`              | `run_id`, `message_id`, `delta`                                                                                                                                                                                                                                                 |
+| `thinking.delta`          | `run_id`, `message_id`, `delta`                                                                                                                                                                                                                                                 |
+| `tool.progress`           | `tool_call_id`, `text`, `run_id?`                                                                                                                                                                                                                                               |
+| `replay.complete`         | `last_seq`                                                                                                                                                                                                                                                                      |
 
 Because `session.snapshot` is synthesized on connect as of `last_seq` and `session.updated` carries
 no `seq`, reconnecting or advancing `read_seq` never mutates the durable log or increments
@@ -390,6 +452,90 @@ before it runs and emits durable `message.updated` (`status: "canceled"`). Backe
 broadcasts a live `session.updated` (without advancing `last_seq`) on both streams so every device
 clears its badge, and SHOULD treat the cursor as acknowledgement that cancels pending out-of-band
 escalations (such as a Pushover siren) for events at or before `seq`.
+
+### 4.1 Session Lifecycle (`create_session`, `rename_session`, `archive_session`)
+
+All lifecycle routes require `send` scope and return `501 capability_unsupported` when the
+corresponding capability is absent or `false`.
+
+- **Create (`POST /sessions`):** Idempotent via `idempotency_key` (UUIDv7). Accepts optional
+  `title`, `agent_id` (must match an entry in `create_session.agents`), `context_id` (must match an
+  entry in `create_session.contexts`; clients never send raw paths or commands), `initial_message`
+  (when `allow_initial_message: true`, immediately starts the first run), and `options` (initial
+  option values when declared in `create_session.options`). Returns `201` with `{"session": ...}`
+  and broadcasts `session.updated` on `GET /events`. Invalid `agent_id`, `context_id`, or `options`
+  return `400 invalid_request`.
+- **Rename (`PATCH /sessions/:id`):** Accepts `{"title": "..."}` (1–200 characters), returns `200`
+  with `{"session": ...}`, and broadcasts non-durable `session.updated` on both `GET /events` and
+  `GET /sessions/:id/events`. Never allocates a durable `seq`.
+- **Archive (`POST /sessions/:id/archive`):** Idempotent. Stops any active run (closing the agent
+  process in a bridge), withdraws all pending approvals (`approval.resolved` with
+  `status: "withdrawn"`) and open questions (`question.resolved` with `status: "withdrawn"`), sets
+  `archived: true` and `archived_at`, and broadcasts `session.updated` on both streams. Archived
+  sessions:
+    - remain readable via `GET /sessions` (marked `archived: true`), `GET /sessions/:id/events`, and
+      `GET /sessions/:id/history`, so history stays auditable and restores work cleanly;
+    - do not contribute to active unread badges or push doorbells;
+    - reject `POST /sessions/:id/messages` with `409 invalid_request` until restored.
+    - Backends MUST reject archiving the `default: true` session with `409 invalid_request`.
+- **Restore (`POST /sessions/:id/restore`):** Idempotent. Clears `archived` and `archived_at`,
+  returns `200` with `{"session": ...}`, and broadcasts `session.updated`.
+
+### 4.2 Session Options (`session_options`)
+
+Backends declare per-session options (`select` or `boolean`) with an optional `category` hint
+(`model | mode | effort | speed | other`), current `value`, and optional `mutable_during_run`
+(default `true`).
+
+- **Read:** Returned on `session.snapshot.options` on connect/reconnect and via
+  `GET /sessions/:id/options` (`read` scope), returning `{"options": [...]}`.
+- **Set:** `PUT /sessions/:id/options/:option_id` (`send` scope) with `{"value": "<string>" | boolean}`
+  returns `200` with the **full** updated `{"options": [...]}` list because options can depend on
+  each other (for example, changing `model` updates the available `effort` choices). Unknown
+  sessions or option IDs return `404 not_found`; invalid types or unlisted select values return
+  `400 invalid_request`; changing an option with `mutable_during_run: false` during an active run
+  returns `409 run_active`.
+- **Live updates:** When the backend or another device changes an option (such as an automatic model
+  fallback), the backend emits non-durable `session.options.updated` (`options[]`, optional
+  `changed_by: "user" | "backend"`, optional bounded `reason`) on `GET /sessions/:id/events`. Never
+  allocates a durable `seq`.
+
+### 4.3 Plans (`plans`)
+
+Plans represent the agent's current step list as replaceable non-durable state (never persisted as
+history rows in the durable event log):
+
+- `plan.updated` carries `plan_id`, optional `run_id` and `title`, `entries[]` (`id?`, `content`,
+  `status: "pending" | "in_progress" | "completed" | "canceled"`, `priority?: "low" | "medium" | "high"`),
+  and `updated_at`. Each emission replaces the current plan whole.
+- `plan.removed` (`plan_id?`, `run_id?`) clears the current plan.
+- Reconnecting clients restore the active plan from `session.snapshot.plan`.
+- When a run ends (`run.finished`), any plan scoped to that `run_id` clears automatically if
+  `plan.removed` was not already sent; a session-level plan without `run_id` remains until replaced
+  or explicitly removed.
+
+### 4.4 Provider Waits & Actionable Session Errors (`wait_status`)
+
+- **Provider waits (`RunWait`):** When an active run pauses for a provider rate limit
+  (`rate_limit`), subscription quota reset (`quota_reset`), or automatic retry backoff
+  (`retry_backoff`), the backend updates `run.wait.updated` (`{"run_id": "...", "wait": ...}`) and
+  broadcasts `session.updated` with `status: "waiting"` and `wait` populated (`kind`, optional
+  `provider` and `pool`, bounded plain-text `reason` <= 500 chars, optional `reset_at`, optional
+  `attempt`/`max_attempts`, optional `retry_now`). Clearing the wait sends `wait: null` and restores
+  `status: "working"` (or `"idle"` on completion). Wait state survives reconnect via
+  `session.snapshot.active_runs[].wait` and `session.snapshot.session.wait` without writing to the
+  durable log. Short retry backoffs never trigger push doorbells.
+- **Retry now (`POST /sessions/:id/retry`):** Scope `send`, idempotent via `idempotency_key`,
+  optional `run_id`. Triggers an immediate retry when the active wait advertises `retry_now: true`
+  and returns `200 {"retried": true}`. Stopping a wait uses `POST /sessions/:id/stop`; the composer
+  stays unlocked so follow-ups queue normally behind the wait.
+- **Actionable session errors (`SessionError`):** When a session's agent is signed out
+  (`auth_required`), crashed (`agent_crashed`), exhausted (`quota_exceeded`), or unhealthy
+  (`unavailable`), the backend sets `SessionSummary.error` (`kind`, bounded plain-text `message`
+  <= 500 chars, optional bounded plain-text `hint` <= 500 chars, optional `recoverable`,
+  `updated_at`) and `status: "error"` on `session.updated` and `session.snapshot.session`. Clients
+  render `message` and `hint` as plain text (never raw HTML or linkified URLs). Clearing the error
+  sets `error: null`.
 
 ## 5. Content-Bound Approvals
 
@@ -619,17 +765,135 @@ For `kind: "message"` doorbells, backends MAY also apply a short read-cursor gra
 2.5s): if `read_seq` advances past the message's `seq` before the window expires, the backend
 cancels push dispatch.
 
-## 10. Bridging ACP
+## 10. Bridging Coding Agents
 
-A bridge exposes ACP agents as USP sessions. The mapping must stay lossless for these:
+`packages/bridge` exposes coding agents over USP behind three adapter tiers (`docs/architecture.md`
+§1, §9): **ACP** (v2 negotiated with v1 fallback), **native** (Pi RPC first), and text-only
+**`exec`**.
 
-| ACP                                           | USP                                                                                       |
-| --------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| `session/prompt`                              | `POST /messages` (no steer: the bridge advertises `steer: false`)                         |
-| `session/cancel`                              | `POST /stop`                                                                              |
-| `agent_message_chunk` / `agent_thought_chunk` | `text.delta` / `thinking.delta`, then `message.created`                                   |
-| `tool_call` / `tool_call_update`              | `tool.started` / `tool.progress` / `tool.completed`                                       |
-| `session/request_permission`                  | `approval.requested`; the bridge hashes the tool call's raw input                         |
-| `session/load` replay                         | Bridge-owned durable log served via snapshot and `history`                                |
-| `available_commands_update`                   | Backend-level `commands[]` in `info`; per-session sets unmapped until a bridge needs them |
-| `plan`                                        | Unmapped; add a `plan.updated` event only when a bridge needs it                          |
+### Spike Findings (Real-Agent Baseline)
+
+Before finalizing the additive session model in §2–§4, a throwaway spike drove live agents into
+`SessionEventLog`: `@agentclientprotocol/claude-agent-acp` over stdio under both ACP v1
+(`protocolVersion: 1`) and ACP v2 (`protocolVersion: 2`), and `pi --mode rpc --no-session` (v1.10.0)
+over strict LF-only JSONL.
+
+- **What maps losslessly:**
+    - _ACP v1 & v2:_ streaming `agent_message_chunk` / `agent_thought_chunk` -> `text.delta` /
+      `thinking.delta` + durable `message.created`; `session/cancel` -> `POST /stop`;
+      `session/request_permission` -> content-bound `approval.requested` hashed over raw tool input;
+      `configOptions` (`select` + `boolean` options such as `model`, `effort`/`thought_level`,
+      `fast`/`speed`, `mode`, `agent`) -> `SessionOption`; `available_commands_update` ->
+      per-session `commands[]`; `session_info_update` -> `session.updated` title; `auth/status_update`
+      -> `SessionError` (`auth_required`); ACP v2 `session/prompt` (`idempotencyKey` + immediate
+      acceptance) + `state_update` (`running` / `idle` with `stopReason` and `usage`) ->
+      `run.started` / `run.finished`; ACP v2 `session/list` / `session/resume` / `session/close` ->
+      session continuity and archive.
+    - _Pi RPC:_ `prompt` (`disposition: "started" | "queued" | "handled"`), `steer`, `follow_up`,
+      `abort`, `clear_queue` map 1:1 onto USP `POST /messages` and `POST /stop`; `message_update`
+      deltas -> `text.delta` / `thinking.delta`; `message_end` -> `message.created`;
+      `tool_execution_start` / `update` / `end` -> `tool.*`; `agent_start` / `agent_settled` ->
+      `run.started` / `run.finished`; `get_commands` (67 commands observed live) -> per-session
+      `commands[]`; `set_model` / `set_thinking_level` + `get_available_*` -> `SessionOption`;
+      `auto_retry_start` / `auto_retry_end` -> `RunWait` (`retry_backoff`); `compaction_end` ->
+      `marker.created` (`context_compacted`).
+- **What is lossy:**
+    - _ACP v1:_ `session/prompt` blocks until turn end with no mid-run steer (`steer: false`);
+      `tool_call` / `tool_call_update` patch semantics collapse into USP `tool.started` /
+      `tool.progress` / `tool.completed`; `session/load` replays raw history that the bridge must
+      deduplicate against its own SQLite log; `modes` are legacy compared to `configOptions`; quota
+      data only appears in vendor `_meta.quota` until `quota/status` lands.
+    - _ACP v2:_ `tool_call_update` arrives as incremental upserts (e.g., an initial `pending` stub
+      with `rawInput: {}` followed by a patch with the real `rawInput` and `title`), so the bridge
+      must merge patches by `toolCallId` before computing `args_preview` or hashing approval inputs;
+      default agent modes may auto-approve tools unless the bridge explicitly enforces the
+      operator's permission policy; `cursor_update` (fork/rewind) has no USP counterpart.
+    - _Pi RPC:_ Pi executes tools without per-call permission prompts (`approvals: false`);
+      `extension_ui_request` emits non-interactive widgets/status updates (5 observed on startup)
+      alongside interactive dialogs, so only interactive prompts map to `question.requested` and
+      status/widget requests are dropped; `entry_appended` custom entries are unmapped.
+- **What USP previously lacked (now closed by §2–§4 above):** structured session creation options
+  (`agents`, `contexts`, `options`), rename/archive lifecycle, session metadata (`agent`,
+  `context[]`), per-session capability and command overrides, `select`/`boolean` session options
+  with dependent updates, non-durable `plan.updated` / `plan.removed`, and `RunWait` / `SessionError`.
+
+### 10.1 ACP v1 Mapping
+
+| ACP v1 Primitive                                     | USP Equivalent                                                                             | Fidelity |
+| ---------------------------------------------------- | ------------------------------------------------------------------------------------------ | -------- |
+| `initialize` (`protocolVersion: 1`)                  | Adapter handshake; sets per-session `capabilities` (`steer: false`)                        | Lossless |
+| `session/new` (`cwd`, `mcpServers`)                  | `POST /sessions` (`context_id` -> operator-confined `cwd`)                                 | Lossless |
+| `session/load`                                       | Bridge lazy-resume; replayed updates deduplicated against SQLite log                       | Lossy    |
+| `session/prompt` (blocks until `stopReason`)         | `POST /messages` (`202` async) -> `run.started` ... `run.finished` (`usage`)               | Lossy    |
+| `session/cancel`                                     | `POST /sessions/:id/stop`                                                                  | Lossless |
+| `agent_message_chunk` / `agent_thought_chunk`        | `text.delta` / `thinking.delta`, finalized as durable `message.created`                    | Lossless |
+| `tool_call` / `tool_call_update`                     | `tool.started` / `tool.progress` / `tool.completed`; diffs -> `diff` artifact              | Lossy    |
+| `session/request_permission`                         | `approval.requested` (`action_hash` over raw `toolCall.rawInput`, option `kind` kept)      | Lossless |
+| `plan` / `plan_update` / `plan_removed`              | `plan.updated` / `plan.removed` (non-durable, snapshot-restored)                           | Lossless |
+| `configOptions` / `session/set_config_option`        | `GET /options`, `PUT /options/:id`, `session.options.updated`                              | Lossless |
+| `modes` / `session/set_mode` / `current_mode_update` | Synthesized into a `category: "mode"` `select` `SessionOption` when `configOptions` absent | Lossy    |
+| `available_commands_update`                          | Per-session `SessionSummary.commands[]` via `session.updated`                              | Lossless |
+| `session_info_update` / `session/set_title`          | `SessionSummary.title` via `session.updated` / `PATCH /sessions/:id`                       | Lossless |
+| `subagent_update`                                    | `subagent.started` / `subagent.completed`                                                  | Lossy    |
+| `auth/status` / `auth/status_update`                 | `SessionSummary.error` (`kind: "auth_required"`) via `session.updated`                     | Lossless |
+| `quota/status` / `Quota exceeded` (Draft RFD)        | `RunWait` (`kind: "quota_reset"`, `reset_at`, `pool`, `reason`) / `SessionError`           | Lossy    |
+| `fs/*`, `terminal/*` client tools                    | Not advertised by bridge (violates no-file-browser / no-terminal non-goals)                | Unmapped |
+
+### 10.2 ACP v2 Mapping
+
+| ACP v2 Primitive                                                | USP Equivalent                                                                                  | Fidelity |
+| --------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- | -------- |
+| `initialize` (`protocolVersion: 2`, `info`, `capabilities`)     | Adapter handshake (preferred over v1); per-session `capabilities` (`steer: false`)              | Lossless |
+| `session/new` / `session/list` / `session/close`                | `POST /sessions`, `GET /sessions` discovery, `POST /sessions/:id/archive`                       | Lossless |
+| `session/resume` (`replayFrom`) + `replay_complete`             | Bridge resume; `replayFrom` avoids redundant replay, deduplicated against SQLite log            | Lossless |
+| `session/prompt` (`idempotencyKey`, immediate ack)              | `POST /messages` (`idempotency_key`, `202` async)                                               | Lossless |
+| `state_update` (`running` / `idle` / `requires_action`)         | `run.started`, `run.finished` (`stopReason`, `usage`), `SessionSummary.status`                  | Lossless |
+| `session/cancel` / `tool_call/cancel`                           | `POST /sessions/:id/stop` (run-level or `target_id: tool_call_id`)                              | Lossless |
+| `agent_message_chunk` / `agent_thought_chunk` + whole upserts   | `text.delta` / `thinking.delta`, finalized as durable `message.created`                         | Lossless |
+| `tool_call_update` (upsert patches) + `tool_call_content_chunk` | Merged by `toolCallId` -> `tool.started` / `tool.progress` / `tool.completed` + `diff` artifact | Lossy    |
+| `terminal_update` / `terminal_output_chunk`                     | Display-only output streamed into `tool.progress` (bounded, ANSI-stripped)                      | Lossy    |
+| `session/request_permission` (`title`, `subject`)               | `approval.requested` (`action_hash` over merged raw tool input, option `kind` kept)             | Lossless |
+| `elicitation/create` / `elicitation/complete`                   | `question.requested` / `question.resolved` (simple choices/text; complex forms degraded)        | Lossy    |
+| `plan_update` / `plan_removed`                                  | `plan.updated` / `plan.removed` (non-durable, snapshot-restored)                                | Lossless |
+| `config_option_update` / `session/set_config_option`            | `GET /options`, `PUT /options/:id`, `session.options.updated` (`select` + `boolean`)            | Lossless |
+| `available_commands_update` / `session/options`                 | Per-session `SessionSummary.commands[]` via `session.updated`                                   | Lossless |
+| `session_info_update` / `session/set_title`                     | `SessionSummary.title` / `PATCH /sessions/:id`                                                  | Lossless |
+| `compaction_update`                                             | `marker.created` (`kind: "context_compacted"`)                                                  | Lossless |
+| `subagent_update` / `session_message`                           | `subagent.started` / `subagent.completed`                                                       | Lossy    |
+| `auth/status` / `auth/status_update`                            | `SessionSummary.error` (`kind: "auth_required"`)                                                | Lossless |
+| `quota/status` / `Quota exceeded` (Draft RFD)                   | `RunWait` (`kind: "quota_reset"`, `reset_at`, `pool`) / `SessionError`                          | Lossy    |
+| `cursor_update` / `session/fork` / prompt suggestions           | Not mapped (USP append-only non-goal; ignored per forward-compatibility rules)                  | Unmapped |
+
+### 10.3 Pi RPC Mapping (`pi --mode rpc`)
+
+| Pi RPC Command / Event                                    | USP Equivalent                                                                               | Fidelity |
+| --------------------------------------------------------- | -------------------------------------------------------------------------------------------- | -------- |
+| `prompt` (`disposition: started\|queued\|handled`)        | `POST /messages` (`202` with matching `disposition`)                                         | Lossless |
+| `steer` / `follow_up` (`streamingBehavior`)               | `POST /messages` (`mode: "steer" \| "follow_up"`); advertises `steer: true, follow_up: true` | Lossless |
+| `abort`                                                   | `POST /sessions/:id/stop` (active run)                                                       | Lossless |
+| `clear_queue`                                             | `POST /sessions/:id/stop` (`target_id: message_id` -> `message.updated` `canceled`)          | Lossy    |
+| `agent_start` / `agent_settled`                           | `run.started` / `run.finished` (`aborted` -> `stopped`, else `completed`)                    | Lossless |
+| `message_update` (`text_delta`, `thinking_delta`)         | `text.delta` / `thinking.delta`                                                              | Lossless |
+| `message_end`                                             | Durable `message.created` (`parts[]` with `text` and `thinking`)                             | Lossless |
+| `tool_execution_start` / `update` / `end`                 | `tool.started` / `tool.progress` / `tool.completed`                                          | Lossless |
+| `get_commands`                                            | Per-session `SessionSummary.commands[]`                                                      | Lossless |
+| `set_model` / `set_thinking_level` + `get_available_*`    | `SessionOption` (`category: "model"` and `category: "effort"`), `session.options.updated`    | Lossless |
+| `set_session_name` / `session_info_changed`               | `PATCH /sessions/:id` / `session.updated` (`title`)                                          | Lossless |
+| `compaction_end`                                          | `marker.created` (`kind: "context_compacted"`)                                               | Lossless |
+| `auto_retry_start` / `auto_retry_end` / `abort_retry`     | `RunWait` (`kind: "retry_backoff"`, `attempt`, `max_attempts`, `reset_at`) / `stop`          | Lossless |
+| `extension_ui_request` (confirm / select / input)         | `question.requested` / `question.resolved` (interactive dialogs only; widgets dropped)       | Lossy    |
+| Session JSONL files (`--session`, `get_state`)            | `GET /sessions` list and resume by native session ID (terminal continuity)                   | Lossless |
+| Tool permission prompts                                   | None — Pi executes tools without prompts; advertises `approvals: false` (operator opt-in)    | Unmapped |
+| `fork` / `clone` / `get_tree` / `entry_appended` / `bash` | Not mapped (USP non-goals: no fork, no raw shell endpoint)                                   | Unmapped |
+
+### 10.4 `exec` Adapter Mapping (Text-Only Fallback)
+
+| `exec` Primitive                                   | USP Equivalent                                                                                   | Fidelity |
+| -------------------------------------------------- | ------------------------------------------------------------------------------------------------ | -------- |
+| Operator-configured `argv` + prompt on `stdin`     | `POST /messages` -> `run.started`; client never supplies command or arguments                    | Lossless |
+| `stdout` byte stream (ANSI-stripped, size-bounded) | `text.delta`, finalized as durable `message.created` on exit                                     | Lossy    |
+| Process exit code (`0` vs non-zero)                | `run.finished` (`completed` vs `failed` with bounded `stderr` excerpt)                           | Lossy    |
+| `SIGINT` -> grace period -> `SIGKILL`              | `POST /sessions/:id/stop` -> `run.finished` (`stopped`)                                          | Lossless |
+| Bridge-side follow-up queue                        | `follow_up: true`, `steer: false` (queued messages start next process after exit)                | Lossless |
+| Tool calls, approvals, questions, options, plans   | Not supported (`approvals: false`, `questions: false`, `session_options: false`, `plans: false`) | Unmapped |
+| Conversation memory                                | Whatever the configured command maintains itself (e.g. a resume flag in operator config)         | Lossy    |

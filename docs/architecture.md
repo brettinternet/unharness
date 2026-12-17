@@ -259,3 +259,134 @@ before the client is polished. Each stage ends with a gate on real hardware.
 
 A native client, a sandbox origin for interactive widgets, and interactive cards wait for evidence
 from these stages.
+
+## 9. Bridge Architecture (`packages/bridge`)
+
+`packages/bridge` is an optional standalone Bun CLI and daemon built directly on
+`@unharness/protocol/server` that exposes headless coding agents (`claude`, `codex`, `pi`, and
+text-only `exec` commands) over USP. All security-critical HTTP, SSE, pairing, idempotency,
+approval-hashing, push, and static-bundle logic stays in `@unharness/protocol/server`.
+
+### `AgentAdapter` Interface
+
+Every adapter tier (ACP v1/v2, Pi RPC, `exec`) implements one narrow contract so the bridge core
+stays agent-agnostic:
+
+```ts
+interface AgentAdapter {
+    readonly id: string;
+    readonly label: string;
+    readonly tier: "acp" | "pi_rpc" | "exec";
+
+    listSessions(root: ResolvedRoot): Promise<DiscoveredSession[]>;
+    startSession(input: StartSessionInput): Promise<AdapterSession>;
+    resumeSession(input: ResumeSessionInput): Promise<AdapterSession>;
+}
+
+interface AdapterSession {
+    readonly nativeSessionId: string;
+    readonly capabilities: SessionCapabilitiesOverride;
+    readonly commands: CommandInfo[];
+    readonly options: SessionOption[];
+
+    prompt(input: AdapterPromptInput): Promise<AdapterPromptResult>;
+    steer?(input: AdapterPromptInput): Promise<AdapterPromptResult>;
+    followUp?(input: AdapterPromptInput): Promise<AdapterPromptResult>;
+    cancel(target?: { toolCallId?: string; messageId?: string }): Promise<void>;
+    resolvePermission?(requestId: string, optionId: string): Promise<void>;
+    setOption?(optionId: string, value: string | boolean): Promise<SessionOption[]>;
+    close(): Promise<void>;
+
+    events(): AsyncIterable<AdapterEvent>;
+}
+```
+
+- `AdapterEvent` normalizes streaming text/thinking deltas, final messages, tool lifecycle updates
+  (plus diff artifacts and bounded terminal output), permission requests (carrying raw tool input
+  for `action_hash`), questions, plans, session option updates, command updates, compaction markers,
+  provider waits, and agent-health/auth errors.
+- Adapters declare native `steer` and `follow_up` on `AdapterSession.capabilities`. For adapters
+  without native queueing (ACP v1/v2, `exec`), the bridge core maintains a per-session SQLite-backed
+  follow-up queue, advertises `follow_up: true` and `steer: false`, emits `message.created`
+  (`disposition: "queued"`), dispatches the next queued item when the active run finishes, and
+  handles `POST /sessions/:id/stop` (`target_id: message_id`) by canceling the queued entry and
+  emitting `message.updated` (`status: "canceled"`).
+
+### Process Ownership & Crash Recovery
+
+- **One child process per live session:** Each active session owns a dedicated headless subprocess
+  (stdio JSON-RPC for ACP, LF-only JSONL for Pi RPC, one-shot `argv` spawn for `exec`). No process
+  is shared across sessions or working directories.
+- **Idle shutdown:** After a configurable idle timeout with no active run, pending approval, or
+  open question, the bridge closes the child process cleanly (ACP `session/close`, stdin EOF +
+  `SIGTERM` for Pi) while keeping the session's durable log and native ID in SQLite. The next
+  message lazily resumes the session.
+- **Crash recovery by resume:** If a child process exits unexpectedly during a run, the bridge
+  records `run.finished` (`status: "failed"`), sets `SessionSummary.error`
+  (`kind: "agent_crashed"`, `recoverable: true`), and leaves the session resumable. The next user
+  message spawns a fresh process and calls `resumeSession` with the stored native session ID.
+
+### Bridge-Owned Durable Log & Replay Deduplication
+
+The bridge owns a SQLite database (`epoch`, `seq`, durable events, session metadata, native session
+mapping, and follow-up queue) beside each agent's own on-disk history:
+
+- **Live runs:** Every translated durable event is appended to SQLite with a strictly increasing
+  `seq` and served through `SessionEventLog` (`Last-Event-ID` replay, `session.snapshot`, and
+  `GET /sessions/:id/history`). Durable events are never lost across a bridge restart or agent
+  crash.
+- **Resumed-session replay deduplication:** When resuming a session that already has bridge-logged
+  events:
+    - Under **ACP v2**, the bridge passes `replayFrom` anchored to its last recorded ACP message or
+      cursor ID (or skips replay when its SQLite log is already current) and waits for
+      `replay_complete` before forwarding live updates.
+    - Under **ACP v1** (`session/load`, which replays from turn 1) and **Pi RPC** (session JSONL
+      files), the bridge tracks a deterministic `native_event_key` watermark (native message/entry
+      ID, or normalized `(role, content_hash, ordinal)` when an adapter omits IDs) per session.
+      Replayed entries already present in SQLite are skipped; only turns created outside the bridge
+      (for example, in a terminal session between mobile visits) are appended cleanly as new
+      durable events without duplicating prior history.
+
+### Terminal Continuity
+
+The bridge never scrapes or attaches to live interactive terminal panes (§1). Instead, continuity
+works by native session ID:
+
+- **Terminal -> Client:** `listSessions` scans each configured agent's native session store within
+  allowed roots (ACP `session/list`, Pi session JSONL directories) and surfaces existing sessions
+  in `GET /sessions`. Opening one lazily imports its history into SQLite; sending a message
+  resumes it via `resumeSession`.
+- **Client -> Terminal:** Every bridge session stores its agent's native session ID and working
+  root. A user can close or leave the session in Unharness and resume the exact same conversation
+  in a terminal with the agent's native resume flag (e.g., `claude --resume <id>` or
+  `pi --session <file>`).
+
+### Daemon Mode & Home-Backend Mode
+
+One operator configuration file defines configured agents (adapter tier, explicit `argv`,
+environment allowlist, permission policy), allowed workspace roots, bind address and public origin,
+doorbell policy, and optional attention webhook. `unharness-bridge doctor` validates the config,
+agent binaries, allowed roots, and TLS setup.
+
+- **Daemon mode:** Advertises `capabilities.create_session` with the operator's configured `agents`
+  and `contexts` (each `context_id` mapped server-side to a canonical allowed root) so users can
+  start new sessions from `apps/web` without ever supplying commands or paths.
+- **Home-backend mode (topology 4):** Serves `apps/web/dist` same-origin with strict CSP via
+  `@unharness/protocol/server`, prints a `#pair=` link and terminal QR via
+  `unharness-bridge pair`, and dispatches VAPID Web Push doorbells with sealed previews directly to
+  paired devices.
+
+### Doorbell Policy & Optional Attention Webhook
+
+- **Which events ring:** By default, doorbells fire for `approval.requested` (`urgency: "high"`),
+  `question.requested` (`urgency: "normal"`), and `run.finished` (`urgency: "normal"` on
+  `completed` or `failed`, configurable per operator policy). Short retry backoffs
+  (`RunWait.kind === "retry_backoff"`), live deltas, plan updates, and archived sessions never ring.
+  Server-side presence suppression (`POST /presence`) applies identically to home backends.
+- **Content-free attention webhook (topology 3):** When the bridge runs as a secondary backend
+  beside a personal assistant home backend, it cannot send Web Push directly (§1). An operator may
+  configure an HTTPS `attention_webhook` URL (authenticated with a bearer token or HMAC secret).
+  When a doorbell-worthy event fires and no device is focused on the session, the bridge POSTs a
+  **content-free** payload (`kind`, `backend_id`, `session_id`, `target_id`, `urgency`,
+  `expires_at`, `badge`)—zero prompt text, tool arguments, or secrets—so the home backend's agent
+  can relay a wake notification to a closed phone.

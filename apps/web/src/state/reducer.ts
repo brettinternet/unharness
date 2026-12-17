@@ -901,6 +901,12 @@ function applySessionStreamEvent<T extends ReducibleBackendState>(
         },
       };
     }
+
+    case "session.options.updated":
+    case "plan.updated":
+    case "plan.removed":
+    case "run.wait.updated":
+      return backend;
   }
 }
 

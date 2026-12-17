@@ -169,3 +169,40 @@ segregation is enforced at the **OS / container boundary**:
   distinct device credentials, and strictly scoped MCP tool endpoints.
 - Each member's Unharness client connects only to their own container URL—guaranteeing neither
   prompt injection nor UI bugs can cross personal or restricted-work boundaries.
+
+## 8. Coding-Agent Bridge Security Model (`packages/bridge`)
+
+When `packages/bridge` exposes local coding agents over USP, it bridges an untrusted LLM loop onto
+a developer workstation. Every invariant below is enforced in bridge code, never by UI hiding or
+agent prompt instructions:
+
+- **Raw-input approval hashing:** For every ACP `session/request_permission` (or any future adapter
+  with permission prompts), the bridge computes
+  `action_hash = SHA-256(tool_name || 0x00 || JCS(raw_input))` over the agent's complete merged raw
+  tool input—never a title or summary—and preserves each option's `kind` (`allow_once`,
+  `allow_always`, `reject_once`, `reject_always`). Batch approvals (`POST /approvals/resolve` with
+  multiple items) reject `allow_always` options and never sweep unreviewed `risk: "high"` requests.
+- **Fail-closed permission-mode policy:** The bridge NEVER launches an agent in a permission-bypass
+  mode (such as Claude `auto` / `--dangerously-skip-permissions`, Codex `--yolo` / full-auto, or
+  equivalent) unless the operator explicitly enables it for that agent in the bridge configuration
+  file. During the ACP spike, Claude Code defaulted to `mode: "auto"` when not constrained; the
+  bridge must explicitly set the configured safe permission mode at session start. Because Pi
+  executes tools without per-call permission prompts, enabling the Pi RPC adapter requires an
+  explicit operator opt-in (`allow_unprompted_tools: true`), and Pi sessions advertise
+  `capabilities.approvals: false` so clients never imply per-call approval gating.
+- **Working-directory root confinement:** Operators declare an explicit list of allowed workspace
+  roots in bridge config. Every root and target directory is canonicalized via `realpath` at
+  startup and again before spawning any child process; `..` traversal, relative paths, and symlinks
+  resolving outside an allowed root are rejected fail-closed. Clients select workspaces exclusively
+  by opaque backend-declared `context_id` values in `POST /sessions` and never transmit raw
+  filesystem paths.
+- **Operator-configured `exec` argv (no shell interpolation):** The text-only `exec` adapter spawns
+  only the exact `argv` array declared in operator config (`shell: false`, no `/bin/sh -c`). User
+  prompts are piped exclusively to child `stdin`—never interpolated into command-line arguments or
+  environment variables—and `stdout` is ANSI-stripped and byte-bounded.
+- **Non-goals and credential boundary:** The bridge exposes zero terminal-emulator endpoints, zero
+  arbitrary shell execution routes, and zero workspace file-browser or file-edit routes (ACP client
+  `fs/*` and `terminal/*` capabilities are never advertised). Agent provider credentials (API keys,
+  OAuth tokens, keychain entries) stay on the bridge host, child processes inherit only an
+  operator-configured environment allowlist, and neither USP events nor the optional content-free
+  attention webhook ever carry host credentials or plaintext secrets.
