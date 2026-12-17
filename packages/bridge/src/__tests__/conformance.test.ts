@@ -1,0 +1,164 @@
+import { describe, expect, test } from "bun:test";
+import { runConformanceSuite } from "@unharness/protocol/conformance";
+import { startBridgeServer } from "../server";
+import { createBridgeSession, fakeAgentArgv, makeTempDir, pairBearer } from "./test-helpers";
+
+describe("USP conformance suite against BridgeServer as home backend", () => {
+  test("passes the USP conformance suite (auth, streams, messages, presence, wait, plans, lifecycle, options, device admin, approvals)", async () => {
+    const tmp = makeTempDir();
+    const handle = await startBridgeServer({
+      config: {
+        backend_id: "bridge-conformance",
+        backend_name: "Bridge Conformance",
+        db_path: ":memory:",
+        web_dist_dir: false,
+        roots: [{ id: "repo", label: "Repo", path: tmp.dir }],
+        agents: [
+          {
+            id: "fake-acp",
+            label: "Fake ACP",
+            tier: "acp",
+            argv: fakeAgentArgv(["--version", "2"]),
+            permission_policy: { mode: "safe" },
+          },
+        ],
+      },
+      keepaliveIntervalMs: 60_000,
+    });
+
+    try {
+      // Seed one session + a pending approval so conformance discovery and approval checks have targets
+      const bootstrapToken = await pairBearer(handle, ["read", "send", "approve"]);
+      const mainSessionId = await createBridgeSession(handle, bootstrapToken, {
+        agent_id: "fake-acp",
+        context_id: "repo",
+        title: "Main Bridge Session",
+      });
+      await handle.hub.requestApproval({
+        session_id: mainSessionId,
+        tool_name: "bash",
+        args: { command: "echo conformance" },
+        title: "Run conformance command",
+        risk: "normal",
+        warnings: [],
+        expires_at: new Date(Date.now() + 600_000).toISOString(),
+        options: [
+          { id: "allow_once", label: "Allow once", kind: "allow_once" },
+          { id: "reject_once", label: "Deny", kind: "reject_once" },
+        ],
+      });
+
+      const primaryLink = await handle.mintPairingCode({
+        scopes: ["read", "send", "approve"],
+      });
+
+      const report = await runConformanceSuite({
+        baseUrl: handle.url,
+        pairingLink: primaryLink.url,
+        mintPairingCode: async (opts) => {
+          const minted = await handle.mintPairingCode(opts);
+          return { code: minted.code, scopes: minted.scopes };
+        },
+        createPendingApproval: async (sessionId) => {
+          await handle.hub.requestApproval({
+            session_id: sessionId,
+            tool_name: "bash",
+            args: { command: "echo conformance" },
+            title: "Run conformance command",
+            risk: "normal",
+            warnings: [],
+            expires_at: new Date(Date.now() + 600_000).toISOString(),
+            options: [
+              { id: "allow_once", label: "Allow once", kind: "allow_once" },
+              { id: "reject_once", label: "Deny", kind: "reject_once" },
+            ],
+          });
+        },
+        createExpiredApproval: async (sessionId) => {
+          const req = await handle.hub.requestApproval({
+            session_id: sessionId,
+            tool_name: "expired_probe",
+            args: { probe: true },
+            title: "Expired probe",
+            risk: "normal",
+            warnings: [],
+            expires_at: new Date(Date.now() - 1_000).toISOString(),
+            options: [{ id: "allow", label: "Allow", kind: "allow_once" }],
+          });
+          return {
+            approval_id: req.approval_id,
+            option_id: "allow",
+            action_hash: req.action_hash,
+          };
+        },
+        triggerWait: async (sessionId, kind) => {
+          const session = handle.hub.getSession(sessionId);
+          if (session === null) throw new Error(`Unknown session ${sessionId}`);
+          const deadline = Date.now() + 2000;
+          while (
+            (session.getActiveRuns().length > 0 ||
+              handle.store.listQueuedFollowUps(sessionId).length > 0) &&
+            Date.now() < deadline
+          ) {
+            await Bun.sleep(10);
+          }
+          const runId = `run_wait_${Date.now()}`;
+          session.appendDurable("run.started", { run_id: runId, trigger: "user" });
+          session.setRunWait(runId, {
+            kind,
+            reason: `Conformance ${kind} wait`,
+            reset_at: new Date(Date.now() + 60_000).toISOString(),
+            ...(kind === "retry_backoff" ? { attempt: 1, max_attempts: 3 } : {}),
+            retry_now: true,
+          });
+          return runId;
+        },
+        setSessionError: async (sessionId, error) => {
+          handle.hub.getSession(sessionId)?.setSessionError(error);
+        },
+        setPlan: async (sessionId, plan) => {
+          handle.hub.getSession(sessionId)?.setPlan(plan);
+        },
+        removePlan: async (sessionId, filter) => {
+          handle.hub.getSession(sessionId)?.removePlan(filter);
+        },
+        triggerPlanAutoClearRun: async (sessionId) => {
+          const session = handle.hub.getSession(sessionId);
+          if (session === null) throw new Error(`Unknown session ${sessionId}`);
+          const runId = `run_plan_${Date.now()}`;
+          session.appendDurable("run.started", { run_id: runId, trigger: "user" });
+          session.setPlan({
+            plan_id: `plan_${runId}`,
+            run_id: runId,
+            title: "Auto-clear test plan",
+            entries: [{ id: "e1", content: "Step 1", status: "in_progress" }],
+            updated_at: new Date().toISOString(),
+          });
+          setTimeout(() => {
+            session.appendDurable("run.finished", { run_id: runId, status: "completed" });
+          }, 25);
+          return runId;
+        },
+      });
+
+      const failures = report.checks.filter((c) => c.status === "fail");
+      expect(failures).toEqual([]);
+      expect(report.ok).toBe(true);
+      expect(report.summary.failed).toBe(0);
+      expect(report.checks.find((c) => c.id === "sessions.create_session")?.status).toBe("pass");
+      expect(report.checks.find((c) => c.id === "sessions.rename_session")?.status).toBe("pass");
+      expect(report.checks.find((c) => c.id === "sessions.archive_session")?.status).toBe("pass");
+      expect(report.checks.find((c) => c.id === "session_options.contract")?.status).toBe("pass");
+      expect(report.checks.find((c) => c.id === "plans.lifecycle")?.status).toBe("pass");
+      expect(report.checks.find((c) => c.id === "wait_status.wait_lifecycle")?.status).toBe("pass");
+      expect(report.checks.find((c) => c.id === "wait_status.session_error")?.status).toBe("pass");
+      expect(report.checks.find((c) => c.id === "presence.device_presence")?.status).toBe("pass");
+      expect(report.checks.find((c) => c.id === "device_admin.scope_enforcement")?.status).toBe(
+        "pass",
+      );
+    } finally {
+      await handle.stop();
+      tmp.cleanup();
+    }
+  }, 20_000);
+});

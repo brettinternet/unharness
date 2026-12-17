@@ -1,0 +1,113 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { generateUuidV7 } from "@unharness/protocol";
+import type { BridgeServerHandle } from "../server";
+
+export const FAKE_AGENT_SCRIPT = resolve(import.meta.dirname, "../acp/fake-agent.ts");
+
+export function makeTempDir(prefix = "unh-bridge-test-"): {
+  dir: string;
+  cleanup: () => void;
+} {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  return {
+    dir,
+    cleanup: () => {
+      rmSync(dir, { recursive: true, force: true });
+    },
+  };
+}
+
+export function fakeAgentArgv(extraFlags: readonly string[] = []): string[] {
+  return [process.execPath, "run", FAKE_AGENT_SCRIPT, ...extraFlags];
+}
+
+export async function pairBearer(
+  handle: BridgeServerHandle,
+  scopes: ("read" | "send" | "approve" | "admin")[] = ["read", "send", "approve"],
+): Promise<string> {
+  const minted = await handle.mintPairingCode({ scopes });
+  const res = await fetch(`${handle.url}/usp/v1/pair`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      code: minted.code,
+      device_name: "bridge-test",
+      credential: "bearer",
+    }),
+  });
+  if (!res.ok) {
+    throw new Error(`Failed to pair: HTTP ${res.status}`);
+  }
+  const data = (await res.json()) as { token: string };
+  return data.token;
+}
+
+export async function createBridgeSession(
+  handle: BridgeServerHandle,
+  token: string,
+  opts: {
+    agent_id?: string;
+    context_id?: string;
+    title?: string;
+    initial_message?: string;
+  } = {},
+): Promise<string> {
+  const res = await fetch(`${handle.url}/usp/v1/sessions`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      idempotency_key: generateUuidV7(),
+      ...opts,
+    }),
+  });
+  if (!res.ok) {
+    throw new Error(`Failed to create session: HTTP ${res.status} ${await res.text()}`);
+  }
+  const data = (await res.json()) as { session: { id: string } };
+  return data.session.id;
+}
+
+export async function sendPrompt(
+  handle: BridgeServerHandle,
+  token: string,
+  sessionId: string,
+  text: string,
+  extra: Record<string, unknown> = {},
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  const res = await fetch(
+    `${handle.url}/usp/v1/sessions/${encodeURIComponent(sessionId)}/messages`,
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        idempotency_key: generateUuidV7(),
+        text,
+        ...extra,
+      }),
+    },
+  );
+  return { status: res.status, body: (await res.json()) as Record<string, unknown> };
+}
+
+export async function waitUntil(
+  predicate: () => boolean | Promise<boolean>,
+  timeoutMs = 5000,
+  intervalMs = 20,
+): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (await predicate()) {
+      return;
+    }
+    await Bun.sleep(intervalMs);
+  }
+  throw new Error(`waitUntil timed out after ${timeoutMs}ms`);
+}

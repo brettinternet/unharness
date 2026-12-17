@@ -225,4 +225,80 @@ describe("content-bound approval manager", () => {
     expect(hub.getAttention().pending_approvals).toHaveLength(0);
     expect(session.getSummary().pending_approvals).toBe(0);
   });
+
+  test("rejects allow_always and high-risk approvals in multi-item batches when policy flags are enabled", async () => {
+    const manager = new ApprovalManager({ now: () => BEFORE_EXPIRY });
+    const normalAppr = await manager.createApproval({
+      session_id: "main",
+      approval_id: "appr_norm",
+      tool_name: "read_file",
+      args: { path: "README.md" },
+      title: "Read file",
+      risk: "normal",
+      expires_at: EXPIRES,
+      options: [
+        { id: "allow_once", label: "Allow once", kind: "allow_once" },
+        { id: "allow_always", label: "Always allow", kind: "allow_always" },
+      ],
+    });
+    const highAppr = await manager.createApproval({
+      session_id: "main",
+      approval_id: "appr_high",
+      tool_name: "bash",
+      args: { command: "rm -rf /tmp/x" },
+      title: "Run bash",
+      risk: "high",
+      expires_at: EXPIRES,
+      options: [{ id: "allow_once", label: "Allow once", kind: "allow_once" }],
+    });
+
+    const allowAlwaysBatch = await manager.resolveBatch(
+      {
+        idempotency_key: IDEM_KEY,
+        resolutions: [
+          {
+            approval_id: "appr_norm",
+            option_id: "allow_always",
+            action_hash: normalAppr.action_hash,
+          },
+          {
+            approval_id: "appr_norm",
+            option_id: "allow_once",
+            action_hash: normalAppr.action_hash,
+          },
+        ],
+      },
+      { rejectAllowAlwaysInBatch: true },
+    );
+    expect(allowAlwaysBatch.ok).toBe(false);
+    if (!allowAlwaysBatch.ok) {
+      expect(allowAlwaysBatch.status).toBe(400);
+      expect(allowAlwaysBatch.problem.code).toBe("invalid_request");
+    }
+
+    const highRiskBatch = await manager.resolveBatch(
+      {
+        idempotency_key: IDEM_KEY,
+        resolutions: [
+          {
+            approval_id: "appr_norm",
+            option_id: "allow_once",
+            action_hash: normalAppr.action_hash,
+          },
+          {
+            approval_id: "appr_high",
+            option_id: "allow_once",
+            action_hash: highAppr.action_hash,
+          },
+        ],
+      },
+      { rejectHighRiskInBatch: true },
+    );
+    expect(highRiskBatch.ok).toBe(false);
+    if (!highRiskBatch.ok) {
+      expect(highRiskBatch.status).toBe(400);
+      expect(highRiskBatch.problem.code).toBe("invalid_request");
+    }
+    expect(manager.listPendingApprovals("main")).toHaveLength(2);
+  });
 });

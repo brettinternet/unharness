@@ -1,0 +1,61 @@
+{
+  "backend_id": "acme-workstation",
+  "backend_name": "Acme Workstation Bridge",
+  "bind": {
+    "host": "127.0.0.1",
+    "port": 4175
+  },
+  "public_origin": "https://bridge.acme.example.test",
+  "allowed_origins": ["https://bridge.acme.example.test"],
+  "db_path": ".state/bridge.sqlite",
+  "idle_timeout_ms": 900000,
+  "roots": [
+    {
+      "id": "app",
+      "label": "acme/app",
+      "path": "/home/acme/repos/app"
+    },
+    {
+      "id": "infra",
+      "label": "acme/infra",
+      "path": "/home/acme/repos/infra"
+    }
+  ],
+  "agents": [
+    {
+      "id": "claude-acp",
+      "label": "Claude Code (ACP)",
+      "tier": "acp",
+      "argv": ["bunx", "@agentclientprotocol/claude-agent-acp"],
+      "env_allowlist": ["PATH", "HOME", "USER", "LANG", "TMPDIR", "ANTHROPIC_API_KEY"],
+      "permission_policy": {
+        "mode": "safe",
+        "safe_mode_value": "default"
+      }
+    },
+    {
+      "id": "codex-acp",
+      "label": "Codex (ACP)",
+      "tier": "acp",
+      "argv": ["bunx", "@agentclientprotocol/codex-acp"],
+      "env_allowlist": ["PATH", "HOME", "USER", "LANG", "TMPDIR", "OPENAI_API_KEY"],
+      "permission_policy": {
+        "mode": "safe"
+      }
+    }
+  ],
+  "doorbell": {
+    "on_approval": true,
+    "on_question": true,
+    "on_run_completed": true,
+    "on_run_failed": true
+  },
+  "attention_webhook": {
+    "url": "https://assistant.acme.example.test/hooks/attention",
+    "auth": {
+      "type": "hmac",
+      "secret": "replace-with-256-bit-shared-secret"
+    },
+    "timeout_ms": 5000
+  }
+}
