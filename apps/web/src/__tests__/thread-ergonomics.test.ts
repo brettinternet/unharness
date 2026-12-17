@@ -1,5 +1,8 @@
 import { describe, expect, it } from "bun:test";
 import type { DurableEventEnvelope } from "@unharness/protocol";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { ProviderWaitLine, SessionErrorNotice } from "../components/ThreadTailRows";
 import { markdownToCleanHtml, markdownToPlainText } from "../lib/markdown";
 import {
   copyCleanMessageToClipboard,
@@ -7,9 +10,12 @@ import {
   formatElapsedSeconds,
   formatFullTimestamp,
   formatMarkdownBlockquote,
+  formatSessionErrorLabel,
+  formatWaitHeadline,
   getLocalDayKey,
   getWaitingRunStartedAt,
   insertQuoteIntoDraft,
+  resolveActiveProviderWait,
   shareMessageText,
 } from "../lib/thread-ergonomics";
 import { buildLiveTail, buildSettledTimeline } from "../lib/timeline";
@@ -263,5 +269,98 @@ describe("TTFT waiting indicator state", () => {
     expect(formatElapsedSeconds(42)).toBe("42s");
     expect(formatElapsedSeconds(60)).toBe("1m");
     expect(formatElapsedSeconds(125)).toBe("2m 5s");
+  });
+
+  it("formats and renders provider wait lines and actionable session errors as bounded plain text", () => {
+    const nowMs = Date.parse("2026-12-16T10:00:00.000Z");
+    const rateLimitWait = {
+      kind: "rate_limit" as const,
+      provider: "Acme Cloud",
+      pool: "requests_per_minute",
+      reason: "<script>alert(1)</script> https://evil.example.test/phish",
+      reset_at: "2026-12-16T10:01:30.000Z",
+      retry_now: true,
+    };
+    const rateHeadline = formatWaitHeadline(rateLimitWait, nowMs);
+    expect(rateHeadline).toContain("Waiting for Acme Cloud limit");
+    expect(rateHeadline).toContain("resets ");
+    expect(rateHeadline).toContain("1m 30s");
+
+    const backoffWait = {
+      kind: "retry_backoff" as const,
+      provider: "Acme Cloud",
+      reason: "Transient 503; retrying automatically.",
+      reset_at: "2026-12-16T10:00:12.000Z",
+      attempt: 2,
+      max_attempts: 3,
+      retry_now: false,
+    };
+    const backoffHeadline = formatWaitHeadline(backoffWait, nowMs);
+    expect(backoffHeadline).toContain("Retrying Acme Cloud (2/3)");
+    expect(backoffHeadline).toContain("12s");
+
+    // Provider wait suppresses TTFT waiting indicator and resolves via activeRuns
+    const threadWithWait = {
+      ...createEmptyThreadState("main"),
+      activeRuns: {
+        run_w1: {
+          run_id: "run_w1",
+          trigger: "user" as const,
+          started_at: "2026-12-16T10:00:00.000Z",
+          wait: rateLimitWait,
+        },
+      },
+    };
+    expect(resolveActiveProviderWait(threadWithWait, undefined)).toEqual({
+      runId: "run_w1",
+      wait: rateLimitWait,
+    });
+    expect(
+      getWaitingRunStartedAt({
+        thread: threadWithWait,
+        sessionId: "main",
+        settledResult: buildSettledTimeline([]),
+        liveTail: buildLiveTail({}, {}, null),
+      }),
+    ).toBeNull();
+
+    // ProviderWaitLine escapes HTML, never linkifies URLs, and exposes Retry now + Stop when supported
+    const waitHtml = renderToStaticMarkup(
+      createElement(ProviderWaitLine, {
+        wait: rateLimitWait,
+        canRetry: true,
+        canStop: true,
+        onRetry: () => {},
+        onStop: () => {},
+      }),
+    );
+    expect(waitHtml).toContain('data-testid="provider-wait-line"');
+    expect(waitHtml).toContain('data-wait-kind="rate_limit"');
+    expect(waitHtml).toContain('data-testid="wait-retry-button"');
+    expect(waitHtml).toContain('data-testid="wait-stop-button"');
+    expect(waitHtml).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
+    expect(waitHtml).not.toContain("<script>");
+    expect(waitHtml).not.toContain("<a ");
+
+    // Actionable SessionErrorNotice renders bounded plain text with zero raw HTML or links
+    expect(formatSessionErrorLabel("auth_required")).toBe("Sign-in required");
+    expect(formatSessionErrorLabel("agent_crashed")).toBe("Agent stopped");
+    const errorHtml = renderToStaticMarkup(
+      createElement(SessionErrorNotice, {
+        error: {
+          kind: "auth_required",
+          message: "<b>Signed out</b> on host.",
+          hint: "Visit https://example.test/auth or run `agent login`.",
+          recoverable: true,
+          updated_at: "2026-12-16T10:00:00.000Z",
+        },
+      }),
+    );
+    expect(errorHtml).toContain('data-testid="session-error-notice"');
+    expect(errorHtml).toContain('data-error-kind="auth_required"');
+    expect(errorHtml).toContain("Sign-in required");
+    expect(errorHtml).toContain("&lt;b&gt;Signed out&lt;/b&gt;");
+    expect(errorHtml).not.toContain("<b>");
+    expect(errorHtml).not.toContain("<a ");
   });
 });

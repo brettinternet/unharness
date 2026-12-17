@@ -21,6 +21,7 @@ import {
   formatDayDividerLabel,
   getLocalDayKey,
   getWaitingRunStartedAt,
+  resolveActiveProviderWait,
 } from "../lib/thread-ergonomics";
 import {
   type ActivityRow,
@@ -43,7 +44,13 @@ import type { CardActionHandlers } from "./CardArtifactView";
 import { QuoteIcon } from "./Icons";
 import type { OpenArtifactFn } from "./InlineArtifactPreview";
 import { MessageRowView } from "./ThreadMessageRows";
-import { MarkerRowView, OptimisticMessageRowView, WaitingIndicator } from "./ThreadTailRows";
+import {
+  MarkerRowView,
+  OptimisticMessageRowView,
+  ProviderWaitLine,
+  SessionErrorNotice,
+  WaitingIndicator,
+} from "./ThreadTailRows";
 
 export { MAX_RENDERED_ROWS, type ThreadSearchTarget };
 
@@ -82,6 +89,8 @@ export interface ThreadViewProps {
   openQuestions?: Readonly<Record<string, QuestionRequest>>;
   canApprove?: boolean;
   canSend?: boolean;
+  canRetryWait?: boolean;
+  canStop?: boolean;
   replyTargetQuestionId?: string | null;
   clearedThroughSeq?: number;
   scrollContainerRef: RefObject<HTMLElement | null>;
@@ -92,6 +101,8 @@ export interface ThreadViewProps {
   onQuote?: (text: string) => void;
   onDeleteMessage?: (messageId: string) => Promise<void> | void;
   onFeedbackMessage?: (messageId: string, body: MessageFeedbackRequest) => Promise<void> | void;
+  onRetryWait?: (runId?: string) => Promise<void> | void;
+  onStopWait?: (runId?: string) => Promise<void> | void;
   onBindQuestionToComposer?: (question: QuestionRequest) => void;
   /** Reports the jump-to-latest action while it applies, null otherwise (Shell renders the floating button). */
   onJumpToLatestChange?: (jump: (() => void) | null) => void;
@@ -306,6 +317,8 @@ export const ThreadView = memo(function ThreadView({
   openQuestions,
   canApprove = false,
   canSend = false,
+  canRetryWait = false,
+  canStop = false,
   replyTargetQuestionId = null,
   clearedThroughSeq = 0,
   scrollContainerRef,
@@ -315,6 +328,8 @@ export const ThreadView = memo(function ThreadView({
   onQuote,
   onDeleteMessage,
   onFeedbackMessage,
+  onRetryWait,
+  onStopWait,
   onBindQuestionToComposer,
   onJumpToLatestChange,
   onUnauthorized,
@@ -394,17 +409,33 @@ export const ThreadView = memo(function ThreadView({
     );
   }, [settledResult.rows, thread?.optimisticMessages]);
 
+  const activeProviderWait = useMemo(
+    () => resolveActiveProviderWait(thread, session),
+    [session, thread],
+  );
+  const sessionError = session?.error ?? null;
+
   const waitingRunStartedAt = useMemo(
     () =>
-      getWaitingRunStartedAt({
-        thread,
-        sessionId,
-        settledResult,
-        liveTail,
-        pendingApprovals,
-        openQuestions,
-      }),
-    [liveTail, openQuestions, pendingApprovals, sessionId, settledResult, thread],
+      activeProviderWait !== null
+        ? null
+        : getWaitingRunStartedAt({
+            thread,
+            sessionId,
+            settledResult,
+            liveTail,
+            pendingApprovals,
+            openQuestions,
+          }),
+    [
+      activeProviderWait,
+      liveTail,
+      openQuestions,
+      pendingApprovals,
+      sessionId,
+      settledResult,
+      thread,
+    ],
   );
 
   const handleSessionReset = useCallback(() => {
@@ -606,7 +637,7 @@ export const ThreadView = memo(function ThreadView({
     };
   }, [hasVisibleContent]);
 
-  if (!hasVisibleContent) {
+  if (!hasVisibleContent && activeProviderWait === null && sessionError === null) {
     return null;
   }
 
@@ -698,9 +729,19 @@ export const ThreadView = memo(function ThreadView({
           ))
         : null}
 
-      {atLiveTail && waitingRunStartedAt !== null ? (
+      {atLiveTail && activeProviderWait !== null ? (
+        <ProviderWaitLine
+          wait={activeProviderWait.wait}
+          canRetry={canRetryWait}
+          canStop={canStop}
+          onRetry={onRetryWait ? () => onRetryWait(activeProviderWait.runId) : undefined}
+          onStop={onStopWait ? () => onStopWait(activeProviderWait.runId) : undefined}
+        />
+      ) : atLiveTail && waitingRunStartedAt !== null ? (
         <WaitingIndicator startedAt={waitingRunStartedAt} />
       ) : null}
+
+      {atLiveTail && sessionError !== null ? <SessionErrorNotice error={sessionError} /> : null}
 
       {selectionQuote && onQuote ? (
         <button

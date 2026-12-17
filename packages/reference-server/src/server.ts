@@ -12,6 +12,7 @@ import {
   PushSubscriptionRequestSchema,
   ReadCursorRequestSchema,
   ResolveApprovalsRequestSchema,
+  RetryWaitRequestSchema,
   SendMessageRequestSchema,
   StopRequestSchema,
   USP_BASE_PATH,
@@ -636,6 +637,7 @@ export async function startReferenceServer(
         commands: [...REFERENCE_COMMANDS],
         capabilities: {
           create_session: true,
+          wait_status: true,
           steer: true,
           follow_up: true,
           stop: true,
@@ -1070,8 +1072,10 @@ export async function startReferenceServer(
       return new Response(null, { status: 204 });
     }
 
-    // Session-scoped routes: /sessions/:id/{events,history,messages,read,stop}
-    const sessionMatch = /^\/sessions\/([^/]+)\/(events|history|messages|read|stop)$/.exec(subPath);
+    // Session-scoped routes: /sessions/:id/{events,history,messages,read,stop,retry}
+    const sessionMatch = /^\/sessions\/([^/]+)\/(events|history|messages|read|stop|retry)$/.exec(
+      subPath,
+    );
     if (sessionMatch?.[1] !== undefined && sessionMatch[2] !== undefined) {
       const sessionId = decodeURIComponent(sessionMatch[1]);
       const action = sessionMatch[2];
@@ -1251,6 +1255,49 @@ export async function startReferenceServer(
           },
           req,
           () => simulator.handleStop(session, req.target_id),
+        );
+        if (execResult.status === "conflict") {
+          return problemResponse(409, "invalid_request", {
+            title: execResult.problem.title,
+            detail: execResult.problem.detail,
+          });
+        }
+        return jsonResponse(execResult.value, 200);
+      }
+
+      if (method === "POST" && action === "retry") {
+        const auth = await registry.authenticateRequest(request, {
+          requiredScope: "send",
+          allowedOrigins: getAllowedOrigins(),
+        });
+        if (!auth.ok) {
+          return auth.response();
+        }
+        const session = hub.getSession(sessionId);
+        if (session === null) {
+          return problemResponse(404, "not_found", {
+            detail: `Session "${sessionId}" not found`,
+          });
+        }
+        const bodyResult = await readBoundedJsonBody(request, 16 * 1024);
+        if (!bodyResult.ok) {
+          return bodyResult.response;
+        }
+        const parsed = RetryWaitRequestSchema.safeParse(bodyResult.data);
+        if (!parsed.success) {
+          return problemResponse(400, "invalid_request", {
+            detail: parsed.error.message,
+          });
+        }
+        const req = parsed.data;
+        const execResult = await idempotency.execute(
+          {
+            deviceId: auth.device.device_id,
+            route: `POST /usp/v1/sessions/${sessionId}/retry`,
+            idempotencyKey: req.idempotency_key,
+          },
+          req,
+          () => simulator.handleRetryWait(session, req.run_id),
         );
         if (execResult.status === "conflict") {
           return problemResponse(409, "invalid_request", {

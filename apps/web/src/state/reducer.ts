@@ -902,10 +902,47 @@ function applySessionStreamEvent<T extends ReducibleBackendState>(
       };
     }
 
+    case "run.wait.updated": {
+      const existing = backend.threads[sessionId] ?? createEmptyThreadState(sessionId);
+      const { run_id, wait } = event.data;
+      const existingRun = existing.activeRuns[run_id];
+      let nextActiveRuns: Record<string, ActiveRun>;
+      if (wait !== null) {
+        nextActiveRuns = {
+          ...existing.activeRuns,
+          [run_id]: existingRun
+            ? { ...existingRun, wait }
+            : {
+                run_id,
+                trigger: "user",
+                started_at: new Date().toISOString(),
+                wait,
+              },
+        };
+      } else if (existingRun && existingRun.wait !== undefined) {
+        const { wait: _cleared, ...restRun } = existingRun;
+        nextActiveRuns = {
+          ...existing.activeRuns,
+          [run_id]: restRun,
+        };
+      } else {
+        return backend;
+      }
+      return {
+        ...backend,
+        threads: {
+          ...backend.threads,
+          [sessionId]: {
+            ...existing,
+            activeRuns: nextActiveRuns,
+          },
+        },
+      };
+    }
+
     case "session.options.updated":
     case "plan.updated":
     case "plan.removed":
-    case "run.wait.updated":
     case "live.started":
     case "live.transcript":
     case "live.status":

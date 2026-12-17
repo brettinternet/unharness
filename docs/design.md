@@ -51,8 +51,9 @@ Mobile                               Desktop (>1 session + artifact open)
   collapse button sits inside the sidebar header beside the `Unharness` brand mark rather than
   repeating in the main header. Sessions appear in the drawer/sidebar only when the backend lists
   more than one, pinned sessions first (client-local), then recency, with a compact colorblind-safe
-  shape-coded state mark (stepping 4-quadrant square for working, pause bars for Needs You, cross
-  for error, solid for unread, hollow for idle; still under `prefers-reduced-motion`) without
+  shape-coded state mark (stepping 4-quadrant square for working, clock ring for waiting, pause
+  bars for Needs You, cross for error, solid for unread, hollow for idle; still under
+  `prefers-reduced-motion`) without
   reordering rows. `Cmd+K` opens the command palette in both
   single-session and multi-session modes (switching sessions when there is more than one, and
   jumping to Session artifacts & links, Search thread, or Settings); on touch devices it opens
@@ -144,6 +145,15 @@ Mobile                               Desktop (>1 session + artifact open)
   the line shows the current step, and before the first activity step or token delta arrives a calm
   pulsing waiting indicator shows elapsed seconds. A thread of ten tool calls reads as prose with
   one line between paragraphs, not ten pills.
+- **Provider waits & actionable session errors:** When an active run pauses for a provider rate
+  limit, subscription quota reset, or automatic retry backoff (`run.wait.updated`), the thread live
+  line renders a calm status row (`Waiting for <provider> limit · resets HH:MM` with live countdown
+  and bounded plain-text reason, optional `Retry now` when advertised, and `Stop`) without locking
+  the composer so follow-ups queue normally behind the wait; short retry backoffs reuse the same
+  line and never notify. When a session carries an actionable error state (`SessionSummary.error`,
+  such as a signed-out or crashed agent), the thread renders a calm inline error notice in bounded
+  plain text (never raw HTML or linkified URLs) alongside the session-list error mark while keeping
+  the composer unlocked.
 - **Lands on the first unread:** Opening a thread with unread events positions it at the first one,
   under an inline `Unread` divider, with a floating circular `↓` button above the composer whenever
   scrolled away from the latest message. A morning briefing is read from its top, not found by
@@ -322,6 +332,10 @@ ordinary state, not an error screen.
 - **Reconnecting:** A quiet dot by the session title. Nothing blocks.
 - **Unreachable:** One line above the dock, `Can't reach <backend>`, with Retry. The cached thread
   stays readable, the composer stays usable, and sends wait in the outbox marked as waiting.
+- **Provider waits & session errors:** Backend-reported provider waits (`status: "waiting"`) and
+  actionable session/agent-health errors (`status: "error"` with `SessionSummary.error`) are
+  rendered inline in the thread and reflected in the session list's state mark rather than as
+  connection banners, following the same calm, non-modal, unlocked-composer rule.
 - Never a modal, a full-screen spinner, or a disabled composer.
 
 ## 8. Notifications

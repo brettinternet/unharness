@@ -11,6 +11,7 @@ export interface SessionStateMarkProps {
 /**
  * Compact, colorblind-safe geometric mark whose shape encodes session state:
  * - working: stepping 4-quadrant square (still under `prefers-reduced-motion`)
+ * - waiting: clock ring
  * - needs_you: pause bars
  * - error: cross
  * - unread: solid circle
@@ -28,9 +29,11 @@ export const SessionStateMark = memo(function SessionStateMark({
       ? "text-[var(--attention)]"
       : mark.kind === "error"
         ? "text-[var(--callout-caution-title)]"
-        : mark.kind === "working" || mark.kind === "unread"
-          ? "text-[var(--accent)]"
-          : "text-[var(--text-muted)] opacity-75";
+        : mark.kind === "waiting"
+          ? "text-[var(--callout-warning-title)]"
+          : mark.kind === "working" || mark.kind === "unread"
+            ? "text-[var(--accent)]"
+            : "text-[var(--text-muted)] opacity-75";
 
   return (
     <span
@@ -79,6 +82,18 @@ export const SessionStateMark = memo(function SessionStateMark({
               rx="0.9"
               fill="currentColor"
               className="session-mark-quad session-mark-quad-4"
+            />
+          </>
+        ) : mark.kind === "waiting" ? (
+          <>
+            <circle cx="6" cy="6" r="4.25" fill="none" stroke="currentColor" strokeWidth="1.5" />
+            <path
+              d="M6 3.5V6L7.75 7.25"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
             />
           </>
         ) : mark.kind === "needs_you" ? (

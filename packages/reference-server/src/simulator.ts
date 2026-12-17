@@ -14,9 +14,13 @@ import type {
   ProblemDetails,
   QuestionOption,
   QuestionRequest,
+  RetryWaitResponse,
   RunTrigger,
+  RunWait,
+  RunWaitKind,
   SendMessageRequest,
   SendMessageResponse,
+  SessionError,
   StopResponse,
 } from "@unharness/protocol";
 import { CARD_ARTIFACT_MIME_TYPE, MAX_INLINE_PREVIEW_BYTES } from "@unharness/protocol";
@@ -72,6 +76,8 @@ interface ActiveRunControl {
   toolCanceled: boolean;
   pausedApprovalId: string | null;
   resumePaused?: (approved: boolean, optionId?: string) => void;
+  activeWait: RunWait | null;
+  resumeWait?: (action: "retry" | "timer" | "stop") => void;
   timers: Set<ReturnType<typeof setTimeout>>;
 }
 
@@ -666,6 +672,62 @@ export class ReferenceSimulator {
   }
 
   /**
+   * Handle `POST /usp/v1/sessions/:id/retry`.
+   * Triggers an immediate retry when the active run is in a retryable provider wait (`retry_now: true`).
+   */
+  handleRetryWait(session: SessionEventLog, runId?: string): RetryWaitResponse {
+    const active = this.activeRuns.get(session.id);
+    if (
+      active === undefined ||
+      active.stopped ||
+      active.activeWait === null ||
+      active.activeWait.retry_now !== true
+    ) {
+      return { retried: false };
+    }
+    if (runId !== undefined && runId !== active.runId) {
+      return { retried: false };
+    }
+    const resume = active.resumeWait;
+    active.resumeWait = undefined;
+    if (resume === undefined) {
+      return { retried: false };
+    }
+    resume("retry");
+    return { retried: true };
+  }
+
+  /** Set or clear an actionable session/agent-health error on a session (non-durable). */
+  setSessionError(session: SessionEventLog, error: SessionError | null): void {
+    session.setSessionError(error);
+  }
+
+  /**
+   * Programmatically start a run that enters a deterministic provider wait state
+   * (used by conformance and integration tests).
+   */
+  startWaitRun(
+    session: SessionEventLog,
+    kind: RunWaitKind,
+    options: { durationMs?: number; retryNow?: boolean } = {},
+  ): string {
+    const runId = this.nextId("run");
+    const control = this.createRunControl(session.id, runId);
+    this.activeRuns.set(session.id, control);
+
+    this.appendDurable(session, "run.started", {
+      run_id: runId,
+      trigger: "user",
+      model: "reference-sim-v0",
+    });
+
+    const durationMs = options.durationMs ?? (kind === "quota_reset" ? 2 * 60 * 60_000 : 60_000);
+    const wait = this.buildWaitMetadata(kind, durationMs, options.retryNow);
+    void this.executeWaitRun(session, control, wait, durationMs);
+    return runId;
+  }
+
+  /**
    * Handle `POST /usp/v1/sessions/:id/stop`.
    * Supports stopping the active run, a running subagent, a running tool, or a queued message.
    */
@@ -763,6 +825,14 @@ export class ReferenceSimulator {
       const apprId = active.pausedApprovalId;
       active.pausedApprovalId = null;
       await this.hub.approvals.withdrawApproval(apprId);
+    }
+
+    if (active.activeWait !== null) {
+      active.activeWait = null;
+      const resume = active.resumeWait;
+      active.resumeWait = undefined;
+      session.setRunWait(active.runId, null);
+      resume?.("stop");
     }
 
     this.activeRuns.delete(session.id);
@@ -1245,6 +1315,23 @@ export class ReferenceSimulator {
     const isSlow = lower.includes("slow") || lower.includes("deep") || lower.includes("subagent");
     const stepMs = isSlow ? Math.max(this.stepDelayMs * 3, 40) : this.stepDelayMs;
 
+    if (
+      lower.includes("wait-rate-limit") ||
+      lower.includes("wait-quota-reset") ||
+      lower.includes("wait-retry-backoff")
+    ) {
+      const kind: RunWaitKind = lower.includes("wait-quota-reset")
+        ? "quota_reset"
+        : lower.includes("wait-retry-backoff")
+          ? "retry_backoff"
+          : "rate_limit";
+      const durationMs =
+        kind === "quota_reset" ? 2 * 60 * 60_000 : kind === "retry_backoff" ? 15_000 : 60_000;
+      const wait = this.buildWaitMetadata(kind, durationMs);
+      await this.executeWaitRun(session, control, wait, durationMs);
+      return;
+    }
+
     const introMsgId = this.nextId("msg");
     const thinking = `Analyzing request: "${prompt.slice(0, 80)}"`;
     session.emitThinkingDelta({ run_id: control.runId, message_id: introMsgId, delta: thinking });
@@ -1593,6 +1680,109 @@ export class ReferenceSimulator {
     this.startSimulatedRun(session, next.text, next.attachmentsCount, "user");
   }
 
+  private buildWaitMetadata(
+    kind: RunWaitKind,
+    durationMs: number,
+    retryNowOverride?: boolean,
+  ): RunWait {
+    const resetAt = new Date(this.now() + durationMs).toISOString();
+    if (kind === "quota_reset") {
+      return {
+        kind: "quota_reset",
+        provider: "Acme Pro",
+        pool: "5h rolling",
+        reason: "5-hour rolling quota reached; resumes automatically at window reset.",
+        reset_at: resetAt,
+        retry_now: retryNowOverride ?? false,
+      };
+    }
+    if (kind === "retry_backoff") {
+      return {
+        kind: "retry_backoff",
+        provider: "Acme Cloud",
+        reason: "Transient 503 from provider; retrying automatically.",
+        reset_at: resetAt,
+        attempt: 1,
+        max_attempts: 3,
+        retry_now: retryNowOverride ?? true,
+      };
+    }
+    return {
+      kind: "rate_limit",
+      provider: "Acme Cloud",
+      pool: "requests_per_minute",
+      reason: "Rate limit reached for Acme Cloud; waiting for window reset.",
+      reset_at: resetAt,
+      retry_now: retryNowOverride ?? true,
+    };
+  }
+
+  private async executeWaitRun(
+    session: SessionEventLog,
+    control: ActiveRunControl,
+    wait: RunWait,
+    durationMs: number,
+  ): Promise<void> {
+    if (control.stopped) {
+      return;
+    }
+
+    control.activeWait = wait;
+    session.setRunWait(control.runId, wait);
+
+    const outcome = await new Promise<"retry" | "timer" | "stop">((resolve) => {
+      let settled = false;
+      const finish = (action: "retry" | "timer" | "stop") => {
+        if (settled) return;
+        settled = true;
+        control.resumeWait = undefined;
+        resolve(action);
+      };
+      control.resumeWait = finish;
+      const timer = setTimeout(() => {
+        control.timers.delete(timer);
+        finish("timer");
+      }, durationMs);
+      control.timers.add(timer);
+    });
+
+    if (control.stopped || outcome === "stop") {
+      return;
+    }
+
+    control.activeWait = null;
+    session.setRunWait(control.runId, null);
+
+    await this.sleepForRun(control, this.stepDelayMs);
+    if (control.stopped) {
+      return;
+    }
+
+    const msgId = this.nextId("msg");
+    const steerNote =
+      control.steeredNotes.length > 0 ? ` (steered with: ${control.steeredNotes.join("; ")})` : "";
+    const reply =
+      outcome === "retry"
+        ? `Resumed immediately after ${wait.kind} wait and completed.${steerNote}`
+        : `Resumed automatically after ${wait.kind} wait and completed.${steerNote}`;
+
+    session.emitTextDelta({ run_id: control.runId, message_id: msgId, delta: reply });
+    this.appendDurable(session, "message.created", {
+      message_id: msgId,
+      role: "assistant",
+      origin: "user",
+      parts: [{ type: "text", text: reply }],
+    });
+
+    this.activeRuns.delete(session.id);
+    this.appendDurable(session, "run.finished", {
+      run_id: control.runId,
+      status: "completed",
+      usage: { input_tokens: 18, output_tokens: 24 },
+    });
+    this.drainNextQueuedMessage(session);
+  }
+
   private createRunControl(sessionId: string, runId: string): ActiveRunControl {
     return {
       runId,
@@ -1604,6 +1794,7 @@ export class ReferenceSimulator {
       activeToolCallId: null,
       toolCanceled: false,
       pausedApprovalId: null,
+      activeWait: null,
       timers: new Set(),
     };
   }

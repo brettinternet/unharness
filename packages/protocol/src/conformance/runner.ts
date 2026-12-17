@@ -14,6 +14,7 @@ import { runMessageFeedbackCheck } from "./checks/message-feedback";
 import { runMessageChecks } from "./checks/messages";
 import { runPresenceCheck } from "./checks/presence";
 import { runStreamChecks } from "./checks/streams";
+import { runWaitStatusChecks } from "./checks/wait-status";
 import {
   createConformanceContext,
   extractBaseUrlFromPairingLink,
@@ -102,6 +103,7 @@ export async function runConformanceSuite(
     await runDeleteMessageCheck(ctx);
     await runMessageFeedbackCheck(ctx);
     await runPresenceCheck(ctx);
+    await runWaitStatusChecks(ctx);
     await runApprovalChecks(ctx);
   } finally {
     await ctx.cleanupScopedCredentials();

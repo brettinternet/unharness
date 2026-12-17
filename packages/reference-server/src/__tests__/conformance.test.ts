@@ -54,6 +54,20 @@ describe("USP conformance suite against reference-server", () => {
             action_hash: req.action_hash,
           };
         },
+        triggerWait: async (sessionId, kind) => {
+          const session = handle.hub.getSession(sessionId);
+          if (session === null) {
+            throw new Error(`Unknown session "${sessionId}"`);
+          }
+          return handle.simulator.startWaitRun(session, kind);
+        },
+        setSessionError: async (sessionId, error) => {
+          const session = handle.hub.getSession(sessionId);
+          if (session === null) {
+            throw new Error(`Unknown session "${sessionId}"`);
+          }
+          handle.simulator.setSessionError(session, error);
+        },
       });
 
       const failures = report.checks.filter((c) => c.status === "fail");
@@ -68,7 +82,9 @@ describe("USP conformance suite against reference-server", () => {
       expect(report.checks.find((c) => c.id === "messages.delete_message")?.status).toBe("pass");
       expect(report.checks.find((c) => c.id === "messages.message_feedback")?.status).toBe("pass");
       expect(report.checks.find((c) => c.id === "presence.device_presence")?.status).toBe("pass");
-      expect(report.summary.passed).toBe(19);
+      expect(report.checks.find((c) => c.id === "wait_status.wait_lifecycle")?.status).toBe("pass");
+      expect(report.checks.find((c) => c.id === "wait_status.session_error")?.status).toBe("pass");
+      expect(report.summary.passed).toBe(21);
     } finally {
       handle.stop();
     }
@@ -121,7 +137,8 @@ describe("USP conformance suite against reference-server", () => {
       expect(parsed.checks.find((c) => c.id === "messages.delete_message")?.status).toBe("pass");
       expect(parsed.checks.find((c) => c.id === "messages.message_feedback")?.status).toBe("pass");
       expect(parsed.checks.find((c) => c.id === "presence.device_presence")?.status).toBe("pass");
-      expect(parsed.summary.passed).toBe(19);
+      expect(parsed.checks.find((c) => c.id === "wait_status.wait_lifecycle")?.status).toBe("pass");
+      expect(parsed.summary.passed).toBe(20);
     } finally {
       handle.stop();
     }
@@ -162,6 +179,7 @@ describe("USP conformance suite against reference-server", () => {
           const info = (await upstream.json()) as { capabilities: Record<string, unknown> };
           info.capabilities.delete_message = false;
           info.capabilities.message_feedback = false;
+          info.capabilities.wait_status = false;
           return new Response(JSON.stringify(info), {
             status: 200,
             headers: { "Content-Type": "application/json" },
@@ -183,6 +201,8 @@ describe("USP conformance suite against reference-server", () => {
       expect(report.checks.find((c) => c.id === "messages.delete_message")?.status).toBe("skip");
       expect(report.checks.find((c) => c.id === "messages.message_feedback")?.status).toBe("skip");
       expect(report.checks.find((c) => c.id === "presence.device_presence")?.status).toBe("skip");
+      expect(report.checks.find((c) => c.id === "wait_status.wait_lifecycle")?.status).toBe("skip");
+      expect(report.checks.find((c) => c.id === "wait_status.session_error")?.status).toBe("skip");
     } finally {
       proxy.stop(true);
       handle.stop();

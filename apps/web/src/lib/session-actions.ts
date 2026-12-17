@@ -1,9 +1,13 @@
 import {
+  generateUuidV7,
   type HistoryResponse,
   HistoryResponseSchema,
   type MessageFeedbackRequest,
   type MessageFeedbackResponse,
   MessageFeedbackResponseSchema,
+  type RetryWaitRequest,
+  type RetryWaitResponse,
+  RetryWaitResponseSchema,
   type StopRequest,
   type StopResponse,
   StopResponseSchema,
@@ -116,10 +120,14 @@ export async function setMessageFeedback(
 export async function stopSessionWork(
   origin: string,
   sessionId: string,
-  request: StopRequest,
+  request: Omit<StopRequest, "idempotency_key"> & { idempotency_key?: string },
   fetchFn: FetchLike = fetch,
 ): Promise<StopResponse> {
   const url = buildHomeEndpoint(origin, `/sessions/${encodeURIComponent(sessionId)}/stop`);
+  const payload: StopRequest = {
+    ...request,
+    idempotency_key: request.idempotency_key ?? generateUuidV7(),
+  };
   const response = await fetchFn(url, {
     method: "POST",
     credentials: "same-origin",
@@ -127,7 +135,7 @@ export async function stopSessionWork(
       "Content-Type": "application/json",
       Accept: "application/json",
     },
-    body: JSON.stringify(request),
+    body: JSON.stringify(payload),
   });
 
   if (!response.ok) {
@@ -144,6 +152,45 @@ export async function stopSessionWork(
   const parsed = StopResponseSchema.safeParse(json);
   if (!parsed.success) {
     throw new UspApiError(502, "invalid_response", "Invalid /stop payload from backend");
+  }
+  return parsed.data;
+}
+
+export async function retrySessionWait(
+  origin: string,
+  sessionId: string,
+  request: Omit<RetryWaitRequest, "idempotency_key"> & { idempotency_key?: string } = {},
+  fetchFn: FetchLike = fetch,
+): Promise<RetryWaitResponse> {
+  const url = buildHomeEndpoint(origin, `/sessions/${encodeURIComponent(sessionId)}/retry`);
+  const payload: RetryWaitRequest = {
+    ...request,
+    idempotency_key: request.idempotency_key ?? generateUuidV7(),
+  };
+  const response = await fetchFn(url, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "application/json",
+    },
+    body: JSON.stringify(payload),
+  });
+
+  if (!response.ok) {
+    const problem = await readProblem(response);
+    throw new UspApiError(
+      response.status,
+      problem?.code ?? "invalid_request",
+      problem?.detail ?? problem?.title ?? `Retry request failed (HTTP ${response.status})`,
+      problem,
+    );
+  }
+
+  const json: unknown = await response.json();
+  const parsed = RetryWaitResponseSchema.safeParse(json);
+  if (!parsed.success) {
+    throw new UspApiError(502, "invalid_response", "Invalid /retry payload from backend");
   }
   return parsed.data;
 }

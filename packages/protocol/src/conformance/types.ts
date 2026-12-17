@@ -1,4 +1,5 @@
 import type { Scope } from "../schemas/common";
+import type { RunWaitKind, SessionError } from "../schemas/session-model";
 
 export type ConformanceCheckStatus = "pass" | "fail" | "skip";
 
@@ -66,6 +67,10 @@ export interface ConformanceRunnerOptions {
   createPendingApproval?: (sessionId: string) => Promise<void>;
   /** Optional programmatic helper to create an already-expired approval for `expired` status checks. */
   createExpiredApproval?: (sessionId: string) => Promise<ExpiredApprovalHandle>;
+  /** Optional programmatic helper to start a run in a provider wait state (returns `run_id`). */
+  triggerWait?: (sessionId: string, kind: RunWaitKind) => Promise<string>;
+  /** Optional programmatic helper to set or clear an actionable `SessionError` on a session. */
+  setSessionError?: (sessionId: string, error: SessionError | null) => Promise<void>;
   /** Optional explicit session ID to test (defaults to the `default: true` session or first session). */
   sessionId?: string;
   /** Per-request / stream wait timeout in milliseconds (default: 5_000). */

@@ -1,4 +1,10 @@
-import type { ApprovalRequest, QuestionRequest } from "@unharness/protocol";
+import type {
+  ApprovalRequest,
+  QuestionRequest,
+  RunWait,
+  SessionErrorKind,
+  SessionSummary,
+} from "@unharness/protocol";
 import type { ThreadState } from "../state/reducer";
 import { copyTextToClipboard } from "./artifact-helpers";
 import type { LiveTailResult, SettledTimelineResult } from "./timeline";
@@ -6,6 +12,12 @@ import type { LiveTailResult, SettledTimelineResult } from "./timeline";
 const shortTimeFormatter = new Intl.DateTimeFormat(undefined, {
   hour: "numeric",
   minute: "2-digit",
+});
+
+const resetTimeFormatter = new Intl.DateTimeFormat(undefined, {
+  hour: "2-digit",
+  minute: "2-digit",
+  hour12: false,
 });
 
 const fullTimestampFormatter = new Intl.DateTimeFormat(undefined, {
@@ -179,6 +191,11 @@ export function getWaitingRunStartedAt(params: {
     return null;
   }
 
+  // If any active run carries structured provider wait metadata, ProviderWaitLine renders instead.
+  if (activeRuns.some((run) => run.wait !== undefined)) {
+    return null;
+  }
+
   // If the session is paused waiting on the user for an approval or question, it is not in TTFT.
   if (pendingApprovals) {
     for (const approval of Object.values(pendingApprovals)) {
@@ -227,4 +244,86 @@ export function getWaitingRunStartedAt(params: {
   }
 
   return latestRun.started_at;
+}
+
+export interface ActiveProviderWait {
+  runId?: string;
+  wait: RunWait;
+}
+
+/**
+ * Resolve the active provider wait for the thread from live `activeRuns` first,
+ * falling back to `session.wait` when `session.status === "waiting"`.
+ */
+export function resolveActiveProviderWait(
+  thread: ThreadState | undefined,
+  session: SessionSummary | undefined,
+): ActiveProviderWait | null {
+  if (thread) {
+    const runs = Object.values(thread.activeRuns);
+    for (let i = runs.length - 1; i >= 0; i -= 1) {
+      const run = runs[i];
+      if (run?.wait !== undefined) {
+        return { runId: run.run_id, wait: run.wait };
+      }
+    }
+  }
+  if (session?.status === "waiting" && session.wait !== undefined && session.wait !== null) {
+    return { wait: session.wait };
+  }
+  return null;
+}
+
+export function formatWaitResetTime(resetAt: string): string | null {
+  const ms = Date.parse(resetAt);
+  if (!Number.isFinite(ms)) return null;
+  return resetTimeFormatter.format(new Date(ms));
+}
+
+export function formatWaitHeadline(wait: RunWait, nowMs: number = Date.now()): string {
+  const provider = wait.provider?.trim();
+  let lead: string;
+  if (wait.kind === "rate_limit") {
+    lead = provider ? `Waiting for ${provider} limit` : "Waiting for provider limit";
+  } else if (wait.kind === "quota_reset") {
+    lead = provider ? `Waiting for ${provider} quota` : "Waiting for quota reset";
+  } else {
+    const base = provider ? `Retrying ${provider}` : "Retrying";
+    if (wait.attempt !== undefined && wait.max_attempts !== undefined) {
+      lead = `${base} (${wait.attempt}/${wait.max_attempts})`;
+    } else if (wait.attempt !== undefined) {
+      lead = `${base} (attempt ${wait.attempt})`;
+    } else {
+      lead = base;
+    }
+  }
+
+  if (wait.reset_at !== undefined) {
+    const resetMs = Date.parse(wait.reset_at);
+    if (Number.isFinite(resetMs)) {
+      const formattedTime = resetTimeFormatter.format(new Date(resetMs));
+      const remainingSeconds = Math.ceil((resetMs - nowMs) / 1000);
+      if (remainingSeconds > 0) {
+        return `${lead} · resets ${formattedTime} · ${formatElapsedSeconds(remainingSeconds)}`;
+      }
+      return `${lead} · resets ${formattedTime}`;
+    }
+  }
+
+  return lead;
+}
+
+export function formatSessionErrorLabel(kind: SessionErrorKind): string {
+  switch (kind) {
+    case "auth_required":
+      return "Sign-in required";
+    case "agent_crashed":
+      return "Agent stopped";
+    case "quota_exceeded":
+      return "Quota exceeded";
+    case "unavailable":
+      return "Agent unavailable";
+    default:
+      return "Session error";
+  }
 }

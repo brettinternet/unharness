@@ -18,6 +18,7 @@ import type {
 } from "../schemas/events";
 import type { MessagePart, MessageRole } from "../schemas/messages";
 import type { QuestionRequest } from "../schemas/questions";
+import type { RunWait, RunWaitUpdatedEvent, SessionError } from "../schemas/session-model";
 import type {
   AttentionResponse,
   HistoryQuery,
@@ -116,6 +117,7 @@ export class SessionEventLog {
   private readonly pendingApprovals = new Map<string, ApprovalRequest>();
   private readonly openQuestions = new Map<string, QuestionRequest>();
   private readonly subscribers = new Set<SseStreamHandle>();
+  private sessionError: SessionError | null = null;
 
   constructor(options: SessionEventLogOptions) {
     this.id = options.id;
@@ -164,7 +166,30 @@ export class SessionEventLog {
     return first === undefined ? null : first.data.seq;
   }
 
+  private getActiveWait(): RunWait | null {
+    for (const run of this.activeRuns.values()) {
+      if (run.wait !== undefined) {
+        return structuredClone(run.wait);
+      }
+    }
+    return null;
+  }
+
+  private deriveStatus(): SessionStatus {
+    if (this.getActiveWait() !== null) {
+      return "waiting";
+    }
+    if (this.activeRuns.size > 0) {
+      return "working";
+    }
+    if (this.sessionError !== null) {
+      return "error";
+    }
+    return "idle";
+  }
+
   getSummary(): SessionSummary {
+    const activeWait = this.getActiveWait();
     const summary: SessionSummary = {
       id: this.id,
       title: this.title,
@@ -180,7 +205,17 @@ export class SessionEventLog {
     if (this.isDefault) {
       summary.default = true;
     }
+    if (activeWait !== null) {
+      summary.wait = activeWait;
+    }
+    if (this.sessionError !== null) {
+      summary.error = structuredClone(this.sessionError);
+    }
     return summary;
+  }
+
+  getSessionError(): SessionError | null {
+    return this.sessionError !== null ? structuredClone(this.sessionError) : null;
   }
 
   getPendingApprovals(): ApprovalRequest[] {
@@ -192,7 +227,7 @@ export class SessionEventLog {
   }
 
   getActiveRuns(): ActiveRun[] {
-    return Array.from(this.activeRuns.values(), (run) => ({ ...run }));
+    return Array.from(this.activeRuns.values(), (run) => structuredClone(run));
   }
 
   hasMessage(messageId: string): boolean {
@@ -293,7 +328,7 @@ export class SessionEventLog {
           activeRun.model = envelope.data.model;
         }
         this.activeRuns.set(envelope.data.run_id, activeRun);
-        this.status = "working";
+        this.status = this.deriveStatus();
         break;
       }
       case "run.finished": {
@@ -308,10 +343,10 @@ export class SessionEventLog {
             this.toolProgress.delete(toolCallId);
           }
         }
-        if (envelope.data.status === "failed") {
+        if (envelope.data.status === "failed" && this.activeRuns.size === 0) {
           this.status = "error";
         } else {
-          this.status = this.activeRuns.size > 0 ? "working" : "idle";
+          this.status = this.deriveStatus();
         }
         break;
       }
@@ -428,6 +463,55 @@ export class SessionEventLog {
   }
 
   /**
+   * Set or clear live provider wait metadata on an active run (`run.wait.updated` + `session.updated`).
+   * Never persisted in the durable event log.
+   */
+  setRunWait(runId: string, wait: RunWait | null): boolean {
+    const activeRun = this.activeRuns.get(runId);
+    if (activeRun === undefined) {
+      return false;
+    }
+    if (wait !== null) {
+      activeRun.wait = structuredClone(wait);
+      this.status = "waiting";
+    } else {
+      delete activeRun.wait;
+      this.status = this.deriveStatus();
+    }
+    this.updatedAt = new Date(this.now()).toISOString();
+
+    const waitEvent: RunWaitUpdatedEvent = {
+      run_id: runId,
+      wait: wait !== null ? structuredClone(wait) : null,
+    };
+    this.broadcastLive("run.wait.updated", waitEvent);
+
+    const summary = this.getSummary();
+    if (wait === null && summary.wait === undefined) {
+      summary.wait = null;
+    }
+    this.broadcastSessionUpdated(summary, true);
+    return true;
+  }
+
+  /**
+   * Set or clear an actionable session/agent-health error (`SessionSummary.error` + `session.updated`).
+   * Never persisted in the durable event log.
+   */
+  setSessionError(error: SessionError | null): SessionSummary {
+    this.sessionError = error !== null ? structuredClone(error) : null;
+    this.status = error !== null ? "error" : this.deriveStatus();
+    this.updatedAt = new Date(this.now()).toISOString();
+
+    const summary = this.getSummary();
+    if (error === null) {
+      summary.error = null;
+    }
+    this.broadcastSessionUpdated(summary, true);
+    return summary;
+  }
+
+  /**
    * Advance the device-independent read cursor (`POST /sessions/:id/read`).
    *
    * - Lower or equal values are ignored.
@@ -508,6 +592,7 @@ export class SessionEventLog {
     this.toolProgress.clear();
     this.pendingApprovals.clear();
     this.openQuestions.clear();
+    this.sessionError = null;
     this.status = "idle";
     this.updatedAt = new Date(this.now()).toISOString();
     const summary = this.getSummary();
@@ -579,6 +664,22 @@ export class SessionEventLog {
 
     for (const progress of this.toolProgress.values()) {
       handle.send("tool.progress", { ...progress });
+    }
+
+    if (replay.ok) {
+      let hasActiveWait = false;
+      for (const run of this.activeRuns.values()) {
+        if (run.wait !== undefined) {
+          hasActiveWait = true;
+          handle.send("run.wait.updated", {
+            run_id: run.run_id,
+            wait: structuredClone(run.wait),
+          });
+        }
+      }
+      if (hasActiveWait || this.sessionError !== null) {
+        handle.send("session.updated", this.getSummary());
+      }
     }
 
     handle.send("replay.complete", { last_seq: this.lastSeq });
