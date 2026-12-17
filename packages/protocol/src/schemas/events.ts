@@ -11,6 +11,12 @@ import {
   TimestampSchema,
 } from "./common";
 import {
+  LiveEndedEventSchema,
+  LiveStartedEventSchema,
+  LiveStatusEventSchema,
+  LiveTranscriptEventSchema,
+} from "./live-voice";
+import {
   MessageDispositionSchema,
   MessageFeedbackRatingSchema,
   MessageOriginSchema,
@@ -363,12 +369,16 @@ export const LIVE_AND_CONTROL_EVENT_SCHEMAS = {
   "text.delta": TextDeltaEventSchema,
   "thinking.delta": ThinkingDeltaEventSchema,
   "tool.progress": ToolProgressEventSchema,
+  "live.started": LiveStartedEventSchema,
+  "live.transcript": LiveTranscriptEventSchema,
+  "live.status": LiveStatusEventSchema,
+  "live.ended": LiveEndedEventSchema,
   "replay.complete": ReplayCompleteEventSchema,
 } as const;
 
 export type LiveOrControlEventType = keyof typeof LIVE_AND_CONTROL_EVENT_SCHEMAS;
 
-/** All 28 canonical USP SSE event schemas (used for per-event JSON Schema generation). */
+/** All 32 canonical USP SSE event schemas (used for per-event JSON Schema generation). */
 export const ALL_EVENT_SCHEMAS = {
   ...DURABLE_EVENT_SCHEMAS,
   ...LIVE_AND_CONTROL_EVENT_SCHEMAS,
@@ -388,6 +398,10 @@ export const SESSION_STREAM_EVENT_SCHEMAS = {
   "text.delta": TextDeltaEventSchema,
   "thinking.delta": ThinkingDeltaEventSchema,
   "tool.progress": ToolProgressEventSchema,
+  "live.started": LiveStartedEventSchema,
+  "live.transcript": LiveTranscriptEventSchema,
+  "live.status": LiveStatusEventSchema,
+  "live.ended": LiveEndedEventSchema,
   "replay.complete": ReplayCompleteEventSchema,
 } as const;
 

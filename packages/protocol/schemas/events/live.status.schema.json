@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://unharness.dev/schemas/usp/v1/events/live.status.schema.json",
+  "title": "live.status",
+  "type": "object",
+  "properties": {
+    "call_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "phase": {
+      "type": "string",
+      "enum": [
+        "connecting",
+        "listening",
+        "thinking",
+        "speaking",
+        "delegating",
+        "paused"
+      ]
+    },
+    "queued_delegations": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "active_background_count": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "muted": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "call_id",
+    "phase",
+    "queued_delegations",
+    "active_background_count"
+  ],
+  "additionalProperties": {}
+}

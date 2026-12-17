@@ -51,6 +51,17 @@ Primary threats considered in design:
       cards, while the optional native SwiftUI client (`apps/ios`) can use iOS 26+ CryptoKit
       `SecureEnclave.MLDSA65` behind Face ID (`.biometryCurrentSet`) for hardware post-quantum
       biometric confirmation.
+    - _Documented operator opt-in (Live Voice WebRTC):_ Browser WebRTC (`transport: "webrtc"`)
+      carries call audio directly to a third-party provider over classical DTLS-SRTP and reveals the
+      client IP address through ICE. Measured on physical iPhone WebKit (Safari 27.2, both tab and
+      Home Screen PWA), `RTCPeerConnection` negotiates DTLS 1.3 (`0xFEFC`,
+      `TLS_AES_128_GCM_SHA256`) with `SRTP_AES128_CM_HMAC_SHA1_80`—classical key exchange and
+      128-bit SRTP media encryption. Unlike push doorbells, call audio is private content, so this
+      is recorded as an **accepted risk**, not a mitigated one. Backends MUST advertise `"webrtc"`
+      in `capabilities.live_voice.transports` only when the operator explicitly opts in.
+      `transport: "websocket"` keeps the client-to-backend audio hop on hybrid post-quantum TLS
+      (`X25519MLKEM768`) and is the only transport that keeps call audio end to end on a
+      self-hosted model.
 
 ## 3. Authentication & Header-Only SSE
 
@@ -206,3 +217,40 @@ agent prompt instructions:
   OAuth tokens, keychain entries) stay on the bridge host, child processes inherit only an
   operator-configured environment allowlist, and neither USP events nor the optional content-free
   attention webhook ever carry host credentials or plaintext secrets.
+
+## 9. Live Voice Security Boundaries
+
+Live Voice puts a realtime voice model in front of the durable agent without relaxing any USP
+security invariant:
+
+- **Content-bound approvals stay screen-only:** Spoken "approve" MUST NEVER resolve
+  `approval.requested`. When an approval arrives mid-call, the backend injects `speakable` context
+  prompting the user to review and confirm in the **Needs You** dock (where `action_hash` is
+  recomputed and verified on-device). Spoken "deny" or answers to non-approval `question.requested`
+  prompts may be permitted per backend policy and record `resolved_by` as the call.
+- **Actions accepted only on finalized user speech turns:** Tool outputs and agent replies reach
+  the voice model as backend-injected context. Because that text is untrusted (e.g. mail or web
+  content), a voice model allowed to delegate on injected context would turn indirect prompt
+  injection into user-authored turns. The `LiveCallController` accepts actions (`delegate`, `steer`,
+  cancel, answer) **only** in the response to a finalized user speech turn and rejects any action
+  emitted in a response triggered by injected context.
+- **Voice context is a backend-authored egress channel:** Every string injected as `commentary` or
+  `speakable` leaves for the configured voice provider. The backend is the sole author of injected
+  context—emitting bounded, artifact-aware summaries and never raw tool output—and applies its own
+  data-classification policy before injection (for example, withholding restricted-host content
+  from third-party cloud voice providers).
+- **Preserved same-origin `connect-src 'self'` and ticket-based WebSocket auth:** Live Voice
+  signaling and `websocket` audio stay strictly same-origin so the PWA CSP (`connect-src 'self'`)
+  never loosens to third-party origins. Because browsers cannot set `Authorization` on WebSockets
+  and credentials never appear in URLs, `POST /sessions/:id/live/calls` mints a single-use 256-bit
+  `audio_ticket` stored only as `SHA-256(audio_ticket)` (30-second TTL). The server validates exact
+  `Origin` on the HTTP Upgrade, requires the ticket as the first JSON frame within 5 seconds,
+  consumes it atomically in constant time, and closes the socket (`4401`) on any failure.
+- **Classical WebRTC opt-in vs. hybrid-PQ-TLS WebSocket audio:** As noted in §2, `webrtc` to a
+  third-party provider uses classical DTLS-SRTP and exposes the client IP through ICE, so backends
+  advertise `"webrtc"` only on explicit operator opt-in. `websocket` keeps client audio on the
+  same-origin hybrid post-quantum TLS (`X25519MLKEM768`) channel and supports self-hosted local
+  models with zero third-party audio egress.
+- **Runaway-cost & lock hygiene:** The backend enforces a single active live call per session with
+  clean transfer (`live.ended` with `reason: "transferred"`), ICE/WebSocket disconnect watchdogs,
+  a silence idle timeout, and a hard maximum call duration.

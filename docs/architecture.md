@@ -89,13 +89,14 @@ scope**:
 
 Single-language TypeScript monorepo on **Bun workspaces** with zero external database dependencies:
 
-| Package / App               | Stack                                                                           | Responsibility                                                                                    |
-| --------------------------- | ------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| `packages/protocol`         | TypeScript (strict), Zod 4 (`zod/mini` in the client), `fetch`-based SSE reader | Canonical USP schemas (JSON Schema + OpenAPI 3.2 output), client SDK, server helpers, conformance |
-| `packages/reference-server` | Bun `Bun.serve` + `bun:sqlite`                                                  | Reference USP backend on the server helpers, with named scenarios for dev, E2E, perf, and demos   |
-| `apps/web`                  | Vite, React 19, TypeScript, Tailwind CSS v4, Base UI, Zustand, PWA              | Snappy Desktop + Mobile PWA (installable on iOS/macOS/Linux/Android, same-origin embeddable)      |
-| `packages/bridge` _(Ph. 2)_ | Bun + ACP, native (Pi RPC), and `exec` adapters                                 | Optional CLI/daemon exposing coding agents (`pi`, `claude`, `codex`) over USP                     |
-| `apps/ios` _(Ph. 2)_        | SwiftUI (iOS / iPadOS / macOS)                                                  | Thin native Apple client over USP with APNs doorbell, Live Activities, PQ Face ID                 |
+| Package / App               | Stack                                                                           | Responsibility                                                                                          |
+| --------------------------- | ------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `packages/protocol`         | TypeScript (strict), Zod 4 (`zod/mini` in the client), `fetch`-based SSE reader | Canonical USP schemas (including `live_voice`), client SDK, vendor-neutral server helpers, conformance  |
+| `packages/live-voice`       | TypeScript (strict), WebRTC sideband & WebSocket relay                          | `LiveVoiceProvider` interface, `LiveCallController`, provider adapters, and deterministic fake provider |
+| `packages/reference-server` | Bun `Bun.serve` + `bun:sqlite`                                                  | Reference USP backend on the server helpers, with named scenarios for dev, E2E, perf, and demos         |
+| `apps/web`                  | Vite, React 19, TypeScript, Tailwind CSS v4, Base UI, Zustand, PWA              | Snappy Desktop + Mobile PWA (installable on iOS/macOS/Linux/Android, same-origin embeddable)            |
+| `packages/bridge` _(Ph. 2)_ | Bun + ACP, native (Pi RPC), and `exec` adapters                                 | Optional CLI/daemon exposing coding agents (`pi`, `claude`, `codex`) over USP                           |
+| `apps/ios` _(Ph. 2)_        | SwiftUI (iOS / iPadOS / macOS)                                                  | Thin native Apple client over USP with APNs doorbell, Live Activities, PQ Face ID                       |
 
 **Server helpers** (`@unharness/protocol/server`) own the parts every backend otherwise gets subtly
 wrong:
@@ -107,10 +108,20 @@ wrong:
 - idempotency, cookie `Origin` checks, and read cursors;
 - `action_hash` computation and atomic approval consumption;
 - the push subscription registry, doorbell sealing, and delivery;
+- Live Voice vendor-neutral call primitives: the single-call session registry lock and single-use
+  `audio_ticket` issuance and verification;
 - same-origin serving of the client bundle with its Content-Security-Policy.
 
 The reference server, the personal agent channel, and the bridge all use them, so security-critical
 code is written once and conformance fixes land once.
+
+**Live Voice package boundary:** `@unharness/protocol` holds only the USP contract (the `live_voice`
+capability, call lifecycle schemas, audio ticket and frame schemas, `live.*` event schemas, and
+conformance checks) plus the vendor-neutral `@unharness/protocol/server` call registry and ticket
+helpers. A separate `packages/live-voice` (`@unharness/live-voice`) owns the `LiveVoiceProvider`
+interface, `LiveCallController`, provider adapters (OpenAI GPT-Live, Realtime-compatible WebSocket,
+etc.), and a deterministic fake provider. Vendor-specific code never enters `@unharness/protocol`,
+and the client never holds voice-provider API keys, prompts, or vendor logic.
 
 **Named scenarios.** The reference server ships deterministic scenarios (`fast-stream`,
 `long-thread`, `approval-race`, `proactive-briefing`, `offline-resume`). They are the single fixture
@@ -193,6 +204,33 @@ assistive tech, and reverse-scroll virtualization is still unreliable on iOS Saf
 10. **iOS has no Web Share Target.**
     - _Mitigation:_ The iOS share-sheet and Action Button path is a Shortcut that posts a message
       with a `send`-scoped token. A Web Share Target for Android and desktop can follow.
+11. **iOS Safari & Home Screen PWA Live Voice audio limits (measured on physical iPhone, Safari
+    27.2 / iOS WebKit, both Safari tab and standalone Home Screen PWA).**
+    - _Measured behavior:_
+        - Same-origin `wss:` under `connect-src 'self'` succeeded with zero CSP violations in both
+          modes.
+        - `AudioContext({ sampleRate: 24000 })` gesture unlock, `AudioWorklet` 20 ms mono PCM16
+          capture, `getUserMedia` with `echoCancellation: true` (48 kHz hardware capture), and
+          barge-in flush (`ws_auto_barge_in` + control `flush`) all succeeded in both modes.
+          WebCodecs `AudioEncoder`/`AudioDecoder` report Opus support on iOS, but 24 kHz mono PCM16
+          streamed cleanly without extra codec complexity, so `usp/1` starts with `encoding:
+"pcm16"` and keeps encoding extensible.
+        - `navigator.audioSession.type = "play-and-record"` and `navigator.wakeLock.request("screen")`
+          worked in both modes; stopping all `MediaStreamTrack`s, closing the audio/peer context,
+          releasing Wake Lock, and resetting `navigator.audioSession.type = "auto"` cleanly tore
+          down HFP capture for AirPods A2DP restore.
+        - In the Home Screen PWA, backgrounding or locking released Wake Lock and WebKit muted the
+          microphone track (`mute` event on `visibilitychange: "hidden"`, unmuting ~0.9 s after
+          `visibilitychange: "visible"`). Microphone permission also reset to `"prompt"` across
+          reloads and Home Screen relaunches.
+        - WebRTC negotiated DTLS 1.3 (`tlsVersion: "FEFC"`, `dtlsCipher: "TLS_AES_128_GCM_SHA256"`)
+          and `SRTP_AES128_CM_HMAC_SHA1_80` (classical key exchange, 128-bit media encryption).
+    - _Mitigation:_ Hold Screen Wake Lock for the entire active call, acquire `getUserMedia` and
+      unlock `AudioContext` inside the explicit call-start gesture, treat `visibilitychange:
+"hidden"` / track `mute` as an explicit Paused state with one-tap Resume on return, always
+      tear down tracks and reset `audioSession.type = "auto"` on hang-up, and keep `webrtc` behind
+      an explicit operator opt-in. Continuous screen-locked / background calls remain a native
+      `AVAudioSession` capability (`UNH-16`).
 
 ## 6. Multi-Scenario Topologies
 

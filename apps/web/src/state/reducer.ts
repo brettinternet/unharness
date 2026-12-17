@@ -906,6 +906,10 @@ function applySessionStreamEvent<T extends ReducibleBackendState>(
     case "plan.updated":
     case "plan.removed":
     case "run.wait.updated":
+    case "live.started":
+    case "live.transcript":
+    case "live.status":
+    case "live.ended":
       return backend;
   }
 }
