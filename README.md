@@ -19,7 +19,7 @@ steer, approve, or check in from anywhere.
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshot-dark.png">
   <source media="(prefers-color-scheme: light)" srcset="docs/assets/screenshot-light.png">
-  <img alt="Unharness PWA showing a content-bound approval card and Needs You dock" src="docs/assets/screenshot-light.png">
+  <img alt="Unharness PWA showing a user prompt, collapsed tool activity, assistant reply, content-bound approval card, and Needs You dock" src="docs/assets/screenshot-light.png">
 </picture>
 
 ## Try it in 60 seconds
