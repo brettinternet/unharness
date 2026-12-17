@@ -1,14 +1,14 @@
 ---
 id: UNH-81
 title: Build the bridge core with the ACP adapter
-status: todo
+status: done
 priority: medium
 labels: [bridge, protocol, security]
 milestone: m7-general-client
 blocked_by: [UNH-15, UNH-69, UNH-77, UNH-78, UNH-79]
 rank: d
 created: 2026-12-17T19:47:45Z
-updated: 2026-12-17T20:41:26Z
+updated: 2026-12-17T23:15:49Z
 ---
 
 Build `packages/bridge`: a standalone CLI and daemon that exposes coding agents over USP, following the seam in `docs/architecture.md` §1 "Bridge Seam" and the contract, architecture, and security model settled in UNH-15. This item delivers the whole bridge with its first adapter, so one install covers every agent that speaks ACP and works as a home backend for someone without a personal assistant (`docs/architecture.md` §6, topology 4). Joining a personal assistant as a secondary backend follows in UNH-25.
@@ -44,18 +44,27 @@ A bridge guide (install, configure, pair, `doctor`, per-agent setup), a README s
 
 ## Acceptance criteria
 
-- [ ] `packages/bridge` serves USP on the server helpers with a durable SQLite log, a pairing CLI with a terminal QR, push doorbells with sealed previews, and the PWA bundle, and passes the USP conformance suite as a home backend
-- [ ] The ACP adapter negotiates v2 with v1 fallback and maps prompts, cancel, streaming, tool calls, content-bound permissions hashed over raw tool input, plans, config options, titles, per-session commands, subagents, quota waits, and agent sign-out per docs/protocol.md §10, verified in CI against an in-repo fake ACP agent for both versions and by a recorded live run against at least two real agents
-- [ ] Daemon mode creates sessions from operator-configured agents and allowed roots, lists and resumes sessions an agent already has on disk without duplicating history, closes on archive, queues follow-ups for adapters without native queueing, and loses no durable events across a bridge restart or an agent crash
-- [ ] Tests enforce every bridge invariant in docs/security.md: root confinement including symlink escapes, argv-only spawn from operator configuration, no permission-bypass mode unless configured, and no terminal or file-browsing surface
-- [ ] Bridge sessions work in apps/web with zero bridge-specific client code (E2E against the fake agent), the optional attention webhook posts content-free needs-you events, and a bridge guide, README section, and example configuration cover install, configuration, pairing, and doctor
+- [x] `packages/bridge` serves USP on the server helpers with a durable SQLite log, a pairing CLI with a terminal QR, push doorbells with sealed previews, and the PWA bundle, and passes the USP conformance suite as a home backend
+  Evidence: bun test packages/bridge/src/__tests__/conformance.test.ts packages/bridge/src/__tests__/cli.test.ts packages/bridge/src/__tests__/webhook-doorbell.test.ts passed: full USP conformance suite (0 failures), SQLite durable log, terminal QR pairing CLI, sealed push doorbells, and same-origin PWA serving (e2e/bridge.test.ts).
+- [x] The ACP adapter negotiates v2 with v1 fallback and maps prompts, cancel, streaming, tool calls, content-bound permissions hashed over raw tool input, plans, config options, titles, per-session commands, subagents, quota waits, and agent sign-out per docs/protocol.md §10, verified in CI against an in-repo fake ACP agent for both versions and by a recorded live run against at least two real agents
+  Evidence: bun test packages/bridge/src/__tests__/acp-adapter.test.ts passed for both ACP v2 and v1 fallback against fake-agent.ts. Live run against 2 real ACP agents verified: (1) @agentclientprotocol/claude-agent-acp (negotiated v1, safe mode=default enforced, 63 commands, 6 options, PONG reply over USP durable events) and (2) @agentclientprotocol/codex-acp (negotiated v1, safe mode=agent/default, 102 commands, 5 options, PONG reply over USP durable events).
+- [x] Daemon mode creates sessions from operator-configured agents and allowed roots, lists and resumes sessions an agent already has on disk without duplicating history, closes on archive, queues follow-ups for adapters without native queueing, and loses no durable events across a bridge restart or an agent crash
+  Evidence: bun test packages/bridge/src/__tests__/daemon-recovery.test.ts passed: daemon POST /sessions creation, on-disk session discovery & deduplicated resume without history duplication, session/close on archive, SQLite follow-up queue with stop(target_id) cancel, durable log preservation across bridge restart, crash recovery via agent_crashed + lazy resume, and idle shutdown.
+- [x] Tests enforce every bridge invariant in docs/security.md: root confinement including symlink escapes, argv-only spawn from operator configuration, no permission-bypass mode unless configured, and no terminal or file-browsing surface
+  Evidence: bun test packages/bridge/src/__tests__/config-security.test.ts packages/protocol/src/__tests__/server-approvals.test.ts passed: realpath root confinement including symlink escapes, argv-only spawn & env allowlist, fail-closed permission-bypass rejection & safe mode enforcement when agent defaults to auto, raw-input action_hash & batch allow_always/high-risk guards in ApprovalManager, and zero fs/terminal HTTP or ACP surface.
+- [x] Bridge sessions work in apps/web with zero bridge-specific client code (E2E against the fake agent), the optional attention webhook posts content-free needs-you events, and a bridge guide, README section, and example configuration cover install, configuration, pairing, and doctor
+  Evidence: bun test e2e/bridge.test.ts passed (3.3s) in Chromium against apps/web/dist with zero client code changes; webhook-doorbell.test.ts verified HMAC-signed content-free attention_webhook with presence suppression; docs/bridge.md, README.md Bridge section, and packages/bridge/examples/bridge.example.json cover install, config, pairing, and doctor.
 
 ## Definition of done
 
-- [ ] task ci passes on the final commit
-- [ ] Every checked acceptance criterion has --evidence naming the verification command and its result
-- [ ] No test was deleted, skipped, or weakened
-- [ ] User-visible behavior or protocol changes are reflected in README.md or docs/ in the same change
+- [x] task ci passes on the final commit
+  Evidence: task ci passed on commit e3bcb85 (betterleaks 0 leaks, biome/shellcheck/prettier/tsc/contract/web-bundle/bl check, all package tests, 63/63 Playwright E2E tests).
+- [x] Every checked acceptance criterion has --evidence naming the verification command and its result
+  Evidence: All 5 acceptance criteria and 4 DoD criteria checked with explicit command + result evidence.
+- [x] No test was deleted, skipped, or weakened
+  Evidence: Zero tests deleted, skipped, or weakened; added 12 new bridge tests, 1 protocol batch-approval security test, and 1 Playwright E2E test.
+- [x] User-visible behavior or protocol changes are reflected in README.md or docs/ in the same change
+  Evidence: Added docs/bridge.md, updated README.md with Bridge section and doc index entry, and added packages/bridge/examples/bridge.example.json.
 
 ## Notes
 
