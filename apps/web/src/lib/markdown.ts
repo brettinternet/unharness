@@ -3,7 +3,7 @@
  *
  * Security invariants (`docs/security.md` §5):
  * - Zero raw HTML pass-through (raw HTML tags, comments, <script>, <style> are stripped).
- * - Only `https:`, `http:`, and `mailto:` URL schemes are linkified.
+ * - Only `https:`, `http:`, `mailto:`, `tel:`, and `sms:` URL schemes are linkified.
  * - `javascript:`, `data:`, `vbscript:`, and all other schemes are stripped.
  * - Remote images (`![alt](url)`) are NEVER rendered as `<img>`; they become inert links
  *   (or plain text when the URL scheme is unsafe) so rendering makes zero remote requests.
@@ -12,7 +12,7 @@
 export interface SafeUrl {
   href: string;
   host: string;
-  protocol: "http:" | "https:" | "mailto:";
+  protocol: "http:" | "https:" | "mailto:" | "tel:" | "sms:";
 }
 
 export type InlineNode =
@@ -53,7 +53,9 @@ export type MarkdownBlock =
     }
   | { type: "paragraph"; inlines: InlineNode[] };
 
-const ALLOWED_PROTOCOLS = new Set(["http:", "https:", "mailto:"]);
+const ALLOWED_PROTOCOLS = new Set(["http:", "https:", "mailto:", "tel:", "sms:"]);
+const SAFE_PHONE_NUMBER_RE = /^\+?[0-9][0-9().-]*$/;
+const SAFE_TEL_VALUE_RE = /^(\+?[0-9][0-9().-]*)(;ext=[0-9]+)?$/i;
 
 // Strip ASCII control characters, whitespace, and zero-width characters used to obfuscate schemes.
 // biome-ignore lint/suspicious/noControlCharactersInRegex: intentional stripping of control characters for URL scheme sanitization
@@ -79,7 +81,7 @@ function decodeBasicHtmlEntities(value: string): string {
 }
 
 /**
- * Validate and normalize a URL to one of `https:`, `http:`, or `mailto:`.
+ * Validate and normalize a URL to one of `https:`, `http:`, `mailto:`, `tel:`, or `sms:`.
  * Returns `null` for `javascript:`, `data:`, `vbscript:`, relative URLs, or malformed inputs.
  */
 export function sanitizeLinkUrl(raw: string): SafeUrl | null {
@@ -112,6 +114,41 @@ export function sanitizeLinkUrl(raw: string): SafeUrl | null {
       href: parsed.toString(),
       host: parsed.host,
       protocol: parsed.protocol,
+    };
+  }
+
+  if (parsed.protocol === "tel:") {
+    if (parsed.search !== "" || parsed.hash !== "") return null;
+    const target = parsed.pathname.trim();
+    const match = SAFE_TEL_VALUE_RE.exec(target);
+    if (!match) return null;
+    const baseNumber = match[1] ?? "";
+    const digits = baseNumber.replace(/\D/g, "");
+    if (digits.length < 3 || digits.length > 15) return null;
+    const ext = match[2] ? match[2].toLowerCase() : "";
+    const normalized = `${baseNumber}${ext}`;
+    return {
+      href: `tel:${normalized}`,
+      host: normalized,
+      protocol: "tel:",
+    };
+  }
+
+  if (parsed.protocol === "sms:") {
+    if (parsed.hash !== "") return null;
+    const number = parsed.pathname.trim();
+    if (!SAFE_PHONE_NUMBER_RE.test(number)) return null;
+    const digits = number.replace(/\D/g, "");
+    if (digits.length < 3 || digits.length > 15) return null;
+    for (const key of parsed.searchParams.keys()) {
+      if (key !== "body") return null;
+    }
+    const body = parsed.searchParams.get("body");
+    const query = body !== null ? `?body=${encodeURIComponent(body)}` : "";
+    return {
+      href: `sms:${number}${query}`,
+      host: number,
+      protocol: "sms:",
     };
   }
 
@@ -149,13 +186,17 @@ export function stripRawHtml(input: string): string {
     .replace(/<!--[\s\S]*?-->/g, "");
 
   // Strip remaining HTML tags (`<tag ...>`, `</tag>`, `<tag/>`, `<!DOCTYPE ...>`),
-  // but keep autolinks like `<https://example.com>` and `<mailto:a@b.com>`.
+  // but keep autolinks like `<https://example.com>`, `<mailto:a@b.com>`, `<tel:+15550199>`, and `<sms:+15550199>`.
   out = out.replace(/<\/?([a-zA-Z][a-zA-Z0-9:-]*)(?:\s[^<>]*)?\/?>|<!([^<>]*)>/g, (match, tag) => {
     if (typeof tag === "string") {
       const lower = tag.toLowerCase();
       if (
-        (lower === "http" || lower === "https" || lower === "mailto") &&
-        /^<(?:https?|mailto):[^\s<>]+>$/i.test(match)
+        (lower === "http" ||
+          lower === "https" ||
+          lower === "mailto" ||
+          lower === "tel" ||
+          lower === "sms") &&
+        /^<(?:https?|mailto|tel|sms):[^\s<>]+>$/i.test(match)
       ) {
         return match;
       }

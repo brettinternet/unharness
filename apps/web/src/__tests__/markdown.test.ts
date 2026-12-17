@@ -277,7 +277,7 @@ describe("Markdown XSS and exfiltration defenses", () => {
     expect(unsafeImgHtml).toContain("[svg]");
   });
 
-  test("linkifies only https:, http:, and mailto: and displays destination host", () => {
+  test("linkifies https:, http:, mailto:, tel:, and sms: with destination pills and strict phone validation", () => {
     const safeHttps = sanitizeLinkUrl("https://docs.example.test/guide?a=1");
     expect(safeHttps).toEqual({
       href: "https://docs.example.test/guide?a=1",
@@ -292,15 +292,47 @@ describe("Markdown XSS and exfiltration defenses", () => {
       protocol: "mailto:",
     });
 
+    const safeTel = sanitizeLinkUrl("tel:+1-555-0199;ext=42");
+    expect(safeTel).toEqual({
+      href: "tel:+1-555-0199;ext=42",
+      host: "+1-555-0199;ext=42",
+      protocol: "tel:",
+    });
+
+    const safeSms = sanitizeLinkUrl("sms:+15550199?body=Running%205m%20late");
+    expect(safeSms).toEqual({
+      href: "sms:+15550199?body=Running%205m%20late",
+      host: "+15550199",
+      protocol: "sms:",
+    });
+
+    // Reject USSD/MMI codes, query smuggling, and non-phone targets.
+    for (const bad of [
+      "tel:*#06#",
+      "tel:*21*5550199#",
+      "tel:+15550199?foo=bar",
+      "tel:12",
+      "tel:abc",
+      "sms:+15550199?evil=1",
+      "sms:*#06#",
+    ]) {
+      expect(sanitizeLinkUrl(bad)).toBeNull();
+    }
+
     const html = renderMd(
-      "Read [the guide](https://docs.example.test/guide) or <mailto:pat@example.com>.",
+      "Read [the guide](https://docs.example.test/guide), <mailto:pat@example.com>, [Call dentist](tel:+1-555-0199), or [Text Alex](sms:+15550199).",
     );
-    expect(html).toContain('href="https://docs.example.test/guide"');
+    expect(html).toContain('href="https://docs.example.test/guide" target="_blank"');
     expect(html).toContain('title="https://docs.example.test/guide"');
     expect(html).toContain('data-link-host="docs.example.test"');
     expect(html).toContain("docs.example.test<span");
     expect(html).toContain("↗");
-    expect(html).toContain('href="mailto:pat@example.com"');
+    expect(html).toContain('href="mailto:pat@example.com" rel="noopener noreferrer nofollow"');
+    expect(html).toContain('href="tel:+1-555-0199" rel="noopener noreferrer nofollow"');
+    expect(html).toContain('data-link-host="+1-555-0199"');
+    expect(html).toContain("+1-555-0199<span");
+    expect(html).toContain('href="sms:+15550199" rel="noopener noreferrer nofollow"');
+    expect(html).toContain('data-link-host="+15550199"');
     expect(html).toContain('rel="noopener noreferrer nofollow"');
   });
 

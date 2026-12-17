@@ -403,11 +403,12 @@ function renderInlineNodes(
         const visibleText = extractPlainText(node.children).toLowerCase();
         const displayHost = formatDisplayHost(node.host);
         const showHost = displayHost.length > 0 && !visibleText.includes(displayHost.toLowerCase());
+        const isWebLink = node.href.startsWith("http://") || node.href.startsWith("https://");
         return (
           <a
             key={key}
             href={node.href}
-            target="_blank"
+            target={isWebLink ? "_blank" : undefined}
             rel="noopener noreferrer nofollow"
             title={node.href}
             data-link-host={node.host}
