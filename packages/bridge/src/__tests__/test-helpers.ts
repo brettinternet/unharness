@@ -5,6 +5,7 @@ import { generateUuidV7 } from "@unharness/protocol";
 import type { BridgeServerHandle } from "../server";
 
 export const FAKE_AGENT_SCRIPT = resolve(import.meta.dirname, "../acp/fake-agent.ts");
+export const FAKE_PI_PEER_SCRIPT = resolve(import.meta.dirname, "../pi/fake-peer.ts");
 
 export function makeTempDir(prefix = "unh-bridge-test-"): {
   dir: string;
@@ -21,6 +22,10 @@ export function makeTempDir(prefix = "unh-bridge-test-"): {
 
 export function fakeAgentArgv(extraFlags: readonly string[] = []): string[] {
   return [process.execPath, "run", FAKE_AGENT_SCRIPT, ...extraFlags];
+}
+
+export function fakePiPeerArgv(extraFlags: readonly string[] = []): string[] {
+  return [process.execPath, "run", FAKE_PI_PEER_SCRIPT, ...extraFlags];
 }
 
 export async function pairBearer(

@@ -48,6 +48,12 @@ export const AgentConfigSchema = z.object({
   env_allowlist: z.optional(z.array(NonEmptyString)),
   permission_policy: z.optional(PermissionPolicySchema),
   default_options: z.optional(z.record(z.string(), z.union([z.string(), z.boolean()]))),
+  /** Optional session storage directory override for Pi RPC session list/resume. */
+  session_dir: z.optional(NonEmptyString),
+  /** Optional maximum stdout byte budget for text-only exec runs (default: 262144). */
+  max_output_bytes: z.optional(z.number().check(z.int(), z.positive())),
+  /** Optional grace period in ms between SIGINT and SIGKILL on exec stop (default: 2000). */
+  stop_grace_ms: z.optional(z.number().check(z.int(), z.positive())),
 });
 export type AgentConfig = z.infer<typeof AgentConfigSchema>;
 

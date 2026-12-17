@@ -1,7 +1,15 @@
 import { describe, expect, test } from "bun:test";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { runConformanceSuite } from "@unharness/protocol/conformance";
 import { startBridgeServer } from "../server";
-import { createBridgeSession, fakeAgentArgv, makeTempDir, pairBearer } from "./test-helpers";
+import {
+  createBridgeSession,
+  fakeAgentArgv,
+  fakePiPeerArgv,
+  makeTempDir,
+  pairBearer,
+} from "./test-helpers";
 
 describe("USP conformance suite against BridgeServer as home backend", () => {
   test("passes the USP conformance suite (auth, streams, messages, presence, wait, plans, lifecycle, options, device admin, approvals)", async () => {
@@ -159,6 +167,177 @@ describe("USP conformance suite against BridgeServer as home backend", () => {
     } finally {
       await handle.stop();
       tmp.cleanup();
+    }
+  }, 20_000);
+
+  test("passes the USP conformance suite backed by Pi RPC adapter (native steer, follow_up, queued cancel, abort, options)", async () => {
+    const tmp = makeTempDir();
+    const sessionsDir = makeTempDir("unh-pi-conf-sessions-");
+    const handle = await startBridgeServer({
+      config: {
+        backend_id: "bridge-pi-conformance",
+        backend_name: "Bridge Pi Conformance",
+        db_path: ":memory:",
+        web_dist_dir: false,
+        roots: [{ id: "repo", label: "Repo", path: tmp.dir }],
+        agents: [
+          {
+            id: "fake-pi",
+            label: "Fake Pi RPC",
+            tier: "pi_rpc",
+            argv: fakePiPeerArgv(),
+            session_dir: sessionsDir.dir,
+            permission_policy: { mode: "safe", allow_unprompted_tools: true },
+          },
+        ],
+      },
+      keepaliveIntervalMs: 60_000,
+    });
+
+    try {
+      const bootstrapToken = await pairBearer(handle, ["read", "send", "approve"]);
+      await createBridgeSession(handle, bootstrapToken, {
+        agent_id: "fake-pi",
+        context_id: "repo",
+        title: "Pi Conformance Session",
+      });
+
+      const primaryLink = await handle.mintPairingCode({
+        scopes: ["read", "send", "approve"],
+      });
+
+      const report = await runConformanceSuite({
+        baseUrl: handle.url,
+        pairingLink: primaryLink.url,
+        mintPairingCode: async (opts) => {
+          const minted = await handle.mintPairingCode(opts);
+          return { code: minted.code, scopes: minted.scopes };
+        },
+        triggerWait: async (sessionId, kind) => {
+          const session = handle.hub.getSession(sessionId);
+          if (session === null) throw new Error(`Unknown session ${sessionId}`);
+          const deadline = Date.now() + 2000;
+          while (session.getActiveRuns().length > 0 && Date.now() < deadline) {
+            await Bun.sleep(10);
+          }
+          const runId = `run_wait_${Date.now()}`;
+          session.appendDurable("run.started", { run_id: runId, trigger: "user" });
+          session.setRunWait(runId, {
+            kind,
+            reason: `Conformance ${kind} wait`,
+            reset_at: new Date(Date.now() + 60_000).toISOString(),
+            ...(kind === "retry_backoff" ? { attempt: 1, max_attempts: 3 } : {}),
+            retry_now: true,
+          });
+          return runId;
+        },
+        setSessionError: async (sessionId, error) => {
+          handle.hub.getSession(sessionId)?.setSessionError(error);
+        },
+      });
+
+      const failures = report.checks.filter((c) => c.status === "fail");
+      expect(failures).toEqual([]);
+      expect(report.ok).toBe(true);
+      expect(
+        report.checks.find((c) => c.id === "messages.steer_queue_stop_and_cancel")?.status,
+      ).toBe("pass");
+      expect(report.checks.find((c) => c.id === "session_options.contract")?.status).toBe("pass");
+      expect(report.checks.find((c) => c.id === "sessions.create_session")?.status).toBe("pass");
+      expect(report.checks.find((c) => c.id === "wait_status.wait_lifecycle")?.status).toBe("pass");
+    } finally {
+      await handle.stop();
+      tmp.cleanup();
+      sessionsDir.cleanup();
+    }
+  }, 20_000);
+
+  test("passes the USP conformance suite backed by text-only exec adapter", async () => {
+    const tmp = makeTempDir();
+    const scripts = makeTempDir("unh-exec-conf-scripts-");
+    const echoScript = join(scripts.dir, "echo.ts");
+    writeFileSync(
+      echoScript,
+      `const text = await new Response(Bun.stdin.stream()).text(); process.stdout.write("Echo: " + text);`,
+      "utf8",
+    );
+
+    const handle = await startBridgeServer({
+      config: {
+        backend_id: "bridge-exec-conformance",
+        backend_name: "Bridge Exec Conformance",
+        db_path: ":memory:",
+        web_dist_dir: false,
+        roots: [{ id: "repo", label: "Repo", path: tmp.dir }],
+        agents: [
+          {
+            id: "echo-exec",
+            label: "Echo Exec",
+            tier: "exec",
+            argv: [process.execPath, "run", echoScript],
+          },
+        ],
+      },
+      keepaliveIntervalMs: 60_000,
+    });
+
+    try {
+      const bootstrapToken = await pairBearer(handle, ["read", "send", "approve"]);
+      await createBridgeSession(handle, bootstrapToken, {
+        agent_id: "echo-exec",
+        context_id: "repo",
+        title: "Exec Conformance Session",
+      });
+
+      const primaryLink = await handle.mintPairingCode({
+        scopes: ["read", "send", "approve"],
+      });
+
+      const report = await runConformanceSuite({
+        baseUrl: handle.url,
+        pairingLink: primaryLink.url,
+        mintPairingCode: async (opts) => {
+          const minted = await handle.mintPairingCode(opts);
+          return { code: minted.code, scopes: minted.scopes };
+        },
+        triggerWait: async (sessionId, kind) => {
+          const session = handle.hub.getSession(sessionId);
+          if (session === null) throw new Error(`Unknown session ${sessionId}`);
+          const deadline = Date.now() + 2000;
+          while (
+            (session.getActiveRuns().length > 0 ||
+              handle.store.listQueuedFollowUps(sessionId).length > 0) &&
+            Date.now() < deadline
+          ) {
+            await Bun.sleep(10);
+          }
+          const runId = `run_wait_${Date.now()}`;
+          session.appendDurable("run.started", { run_id: runId, trigger: "user" });
+          session.setRunWait(runId, {
+            kind,
+            reason: `Conformance ${kind} wait`,
+            reset_at: new Date(Date.now() + 60_000).toISOString(),
+            ...(kind === "retry_backoff" ? { attempt: 1, max_attempts: 3 } : {}),
+            retry_now: true,
+          });
+          return runId;
+        },
+        setSessionError: async (sessionId, error) => {
+          handle.hub.getSession(sessionId)?.setSessionError(error);
+        },
+      });
+
+      const failures = report.checks.filter((c) => c.status === "fail");
+      expect(failures).toEqual([]);
+      expect(report.ok).toBe(true);
+      expect(report.checks.find((c) => c.id === "sessions.create_session")?.status).toBe("pass");
+      expect(report.checks.find((c) => c.id === "sessions.rename_session")?.status).toBe("pass");
+      expect(report.checks.find((c) => c.id === "sessions.archive_session")?.status).toBe("pass");
+      expect(report.checks.find((c) => c.id === "wait_status.wait_lifecycle")?.status).toBe("pass");
+    } finally {
+      await handle.stop();
+      tmp.cleanup();
+      scripts.cleanup();
     }
   }, 20_000);
 });

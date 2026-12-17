@@ -59,6 +59,7 @@ export interface AdapterPromptInput {
 export interface AdapterPromptResult {
   readonly accepted: boolean;
   readonly runId: string;
+  readonly disposition?: "started" | "queued" | "steered" | "handled";
 }
 
 export type AdapterEvent =
@@ -99,6 +100,11 @@ export type AdapterEvent =
       nativeCursorId?: string;
       /** True when emitted during session/load or session/resume replay. */
       replayed?: boolean;
+    }
+  | {
+      type: "message.updated";
+      messageId: string;
+      status: "canceled";
     }
   | {
       type: "tool.started";
@@ -236,6 +242,8 @@ export interface AdapterSession {
   readonly commands: CommandInfo[];
   readonly options: SessionOption[];
   readonly context?: SessionContextEntry[];
+  /** When true, `prompt()` reports the final USP disposition (`started` | `queued` | `handled`). */
+  readonly reportsPromptDisposition?: boolean;
 
   prompt(input: AdapterPromptInput): Promise<AdapterPromptResult>;
   steer?(input: AdapterPromptInput): Promise<AdapterPromptResult>;
