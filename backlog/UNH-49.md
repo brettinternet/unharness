@@ -5,8 +5,9 @@ status: draft
 priority: low
 labels: [pwa, protocol]
 related: [UNH-63]
+rank: r
 created: 2026-12-16T07:20:43Z
-updated: 2026-12-16T22:35:40Z
+updated: 2026-12-17T19:47:48Z
 ---
 
 Allow USP backends serving the static Unharness PWA bundle to customize Home Screen identity without rebuilding apps/web/dist. Extend createStaticBundleHandler with optional manifest overrides (name, short_name, theme_color, background_color, and optional accent/icon tint) for /manifest.webmanifest and reflect optional backend accent/branding metadata in the client so multiple installed PWAs on one device (for example, a personal agent and a shared household agent) are visually distinct. Backend accent overrides must compose cleanly with client-local Appearance settings (Light/Dark, optional warm-dark reading surface, text size, density in UNH-63) via CSS custom properties while preserving contrast and keeping the approval attention hue distinct.

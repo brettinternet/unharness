@@ -4,10 +4,10 @@ title: Add Priority session grouping and opt-in Peek tiles for multi-session mon
 status: draft
 priority: low
 labels: [pwa, ux]
-milestone: m5-expansion
-related: [UNH-15, UNH-25]
+related: [UNH-15, UNH-25, UNH-83]
+rank: v
 created: 2026-12-16T22:34:43Z
-updated: 2026-12-16T22:35:40Z
+updated: 2026-12-17T19:47:48Z
 ---
 
 Once multi-session fleets arrive via secondary backends (UNH-25) and the ACP/Herdr coding-agent bridge (UNH-15), flat recency sorting becomes noisy for glanceable supervision:
@@ -27,3 +27,7 @@ Once multi-session fleets arrive via secondary backends (UNH-25) and the ACP/Her
 - [ ] Every checked acceptance criterion has --evidence naming the verification command and its result
 - [ ] No test was deleted, skipped, or weakened
 - [ ] User-visible behavior or protocol changes are reflected in README.md or docs/ in the same change
+
+## Notes
+
+Decide after the general-client gate (UNH-83), from a week of real multi-session use. Priority grouping and Peek tiles can be promoted separately.

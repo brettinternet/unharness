@@ -1,12 +1,14 @@
 ---
 id: UNH-47
 title: Host unharness.dev landing page and interactive fake-client demo on GitHub Pages
-status: draft
-priority: low
+status: todo
+priority: medium
 labels: [pwa, demo]
-milestone: m5-expansion
+milestone: m8-public-release
+blocked_by: [UNH-84]
+rank: l
 created: 2026-12-16T06:55:55Z
-updated: 2026-12-16T06:55:55Z
+updated: 2026-12-17T19:47:47Z
 ---
 
 Build and deploy a static site for `unharness.dev` on GitHub Pages (GitHub Actions workflow + custom domain setup) that pairs a lightweight landing page with a live, interactive demo of the Unharness client.

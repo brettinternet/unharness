@@ -1,15 +1,19 @@
 ---
 id: UNH-73
-title: Design multi-provider Live Voice architecture, USP contract, and iOS WebRTC spike
+title: Design multi-provider Live Voice architecture, USP contract, and iOS audio spike
 status: todo
-priority: low
+priority: high
 labels: [protocol, security, voice, ux]
+milestone: m6-live-voice
 related: [UNH-68, UNH-16]
+rank: 0h
 created: 2026-12-17T18:05:08Z
-updated: 2026-12-17T18:45:09Z
+updated: 2026-12-17T19:48:08Z
 ---
 
 Design a provider-agnostic **Live Voice** architecture for Unharness where a fast, full-duplex realtime voice model acts as the conversational front stage and delegates memory, tools, artifacts, and durable work to the backend's durable agent—similar to `pi-live-codex`, while preserving Unharness's thin client, security invariants, and existing review-first `voice_stt` dictation.
+
+This item settles the design for the whole feature. Both audio transports ship end to end (server in UNH-74, client in UNH-75) and the stage closes at the real-device gate in UNH-76. Nothing is deferred to a later slice: decide here, then build once.
 
 ### Multi-Provider Strategy (Backend-Owned, Client-Agnostic)
 
@@ -24,29 +28,51 @@ The Unharness client must never hold voice-model API keys, prompts, or provider-
 | **xAI Grok Voice Agent** | `grok-voice-latest` (`grok-voice-3.0`) | OpenAI-Realtime-compatible WebSocket (`wss://api.x.ai/v1/realtime`), custom tools & barge-in | `websocket` (or `webrtc` via media bridge) |
 | **Self-Hosted / Local** | NVIDIA PersonaPlex-7B / Moshi (SGLang-Omni `/v1/realtime`), Ultravox / local STT+LLM+TTS via Pipecat | Local WebSocket (`/v1/realtime`) or local WebRTC | `websocket` (strict PQ-TLS) or `webrtc` |
 
-### Additive `usp/1` Contract Shape (Draft for Refinement)
+With `webrtc`, media flows from the browser straight to the provider and the backend only brokers the SDP and holds the sideband. With `websocket`, the backend relays audio between a same-origin WebSocket and the provider (or a local model), so audio can stay on the user's own infrastructure.
+
+### Package Boundary
+
+- `@unharness/protocol` holds only the contract: the `live_voice` capability, call lifecycle schemas, the audio ticket and frame schemas, `live.*` event schemas, and conformance checks. `@unharness/protocol/server` gains only the vendor-neutral, security-critical helpers (call registry with the single-call lock, `audio_ticket` issue and verify).
+- A new `packages/live-voice` (`@unharness/live-voice`) holds the `LiveVoiceProvider` interface, `LiveCallController`, provider adapters, and a deterministic fake provider. Vendor code never enters the protocol package.
+
+### Additive `usp/1` Contract Shape (Refine in This Item)
 
 - **`GET /usp/v1/info` capability:**
-  `capabilities.live_voice: { transports: ("webrtc" | "websocket")[], voices?: { id: string, label: string }[], default_voice?: string, context_staging?: boolean }`
-- **Call lifecycle (requires `read` + `send` scopes, cookie Origin/CSRF checks):**
-  - `POST /usp/v1/sessions/:id/live/calls`: starts or resumes a call. For `webrtc`, accepts client `sdp_offer` and returns `{ call_id, transport: "webrtc", sdp_answer, expires_at? }`. For `websocket`, returns `{ call_id, transport: "websocket", audio_path, sample_rate, encoding }`.
-  - `POST /usp/v1/sessions/:id/live/calls/:call_id/context`: stages silent reference context (typed/pasted text notes or image attachments) attached to the next spoken delegation without starting an immediate turn.
-  - `DELETE /usp/v1/sessions/:id/live/calls/:call_id`: closes the provider sideband, releases the session live lock, and optionally emits a collapsed durable call-summary row or transcript artifact.
-  - `WS /usp/v1/sessions/:id/live/calls/:call_id/audio`: same-origin framed audio stream when `transport: "websocket"` is negotiated.
+  `capabilities.live_voice: { transports: ("webrtc" | "websocket")[], voices?: { id: string, label: string }[], default_voice?: string, context_staging?: boolean }`. A backend lists only the transports its operator enabled.
+- **Call lifecycle (requires `read` + `send` scopes, cookie Origin/CSRF checks, `idempotency_key` on create):**
+  - `POST /usp/v1/sessions/:id/live/calls` with `{ idempotency_key, transport, voice?, sdp_offer? }` starts or resumes a call. For `webrtc` it returns `{ call_id, transport: "webrtc", sdp_answer, expires_at? }`. For `websocket` it returns `{ call_id, transport: "websocket", audio_path, audio_ticket, sample_rate, encoding }`.
+  - `POST /usp/v1/sessions/:id/live/calls/:call_id/context` stages silent reference context (typed or pasted notes, image attachments) attached to the next spoken delegation without starting a turn.
+  - `DELETE /usp/v1/sessions/:id/live/calls/:call_id` closes the provider session and releases the lock.
+  - `WS /usp/v1/sessions/:id/live/calls/:call_id/audio` carries framed audio when `transport: "websocket"` is negotiated.
+- **WebSocket authentication without URL credentials:** a browser cannot set `Authorization` on a WebSocket, and credentials never go in a URL. The create response carries a single-use `audio_ticket` (256-bit random, hashed at rest, expires within 30 seconds). The client sends it as the first frame, and the server closes the socket when a valid ticket has not arrived within 5 seconds. The server also validates exact `Origin` on the upgrade. The same mechanism serves cookie and bearer credentials, so secondary backends (UNH-25) need nothing extra.
+- **Audio framing (`websocket`):** binary frames of mono PCM16 at the negotiated `sample_rate` in both directions, and JSON text frames for control (`auth`, `mute`, `flush` on barge-in, `ping`). Decide from the spike whether Opus through WebCodecs earns a second `encoding`.
+- **Single call per session with transfer:** starting a call while another device holds one ends the old call with `live.ended` (`reason: "transferred"`) and moves the controller's bounded memory to the new call.
 - **Ephemeral session SSE events (`GET /usp/v1/sessions/:id/events`, no `seq`, never replayed):**
-  `live.started`, `live.transcript` (`role`, `text`, `finalized`, `turn_id`), `live.status` (`phase`, `queued_delegations`, `active_background_count`), `live.ended` (`reason`, `error?`). Rapid conversational chatter stays out of the durable timeline; delegated work and durable agent replies/artifacts appear normally.
+  `live.started` (`call_id`, `device_id`, `transport`), `live.transcript` (`role`, `text`, `finalized`, `turn_id`), `live.status` (`phase`, `queued_delegations`, `active_background_count`), `live.ended` (`reason`, `error?`). On connect, the server re-sends `live.started` and the latest `live.status` for an active call, the way `message.partial` covers a streaming message, so every device shows who is on a call. Rapid conversational chatter stays out of the durable timeline.
+- **Durable trace (required):**
+  - Every delegated or steering turn is an ordinary durable `message.created` with `role: "user"`, `channel: "live_voice"`, and the task the voice model submitted as its text, so the thread always shows why the agent acted and the client labels the bubble as spoken. The controller also hands the backend the user's verbatim finalized transcript for that turn, so a backend can keep provenance for what the user actually said.
+  - Ending a call appends one durable `message.created` (`role: "system"`) with an `artifact` part: a Markdown transcript artifact titled with the call's duration.
 
 ### Non-Negotiable Security & Hardware Boundaries
 
-- **Content-bound approvals stay screen-only:** Spoken "approve" must never resolve `approval.requested`. When an approval arrives mid-call, the backend injects `speakable` context prompting the user to review and confirm in the Needs You dock (`action_hash` verified on-device). Spoken "deny" or answers to non-approval `question.requested` may be allowed per backend policy.
-- **Strict CSP & PQ transparency:** Signaling stays same-origin (`connect-src 'self'`). Third-party WebRTC uses classical DTLS-SRTP and reveals client IP via ICE—document explicitly as an external constraint in `docs/security.md` (matching Web Push), while `websocket` transport provides strict end-to-end PQ-TLS to homelab/local voice models.
-- **Runaway-cost & lock hygiene:** Backend enforces single active live call per session/user with clean handoff, ICE/WS disconnect watchdogs, and configurable silence idle timeout.
+- **Content-bound approvals stay screen-only:** Spoken "approve" must never resolve `approval.requested`. When an approval arrives mid-call, the backend injects `speakable` context prompting the user to review and confirm in the Needs You dock (`action_hash` verified on-device). Spoken "deny" or answers to non-approval `question.requested` may be allowed per backend policy and record `resolved_by` as the call.
+- **Injected context can make the model speak, never act:** Tool output and agent replies reach the voice model as backend-injected context. That text is untrusted, and a voice model that can delegate is a prompt-injection path from mail or web content into user-authored turns. The controller accepts an action (`delegate`, `steer`, cancel, answer) only in the response to a finalized user speech turn and rejects any action emitted in a response that injected context triggered.
+- **Voice context is an egress channel:** Everything injected as `commentary` or `speakable` leaves for the voice provider. The backend is the only author of that context (bounded summaries, never raw tool output) and applies its own data-classification rules before injecting. A personal agent must withhold restricted-host content from a third-party provider.
+- **Classical WebRTC is an explicit operator opt-in:** Push doorbells stay content-free, but call audio is private content. `webrtc` to a third-party provider carries it over classical DTLS-SRTP and reveals the client IP through ICE. `websocket` keeps the client hop on hybrid post-quantum TLS and is the only transport that keeps audio on a self-hosted model end to end. A backend advertises `webrtc` only when its operator enabled it, and `docs/security.md` records that as an accepted risk rather than a mitigated one. The spike records the DTLS version and key exchange iOS negotiates.
+- **Strict CSP:** Signaling and WebSocket audio stay same-origin (`connect-src 'self'`). Confirm in the spike that `'self'` admits same-origin `wss:` on iOS.
+- **Runaway-cost & lock hygiene:** The backend enforces a single active live call per session with clean transfer, ICE/WS disconnect watchdogs, a silence idle timeout, and a maximum call duration.
+
+### Spike (First, On Real Hardware)
+
+Run on an iPhone as a Home Screen app and in a Safari tab, for both transports, before freezing the contract: gesture audio unlock, echo cancellation with barge-in on the speaker (including Web Audio playback on the `websocket` path), AirPods HFP-to-A2DP teardown, Screen Wake Lock, lock and background behavior, microphone permission persistence across relaunch, and reconnect after a VPN drop. See Notes for what is already known.
 
 ## Acceptance criteria
 
-- [ ] Real-hardware iOS Home Screen PWA spike validates WebRTC gesture audio unlock, hardware AEC, AirPods HFP-to-A2DP teardown, Screen Wake Lock, and background pause/resume (plus WSS audio feasibility for non-WebRTC providers)
-- [ ] docs/protocol.md and packages/protocol define additive usp/1 live_voice capability negotiation, call lifecycle endpoints (webrtc + websocket transports), silent context staging, and ephemeral live.* SSE events without breaking existing backends or voice_stt dictation
-- [ ] docs/security.md documents screen-bound approval invariants (no spoken approvals), strict connect-src self preservation, idle/disconnect watchdogs, and external DTLS-SRTP/ICE constraints for third-party WebRTC vs end-to-end PQ-TLS WebSocket audio
+- [ ] Real-hardware spike on an iPhone (Home Screen app and Safari tab) validates both `webrtc` and `websocket` transports: gesture audio unlock, echo cancellation with barge-in on the speaker, AirPods HFP-to-A2DP teardown, Screen Wake Lock, lock and background pause/resume, microphone permission persistence, and same-origin `wss:` under the existing `connect-src` policy; measured limits are recorded in docs/architecture.md §5 and as a note on UNH-16
+- [ ] docs/protocol.md and packages/protocol define the additive usp/1 `live_voice` contract without breaking existing backends or `voice_stt` dictation: capability negotiation, call lifecycle for both transports, single-use `audio_ticket` WebSocket authentication, audio framing, silent context staging, single-call transfer, ephemeral `live.*` events with reconnect state, and the required durable trace (`channel: "live_voice"` delegated messages plus a call-end transcript artifact)
+- [ ] docs/security.md documents screen-only approvals, actions accepted only on user speech turns, voice context as a backend-authored egress channel, preserved same-origin `connect-src`, idle/disconnect/duration watchdogs, and classical DTLS-SRTP/ICE for third-party `webrtc` as an explicit operator opt-in versus hybrid-PQ-TLS `websocket` audio
+
+- [ ] docs/architecture.md §3 records the package boundary: contract and vendor-neutral helpers in `@unharness/protocol`, controller and provider adapters in a new `packages/live-voice`
 
 ## Definition of done
 
@@ -59,6 +85,6 @@ The Unharness client must never hold voice-model API keys, prompts, or provider-
 
 Spike inputs (checked 2026-12-17; confirm each on current hardware):
 
-- Installed web apps on iOS lose audio once backgrounded or screen-locked (long-standing, https://bugs.webkit.org/show_bug.cgi?id=198277), and WebKit mutes `getUserMedia` capture when the page is not visible. Only a native `AVAudioSession` background mode survives lock, so expect a call to need Screen Wake Lock for its whole duration. Record the measured lock and background behavior as the go/no-go input for UNH-16 and for the hands-free sheet in UNH-75.
+- Installed web apps on iOS lose audio once backgrounded or screen-locked (long-standing, https://bugs.webkit.org/show_bug.cgi?id=198277), and WebKit mutes `getUserMedia` capture when the page is not visible. Only a native `AVAudioSession` background mode survives lock, so expect a call to need Screen Wake Lock for its whole duration. Record the measured lock and background behavior as the go/no-go input for UNH-16 and as the constraint the hands-free sheet in UNH-75 is designed around.
 - `navigator.audioSession.type = "play-and-record"` controls routing and ducking in the foreground. Secondary reports describe an installed-web-app audio regression in iOS 26.0, partly fixed in 26.1 and 26.2, so test both a Safari tab and the Home Screen app.
 - GPT-Live sideband (https://developers.openai.com/api/docs/guides/voice-server-controls): attaching replays only the preceding 3 seconds, so attach right after `POST /v1/live/sessions` and deduplicate by `event_id`. `session.thinking.append` is the quiet channel and `session.commentary.append` the speakable one. Startup settings (frontend model, audio configuration) stay fixed for the session.

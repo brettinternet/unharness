@@ -2,15 +2,17 @@
 id: UNH-75
 title: Add ergonomic Live Voice PWA UX coexisting with voice_stt dictation
 status: todo
-priority: low
+priority: high
 labels: [pwa, ux, voice]
+milestone: m6-live-voice
 blocked_by: [UNH-73, UNH-74]
 related: [UNH-68, UNH-16]
+rank: "2"
 created: 2026-12-17T18:05:32Z
-updated: 2026-12-17T18:15:32Z
+updated: 2026-12-17T19:47:47Z
 ---
 
-Add an ergonomic, lazy-loaded **Live Voice** experience in `apps/web` that coexists cleanly with Unharness's existing review-first `VoiceRecorder` (`voice_stt`) dictation—never replacing or degrading local transcription—and stays within the `< 150 KB` initial JS bundle budget.
+Add an ergonomic, lazy-loaded **Live Voice** experience in `apps/web` that coexists cleanly with Unharness's existing review-first `VoiceRecorder` (`voice_stt`) dictation—never replacing or degrading local transcription—and stays within the `< 150 KB` initial JS bundle budget. Build both audio transports against the contract from UNH-73 and the `live-voice` reference scenario from UNH-74. Read `docs/design.md` first: the three jobs, the calm rule, and no helper text all apply to a call.
 
 ### Coexistence & Entry Points
 
@@ -25,17 +27,31 @@ Add an ergonomic, lazy-loaded **Live Voice** experience in `apps/web` that coexi
 
 - **Docked `LiveVoiceBar` (default):** Sits calmly between the Needs You dock and composer so the **thread and Needs You dock stay fully visible** while talking—users watch diffs, drafts, and tool activity appear live and confirm content-bound approvals with one thumb without hanging up. Shows phase (`Connecting`, `Listening`, `Speaking`, `Muted`, `Paused`), reduced-motion-safe idle-halting audio meter, 1–2 line live caption, active work badge, Mute (`Space` when input is empty), Expand (`⤢`), and End (`×`).
 - **Silent context staging in Composer:** While a live call is active, typing/pasting + Enter or attaching an image via `+` posts silent reference context to `POST .../live/calls/:id/context` (matching `pi-live-codex`) so the user can share code, logs, or a photo and discuss it aloud before delegating.
-- **Optional Hands-Free Sheet (`LiveVoiceSheet`):** Expanding `LiveVoiceBar` opens a clean walking/driving focus view with large Mute/End controls, reactive audio bars, scrolling live transcript, and Needs You banner; swipe down returns to the docked strip.
-- **Transport & mobile polish (`apps/web/src/lib/live-voice.ts`):**
-  - Supports negotiated `webrtc` (`RTCPeerConnection`, synchronous gesture-unlocked `<audio>`, `AnalyserNode` metering) and `websocket` audio streaming.
-  - Acquires `acquireVoiceWakeLock` during active calls, stops all `MediaStreamTrack`s immediately on end/cancel so AirPods snap back from HFP to stereo A2DP, and transitions cleanly to a one-tap **Resume** bar on visibility loss or VPN drops.
-  - Optional voice picker in Settings when the backend advertises multiple `voices[]`.
+- **Hands-Free Sheet (`LiveVoiceSheet`):** Expanding `LiveVoiceBar` opens a clean walking/driving focus view with large Mute/End controls, reactive audio bars, scrolling live transcript, and Needs You banner; swipe down returns to the docked strip. iOS stops capture when the screen locks, so the sheet holds the Screen Wake Lock for the whole call and falls back to the Resume bar the moment visibility is lost.
+- **A call on another device:** When `live.started` names another device, the entry point becomes a quiet `On a call · <device>` state with Take over, which starts a call here and transfers it. A transferred or ended call collapses the bar on the device that lost it.
+- **Durable trace in the thread:** User bubbles with `channel: "live_voice"` carry the same quiet origin label other channels use, and the call-end row renders as a system row whose transcript artifact opens in `ArtifactViewer`. Live captions never enter the timeline.
+
+### Transport & Mobile Polish (`apps/web/src/lib/live-voice.ts`)
+
+- **`webrtc`:** `RTCPeerConnection`, a synchronously gesture-unlocked `<audio>` element, and `AnalyserNode` metering.
+- **`websocket`:** capture through an `AudioWorklet` resampled to the negotiated PCM16 rate, playback through a worklet ring buffer that flushes on barge-in, the `audio_ticket` sent as the first frame, and echo cancellation that holds on the speaker (validated in the UNH-73 spike).
+- The client picks the first transport in the backend's `transports` list that the browser supports. There is no client-side transport setting.
+- Acquires `acquireVoiceWakeLock` during active calls, stops all `MediaStreamTrack`s immediately on end/cancel so AirPods snap back from HFP to stereo A2DP, and transitions cleanly to a one-tap **Resume** bar on visibility loss or VPN drops.
+- Voice picker in Settings when the backend advertises multiple `voices[]`.
+
+### Accessibility
+
+Captions are the accessible equivalent of the audio and stay on by default. A polite live region announces phase changes and call end, never transcript tokens. Mute, Expand, End, Resume, and Take over are reachable by keyboard and VoiceOver with 44 pt targets, and the meter is still under `prefers-reduced-motion`.
 
 ## Acceptance criteria
 
 - [ ] Existing VoiceRecorder (voice_stt) dictation remains intact and separate; Live Voice enters via the empty-idle composer action slot (swapping cleanly with Send and Stop) plus ShellHeader, Cmd+K, and Ctrl+L when capabilities.live_voice is advertised
-- [ ] Lazy-loaded LiveVoiceBar keeps the thread and Needs You dock visible during active calls with mute/pause/resume, reduced-motion-safe level meter, live caption, composer silent context staging (notes + attachments), and an optional expandable hands-free sheet
-- [ ] WebRTC and WebSocket audio clients handle gesture unlock, immediate MediaStreamTrack teardown (AirPods A2DP restore), Screen Wake Lock, visibility/VPN pause-resume, and pass unit/E2E tests against the reference-server scenario while keeping initial JS under 150 KB gzipped
+- [ ] Lazy-loaded LiveVoiceBar keeps the thread and Needs You dock visible during active calls with mute/pause/resume, reduced-motion-safe level meter, live caption, composer silent context staging (notes + attachments), and an expandable hands-free sheet that holds the Screen Wake Lock
+- [ ] WebRTC and WebSocket audio clients handle gesture unlock, `audio_ticket` first-frame authentication, barge-in flush, immediate MediaStreamTrack teardown (AirPods A2DP restore), Screen Wake Lock, and visibility/VPN pause-resume, and pass unit/E2E tests against the reference-server scenario on both transports while keeping initial JS under 150 KB gzipped
+
+- [ ] A call held by another device shows as a quiet on-a-call state with Take over, transferred and ended calls collapse the bar, `channel: "live_voice"` user bubbles carry an origin label, the call-end row opens its transcript artifact, and live captions never enter the timeline
+
+- [ ] Captions are on by default, a polite live region announces only phase changes and call end, every call control is operable by keyboard and VoiceOver with 44 pt targets, and docs/design.md §9 and §11 are updated
 
 ## Definition of done
 

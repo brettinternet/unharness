@@ -1,20 +1,34 @@
 ---
 id: UNH-70
-title: Publish @unharness/protocol package for external consumers
-status: draft
-priority: low
+title: Publish the Unharness packages for external consumers
+status: todo
+priority: medium
 labels: [packaging, protocol]
+milestone: m8-public-release
+blocked_by: [UNH-84]
+related: [UNH-74, UNH-81]
+rank: k
 created: 2026-12-16T22:56:41Z
-updated: 2026-12-16T22:56:52Z
+updated: 2026-12-17T19:47:47Z
 ---
 
-Prepare and publish packages/protocol (@unharness/protocol) to npm or GitHub Packages once usp/1 is ready for external consumers so downstream agents (such as brettinternet/agent) can depend on it via package.json instead of sibling repo path aliases and BuildKit contexts.
+Publish the packages external consumers need once `usp/1` is frozen (UNH-84), so downstream agents (such as `../agent`, BL-44) depend on them through `package.json` instead of sibling repo path aliases and BuildKit contexts:
+
+- `@unharness/protocol`: schemas, client SDK, server helpers, and the conformance runner;
+- `@unharness/live-voice`: the Live Voice controller and provider adapters (UNH-74);
+- the bridge CLI from `packages/bridge` (UNH-81).
+
+Version them together from the contract version, publish from a release workflow with provenance, and keep workspace development unchanged.
+
+This closes the public-release gate (`docs/architecture.md` §8, stage 8): the personal agent builds from the published packages alone and passes conformance.
 
 ## Acceptance criteria
 
-- [ ] packages/protocol/package.json is publish-ready (versioned, private removed, clean exports/files/types) and verified via dry-run pack/install in a standalone consumer
-- [ ] Release workflow publishes @unharness/protocol with provenance/tag versioning without breaking workspace development
-- [ ] README.md documents installing and consuming @unharness/protocol from outside the monorepo
+- [ ] Each package (`@unharness/protocol`, `@unharness/live-voice`, and the bridge CLI) is publish-ready (versioned, private removed, clean exports/files/types) and verified via dry-run pack/install in a standalone consumer
+- [ ] Release workflow publishes every package with provenance/tag versioning without breaking workspace development
+- [ ] README.md documents installing and consuming each package from outside the monorepo
+
+- [ ] `../agent` BL-44 is done: the agent builds, tests, and passes USP conformance with no sibling checkout
 
 ## Definition of done
 
