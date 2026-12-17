@@ -153,11 +153,12 @@ Mobile                               Desktop (>1 session + artifact open)
   step has no detail); expanding a multi-step line lists each step, and each step expands to its
   detail. Tool steps carrying a `subagent_id` nest under their parent subagent step's expanded
   detail when that subagent appears in the same stretch. Expanded tool arguments and outputs
-  auto-format and syntax-highlight valid JSON (including single-line bracketed metadata headers like
-  `[host=... server=...]` above JSON payloads), collapsing long payloads behind an explicit expand
-  toggle; ANSI escape codes are stripped from `tool.progress` and summaries, multi-line progress
-  renders in a compact scrollable monospace log box, and `error`, `denied`, and `canceled` steps
-  show distinct status badges with a one-tap Copy action on expanded output. Tool steps also surface
+  auto-format and syntax-highlight valid JSON and unified diffs (including single-line bracketed
+  metadata headers like `[host=... server=...]` above payloads), collapsing long JSON, diff, and
+  plain-text payloads behind an explicit expand toggle and showing byte size on lazy-loaded overflow
+  artifact buttons; ANSI escape codes are stripped from `tool.progress` and summaries, multi-line
+  progress renders in a compact scrollable monospace log box, and `error`, `denied`, and `canceled`
+  steps show distinct status badges with a one-tap Copy action on expanded output. Tool steps also surface
   compact parsed outcome chips (diff `+N -M` line deltas, match/result/file counts, and non-zero
   exit codes) alongside duration when structured or recognizable summary data is present, leaving
   plain steps uncluttered. A per-browser Thinking visibility preference in Settings → Appearance

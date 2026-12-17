@@ -4,10 +4,17 @@ import type { ActivityStep } from "./timeline";
 export { formatProgressPreviewLine, stripAnsi } from "./activity-preview";
 
 const BRACKET_HEADER_RE = /^\[[^\]\r\n]+\]$/;
+const UNIFIED_DIFF_HEADER_RE = /(?:^|\n)(?:diff --git |--- .+\n\+\+\+ )/;
 
 export type ParsedActivityPayload =
   | {
       kind: "json";
+      header: string | null;
+      formatted: string;
+      lineCount: number;
+    }
+  | {
+      kind: "diff";
       header: string | null;
       formatted: string;
       lineCount: number;
@@ -33,10 +40,18 @@ function tryParseJsonObjectOrArray(candidate: string): string | null {
   return null;
 }
 
+function tryParseUnifiedDiff(candidate: string): string | null {
+  const trimmed = candidate.replace(/\r\n/g, "\n").trim();
+  if (!UNIFIED_DIFF_HUNK_RE.test(trimmed) || !UNIFIED_DIFF_HEADER_RE.test(trimmed)) {
+    return null;
+  }
+  return trimmed;
+}
+
 /**
- * Detect valid JSON objects/arrays in tool `argsPreview` or `summary` text—including MCP responses
- * prefixed with a single bracketed metadata line like `[host=baja server=mac_host]\n{...}`.
- * Always strips ANSI escape sequences first.
+ * Detect valid JSON objects/arrays or unified diffs in tool `argsPreview` or `summary` text—
+ * including MCP responses prefixed with a single bracketed metadata line like
+ * `[host=baja server=mac_host]\n{...}`. Always strips ANSI escape sequences first.
  */
 export function parseActivityPayload(rawText: string): ParsedActivityPayload {
   const cleaned = stripAnsi(rawText);
@@ -47,6 +62,16 @@ export function parseActivityPayload(rawText: string): ParsedActivityPayload {
       header: null,
       formatted: direct,
       lineCount: direct.split("\n").length,
+    };
+  }
+
+  const directDiff = tryParseUnifiedDiff(cleaned);
+  if (directDiff !== null) {
+    return {
+      kind: "diff",
+      header: null,
+      formatted: directDiff,
+      lineCount: directDiff.split("\n").length,
     };
   }
 
@@ -63,6 +88,15 @@ export function parseActivityPayload(rawText: string): ParsedActivityPayload {
           header: firstLine,
           formatted: prefixed,
           lineCount: prefixed.split("\n").length,
+        };
+      }
+      const prefixedDiff = tryParseUnifiedDiff(rest);
+      if (prefixedDiff !== null) {
+        return {
+          kind: "diff",
+          header: firstLine,
+          formatted: prefixedDiff,
+          lineCount: prefixedDiff.split("\n").length,
         };
       }
     }
@@ -267,7 +301,7 @@ function extractChipsFromText(rawText: string, target: ExtractedOutcomeSet): voi
     return;
   }
 
-  const text = payload.text;
+  const text = payload.kind === "diff" ? payload.formatted : payload.text;
 
   if (!target.exitCode) {
     const exitMatch = EXIT_CODE_TEXT_RE.exec(text);

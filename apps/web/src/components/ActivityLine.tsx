@@ -6,6 +6,7 @@ import {
   parseActivityPayload,
   stripAnsi,
 } from "../lib/activity-format";
+import { formatByteSize } from "../lib/format";
 import { useAnimatedPresence } from "../lib/motion";
 import {
   getStoredThinkingVisibility,
@@ -28,6 +29,10 @@ import { MarkdownContent } from "./MarkdownContent";
 
 const JSON_COLLAPSE_THRESHOLD = 12;
 const JSON_COLLAPSE_PREVIEW_LINES = 8;
+const TEXT_COLLAPSE_LINE_THRESHOLD = 8;
+const TEXT_COLLAPSE_PREVIEW_LINES = 6;
+const TEXT_COLLAPSE_CHAR_THRESHOLD = 480;
+const TEXT_COLLAPSE_PREVIEW_CHARS = 360;
 const MAX_CACHED_SESSIONS = 20;
 
 interface SessionActivityExpansion {
@@ -236,7 +241,7 @@ function ActivityPayloadBlock({
   const parsed = useMemo(() => parseActivityPayload(text), [text]);
   const [expanded, setExpanded] = useState(false);
 
-  if (parsed.kind === "json") {
+  if (parsed.kind === "json" || parsed.kind === "diff") {
     const lines = parsed.formatted.split("\n");
     const isLong = parsed.lineCount > JSON_COLLAPSE_THRESHOLD;
     const isCollapsed = isLong && !expanded;
@@ -248,7 +253,8 @@ function ActivityPayloadBlock({
     return (
       <div
         data-activity-payload={field}
-        data-activity-json="true"
+        data-activity-json={parsed.kind === "json" ? "true" : undefined}
+        data-activity-diff={parsed.kind === "diff" ? "true" : undefined}
         className="overflow-hidden rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-code)]"
       >
         {parsed.header || copyable ? (
@@ -258,7 +264,7 @@ function ActivityPayloadBlock({
                 {parsed.header}
               </span>
             ) : (
-              <span className="font-mono">json</span>
+              <span className="font-mono">{parsed.kind}</span>
             )}
             {copyable ? <ActivityCopyButton text={copyPayload} label={`Copy ${field}`} /> : null}
           </div>
@@ -269,7 +275,7 @@ function ActivityPayloadBlock({
             data-activity-json-collapsed={isCollapsed ? "true" : "false"}
             className="overflow-x-auto p-2 font-mono text-xs leading-[1.5] text-[var(--text-primary)]"
           >
-            <HighlightedCode code={displayCode} lang="json" />
+            <HighlightedCode code={displayCode} lang={parsed.kind} />
           </pre>
           {isCollapsed ? (
             <div
@@ -315,19 +321,102 @@ function ActivityPayloadBlock({
     );
   }
 
+  const textLines = parsed.text.split("\n");
+  const isLongLines = textLines.length > TEXT_COLLAPSE_LINE_THRESHOLD;
+  const isLongChars = parsed.text.length > TEXT_COLLAPSE_CHAR_THRESHOLD;
+  const isLongText = isLongLines || isLongChars;
+  const isTextCollapsed = isLongText && !expanded;
+  let displayText = parsed.text;
+  if (isTextCollapsed) {
+    const lineSliced = isLongLines
+      ? textLines.slice(0, TEXT_COLLAPSE_PREVIEW_LINES).join("\n")
+      : parsed.text;
+    displayText =
+      lineSliced.length > TEXT_COLLAPSE_PREVIEW_CHARS
+        ? `${lineSliced.slice(0, TEXT_COLLAPSE_PREVIEW_CHARS).trimEnd()}…`
+        : lineSliced;
+  }
+  const expandTextLabel = isLongLines ? `Show all ${textLines.length} lines` : "Show more";
+
   if (status && isTerminalAlertStatus(status)) {
     return (
       <div
         data-activity-payload="summary"
         data-activity-alert={status}
-        className={`flex items-start justify-between gap-2 rounded-lg border px-2.5 py-2 ${SUMMARY_BOX_CLASSES[status]}`}
+        data-activity-text-collapsed={isTextCollapsed ? "true" : "false"}
+        className={`overflow-hidden rounded-lg border ${SUMMARY_BOX_CLASSES[status]}`}
       >
-        <div className="min-w-0 flex-1 whitespace-pre-wrap break-words font-mono text-xs leading-[1.5]">
-          {parsed.text}
+        <div className="flex items-start justify-between gap-2 px-2.5 py-2">
+          <div className="min-w-0 flex-1 whitespace-pre-wrap break-words font-mono text-xs leading-[1.5]">
+            {displayText}
+          </div>
+          {copyable ? (
+            <ActivityCopyButton text={parsed.text} label={`Copy ${status} output`} />
+          ) : null}
         </div>
-        {copyable ? (
-          <ActivityCopyButton text={parsed.text} label={`Copy ${status} output`} />
+        {isLongText ? (
+          <button
+            type="button"
+            data-activity-text-toggle="true"
+            aria-expanded={expanded}
+            onClick={() => setExpanded((prev) => !prev)}
+            className="state-transition flex w-full items-center justify-center gap-1 border-t border-current/15 py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)]/50 hover:text-[var(--text-primary)]"
+          >
+            {expanded ? (
+              <>
+                <ChevronUpIcon size={12} />
+                <span>Collapse</span>
+              </>
+            ) : (
+              <>
+                <ChevronDownIcon size={12} />
+                <span>{expandTextLabel}</span>
+              </>
+            )}
+          </button>
         ) : null}
+      </div>
+    );
+  }
+
+  if (isLongText) {
+    return (
+      <div
+        data-activity-payload="summary"
+        data-activity-text-collapsed={isTextCollapsed ? "true" : "false"}
+        className="overflow-hidden rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-canvas)] text-[var(--text-primary)]"
+      >
+        <div className="relative flex items-start justify-between gap-2 px-2.5 py-2">
+          <div className="min-w-0 flex-1 whitespace-pre-wrap break-words font-mono text-xs leading-[1.5]">
+            {displayText}
+          </div>
+          {copyable ? <ActivityCopyButton text={parsed.text} label="Copy output" /> : null}
+          {isTextCollapsed ? (
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-x-0 bottom-0 h-7 bg-gradient-to-t from-[var(--surface-canvas)] to-transparent"
+            />
+          ) : null}
+        </div>
+        <button
+          type="button"
+          data-activity-text-toggle="true"
+          aria-expanded={expanded}
+          onClick={() => setExpanded((prev) => !prev)}
+          className="state-transition flex w-full items-center justify-center gap-1 border-t border-[var(--border-subtle)] bg-[var(--surface-subtle)]/60 py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
+        >
+          {expanded ? (
+            <>
+              <ChevronUpIcon size={12} />
+              <span>Collapse</span>
+            </>
+          ) : (
+            <>
+              <ChevronDownIcon size={12} />
+              <span>{expandTextLabel}</span>
+            </>
+          )}
+        </button>
       </div>
     );
   }
@@ -438,7 +527,7 @@ const ActivityStepDetail = memo(function ActivityStepDetail({
       {detail?.thinkingText ? (
         <MarkdownContent text={detail.thinkingText} className="activity-thinking-prose" />
       ) : null}
-      {detail?.name ? (
+      {detail?.name && detail.name !== step.label ? (
         <div className="font-mono text-[var(--text-muted)]">{detail.name}</div>
       ) : null}
       {detail?.model ? (
@@ -486,9 +575,14 @@ const ActivityStepDetail = memo(function ActivityStepDetail({
               };
               onOpenArtifact(ref);
             }}
-            className="touch-target state-transition inline-flex items-center rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-2.5 text-xs font-medium text-[var(--accent)] hover:bg-[var(--accent-subtle)]"
+            className="touch-target state-transition inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-2.5 text-xs font-medium text-[var(--accent)] hover:bg-[var(--accent-subtle)]"
           >
-            Open {artifacts?.[detail.artifactId]?.title ?? detail.artifactId}
+            <span>Open {artifacts?.[detail.artifactId]?.title ?? detail.artifactId}</span>
+            {(artifacts?.[detail.artifactId]?.byteSize ?? 0) > 0 ? (
+              <span className="font-normal text-[var(--text-muted)]">
+                · {formatByteSize(artifacts?.[detail.artifactId]?.byteSize ?? 0)}
+              </span>
+            ) : null}
           </button>
         </div>
       ) : null}

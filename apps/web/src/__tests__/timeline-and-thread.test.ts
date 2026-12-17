@@ -670,6 +670,98 @@ describe("timeline builder and activity line collapsing", () => {
     expect(html).toContain('data-activity-json-toggle="true"');
     expect(html).toContain("Show all 17 lines");
     expect(html).toContain('data-activity-copy="true"');
+    // Redundant duplicate detail.name matching step.label is omitted.
+    expect(html).not.toContain('<div class="font-mono text-[var(--text-muted)]">mcp_call</div>');
+  });
+
+  test("ActivityLine collapses long plain-text summaries, highlights unified diffs, and shows artifact byte size", () => {
+    const diffText = [
+      "diff --git a/src/a.ts b/src/a.ts",
+      "--- a/src/a.ts",
+      "+++ b/src/a.ts",
+      "@@ -1,3 +1,12 @@",
+      "-const oldVal = 1;",
+      ...Array.from({ length: 12 }, (_, i) => `+const line_${i} = ${i};`),
+    ].join("\n");
+    const parsedDiff = parseActivityPayload(diffText);
+    expect(parsedDiff.kind).toBe("diff");
+
+    const diffRow: ActivityRow = {
+      kind: "activity",
+      key: "activity:diff",
+      startSeq: 20,
+      endSeq: 21,
+      active: false,
+      summary: "git_inspect · 1s",
+      steps: [
+        {
+          id: "tool:diff_1",
+          kind: "tool",
+          label: "Inspect diff",
+          status: "ok",
+          detail: {
+            name: "git_inspect",
+            summary: diffText,
+          },
+        },
+      ],
+    };
+
+    const diffHtml = renderToStaticMarkup(
+      createElement(ActivityLine, { row: diffRow, defaultExpanded: true }),
+    );
+    expect(diffHtml).toContain('data-activity-diff="true"');
+    expect(diffHtml).toContain('data-activity-json-collapsed="true"');
+    expect(diffHtml).toContain("Show all 17 lines");
+    expect(diffHtml).toContain("git_inspect");
+
+    const longLogLines = Array.from(
+      { length: 12 },
+      (_, i) => `2026-12-17 INFO worker line ${i + 1}`,
+    ).join("\n");
+    const textRow: ActivityRow = {
+      kind: "activity",
+      key: "activity:text",
+      startSeq: 22,
+      endSeq: 23,
+      active: false,
+      summary: "homelab_docker_logs · 1s",
+      steps: [
+        {
+          id: "tool:logs_1",
+          kind: "tool",
+          label: "homelab_docker_logs",
+          status: "ok",
+          detail: {
+            name: "homelab_docker_logs",
+            summary: longLogLines,
+            artifactId: "art_logs_1",
+          },
+        },
+      ],
+    };
+
+    const textHtml = renderToStaticMarkup(
+      createElement(ActivityLine, {
+        row: textRow,
+        defaultExpanded: true,
+        artifacts: {
+          art_logs_1: {
+            artifactId: "art_logs_1",
+            title: "homelab_docker_logs output",
+            kind: "text",
+            mimeType: "text/plain; charset=utf-8",
+            byteSize: 8192,
+          },
+        },
+        onOpenArtifact: () => {},
+      }),
+    );
+    expect(textHtml).toContain('data-activity-text-collapsed="true"');
+    expect(textHtml).toContain('data-activity-text-toggle="true"');
+    expect(textHtml).toContain("Show all 12 lines");
+    expect(textHtml).toContain("Open homelab_docker_logs output");
+    expect(textHtml).toContain("8.0 KB");
   });
 
   test("ActivityLine strips ANSI escape codes, styles multi-line tool.progress as scrollable log, and distinguishes error/denied/canceled steps with Copy", () => {
