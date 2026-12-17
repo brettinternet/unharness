@@ -242,8 +242,15 @@ It holds, in this order:
    allows free text, a dismissible "Answering: …" bar binds the composer to it, and dismissing the
    bar sends an unrelated message without closing the question. Items from another session show
    that session's title and resolve without switching threads.
-2. **Background work:** Subagents and deep workers still running after their turn ended, each with
-   its own stop control.
+2. **Background work:** The active session's current agent plan and any subagents or deep workers
+   still running after their turn ended (each with its own stop control). The plan is one collapsed
+   line (`Plan · 3 of 7`, with the current step when there is room) that expands to a labeled list
+   of entries with status—in place on desktop, a bottom sheet on a phone—counts toward the dock's
+   one-third viewport limit, and collapses like any other group. Plan updates are replaceable
+   present state rather than thread history: they update the line in place without layout or scroll
+   movement, add no rows to the thread, disappear on `plan.removed` or when a run-scoped plan's run
+   ends, announce politely only when the plan completes, and stay still under
+   `prefers-reduced-motion`.
 3. **Queued:** Follow-ups waiting for the current run; tap a queued row (or `Edit`) to pull it back
    into the composer, promote it to `Steer`, or cancel it until it starts. Stopping an active run
    that has queued follow-ups surfaces a compact dismissible recovery bar (`Send` / `Dismiss`) above

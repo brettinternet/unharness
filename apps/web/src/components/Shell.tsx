@@ -307,8 +307,14 @@ export function Shell({
 
   const totalNeedsYouCount =
     Object.keys(backend.pendingApprovals).length + Object.keys(backend.openQuestions).length;
+  const plansDisabled =
+    activeSession?.capabilities?.plans === false ||
+    (activeSession?.capabilities?.plans === undefined && backend.capabilities.plans === false);
+  const hasActivePlan =
+    (backend.threads[sessionId]?.plan?.entries.length ?? 0) > 0 && !plansDisabled;
   const hasDockItems =
     totalNeedsYouCount > 0 ||
+    hasActivePlan ||
     backend.dockItems.some((item) => item.group === "background" || item.group === "queued");
   const [dockMounted, setDockMounted] = useState(hasDockItems);
 

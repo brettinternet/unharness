@@ -12,6 +12,7 @@ import {
   type ParsedBackendStreamEvent,
   type ParsedSessionStreamEvent,
   type QuestionRequest,
+  type SessionPlan,
   type SessionSnapshotEvent,
   type SessionSummary,
 } from "@unharness/protocol";
@@ -83,6 +84,8 @@ export interface ThreadState {
   toolProgress: Record<string, LiveToolProgress>;
   /** Active runs in this session. */
   activeRuns: Record<string, ActiveRun>;
+  /** Current non-durable agent plan (`plan.updated` / `plan.removed` / `session.snapshot.plan`). */
+  plan: SessionPlan | null;
   /** Durable queue transitions (`message.updated`) keyed by `message_id`. */
   messageStatuses: Record<string, MessageQueueStatus>;
   /** Same-frame optimistic user messages reconciled via `idempotency_key` (or `message_id`). */
@@ -132,6 +135,7 @@ export function createEmptyThreadState(sessionId: string): ThreadState {
     drafts: {},
     toolProgress: {},
     activeRuns: {},
+    plan: null,
     messageStatuses: {},
     optimisticMessages: [],
     hasMoreHistory: false,
@@ -384,6 +388,7 @@ export function applyDurableEventToThread(
   let drafts = base.drafts;
   let toolProgress = base.toolProgress;
   let activeRuns = base.activeRuns;
+  let plan = base.plan;
   let messageStatuses = base.messageStatuses;
   let optimisticMessages = base.optimisticMessages;
 
@@ -527,6 +532,9 @@ export function applyDurableEventToThread(
         activeRuns = omitKey(activeRuns, data.run_id);
         drafts = omitByRunId(drafts, data.run_id);
         toolProgress = omitByRunId(toolProgress, data.run_id);
+        if (plan !== null && plan.run_id !== undefined && plan.run_id === data.run_id) {
+          plan = null;
+        }
       }
       break;
     }
@@ -550,6 +558,7 @@ export function applyDurableEventToThread(
     drafts,
     toolProgress,
     activeRuns,
+    plan,
     messageStatuses,
     optimisticMessages,
   };
@@ -722,6 +731,7 @@ function applySessionSnapshot<T extends ReducibleBackendState>(
     lastSeq: authoritativeLastSeq,
     lastEventId: formatEventId(snapshot.epoch, authoritativeLastSeq),
     activeRuns,
+    plan: snapshot.plan ?? null,
     hasMoreHistory: (nextThread.events[0]?.data.seq ?? 1) > 1,
   };
 
@@ -1004,9 +1014,45 @@ function applySessionStreamEvent<T extends ReducibleBackendState>(
       };
     }
 
+    case "plan.updated": {
+      const existing = backend.threads[sessionId] ?? createEmptyThreadState(sessionId);
+      return {
+        ...backend,
+        threads: {
+          ...backend.threads,
+          [sessionId]: {
+            ...existing,
+            plan: event.data,
+          },
+        },
+      };
+    }
+
+    case "plan.removed": {
+      const existing = backend.threads[sessionId];
+      if (!existing || existing.plan === null) {
+        return backend;
+      }
+      const { plan_id, run_id } = event.data;
+      if (plan_id !== undefined && existing.plan.plan_id !== plan_id) {
+        return backend;
+      }
+      if (run_id !== undefined && existing.plan.run_id !== run_id) {
+        return backend;
+      }
+      return {
+        ...backend,
+        threads: {
+          ...backend.threads,
+          [sessionId]: {
+            ...existing,
+            plan: null,
+          },
+        },
+      };
+    }
+
     case "session.options.updated":
-    case "plan.updated":
-    case "plan.removed":
     case "live.started":
     case "live.transcript":
     case "live.status":

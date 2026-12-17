@@ -23,11 +23,12 @@ import {
   getBatchApprovableItems,
   resolveApprovals,
 } from "../lib/approvals";
+import { summarizePlan } from "../lib/plan-helpers";
 import { navigateAppRoute } from "../lib/router";
 import { resolveSessionCapabilities } from "../lib/session-capabilities";
 import { focusComposerAtEnd } from "../lib/useArtifactCardActions";
 import { type BackendState, useAppStore } from "../state/store";
-import { CloseIcon } from "./Icons";
+import { ChevronDownIcon, ChevronUpIcon, CloseIcon } from "./Icons";
 
 const ApprovalCard = lazy(() =>
   import("./ApprovalCard").then((m) => ({ default: m.ApprovalCard })),
@@ -35,6 +36,7 @@ const ApprovalCard = lazy(() =>
 const QuestionCard = lazy(() =>
   import("./QuestionCard").then((m) => ({ default: m.QuestionCard })),
 );
+const DockPlanList = lazy(() => import("./DockPlanList"));
 const DockSheets = lazy(() => import("./DockSheets"));
 
 const MAX_INLINE_NEEDS_YOU = 3;
@@ -89,6 +91,7 @@ export const Dock = memo(function Dock({
   const dockRef = useRef<HTMLElement | null>(null);
 
   const [expandedApprovalId, setExpandedApprovalId] = useState<string | null>(null);
+  const [planExpanded, setPlanExpanded] = useState(false);
   const [overflowSheetOpen, setOverflowSheetOpen] = useState(false);
   const [verifiedHashes, setVerifiedHashes] = useState<Record<string, boolean>>({});
   const [reviewedHighRiskIds, setReviewedHighRiskIds] = useState<ReadonlySet<string>>(
@@ -128,6 +131,14 @@ export const Dock = memo(function Dock({
     () => backend.dockItems.filter((item) => item.group === "queued"),
     [backend.dockItems],
   );
+
+  const rawPlan = backend.threads[sessionId]?.plan ?? null;
+  const plansDisabled =
+    activeSession?.capabilities?.plans === false ||
+    (activeSession?.capabilities?.plans === undefined && backend.capabilities.plans === false);
+  const activePlan =
+    rawPlan !== null && rawPlan.entries.length > 0 && !plansDisabled ? rawPlan : null;
+  const planSummary = useMemo(() => (activePlan ? summarizePlan(activePlan) : null), [activePlan]);
 
   const needsYouEntries = useMemo<NeedsYouEntry[]>(() => {
     const list: NeedsYouEntry[] = [];
@@ -209,6 +220,17 @@ export const Dock = memo(function Dock({
       setOverflowSheetOpen(false);
     }
   }, [needsYouCount, overflowSheetOpen]);
+
+  // Collapse plan when it is removed or when switching sessions.
+  useEffect(() => {
+    if (activePlan === null) {
+      setPlanExpanded(false);
+    }
+  }, [activePlan]);
+
+  useEffect(() => {
+    setPlanExpanded(false);
+  }, [sessionId]);
 
   // Live 1s countdown tick while approvals are pending.
   useEffect(() => {
@@ -456,6 +478,9 @@ export const Dock = memo(function Dock({
         if (expandedApprovalId !== null) {
           event.preventDefault();
           setExpandedApprovalId(null);
+        } else if (planExpanded) {
+          event.preventDefault();
+          setPlanExpanded(false);
         }
         return;
       }
@@ -478,11 +503,12 @@ export const Dock = memo(function Dock({
       const nextIdx = (currentIdx + delta + navItems.length) % navItems.length;
       navItems[nextIdx]?.focus();
     },
-    [expandedApprovalId],
+    [expandedApprovalId, planExpanded],
   );
 
   const hasDockContent =
     needsYouCount > 0 ||
+    activePlan !== null ||
     backgroundItems.length > 0 ||
     queuedItems.length > 0 ||
     batchFailures.length > 0 ||
@@ -500,6 +526,7 @@ export const Dock = memo(function Dock({
 
   const mobileSheetApproval =
     isMobile && expandedApprovalId ? (backend.pendingApprovals[expandedApprovalId] ?? null) : null;
+  const mobileSheetPlan = isMobile && planExpanded && activePlan && planSummary ? activePlan : null;
   const mobileSheetSessionTitle =
     mobileSheetApproval && mobileSheetApproval.session_id !== sessionId
       ? (backend.sessions[mobileSheetApproval.session_id]?.title ?? mobileSheetApproval.session_id)
@@ -707,7 +734,74 @@ export const Dock = memo(function Dock({
             </button>
           ) : null}
 
-          {/* 2. Background work (running subagents with stop controls) */}
+          {/* 2. Background work (active session plan + running subagents with stop controls) */}
+          {activePlan && planSummary ? (
+            <div
+              data-dock-group="background"
+              data-testid="dock-plan-row"
+              data-plan-id={activePlan.plan_id}
+              className="flex flex-col gap-1.5"
+            >
+              <button
+                type="button"
+                data-testid="dock-plan-toggle"
+                data-dock-nav-item="true"
+                aria-expanded={planExpanded}
+                aria-controls={!isMobile && planExpanded ? "dock-plan-panel" : undefined}
+                onClick={() => setPlanExpanded((prev) => !prev)}
+                className="touch-target state-transition flex h-11 w-full items-center justify-between gap-2 overflow-hidden whitespace-nowrap rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-3 text-left text-sm text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
+              >
+                <span className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
+                  <span
+                    aria-hidden="true"
+                    className={`inline-block h-2 w-2 shrink-0 rounded-full ${
+                      planSummary.isCompleted ? "bg-[var(--text-muted)]" : "bg-[var(--accent)]"
+                    }`}
+                  />
+                  <span
+                    data-testid="dock-plan-progress"
+                    className="shrink-0 font-medium tabular-nums text-[var(--text-primary)]"
+                  >
+                    {planSummary.progressLabel}
+                  </span>
+                  {planSummary.currentEntry ? (
+                    <>
+                      <span aria-hidden="true" className="shrink-0 text-[var(--text-muted)]">
+                        ·
+                      </span>
+                      <span
+                        data-testid="dock-plan-current"
+                        className="min-w-0 flex-1 truncate text-[var(--text-muted)]"
+                      >
+                        {planSummary.currentEntry.content}
+                      </span>
+                    </>
+                  ) : null}
+                </span>
+                <span aria-hidden="true" className="shrink-0 text-[var(--text-muted)]">
+                  {planExpanded ? <ChevronUpIcon size={15} /> : <ChevronDownIcon size={15} />}
+                </span>
+              </button>
+
+              {!isMobile && planExpanded ? (
+                <div
+                  id="dock-plan-panel"
+                  data-testid="dock-plan-panel"
+                  className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-3 py-2.5"
+                >
+                  {activePlan.title ? (
+                    <div className="mb-2 text-xs font-semibold text-[var(--text-primary)]">
+                      {activePlan.title}
+                    </div>
+                  ) : null}
+                  <Suspense fallback={null}>
+                    <DockPlanList plan={activePlan} summary={planSummary} />
+                  </Suspense>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+
           {backgroundItems.map((item) => {
             const targetId = item.targetId;
             return (
@@ -810,7 +904,7 @@ export const Dock = memo(function Dock({
         </div>
       </section>
 
-      {mobileSheetApproval !== null || overflowSheetOpen ? (
+      {mobileSheetApproval !== null || overflowSheetOpen || mobileSheetPlan !== null ? (
         <Suspense fallback={null}>
           <DockSheets
             approvalSheet={{
@@ -842,6 +936,21 @@ export const Dock = memo(function Dock({
               onBatchApprove: handleBatchApprove,
               content: needsYouEntries.map((entry) => renderNeedsYouEntry(entry, true)),
             }}
+            planSheet={
+              mobileSheetPlan && planSummary
+                ? {
+                    open: true,
+                    title: mobileSheetPlan.title ?? "Plan",
+                    progressLabel: planSummary.progressLabel,
+                    onClose: () => setPlanExpanded(false),
+                    content: (
+                      <Suspense fallback={null}>
+                        <DockPlanList plan={mobileSheetPlan} summary={planSummary} />
+                      </Suspense>
+                    ),
+                  }
+                : undefined
+            }
           />
         </Suspense>
       ) : null}

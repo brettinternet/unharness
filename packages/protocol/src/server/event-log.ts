@@ -21,11 +21,13 @@ import type { MessagePart, MessageRole } from "../schemas/messages";
 import type { QuestionRequest } from "../schemas/questions";
 import type {
   AgentIdentity,
+  PlanRemovedEvent,
   RunWait,
   RunWaitUpdatedEvent,
   SessionCapabilitiesOverride,
   SessionContextEntry,
   SessionError,
+  SessionPlan,
 } from "../schemas/session-model";
 import type {
   AttentionResponse,
@@ -140,6 +142,7 @@ export class SessionEventLog {
   private readonly openQuestions = new Map<string, QuestionRequest>();
   private readonly subscribers = new Map<SseStreamHandle, string | null>();
   private sessionError: SessionError | null = null;
+  private plan: SessionPlan | null = null;
 
   constructor(options: SessionEventLogOptions) {
     this.id = options.id;
@@ -452,6 +455,9 @@ export class SessionEventLog {
             this.toolProgress.delete(toolCallId);
           }
         }
+        if (this.plan !== null && this.plan.run_id === envelope.data.run_id) {
+          this.plan = null;
+        }
         if (envelope.data.status === "failed" && this.activeRuns.size === 0) {
           this.status = "error";
         } else {
@@ -603,6 +609,48 @@ export class SessionEventLog {
     return true;
   }
 
+  /** Return the current active plan (non-durable state), if any. */
+  getPlan(): SessionPlan | null {
+    return this.plan !== null ? structuredClone(this.plan) : null;
+  }
+
+  /**
+   * Replace the current plan state and broadcast non-durable `plan.updated`.
+   * Never persisted in the durable event log or assigned a `seq`.
+   */
+  setPlan(plan: SessionPlan): SessionPlan {
+    const stored = structuredClone(plan);
+    this.plan = stored;
+    this.broadcastLive("plan.updated", structuredClone(stored));
+    return structuredClone(stored);
+  }
+
+  /**
+   * Clear the current plan state (optionally matching `plan_id` / `run_id`) and broadcast
+   * non-durable `plan.removed`. Never persisted in the durable event log.
+   */
+  removePlan(filter: PlanRemovedEvent = {}): boolean {
+    if (this.plan === null) {
+      return false;
+    }
+    if (filter.plan_id !== undefined && this.plan.plan_id !== filter.plan_id) {
+      return false;
+    }
+    if (filter.run_id !== undefined && this.plan.run_id !== filter.run_id) {
+      return false;
+    }
+    this.plan = null;
+    const payload: PlanRemovedEvent = {};
+    if (filter.plan_id !== undefined) {
+      payload.plan_id = filter.plan_id;
+    }
+    if (filter.run_id !== undefined) {
+      payload.run_id = filter.run_id;
+    }
+    this.broadcastLive("plan.removed", payload);
+    return true;
+  }
+
   /**
    * Set or clear an actionable session/agent-health error (`SessionSummary.error` + `session.updated`).
    * Never persisted in the durable event log.
@@ -680,6 +728,7 @@ export class SessionEventLog {
       pending_approvals: this.getPendingApprovals(),
       open_questions: this.getOpenQuestions(),
       active_runs: this.getActiveRuns(),
+      ...(this.plan !== null ? { plan: structuredClone(this.plan) } : {}),
     };
   }
 
@@ -702,6 +751,7 @@ export class SessionEventLog {
     this.pendingApprovals.clear();
     this.openQuestions.clear();
     this.sessionError = null;
+    this.plan = null;
     this.status = "idle";
     this.updatedAt = new Date(this.now()).toISOString();
     const summary = this.getSummary();
@@ -788,6 +838,9 @@ export class SessionEventLog {
       }
       if (hasActiveWait || this.sessionError !== null) {
         handle.send("session.updated", this.getSummary());
+      }
+      if (this.plan !== null) {
+        handle.send("plan.updated", structuredClone(this.plan));
       }
     }
 

@@ -35,6 +35,7 @@ export const MULTI_AGENT_PROFILES = {
       stop: true,
       approvals: true,
       questions: true,
+      plans: true,
     },
     commands: [
       { name: "status", description: "Show Pi session status" },
@@ -51,6 +52,7 @@ export const MULTI_AGENT_PROFILES = {
       stop: true,
       approvals: true,
       questions: true,
+      plans: true,
     },
     commands: [
       { name: "status", description: "Show Claude Code session status" },
@@ -1010,6 +1012,20 @@ async function seedMultiAgent(ctx: ScenarioSeedContext): Promise<void> {
     { ts: ctx.tick() },
   );
   persistReadSeq(ctx, claudeSession, claudeSession.getLastSeq());
+
+  // Seed an active session-level plan on claude-unharness so snapshot restoration is
+  // immediately observable when connecting or switching sessions.
+  ctx.simulator.setPlan(claudeSession, {
+    plan_id: "plan_ma_claude_01",
+    title: "Review session lifecycle",
+    entries: [
+      { id: "p1", content: "Inspect session capability overrides", status: "completed" },
+      { id: "p2", content: "Verify per-session command lists", status: "completed" },
+      { id: "p3", content: "Audit archive and restore paths", status: "in_progress" },
+      { id: "p4", content: "Confirm multi-agent dock behavior", status: "pending" },
+    ],
+    updated_at: ctx.tick(),
+  });
 
   const homelabSession = createPersistedSession(ctx, {
     id: "pi-homelab",

@@ -1,5 +1,10 @@
 import type { Scope } from "../schemas/common";
-import type { RunWaitKind, SessionError } from "../schemas/session-model";
+import type {
+  PlanRemovedEvent,
+  RunWaitKind,
+  SessionError,
+  SessionPlan,
+} from "../schemas/session-model";
 
 export type ConformanceCheckStatus = "pass" | "fail" | "skip";
 
@@ -73,6 +78,12 @@ export interface ConformanceRunnerOptions {
   triggerWait?: (sessionId: string, kind: RunWaitKind) => Promise<string>;
   /** Optional programmatic helper to set or clear an actionable `SessionError` on a session. */
   setSessionError?: (sessionId: string, error: SessionError | null) => Promise<void>;
+  /** Optional programmatic helper to set/replace the active non-durable plan on a session. */
+  setPlan?: (sessionId: string, plan: SessionPlan) => Promise<void>;
+  /** Optional programmatic helper to remove the active non-durable plan on a session. */
+  removePlan?: (sessionId: string, filter?: PlanRemovedEvent) => Promise<void>;
+  /** Optional programmatic helper to start a run with a run-scoped plan that finishes without `plan.removed`. */
+  triggerPlanAutoClearRun?: (sessionId: string) => Promise<string>;
   /** Optional explicit session ID to test (defaults to the `default: true` session or first session). */
   sessionId?: string;
   /** Per-request / stream wait timeout in milliseconds (default: 5_000). */
