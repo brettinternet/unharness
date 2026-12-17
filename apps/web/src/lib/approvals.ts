@@ -6,22 +6,32 @@ import {
   type ResolveApprovalsRequest,
   type ResolveApprovalsResponse,
   ResolveApprovalsResponseSchema,
+  type UspAuth,
 } from "@unharness/protocol";
-import { buildHomeEndpoint, type FetchLike, readProblem, UspApiError } from "./api";
+import {
+  buildAuthRequestInit,
+  buildHomeEndpoint,
+  type FetchLike,
+  readProblem,
+  resolveRequestAuth,
+  UspApiError,
+} from "./api";
 
 export async function resolveApprovals(
   origin: string,
   request: ResolveApprovalsRequest,
   fetchFn: FetchLike = fetch,
+  auth?: UspAuth,
 ): Promise<ResolveApprovalsResponse> {
   const url = buildHomeEndpoint(origin, "/approvals/resolve");
+  const { credentials, headers } = buildAuthRequestInit(resolveRequestAuth(origin, auth), {
+    "Content-Type": "application/json",
+    Accept: "application/json",
+  });
   const response = await fetchFn(url, {
     method: "POST",
-    credentials: "same-origin",
-    headers: {
-      "Content-Type": "application/json",
-      Accept: "application/json",
-    },
+    credentials,
+    headers,
     body: JSON.stringify(request),
   });
 

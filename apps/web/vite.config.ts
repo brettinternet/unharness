@@ -5,7 +5,7 @@ import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "vite";
 import { readWebServerConfig } from "./src/dev-server.ts";
-import { DEV_CSP_HEADER, STRICT_CSP, STRICT_CSP_HEADER } from "./src/lib/csp.ts";
+import { DEV_CSP_HEADER, STRICT_CSP_HEADER, STRICT_CSP_META } from "./src/lib/csp.ts";
 
 const WEB_APP_TITLE = "Unharness";
 const WEB_PROTOCOL_VERSION = "usp/1";
@@ -23,13 +23,14 @@ function unharnessPwaPlugin(config: ReturnType<typeof readWebServerConfig>): Plu
     transformIndexHtml: {
       order: "post",
       handler(html, ctx) {
-        // Production build embeds the strict zero-inline, zero-third-party CSP meta tag.
+        // Production build embeds the strict non-connect CSP meta tag so `connect-src`
+        // is enforced exclusively by the home backend's HTTP response header.
         if (ctx.server) {
           return html;
         }
         return html.replace(
           "<head>",
-          `<head>\n    <meta http-equiv="Content-Security-Policy" content="${STRICT_CSP}" />`,
+          `<head>\n    <meta http-equiv="Content-Security-Policy" content="${STRICT_CSP_META}" />`,
         );
       },
     },

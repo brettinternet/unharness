@@ -14,6 +14,7 @@ import type {
 import { create } from "zustand";
 import { clearDraftEdits, purgeArtifactCache } from "../lib/artifact-helpers";
 import { type ComposerAttachment, revokeAttachmentPreviews } from "../lib/attachment-helpers";
+import { getBackendAuth, registerOriginAuthResolver } from "../lib/auth";
 import type { OpenTarget } from "../lib/open-target";
 import { isPlanCompleted } from "../lib/plan-helpers";
 import { type AppRoute, getRouteSessionId } from "../lib/router";
@@ -54,6 +55,7 @@ export type {
 } from "./reducer";
 
 export interface ArtifactTarget {
+  backendId?: string;
   sessionId: string;
   artifactId: string;
 }
@@ -61,7 +63,8 @@ export interface ArtifactTarget {
 export interface BackendState {
   backendId: string;
   origin: string;
-  isHome: true;
+  isHome: boolean;
+  bearerToken?: string | null;
   displayName: string;
   deviceId: string | null;
   scopes: Scope[];
@@ -98,7 +101,9 @@ export interface AppStoreState {
   phase: BootstrapPhase;
   transportError: string | null;
   homeBackendId: string | null;
-  /** All client state is keyed by `backendId`; secondary backends attach here later. */
+  /** Currently viewed backend ID (defaults to `homeBackendId`). */
+  activeBackendId: string | null;
+  /** All client state is keyed by `backendId`; secondary backends attach here. */
   backends: Record<string, BackendState>;
   /** Ephemeral in-memory pairing code extracted from `#pair=`; never persisted. */
   pendingPairCode: string | null;
@@ -131,6 +136,12 @@ export interface AppStoreState {
     info: InfoResponse,
     options?: { deviceId?: string | null; connectionState?: ConnectionState },
   ) => BackendState;
+  upsertSecondaryBackendFromInfo: (
+    origin: string,
+    info: InfoResponse,
+    options: { bearerToken: string; deviceId?: string | null; connectionState?: ConnectionState },
+  ) => BackendState;
+  setActiveBackend: (backendId: string, sessionId?: string) => void;
   applyStreamEvent: (backendId: string, action: StreamReducerAction) => void;
   applyLiveDeltaBatch: (
     backendId: string,
@@ -195,6 +206,7 @@ const INITIAL_STATE = {
   phase: "booting" as BootstrapPhase,
   transportError: null as string | null,
   homeBackendId: null as string | null,
+  activeBackendId: null as string | null,
   backends: {} as Record<string, BackendState>,
   pendingPairCode: null as string | null,
   pairConfirmationOpen: false,
@@ -314,7 +326,8 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       const baseBackend: BackendState = {
         backendId: record.backendId,
         origin: record.origin,
-        isHome: true,
+        isHome: record.isHome,
+        bearerToken: record.isHome ? null : (record.bearerToken ?? existing?.bearerToken ?? null),
         displayName: record.displayName,
         deviceId: record.deviceId,
         scopes: record.scopes,
@@ -347,7 +360,9 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       };
 
       return {
-        homeBackendId: record.backendId,
+        homeBackendId: record.isHome ? record.backendId : state.homeBackendId,
+        activeBackendId:
+          state.activeBackendId ?? (record.isHome ? record.backendId : state.homeBackendId),
         backends: {
           ...state.backends,
           [record.backendId]: nextBackend,
@@ -383,11 +398,16 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
 
   upsertHomeBackendFromInfo: (origin, info, options) => {
     const existing = get().backends[info.backend_id];
-    const routeSessionId = getRouteSessionId(get().route);
+    const route = get().route;
+    const routeSessionId =
+      !("backendId" in route) || !route.backendId || route.backendId === info.backend_id
+        ? getRouteSessionId(route)
+        : null;
     const nextBackend: BackendState = {
       backendId: info.backend_id,
       origin,
       isHome: true,
+      bearerToken: null,
       displayName: info.display_name,
       deviceId: options?.deviceId ?? existing?.deviceId ?? null,
       scopes: info.scopes,
@@ -414,6 +434,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     set((state) => ({
       phase: "ready",
       homeBackendId: info.backend_id,
+      activeBackendId: state.activeBackendId ?? info.backend_id,
       pairError: null,
       backends: {
         ...state.backends,
@@ -422,6 +443,71 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     }));
     return nextBackend;
   },
+
+  upsertSecondaryBackendFromInfo: (origin, info, options) => {
+    const existing = get().backends[info.backend_id];
+    const route = get().route;
+    const routeSessionId =
+      "backendId" in route && route.backendId === info.backend_id ? getRouteSessionId(route) : null;
+    const nextBackend: BackendState = {
+      backendId: info.backend_id,
+      origin,
+      isHome: false,
+      bearerToken: options.bearerToken,
+      displayName: info.display_name,
+      deviceId: options.deviceId ?? existing?.deviceId ?? null,
+      scopes: info.scopes,
+      capabilities: info.capabilities,
+      commands: info.commands ?? [],
+      defaultBusyMode: info.default_busy_mode ?? "steer",
+      maxAttachmentBytes: info.max_attachment_bytes ?? null,
+      acceptedAttachmentTypes:
+        info.accepted_attachment_types !== undefined ? [...info.accepted_attachment_types] : null,
+      connectionState: options.connectionState ?? existing?.connectionState ?? "live",
+      activeSessionId: routeSessionId ?? existing?.activeSessionId ?? DEFAULT_SESSION_ID,
+      sessionsLoaded: existing?.sessionsLoaded ?? false,
+      pinnedSessionIds: existing?.pinnedSessionIds ?? [],
+      sessionRecency: existing?.sessionRecency ?? {},
+      sessions: existing?.sessions ?? {},
+      threads: existing?.threads ?? {},
+      pendingApprovals: existing?.pendingApprovals ?? {},
+      openQuestions: existing?.openQuestions ?? {},
+      composerDrafts: existing?.composerDrafts ?? {},
+      composerAttachments: existing?.composerAttachments ?? {},
+      composerErrors: existing?.composerErrors ?? {},
+      dockItems: existing?.dockItems ?? [],
+    };
+    set((state) => ({
+      backends: {
+        ...state.backends,
+        [info.backend_id]: nextBackend,
+      },
+    }));
+    return nextBackend;
+  },
+
+  setActiveBackend: (backendId, sessionId) =>
+    set((state) => {
+      const target = state.backends[backendId];
+      if (!target) return state;
+      if (sessionId && target.activeSessionId !== sessionId) {
+        const nextBackend: BackendState = {
+          ...target,
+          activeSessionId: sessionId,
+        };
+        return {
+          activeBackendId: backendId,
+          backends: {
+            ...state.backends,
+            [backendId]: {
+              ...nextBackend,
+              dockItems: deriveDockItems(nextBackend),
+            },
+          },
+        };
+      }
+      return { activeBackendId: backendId };
+    }),
 
   applyStreamEvent: (backendId, action) =>
     set((state) => {
@@ -855,9 +941,11 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       const nextBackends = { ...state.backends };
       delete nextBackends[backendId];
       const nextHomeId = state.homeBackendId === backendId ? null : state.homeBackendId;
+      const nextActiveId = state.activeBackendId === backendId ? nextHomeId : state.activeBackendId;
       return {
         backends: nextBackends,
         homeBackendId: nextHomeId,
+        activeBackendId: nextActiveId,
         phase: nextHomeId === null ? "unpaired" : state.phase,
         pendingPairCode: null,
         pairConfirmationOpen: false,
@@ -878,11 +966,18 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   },
 }));
 
+registerOriginAuthResolver((origin) => {
+  const backends = Object.values(useAppStore.getState().backends);
+  const match = backends.find((b) => b.origin === origin);
+  return match ? getBackendAuth(match) : undefined;
+});
+
 export function toPersistedBackendRecord(backend: BackendState): PersistedBackendRecord {
   return {
     backendId: backend.backendId,
     origin: backend.origin,
-    isHome: true,
+    isHome: backend.isHome,
+    bearerToken: backend.isHome ? null : backend.bearerToken,
     displayName: backend.displayName,
     deviceId: backend.deviceId,
     scopes: backend.scopes,

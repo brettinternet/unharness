@@ -7,7 +7,7 @@ import {
 } from "@unharness/protocol";
 import { hasDurableMessageByKey } from "../state/reducer";
 import { useAppStore } from "../state/store";
-import { type FetchLike, sendSessionMessage, UspApiError } from "./api";
+import { type FetchLike, getBackendAuth, sendSessionMessage, UspApiError } from "./api";
 import { restoreComposerAttachments } from "./attachment-helpers";
 import {
   deletePersistedOutboxItem,
@@ -129,7 +129,9 @@ async function deliverOutboxRecord(
       request.client_context = record.clientContext;
     }
 
-    const res = await sendSessionMessage(origin, record.sessionId, request, options.fetchFn);
+    const backendState = useAppStore.getState().backends[record.backendId];
+    const auth = backendState ? getBackendAuth(backendState) : { mode: "cookie" as const };
+    const res = await sendSessionMessage(origin, record.sessionId, request, options.fetchFn, auth);
 
     inMemoryOutbox.delete(key);
     await deletePersistedOutboxItem(record.backendId, record.idempotencyKey);

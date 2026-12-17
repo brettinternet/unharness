@@ -236,8 +236,12 @@ export async function enablePushNotifications(input: {
   vapidPublicKey: string;
   sealedPreviewsSupported: boolean;
   previewsEnabled?: boolean;
+  isHome?: boolean;
   fetchFn?: FetchLike;
 }): Promise<PersistedPushRecord> {
+  if (input.isHome === false) {
+    throw new Error("Push subscriptions are only permitted on the home backend");
+  }
   const permission = await Notification.requestPermission();
   if (permission !== "granted") {
     throw new Error("Notification permission was not granted");

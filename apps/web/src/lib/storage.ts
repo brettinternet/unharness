@@ -38,7 +38,9 @@ export interface PersistedPushRecord {
 export interface PersistedBackendRecord {
   backendId: string;
   origin: string;
-  isHome: true;
+  isHome: boolean;
+  /** Bearer token for secondary cross-origin backends; stored exclusively in IndexedDB, never for home. */
+  bearerToken?: string | null;
   displayName: string;
   deviceId: string | null;
   scopes: Scope[];
@@ -118,13 +120,17 @@ export interface PersistedOutboxRecord {
   clientContext?: ClientContext;
 }
 
-export interface ColdStartSnapshot {
+export interface BackendColdStartEntry {
   backend: PersistedBackendRecord;
   cache: PersistedBackendCacheRecord | null;
   activeThread: PersistedThreadRecord | null;
   drafts: Record<string, string>;
   draftEdits: Record<string, string>;
   outbox: PersistedOutboxRecord[];
+}
+
+export interface ColdStartSnapshot extends BackendColdStartEntry {
+  secondaryBackends: BackendColdStartEntry[];
 }
 
 function draftLocalStoragePrefix(backendId: string): string {
@@ -308,86 +314,101 @@ export async function loadColdStartSnapshot(origin: string): Promise<ColdStartSn
         "readonly",
       );
 
-      let homeBackend: PersistedBackendRecord | null = null;
-      let cache: PersistedBackendCacheRecord | null = null;
-      let activeThread: PersistedThreadRecord | null = null;
-      const drafts: Record<string, string> = {};
-      const draftEdits: Record<string, string> = {};
-      let outbox: PersistedOutboxRecord[] = [];
+      let homeEntry: BackendColdStartEntry | null = null;
+      const secondaryEntries: BackendColdStartEntry[] = [];
 
-      const backendsReq = tx.objectStore(BACKENDS_STORE).getAll() as IDBRequest<
-        PersistedBackendRecord[]
-      >;
+      const loadEntry = (record: PersistedBackendRecord): BackendColdStartEntry => {
+        const entry: BackendColdStartEntry = {
+          backend: record,
+          cache: null,
+          activeThread: null,
+          drafts: {},
+          draftEdits: {},
+          outbox: [],
+        };
 
-      backendsReq.onsuccess = () => {
-        const match = (backendsReq.result ?? []).find((b) => b.isHome && b.origin === origin);
-        if (!match) {
-          return;
-        }
-        homeBackend = match;
-
-        const cacheReq = tx.objectStore(BACKEND_CACHE_STORE).get(match.backendId) as IDBRequest<
+        const cacheReq = tx.objectStore(BACKEND_CACHE_STORE).get(record.backendId) as IDBRequest<
           PersistedBackendCacheRecord | undefined
         >;
         cacheReq.onsuccess = () => {
-          cache = cacheReq.result ?? null;
+          entry.cache = cacheReq.result ?? null;
         };
 
-        if (match.activeSessionId) {
+        if (record.activeSessionId) {
           const threadReq = tx
             .objectStore(THREADS_STORE)
-            .get([match.backendId, match.activeSessionId]) as IDBRequest<
+            .get([record.backendId, record.activeSessionId]) as IDBRequest<
             PersistedThreadRecord | undefined
           >;
           threadReq.onsuccess = () => {
-            activeThread = threadReq.result ?? null;
+            entry.activeThread = threadReq.result ?? null;
           };
         }
 
         const draftsReq = tx
           .objectStore(DRAFTS_STORE)
           .index("by_backend")
-          .getAll(match.backendId) as IDBRequest<PersistedDraftRecord[]>;
+          .getAll(record.backendId) as IDBRequest<PersistedDraftRecord[]>;
         draftsReq.onsuccess = () => {
           for (const row of draftsReq.result ?? []) {
-            drafts[row.sessionId] = row.text;
+            entry.drafts[row.sessionId] = row.text;
           }
         };
 
         const draftEditsReq = tx
           .objectStore(DRAFT_EDITS_STORE)
           .index("by_backend")
-          .getAll(match.backendId) as IDBRequest<PersistedDraftEditRecord[]>;
+          .getAll(record.backendId) as IDBRequest<PersistedDraftEditRecord[]>;
         draftEditsReq.onsuccess = () => {
           for (const row of draftEditsReq.result ?? []) {
-            draftEdits[row.artifactId] = row.text;
+            entry.draftEdits[row.artifactId] = row.text;
           }
         };
 
         const outboxReq = tx
           .objectStore(OUTBOX_STORE)
           .index("by_backend")
-          .getAll(match.backendId) as IDBRequest<PersistedOutboxRecord[]>;
+          .getAll(record.backendId) as IDBRequest<PersistedOutboxRecord[]>;
         outboxReq.onsuccess = () => {
-          outbox = (outboxReq.result ?? []).sort((a, b) =>
+          entry.outbox = (outboxReq.result ?? []).sort((a, b) =>
             a.idempotencyKey.localeCompare(b.idempotencyKey),
           );
         };
+
+        return entry;
+      };
+
+      const backendsReq = tx.objectStore(BACKENDS_STORE).getAll() as IDBRequest<
+        PersistedBackendRecord[]
+      >;
+
+      backendsReq.onsuccess = () => {
+        const all = backendsReq.result ?? [];
+        const match = all.find((b) => b.isHome && b.origin === origin);
+        if (!match) {
+          return;
+        }
+        homeEntry = loadEntry(match);
+        for (const secondary of all) {
+          if (!secondary.isHome) {
+            secondaryEntries.push(loadEntry(secondary));
+          }
+        }
       };
 
       tx.oncomplete = () => {
-        if (!homeBackend) {
+        if (!homeEntry) {
           resolve(null);
           return;
         }
-        const mergedDrafts = { ...drafts, ...readLocalStorageDrafts(homeBackend.backendId) };
+        const finalize = (entry: BackendColdStartEntry): BackendColdStartEntry => ({
+          ...entry,
+          drafts: { ...entry.drafts, ...readLocalStorageDrafts(entry.backend.backendId) },
+        });
+        const finalizedHome = finalize(homeEntry);
         resolve({
-          backend: homeBackend,
-          cache,
-          activeThread,
-          drafts: mergedDrafts,
-          draftEdits,
-          outbox,
+          ...finalizedHome,
+          secondaryBackends: secondaryEntries.map(finalize),
         });
       };
       tx.onerror = () => reject(tx.error ?? new Error("IndexedDB cold-start read failed"));

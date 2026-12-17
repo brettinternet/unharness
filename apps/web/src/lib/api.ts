@@ -10,10 +10,25 @@ import {
   type SendMessageResponse,
   SendMessageResponseSchema,
   USP_BASE_PATH,
+  type UspAuth,
 } from "@unharness/protocol";
 import { UspApiError } from "./api-error";
+import {
+  buildAuthRequestInit,
+  getBackendAuth,
+  type OriginAuthResolver,
+  registerOriginAuthResolver,
+  resolveRequestAuth,
+} from "./auth";
 
-export { UspApiError };
+export {
+  buildAuthRequestInit,
+  getBackendAuth,
+  type OriginAuthResolver,
+  registerOriginAuthResolver,
+  resolveRequestAuth,
+  UspApiError,
+};
 
 export type FetchLike = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
 
@@ -63,14 +78,18 @@ export async function readProblem(response: Response): Promise<ProblemDetails | 
 export async function fetchHomeInfo(
   origin: string,
   fetchFn: FetchLike = fetch,
+  auth?: UspAuth,
 ): Promise<HomeInfoResult> {
   const url = buildHomeEndpoint(origin, "/info");
+  const { credentials, headers } = buildAuthRequestInit(resolveRequestAuth(origin, auth), {
+    Accept: "application/json",
+  });
   let response: Response;
   try {
     response = await fetchFn(url, {
       method: "GET",
-      credentials: "same-origin",
-      headers: { Accept: "application/json" },
+      credentials,
+      headers,
     });
   } catch (err) {
     return {
@@ -99,20 +118,24 @@ export async function fetchHomeInfo(
   return { status: "ok", info: parsed.data };
 }
 
+export const fetchBackendInfo = fetchHomeInfo;
+
 export async function advanceSessionReadCursor(
   origin: string,
   sessionId: string,
   seq: number,
   fetchFn: FetchLike = fetch,
+  auth?: UspAuth,
 ): Promise<ReadCursorResponse> {
   const url = buildHomeEndpoint(origin, `/sessions/${encodeURIComponent(sessionId)}/read`);
+  const { credentials, headers } = buildAuthRequestInit(resolveRequestAuth(origin, auth), {
+    "Content-Type": "application/json",
+    Accept: "application/json",
+  });
   const response = await fetchFn(url, {
     method: "POST",
-    credentials: "same-origin",
-    headers: {
-      "Content-Type": "application/json",
-      Accept: "application/json",
-    },
+    credentials,
+    headers,
     body: JSON.stringify({ seq }),
   });
 
@@ -139,15 +162,17 @@ export async function sendSessionMessage(
   sessionId: string,
   request: SendMessageRequest,
   fetchFn: FetchLike = fetch,
+  auth?: UspAuth,
 ): Promise<SendMessageResponse> {
   const url = buildHomeEndpoint(origin, `/sessions/${encodeURIComponent(sessionId)}/messages`);
+  const { credentials, headers } = buildAuthRequestInit(resolveRequestAuth(origin, auth), {
+    "Content-Type": "application/json",
+    Accept: "application/json",
+  });
   const response = await fetchFn(url, {
     method: "POST",
-    credentials: "same-origin",
-    headers: {
-      "Content-Type": "application/json",
-      Accept: "application/json",
-    },
+    credentials,
+    headers,
     body: JSON.stringify(request),
   });
 

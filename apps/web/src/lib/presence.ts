@@ -3,8 +3,9 @@ import {
   type DevicePresenceResponse,
   DevicePresenceResponseSchema,
   type DevicePresenceState,
+  type UspAuth,
 } from "@unharness/protocol";
-import { buildHomeEndpoint, type FetchLike } from "./api";
+import { buildAuthRequestInit, buildHomeEndpoint, type FetchLike, resolveRequestAuth } from "./api";
 
 /**
  * Best-effort ephemeral presence report (`POST /usp/v1/presence`) for
@@ -15,17 +16,19 @@ export async function reportDevicePresence(
   origin: string,
   request: DevicePresenceRequest,
   fetchFn: FetchLike = fetch,
+  auth?: UspAuth,
 ): Promise<DevicePresenceResponse | null> {
   const url = buildHomeEndpoint(origin, "/presence");
+  const { credentials, headers } = buildAuthRequestInit(resolveRequestAuth(origin, auth), {
+    "Content-Type": "application/json",
+    Accept: "application/json",
+  });
   try {
     const response = await fetchFn(url, {
       method: "POST",
-      credentials: "same-origin",
+      credentials,
       keepalive: request.state === "hidden",
-      headers: {
-        "Content-Type": "application/json",
-        Accept: "application/json",
-      },
+      headers,
       body: JSON.stringify(request),
     });
     if (!response.ok) {

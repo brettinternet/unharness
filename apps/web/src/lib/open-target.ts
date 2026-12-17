@@ -1,6 +1,7 @@
 import type { HistoryLike, LocationLike } from "./pairing";
 
 export interface OpenTarget {
+  backendId?: string;
   sessionId: string;
   targetId: string;
 }

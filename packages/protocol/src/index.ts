@@ -8,10 +8,16 @@ export {
   SCHEMA_BASE_URL,
 } from "./contract";
 export {
+  type BuildStrictCspHeaderOptions,
+  buildStrictCspHeader,
   type CspValidationResult,
+  normalizeConnectOrigin,
   STRICT_CSP,
   STRICT_CSP_DIRECTIVES,
   STRICT_CSP_HEADER,
+  STRICT_CSP_META,
+  STRICT_CSP_META_DIRECTIVES,
+  type ValidateStrictCspOptions,
   validateStrictCsp,
 } from "./csp";
 export * from "./schemas/approvals";

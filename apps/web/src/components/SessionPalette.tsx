@@ -35,6 +35,7 @@ export interface SessionPaletteProps {
   hasMultipleSessions: boolean;
   ordered: OrderedSessions;
   activeSessionId: string;
+  showBackendLabel?: boolean;
   metadataVisibility?: SessionMetadataVisibility;
   canCreateSession?: boolean;
   createDisabled?: boolean;
@@ -52,7 +53,7 @@ export interface SessionPaletteProps {
   onOpenSearch?: () => void;
   onOpenSettings?: () => void;
   onSelectSearchMatch?: (match: SearchMatch) => void;
-  onSelect: (sessionId: string) => void;
+  onSelect: (sessionId: string, backendId?: string) => void;
   onClose: () => void;
 }
 
@@ -87,6 +88,7 @@ export function SessionPalette({
   hasMultipleSessions,
   ordered,
   activeSessionId,
+  showBackendLabel = false,
   metadataVisibility = { showAgent: false, showContext: false },
   canCreateSession = false,
   createDisabled = false,
@@ -313,7 +315,7 @@ export function SessionPalette({
     if ((target.kind === "action" || target.kind === "option") && target.disabled) return;
     onClose();
     if (target.kind === "session") {
-      onSelect(target.item.session.id);
+      onSelect(target.item.session.id, target.item.backendId);
     } else if (target.kind === "search_match") {
       onSelectSearchMatch?.(target.match);
     } else if (target.kind === "option") {
@@ -410,10 +412,16 @@ export function SessionPalette({
                 const contextLabel = metadataVisibility.showContext
                   ? formatSessionContext(item.session.context)
                   : "";
-                const metaLine = [agentLabel, contextLabel].filter(Boolean).join(" · ");
+                const metaLine = [
+                  showBackendLabel ? (item.backendName ?? "") : "",
+                  agentLabel,
+                  contextLabel,
+                ]
+                  .filter(Boolean)
+                  .join(" · ");
                 return (
                   <button
-                    key={item.session.id}
+                    key={item.backendId ? `${item.backendId}:${item.session.id}` : item.session.id}
                     type="button"
                     role="option"
                     aria-selected={isSelected}

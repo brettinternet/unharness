@@ -43,6 +43,8 @@ export function resolveSessionStateMark(input: {
 }
 
 export interface SessionListItem {
+  backendId?: string;
+  backendName?: string;
   session: SessionSummary;
   pinned: boolean;
   needsYouCount: number;
@@ -195,6 +197,63 @@ export function orderSessions(
   };
 }
 
+export interface MultiBackendSessionsInput {
+  backendId: string;
+  displayName: string;
+  sessions: Readonly<Record<string, SessionSummary>>;
+  pinnedSessionIds: readonly string[];
+  sessionRecency: Readonly<Record<string, string>>;
+  pendingApprovals: Readonly<Record<string, ApprovalRequest>>;
+  openQuestions: Readonly<Record<string, QuestionRequest>>;
+}
+
+/**
+ * Merge and order sessions across multiple connected backends (pinned first, then recency),
+ * optionally filtering to a single `filterBackendId`.
+ */
+export function orderMultiBackendSessions(
+  backends: readonly MultiBackendSessionsInput[],
+  filterBackendId: string | null = null,
+): OrderedSessions {
+  const pinned: SessionListItem[] = [];
+  const recent: SessionListItem[] = [];
+  const archived: SessionListItem[] = [];
+
+  for (const backend of backends) {
+    if (filterBackendId && backend.backendId !== filterBackendId) continue;
+    const needsYouBySession = countNeedsYouBySession(
+      backend.pendingApprovals,
+      backend.openQuestions,
+    );
+    const ordered = orderSessions(
+      backend.sessions,
+      backend.pinnedSessionIds,
+      backend.sessionRecency,
+      needsYouBySession,
+    );
+    const tag = (item: SessionListItem): SessionListItem => ({
+      ...item,
+      backendId: backend.backendId,
+      backendName: backend.displayName,
+    });
+    for (const item of ordered.pinned) pinned.push(tag(item));
+    for (const item of ordered.recent) recent.push(tag(item));
+    for (const item of ordered.archived) archived.push(tag(item));
+  }
+
+  recent.sort(compareRecencyDesc);
+  archived.sort(compareRecencyDesc);
+
+  const active = [...pinned, ...recent];
+  return {
+    pinned,
+    recent,
+    all: active,
+    archived,
+    allIncludingArchived: [...active, ...archived],
+  };
+}
+
 export function filterSessions(
   items: readonly SessionListItem[],
   query: string,
@@ -206,6 +265,9 @@ export function filterSessions(
       item.session.title.toLowerCase().includes(normalized) ||
       item.session.id.toLowerCase().includes(normalized)
     ) {
+      return true;
+    }
+    if (item.backendName?.toLowerCase().includes(normalized)) {
       return true;
     }
     if (item.session.agent?.label.toLowerCase().includes(normalized)) {

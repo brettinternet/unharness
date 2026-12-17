@@ -108,6 +108,7 @@ export const BridgeConfigSchema = z.object({
   ),
   public_origin: z.optional(NonEmptyString),
   allowed_origins: z.optional(z.array(NonEmptyString)),
+  allowed_connect_origins: z.optional(z.array(NonEmptyString)),
   db_path: z.optional(NonEmptyString),
   web_dist_dir: z.optional(z.union([NonEmptyString, z.literal(false)])),
   idle_timeout_ms: z.optional(z.number().check(z.positive())),

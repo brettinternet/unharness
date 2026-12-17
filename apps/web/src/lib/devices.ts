@@ -4,24 +4,31 @@ import {
   type DeviceSummary,
   ListDevicesResponseSchema,
   type Scope,
+  type UspAuth,
 } from "@unharness/protocol";
 import {
+  buildAuthRequestInit,
   buildHomeEndpoint,
   type FetchLike,
   parseRetryAfterSeconds,
   readProblem,
+  resolveRequestAuth,
   UspApiError,
 } from "./api";
 
 export async function listPairedDevices(
   origin: string,
   fetchFn: FetchLike = fetch,
+  auth?: UspAuth,
 ): Promise<DeviceSummary[]> {
   const url = buildHomeEndpoint(origin, "/devices");
+  const { credentials, headers } = buildAuthRequestInit(resolveRequestAuth(origin, auth), {
+    Accept: "application/json",
+  });
   const response = await fetchFn(url, {
     method: "GET",
-    credentials: "same-origin",
-    headers: { Accept: "application/json" },
+    credentials,
+    headers,
   });
 
   if (!response.ok) {
@@ -46,12 +53,16 @@ export async function revokePairedDevice(
   origin: string,
   deviceId: string,
   fetchFn: FetchLike = fetch,
+  auth?: UspAuth,
 ): Promise<void> {
   const url = buildHomeEndpoint(origin, `/devices/${encodeURIComponent(deviceId)}`);
+  const { credentials, headers } = buildAuthRequestInit(resolveRequestAuth(origin, auth), {
+    Accept: "application/json",
+  });
   const response = await fetchFn(url, {
     method: "DELETE",
-    credentials: "same-origin",
-    headers: { Accept: "application/json" },
+    credentials,
+    headers,
   });
 
   if (!response.ok) {
@@ -69,16 +80,18 @@ export async function createPairingCode(
   origin: string,
   input: { scopes?: readonly Scope[] } = {},
   fetchFn: FetchLike = fetch,
+  auth?: UspAuth,
 ): Promise<CreatePairingCodeResponse> {
   const url = buildHomeEndpoint(origin, "/devices/pairing-codes");
   const body = input.scopes !== undefined ? { scopes: [...input.scopes] } : {};
+  const { credentials, headers } = buildAuthRequestInit(resolveRequestAuth(origin, auth), {
+    "Content-Type": "application/json",
+    Accept: "application/json",
+  });
   const response = await fetchFn(url, {
     method: "POST",
-    credentials: "same-origin",
-    headers: {
-      "Content-Type": "application/json",
-      Accept: "application/json",
-    },
+    credentials,
+    headers,
     body: JSON.stringify(body),
   });
 

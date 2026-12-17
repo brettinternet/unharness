@@ -1,10 +1,16 @@
-import { lazy, Suspense, useCallback, useEffect, useRef } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef } from "react";
 import { Shell } from "./components/Shell";
 import { UspApiError } from "./lib/api-error";
 import { hydrateDraftEdits } from "./lib/artifact-helpers";
 import { consumeOpenTargetFragment, type OpenTarget } from "./lib/open-target";
 import { checkHomeOriginTransport, consumePairingFragment } from "./lib/pairing-boot";
-import { type AppRoute, getRouteSessionId, navigateAppRoute, parseAppRoute } from "./lib/router";
+import {
+  type AppRoute,
+  getRouteBackendId,
+  getRouteSessionId,
+  navigateAppRoute,
+  parseAppRoute,
+} from "./lib/router";
 import { consumeColdStartSnapshot, purgeBackendStorage, savePersistedBackend } from "./lib/storage";
 import type { BackendStreamManager } from "./lib/stream-manager";
 import { toPersistedBackendRecord, useAppStore } from "./state/store";
@@ -25,9 +31,18 @@ export function App() {
   const phase = useAppStore((s) => s.phase);
   const transportError = useAppStore((s) => s.transportError);
   const homeBackendId = useAppStore((s) => s.homeBackendId);
-  const homeBackend = useAppStore((s) =>
-    s.homeBackendId ? (s.backends[s.homeBackendId] ?? null) : null,
-  );
+  const activeBackendId = useAppStore((s) => s.activeBackendId);
+  const backendsMap = useAppStore((s) => s.backends);
+  const homeBackend = homeBackendId ? (backendsMap[homeBackendId] ?? null) : null;
+  const activeBackend = (activeBackendId ? backendsMap[activeBackendId] : null) ?? homeBackend;
+  const allBackends = useMemo(() => {
+    const list = Object.values(backendsMap);
+    list.sort((a, b) => {
+      if (a.isHome !== b.isHome) return a.isHome ? -1 : 1;
+      return a.displayName.localeCompare(b.displayName);
+    });
+    return list;
+  }, [backendsMap]);
   const pendingPairCode = useAppStore((s) => s.pendingPairCode);
   const pairConfirmationOpen = useAppStore((s) => s.pairConfirmationOpen);
   const pairBusy = useAppStore((s) => s.pairBusy);
@@ -36,8 +51,10 @@ export function App() {
   const unpairBusy = useAppStore((s) => s.unpairBusy);
   const unpairError = useAppStore((s) => s.unpairError);
 
-  const streamManagerRef = useRef<BackendStreamManager | null>(null);
-  const homeBackendOrigin = homeBackend?.origin ?? null;
+  const streamManagersRef = useRef<Map<string, BackendStreamManager>>(new Map());
+  const backendStreamKey = allBackends
+    .map((b) => `${b.backendId}|${b.origin}|${b.isHome ? "home" : "sec"}|${b.bearerToken ?? ""}`)
+    .join(";");
 
   const exchangePairingCode = useCallback(async (code: string) => {
     const origin = window.location.origin;
@@ -67,8 +84,8 @@ export function App() {
 
       const previousId = useAppStore.getState().homeBackendId;
       if (previousId && previousId !== infoRes.info.backend_id) {
-        streamManagerRef.current?.close();
-        streamManagerRef.current = null;
+        streamManagersRef.current.get(previousId)?.close();
+        streamManagersRef.current.delete(previousId);
         await purgeBackendStorage(previousId);
         useAppStore.getState().purgeBackend(previousId);
       }
@@ -119,7 +136,7 @@ export function App() {
         await savePersistedBackend(toPersistedBackendRecord(updated));
 
         if (existing?.connectionState === "unreachable") {
-          streamManagerRef.current?.reconnectNow();
+          streamManagersRef.current.get(infoRes.info.backend_id)?.reconnectNow();
         }
         void import("./lib/outbox").then(({ flushOutboxForBackend }) =>
           flushOutboxForBackend(infoRes.info.backend_id, origin),
@@ -140,8 +157,8 @@ export function App() {
         }
         const staleId = useAppStore.getState().homeBackendId;
         if (staleId) {
-          streamManagerRef.current?.close();
-          streamManagerRef.current = null;
+          streamManagersRef.current.get(staleId)?.close();
+          streamManagersRef.current.delete(staleId);
           await purgeBackendStorage(staleId);
           useAppStore.getState().purgeBackend(staleId);
         } else {
@@ -163,6 +180,47 @@ export function App() {
     [exchangePairingCode],
   );
 
+  const refreshSecondaryBackend = useCallback(async (backendId: string) => {
+    const target = useAppStore.getState().backends[backendId];
+    if (!target || target.isHome || !target.bearerToken) return;
+    if (target.connectionState === "unreachable") {
+      useAppStore.getState().setConnectionState(backendId, "reconnecting");
+    }
+    const { fetchBackendInfo } = await import("./lib/api");
+    const infoRes = await fetchBackendInfo(target.origin, fetch, {
+      mode: "bearer",
+      token: target.bearerToken,
+    });
+    if (infoRes.status === "ok") {
+      const existing = useAppStore.getState().backends[backendId];
+      const nextState = existing?.connectionState === "live" ? "live" : "reconnecting";
+      const updated = useAppStore
+        .getState()
+        .upsertSecondaryBackendFromInfo(target.origin, infoRes.info, {
+          bearerToken: target.bearerToken,
+          deviceId: target.deviceId,
+          connectionState: nextState,
+        });
+      await savePersistedBackend(toPersistedBackendRecord(updated));
+      if (existing?.connectionState === "unreachable") {
+        streamManagersRef.current.get(backendId)?.reconnectNow();
+      }
+      void import("./lib/outbox").then(({ flushOutboxForBackend }) =>
+        flushOutboxForBackend(backendId, target.origin),
+      );
+      return;
+    }
+    if (infoRes.status === "unauthorized") {
+      streamManagersRef.current.get(backendId)?.close();
+      streamManagersRef.current.delete(backendId);
+      await purgeBackendStorage(backendId);
+      useAppStore.getState().purgeBackend(backendId);
+      return;
+    }
+    // Unreachable secondary backend: mark only this backend unreachable; never degrade home backend.
+    useAppStore.getState().setConnectionState(backendId, "unreachable");
+  }, []);
+
   // Initial bootstrap: transport check, immediate #pair= strip, IndexedDB cold-start hydration, /info probe.
   useEffect(() => {
     let cancelled = false;
@@ -178,12 +236,14 @@ export function App() {
       store.setRoute(nextRoute);
       if (nextRoute.kind === "target") {
         store.setPendingOpenTarget({
+          backendId: nextRoute.backendId,
           sessionId: nextRoute.sessionId,
           targetId: nextRoute.targetId,
         });
         store.setPendingArtifactTarget(null);
       } else if (nextRoute.kind === "artifact") {
         store.setPendingArtifactTarget({
+          backendId: nextRoute.backendId,
           sessionId: nextRoute.sessionId,
           artifactId: nextRoute.artifactId,
         });
@@ -194,10 +254,11 @@ export function App() {
       }
 
       const routeSessionId = getRouteSessionId(nextRoute);
-      if (routeSessionId && store.homeBackendId) {
-        const backend = store.backends[store.homeBackendId];
+      const routeBackendId = getRouteBackendId(nextRoute) ?? store.homeBackendId;
+      if (routeSessionId && routeBackendId) {
+        const backend = store.backends[routeBackendId];
         if (backend && routeSessionId in backend.sessions) {
-          store.setActiveSession(store.homeBackendId, routeSessionId);
+          store.setActiveBackend(routeBackendId, routeSessionId);
         }
       }
     };
@@ -244,10 +305,24 @@ export function App() {
           outbox: snapshot.outbox,
           connectionState: "reconnecting",
         });
+        for (const sec of snapshot.secondaryBackends) {
+          hydrateDraftEdits(sec.backend.backendId, sec.draftEdits);
+          useAppStore.getState().hydrateBackend(sec.backend, sec.drafts, {
+            cache: sec.cache,
+            threads: sec.activeThread ? [sec.activeThread] : [],
+            outbox: sec.outbox,
+            connectionState: "reconnecting",
+          });
+        }
         useAppStore.getState().setPhase("ready");
       }
       if (!cancelled) {
         await refreshHomeBackend(fragmentCode);
+        if (snapshot) {
+          for (const sec of snapshot.secondaryBackends) {
+            void refreshSecondaryBackend(sec.backend.backendId);
+          }
+        }
       }
     })();
 
@@ -282,42 +357,70 @@ export function App() {
       window.removeEventListener("hashchange", onHashChange);
       navigator.serviceWorker?.removeEventListener("message", onSwMessage);
     };
-  }, [refreshHomeBackend]);
+  }, [refreshHomeBackend, refreshSecondaryBackend]);
 
-  // Live SSE backend + session stream manager with Last-Event-ID resume and IDB persistence.
+  // Live SSE backend + session stream managers (one per connected backend) with Last-Event-ID resume and IDB persistence.
   useEffect(() => {
-    if (phase !== "ready" || !homeBackendId || !homeBackendOrigin) {
+    if (phase !== "ready") {
+      for (const manager of streamManagersRef.current.values()) {
+        manager.close();
+      }
+      streamManagersRef.current.clear();
       return;
     }
 
     let disposed = false;
-    let manager: BackendStreamManager | null = null;
+    const currentBackends = Object.values(useAppStore.getState().backends);
+    const activeIds = new Set(currentBackends.map((b) => b.backendId));
 
-    void import("./lib/stream-manager").then(({ BackendStreamManager: StreamManager }) => {
-      if (disposed) return;
-      manager = new StreamManager({
-        backendId: homeBackendId,
-        origin: homeBackendOrigin,
-        auth: { mode: "cookie" },
-        onUnauthorized: () => {
-          void (async () => {
-            await purgeBackendStorage(homeBackendId);
-            useAppStore.getState().purgeBackend(homeBackendId);
-          })();
-        },
+    // Close managers for removed backends.
+    for (const [id, manager] of streamManagersRef.current.entries()) {
+      if (!activeIds.has(id)) {
+        manager.close();
+        streamManagersRef.current.delete(id);
+      }
+    }
+
+    const toStart = currentBackends.filter((b) => !streamManagersRef.current.has(b.backendId));
+    if (toStart.length > 0) {
+      void import("./lib/stream-manager").then(({ BackendStreamManager: StreamManager }) => {
+        if (disposed) return;
+        for (const b of toStart) {
+          if (streamManagersRef.current.has(b.backendId)) continue;
+          if (!b.isHome && !b.bearerToken) continue;
+          const manager = new StreamManager({
+            backendId: b.backendId,
+            origin: b.origin,
+            auth: b.isHome ? { mode: "cookie" } : { mode: "bearer", token: b.bearerToken ?? "" },
+            onUnauthorized: () => {
+              streamManagersRef.current.get(b.backendId)?.close();
+              streamManagersRef.current.delete(b.backendId);
+              void (async () => {
+                await purgeBackendStorage(b.backendId);
+                useAppStore.getState().purgeBackend(b.backendId);
+              })();
+            },
+          });
+          streamManagersRef.current.set(b.backendId, manager);
+          manager.start();
+        }
       });
-      streamManagerRef.current = manager;
-      manager.start();
-    });
+    }
 
     return () => {
       disposed = true;
-      manager?.close();
-      if (manager && streamManagerRef.current === manager) {
-        streamManagerRef.current = null;
-      }
     };
-  }, [phase, homeBackendId, homeBackendOrigin]);
+  }, [phase, backendStreamKey]);
+
+  // Close all stream managers on unmount.
+  useEffect(() => {
+    return () => {
+      for (const manager of streamManagersRef.current.values()) {
+        manager.close();
+      }
+      streamManagersRef.current.clear();
+    };
+  }, []);
 
   const handleManualPair = useCallback(
     async (rawInput: string) => {
@@ -342,10 +445,104 @@ export function App() {
     useAppStore.getState().setPairError(null);
   }, []);
 
-  const handleRetryConnection = useCallback(() => {
-    streamManagerRef.current?.reconnectNow();
-    void refreshHomeBackend(null);
-  }, [refreshHomeBackend]);
+  const handleRetryConnection = useCallback(
+    (targetBackendId?: string) => {
+      const id = targetBackendId ?? useAppStore.getState().activeBackendId ?? homeBackendId;
+      if (!id) return;
+      streamManagersRef.current.get(id)?.reconnectNow();
+      if (id === homeBackendId) {
+        void refreshHomeBackend(null);
+      } else {
+        void refreshSecondaryBackend(id);
+      }
+    },
+    [homeBackendId, refreshHomeBackend, refreshSecondaryBackend],
+  );
+
+  const handleAddSecondaryBackend = useCallback(
+    async (rawInput: string): Promise<{ ok: true } | { ok: false; error: string }> => {
+      try {
+        const [
+          { detectDeviceName, pairSecondaryBackend, parseSecondaryPairingInput },
+          { fetchBackendInfo },
+        ] = await Promise.all([import("./lib/pairing"), import("./lib/api")]);
+        const parsed = parseSecondaryPairingInput(rawInput, window.location.origin);
+        if (!parsed.ok) {
+          return { ok: false, error: parsed.message };
+        }
+        const pairRes = await pairSecondaryBackend(parsed.origin, {
+          code: parsed.code,
+          deviceName: detectDeviceName(),
+        });
+        const infoRes = await fetchBackendInfo(parsed.origin, fetch, {
+          mode: "bearer",
+          token: pairRes.token,
+        });
+        if (infoRes.status !== "ok") {
+          return {
+            ok: false,
+            error:
+              infoRes.status === "unreachable"
+                ? infoRes.message
+                : "Paired, but secondary backend rejected the bearer token",
+          };
+        }
+        if (infoRes.info.backend_id === useAppStore.getState().homeBackendId) {
+          return {
+            ok: false,
+            error: "Secondary backend ID collides with your home backend",
+          };
+        }
+        // If re-pairing an existing secondary backend ID, close its prior stream manager first.
+        const existingManager = streamManagersRef.current.get(infoRes.info.backend_id);
+        if (existingManager) {
+          existingManager.close();
+          streamManagersRef.current.delete(infoRes.info.backend_id);
+        }
+        const updated = useAppStore
+          .getState()
+          .upsertSecondaryBackendFromInfo(parsed.origin, infoRes.info, {
+            bearerToken: pairRes.token,
+            deviceId: pairRes.device_id,
+            connectionState: "reconnecting",
+          });
+        await savePersistedBackend(toPersistedBackendRecord(updated));
+        return { ok: true };
+      } catch (err) {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : "Failed to add secondary backend",
+        };
+      }
+    },
+    [],
+  );
+
+  const handleRemoveSecondaryBackend = useCallback(
+    async (backendId: string): Promise<{ ok: true } | { ok: false; error: string }> => {
+      const target = useAppStore.getState().backends[backendId];
+      if (!target || target.isHome) {
+        return { ok: false, error: "Backend not found" };
+      }
+      try {
+        streamManagersRef.current.get(backendId)?.close();
+        streamManagersRef.current.delete(backendId);
+        if (target.bearerToken) {
+          const { unpairSecondaryBackend } = await import("./lib/pairing");
+          await unpairSecondaryBackend(target.origin, target.bearerToken);
+        }
+        await purgeBackendStorage(backendId);
+        useAppStore.getState().purgeBackend(backendId);
+        return { ok: true };
+      } catch (err) {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : "Failed to remove secondary backend",
+        };
+      }
+    },
+    [],
+  );
 
   const handleUnpair = useCallback(async () => {
     if (!homeBackendId) return;
@@ -354,8 +551,8 @@ export function App() {
     store.setUnpairError(null);
 
     try {
-      streamManagerRef.current?.close();
-      streamManagerRef.current = null;
+      streamManagersRef.current.get(homeBackendId)?.close();
+      streamManagersRef.current.delete(homeBackendId);
       const { unpairHomeBackend } = await import("./lib/pairing");
       await unpairHomeBackend(window.location.origin);
       await purgeBackendStorage(homeBackendId);
@@ -368,11 +565,14 @@ export function App() {
     }
   }, [homeBackendId]);
 
-  const handleUnauthorized = useCallback(() => {
-    const id = useAppStore.getState().homeBackendId;
+  const handleUnauthorized = useCallback((targetBackendId?: string) => {
+    const id =
+      targetBackendId ??
+      useAppStore.getState().activeBackendId ??
+      useAppStore.getState().homeBackendId;
     if (!id) return;
-    streamManagerRef.current?.close();
-    streamManagerRef.current = null;
+    streamManagersRef.current.get(id)?.close();
+    streamManagersRef.current.delete(id);
     void (async () => {
       await purgeBackendStorage(id);
       useAppStore.getState().purgeBackend(id);
@@ -387,14 +587,18 @@ export function App() {
     );
   }
 
-  if (phase === "ready" && homeBackend) {
+  if (phase === "ready" && homeBackend && activeBackend) {
     return (
       <>
         <Shell
-          backend={homeBackend}
+          backend={activeBackend}
+          homeBackend={homeBackend}
+          allBackends={allBackends}
           unpairBusy={unpairBusy}
           unpairError={unpairError}
           onRetryConnection={handleRetryConnection}
+          onAddSecondaryBackend={handleAddSecondaryBackend}
+          onRemoveSecondaryBackend={handleRemoveSecondaryBackend}
           onUnauthorized={handleUnauthorized}
           onUnpair={() => {
             void handleUnpair();

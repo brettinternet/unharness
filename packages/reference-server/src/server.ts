@@ -29,21 +29,25 @@ import {
 } from "@unharness/protocol";
 import {
   ApprovalManager,
+  applyCorsHeaders as applyExactCorsHeaders,
   buildClearCookieHeader,
   buildRefreshCookieHeader,
   buildSessionCookieHeader,
   bytesToBase64Url,
   type CookieOptions,
+  createCorsOriginSet,
   createStaticBundleHandler,
   DEFAULT_MESSAGE_PUSH_GRACE_MS,
   DevicePresenceRegistry,
   DeviceRegistry,
   type DurableEventPayload,
   formatPairingUrl,
+  handleCorsPreflight,
   IdempotencyStore,
   jsonResponse,
   type MintedPairingCode,
   type MintPairingCodeOptions,
+  normalizeAllowedOrigin,
   PushDispatcher,
   type PushSendInput,
   PushSubscriptionRegistry,
@@ -149,6 +153,11 @@ export interface ReferenceServerOptions {
   acceptedAttachmentTypes?: readonly string[];
   /** Additional exact allowed origins for cookie-auth CSRF checks and CORS. */
   allowedOrigins?: readonly string[];
+  /**
+   * Exact operator-configured secondary backend origins (`https://...` or loopback `http://...`)
+   * allowed in the PWA `connect-src` CSP header served by `createStaticBundleHandler`.
+   */
+  allowedConnectOrigins?: readonly string[];
   /** Cookie options (defaults to `HttpOnly; Secure; SameSite=Strict`). */
   cookie?: CookieOptions;
   /** SSE keepalive `: ping` interval in ms (default: 20_000). */
@@ -325,7 +334,12 @@ export async function startReferenceServer(
   const webDistDir =
     options.webDistDir === false ? null : resolve(options.webDistDir ?? DEFAULT_WEB_DIST_DIR);
   const serveWebBundle =
-    webDistDir !== null ? createStaticBundleHandler({ rootDir: webDistDir }) : null;
+    webDistDir !== null
+      ? createStaticBundleHandler({
+          rootDir: webDistDir,
+          allowedConnectOrigins: options.allowedConnectOrigins,
+        })
+      : null;
 
   const createSessionCap: boolean | CreateSessionCapability =
     options.capabilities?.create_session !== undefined
@@ -550,41 +564,16 @@ export async function startReferenceServer(
     });
   }
 
-  const allowedOriginsSet = new Set<string>();
-  for (const candidate of options.allowedOrigins ?? []) {
-    const normalized = normalizeOriginCandidate(candidate);
-    if (normalized !== null) {
-      allowedOriginsSet.add(normalized);
-    }
-  }
-  const envAppOrigin = normalizeOriginCandidate(process.env.APP_URL);
+  const allowedOriginsSet = createCorsOriginSet(options.allowedOrigins);
+  const envAppOrigin = normalizeAllowedOrigin(process.env.APP_URL);
   if (envAppOrigin !== null) {
     allowedOriginsSet.add(envAppOrigin);
   }
 
   const getAllowedOrigins = (): string[] => Array.from(allowedOriginsSet);
 
-  const applyCorsHeaders = (request: Request, response: Response): Response => {
-    const origin = request.headers.get("origin");
-    if (origin === null) {
-      return response;
-    }
-    const normalized = normalizeOriginCandidate(origin);
-    if (normalized === null || !allowedOriginsSet.has(normalized)) {
-      return response;
-    }
-    const headers = new Headers(response.headers);
-    headers.set("Access-Control-Allow-Origin", normalized);
-    headers.set("Access-Control-Allow-Credentials", "true");
-    headers.set("Access-Control-Allow-Headers", "Authorization, Content-Type, Last-Event-ID");
-    headers.set("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS");
-    headers.set("Vary", "Origin");
-    return new Response(response.body, {
-      status: response.status,
-      statusText: response.statusText,
-      headers,
-    });
-  };
+  const applyCorsHeaders = (request: Request, response: Response): Response =>
+    applyExactCorsHeaders(request, response, allowedOriginsSet);
 
   const handleRequest = async (request: Request): Promise<Response> => {
     const url = new URL(request.url);
@@ -603,15 +592,7 @@ export async function startReferenceServer(
 
     // CORS preflight for explicitly allowlisted origins
     if (method === "OPTIONS" && pathname.startsWith(`${USP_BASE_PATH}/`)) {
-      const origin = request.headers.get("origin");
-      const normalized = origin !== null ? normalizeOriginCandidate(origin) : null;
-      if (normalized !== null && allowedOriginsSet.has(normalized)) {
-        return applyCorsHeaders(request, new Response(null, { status: 204 }));
-      }
-      return problemResponse(403, "forbidden", {
-        title: "Origin Rejected",
-        detail: "Preflight Origin is not in the server's allowlist",
-      });
+      return handleCorsPreflight(request, allowedOriginsSet);
     }
 
     if (!pathname.startsWith(`${USP_BASE_PATH}/`) && pathname !== USP_BASE_PATH) {

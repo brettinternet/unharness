@@ -59,7 +59,8 @@ function getSessionExpansion(sessionKey: string): SessionActivityExpansion {
 function readCurrentLiveBaselineSeq(override?: number): number {
   if (override !== undefined) return override;
   const state = useAppStore.getState();
-  const backend = state.homeBackendId ? state.backends[state.homeBackendId] : undefined;
+  const activeId = state.activeBackendId ?? state.homeBackendId;
+  const backend = activeId ? state.backends[activeId] : undefined;
   if (!backend) return 0;
   return backend.threads[backend.activeSessionId]?.lastSeq ?? 0;
 }
@@ -639,9 +640,10 @@ export const ActivityLine = memo(function ActivityLine({
   const thinkingVisibility = propThinkingVisibility ?? storedThinkingVisibility;
 
   const storeSessionKey = useAppStore((state) => {
-    if (!state.homeBackendId) return undefined;
-    const activeSessionId = state.backends[state.homeBackendId]?.activeSessionId;
-    return activeSessionId ? `${state.homeBackendId}:${activeSessionId}` : undefined;
+    const activeId = state.activeBackendId ?? state.homeBackendId;
+    if (!activeId) return undefined;
+    const activeSessionId = state.backends[activeId]?.activeSessionId;
+    return activeSessionId ? `${activeId}:${activeSessionId}` : undefined;
   });
   const sessionKey = propSessionKey ?? storeSessionKey;
 
