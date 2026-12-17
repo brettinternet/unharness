@@ -132,11 +132,13 @@ log; the client reads it, strips it with `history.replaceState`, and exchanges i
 ```
 
 `POST /pair` returns `{ "device_id": "dev_01", "token": "...", "scopes": [...] }`. With
-`credential: "cookie"` (the home backend that served the client) the token arrives only as a
-persistent `HttpOnly; Secure; SameSite=Strict` cookie scoped to `Path=/usp` (default 365-day
-`Max-Age`, refreshed on `GET /info` so active devices survive browser/PWA restarts and future
-`/usp/*` path migrations while revocation remains immediate server-side) and is omitted from the
-body. Cross-origin backends, CLI tools, conformance tests,
+`credential: "cookie"` (the home backend that served the client), backends MUST validate exact
+`Origin`, `Sec-Fetch-Site: same-origin` (when present), and `Content-Type: application/json`
+**before** consuming the pairing code so cross-site requests cannot trigger login CSRF or burn a
+live code. The token arrives only as a persistent `HttpOnly; Secure; SameSite=Strict` cookie scoped
+to `Path=/usp` (default 365-day `Max-Age`, refreshed on `GET /info` so active devices survive
+browser/PWA restarts and future `/usp/*` path migrations while revocation remains immediate
+server-side) and is omitted from the body. Cross-origin backends, CLI tools, conformance tests,
 and iOS Shortcuts use `credential: "bearer"` (supported on home backends too); adding a secondary
 backend uses the same pairing link and posts to that link's origin. If the client is already paired
 with its home origin and opened with a `#pair=` fragment, it strips the fragment and asks for

@@ -1,9 +1,11 @@
 import { describe, expect, test } from "bun:test";
+import { parseRetryAfterSeconds, UspApiError } from "../lib/api";
 import { STRICT_CSP, validateStrictCsp } from "../lib/csp";
 import {
   checkHomeOriginTransport,
   consumePairingFragment,
   extractPairingCodeFromHash,
+  pairHomeBackend,
   parsePairingInput,
 } from "../lib/pairing";
 
@@ -112,6 +114,41 @@ describe("pairing fragment & transport security", () => {
 
     const rawCode = parsePairingInput("raw-code-value", "https://agent.example.test");
     expect(rawCode).toEqual({ ok: true, code: "raw-code-value" });
+  });
+
+  test("pairHomeBackend reports rate_limited and Retry-After on non-JSON proxy 429 responses", async () => {
+    const plainText429 = async () =>
+      new Response("429 Too Many Requests", {
+        status: 429,
+        headers: { "Content-Type": "text/plain", "Retry-After": "42" },
+      });
+
+    let caught: unknown;
+    try {
+      await pairHomeBackend(
+        "https://agent.example.test",
+        { code: "code-123", deviceName: "Test Phone" },
+        plainText429,
+      );
+    } catch (err) {
+      caught = err;
+    }
+
+    expect(caught).toBeInstanceOf(UspApiError);
+    if (caught instanceof UspApiError) {
+      expect(caught.status).toBe(429);
+      expect(caught.code).toBe("rate_limited");
+      expect(caught.retryAfterSeconds).toBe(42);
+      expect(caught.message).toContain("42s");
+    }
+  });
+
+  test("parseRetryAfterSeconds parses delta seconds and HTTP dates", () => {
+    expect(parseRetryAfterSeconds("30")).toBe(30);
+    expect(parseRetryAfterSeconds("0")).toBeUndefined();
+    expect(parseRetryAfterSeconds("invalid")).toBeUndefined();
+    const now = Date.UTC(2026, 11, 16, 12, 0, 0);
+    expect(parseRetryAfterSeconds("Wed, 16 Dec 2026 12:00:25 GMT", now)).toBe(25);
   });
 });
 

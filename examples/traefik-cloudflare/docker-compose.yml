@@ -51,12 +51,12 @@ services:
     labels:
       traefik.enable: "true"
 
-      # Primary router: static PWA + /usp/v1/* API & resumable SSE
-      traefik.http.routers.agent-primary.rule: "Host(`agent.${PUBLIC_DOMAIN:-example.com}`)"
+      # Primary router: static PWA + /usp/v1/* API & resumable SSE (keep /healthz local-only)
+      traefik.http.routers.agent-primary.rule: "Host(`agent.${PUBLIC_DOMAIN:-example.com}`) && !Path(`/healthz`)"
       traefik.http.routers.agent-primary.entrypoints: "web"
       traefik.http.routers.agent-primary.service: "agent-primary"
 
-      # Tighter rate limit on the only unauthenticated API endpoint (POST /usp/v1/pair)
+      # Tighter per-client-IP rate limit on the only unauthenticated API endpoint (POST /usp/v1/pair)
       traefik.http.routers.agent-primary-pair.rule: "Host(`agent.${PUBLIC_DOMAIN:-example.com}`) && Path(`/usp/v1/pair`)"
       traefik.http.routers.agent-primary-pair.entrypoints: "web"
       traefik.http.routers.agent-primary-pair.priority: "100"
@@ -65,6 +65,7 @@ services:
       traefik.http.middlewares.agent-pair-ratelimit.ratelimit.average: "5"
       traefik.http.middlewares.agent-pair-ratelimit.ratelimit.burst: "10"
       traefik.http.middlewares.agent-pair-ratelimit.ratelimit.period: "1m"
+      traefik.http.middlewares.agent-pair-ratelimit.ratelimit.sourcecriterion.ipstrategy.depth: "1"
 
       # Flush SSE text/thinking deltas promptly without proxy buffering
       traefik.http.services.agent-primary.loadbalancer.server.port: "4174"

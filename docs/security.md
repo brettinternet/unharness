@@ -78,8 +78,9 @@ Primary threats considered in design:
 - **Same-site CSRF defense (`*.ts.net`):** Because `ts.net` is on the Public Suffix List, sibling
   hosts on the same tailnet (`a.<tailnet>.ts.net` and `b.<tailnet>.ts.net`) are **same-site** and
   receive `SameSite=Strict` cookies on cross-origin requests. Backends MUST validate exact `Origin`
-  (and `Sec-Fetch-Site: same-origin` when present) on all cookie-authenticated requests, failing
-  closed on mismatch or when a mutating cookie-auth request omits `Origin`.
+  (and `Sec-Fetch-Site: same-origin` when present) on all cookie-authenticated requests—and on
+  `POST /usp/v1/pair` when `credential: "cookie"` (plus `Content-Type: application/json`, before
+  consuming the code)—failing closed on mismatch or when a mutating request omits `Origin`.
 - **No tokens in URLs—ever:** Native browser `EventSource` cannot set custom `Authorization`
   headers, which tempts implementations into `?token=...` query strings (leaking into reverse proxy
   logs, referrer headers, and browser history). Unharness uses **`fetch()`-based `ReadableStream`

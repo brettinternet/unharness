@@ -42,6 +42,7 @@ import {
   randomBase64Url,
   sha256Hex,
   UspSessionHub,
+  validateCookieOrigin,
 } from "@unharness/protocol/server";
 import { type ScenarioName, seedScenario } from "./scenarios";
 import { REFERENCE_COMMANDS, ReferenceSimulator } from "./simulator";
@@ -556,6 +557,22 @@ export async function startReferenceServer(
         });
       }
       const req = parsed.data;
+      if (req.credential === "cookie") {
+        const originCheck = validateCookieOrigin(request, getAllowedOrigins());
+        if (!originCheck.ok) {
+          return problemResponse(403, "forbidden", {
+            title: originCheck.problem.title,
+            detail: originCheck.problem.detail,
+          });
+        }
+        const contentType = request.headers.get("content-type")?.trim().toLowerCase() ?? "";
+        if (!contentType.startsWith("application/json")) {
+          return problemResponse(400, "invalid_request", {
+            title: "Invalid Content-Type",
+            detail: "Cookie pairing requires Content-Type: application/json",
+          });
+        }
+      }
       const nowMs = now();
       const consumed = await store.consumePairingCode(req.code, nowMs);
       if (consumed === null) {

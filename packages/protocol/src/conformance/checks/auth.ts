@@ -224,9 +224,34 @@ export async function runAuthSecurityChecks(ctx: ConformanceContext): Promise<vo
         );
       }
 
+      // Cookie POST /pair enforces Origin / Sec-Fetch-Site before consuming the pairing code.
+      const crossOriginPairRes = await fetch(ctx.apiUrl("/pair"), {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Origin: "https://sibling-host.example.ts.net",
+          "Sec-Fetch-Site": "same-site",
+        },
+        body: JSON.stringify({
+          code: cookieCode,
+          device_name: "Cross-Origin Cookie Attempt",
+          credential: "cookie",
+        }),
+      });
+      await assertProblem(
+        crossOriginPairRes,
+        403,
+        "forbidden",
+        "Cookie POST /pair cross-origin login CSRF",
+      );
+
       const pairRes = await fetch(ctx.apiUrl("/pair"), {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          Origin: ctx.secureOrigin,
+          "Sec-Fetch-Site": "same-origin",
+        },
         body: JSON.stringify({
           code: cookieCode,
           device_name: "Conformance Cookie Device",

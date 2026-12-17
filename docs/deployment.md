@@ -80,13 +80,16 @@ Three Traefik settings matter most:
   the backend sees `X-Forwarded-Proto: https` and sets `Secure` cookies.
 - **Unbuffered SSE streaming:** set `responseforwarding.flushinterval: 100ms` so token deltas and
   `: ping` keepalives flush immediately.
-- **Rate-limit `POST /usp/v1/pair`:** the only unauthenticated `/usp/v1/*` route (all others fail
-  closed with `401`). Attach a priority-100 router per member host:
+- **Rate-limit `POST /usp/v1/pair` per client IP:** the only unauthenticated `/usp/v1/*` route (all
+  others fail closed with `401`). Attach a priority-100 router per member host and configure
+  `sourceCriterion.ipStrategy` (`excludedIPs` for mixed tunnel + direct LAN traffic, or `depth: 1`
+  behind Cloudflare Tunnel alone) so all internet clients do not share a single `cloudflared`
+  bucket. Exclude `/healthz` from the public router so only local container healthchecks reach it:
 
 ```yaml
 labels:
     traefik.enable: "true"
-    traefik.http.routers.agent.rule: Host(`agent.example.com`)
+    traefik.http.routers.agent.rule: Host(`agent.example.com`) && !Path(`/healthz`)
     traefik.http.routers.agent.entrypoints: websecure
     traefik.http.routers.agent.service: agent
     traefik.http.routers.agent-pair.rule: Host(`agent.example.com`) && Path(`/usp/v1/pair`)
@@ -97,6 +100,7 @@ labels:
     traefik.http.middlewares.agent-pair-ratelimit.ratelimit.average: "5"
     traefik.http.middlewares.agent-pair-ratelimit.ratelimit.burst: "10"
     traefik.http.middlewares.agent-pair-ratelimit.ratelimit.period: 1m
+    traefik.http.middlewares.agent-pair-ratelimit.ratelimit.sourcecriterion.ipstrategy.excludedips: "${DOCKER_SUBNET}"
     traefik.http.services.agent.loadbalancer.server.port: "4174"
     traefik.http.services.agent.loadbalancer.responseforwarding.flushinterval: 100ms
 ```

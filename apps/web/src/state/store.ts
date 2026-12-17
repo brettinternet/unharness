@@ -100,6 +100,7 @@ export interface AppStoreState {
   pairConfirmationOpen: boolean;
   pairBusy: boolean;
   pairError: string | null;
+  pairRetryAfterUntil: number | null;
   unpairBusy: boolean;
   unpairError: string | null;
   liveAnnouncement: string;
@@ -164,6 +165,7 @@ export interface AppStoreState {
   setPendingPair: (code: string | null, requireConfirmation?: boolean) => void;
   setPairBusy: (busy: boolean) => void;
   setPairError: (message: string | null) => void;
+  setPairRetryAfterUntil: (untilMs: number | null) => void;
   setUnpairBusy: (busy: boolean) => void;
   setUnpairError: (message: string | null) => void;
   setRoute: (route: AppRoute) => void;
@@ -186,6 +188,7 @@ const INITIAL_STATE = {
   pairConfirmationOpen: false,
   pairBusy: false,
   pairError: null as string | null,
+  pairRetryAfterUntil: null as number | null,
   unpairBusy: false,
   unpairError: null as string | null,
   liveAnnouncement: "",
@@ -751,6 +754,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
 
   setPairBusy: (pairBusy) => set({ pairBusy }),
   setPairError: (pairError) => set({ pairError }),
+  setPairRetryAfterUntil: (pairRetryAfterUntil) => set({ pairRetryAfterUntil }),
   setUnpairBusy: (unpairBusy) => set({ unpairBusy }),
   setUnpairError: (unpairError) => set({ unpairError }),
   setRoute: (route) => set({ route }),

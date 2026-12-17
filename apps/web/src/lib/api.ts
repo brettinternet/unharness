@@ -23,14 +23,45 @@ export class UspApiError extends Error {
   readonly status: number;
   readonly code: string;
   readonly problem?: ProblemDetails;
+  readonly retryAfterSeconds?: number;
 
-  constructor(status: number, code: string, message: string, problem?: ProblemDetails) {
+  constructor(
+    status: number,
+    code: string,
+    message: string,
+    problem?: ProblemDetails,
+    retryAfterSeconds?: number,
+  ) {
     super(message);
     this.name = "UspApiError";
     this.status = status;
     this.code = code;
     this.problem = problem;
+    this.retryAfterSeconds = retryAfterSeconds;
   }
+}
+
+/** Parse an HTTP `Retry-After` header (delta-seconds or HTTP-date) into positive seconds. */
+export function parseRetryAfterSeconds(
+  header: string | null,
+  nowMs: number = Date.now(),
+): number | undefined {
+  if (!header) return undefined;
+  const trimmed = header.trim();
+  if (trimmed.length === 0) return undefined;
+
+  if (/^\d+$/.test(trimmed)) {
+    const seconds = Number(trimmed);
+    return Number.isFinite(seconds) && seconds > 0 ? Math.min(seconds, 3600) : undefined;
+  }
+
+  const parsedDateMs = Date.parse(trimmed);
+  if (Number.isFinite(parsedDateMs)) {
+    const deltaSeconds = Math.ceil((parsedDateMs - nowMs) / 1000);
+    return deltaSeconds > 0 ? Math.min(deltaSeconds, 3600) : undefined;
+  }
+
+  return undefined;
 }
 
 export function buildHomeEndpoint(origin: string, path: string): string {

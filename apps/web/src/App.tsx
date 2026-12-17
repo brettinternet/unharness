@@ -33,6 +33,7 @@ export function App() {
   const pairConfirmationOpen = useAppStore((s) => s.pairConfirmationOpen);
   const pairBusy = useAppStore((s) => s.pairBusy);
   const pairError = useAppStore((s) => s.pairError);
+  const pairRetryAfterUntil = useAppStore((s) => s.pairRetryAfterUntil);
   const unpairBusy = useAppStore((s) => s.unpairBusy);
   const unpairError = useAppStore((s) => s.unpairError);
 
@@ -42,8 +43,10 @@ export function App() {
   const exchangePairingCode = useCallback(async (code: string) => {
     const origin = window.location.origin;
     const store = useAppStore.getState();
+    if (store.pairBusy) return;
     store.setPairBusy(true);
     store.setPairError(null);
+    store.setPairRetryAfterUntil(null);
 
     try {
       const { detectDeviceName, pairHomeBackend } = await import("./lib/pairing");
@@ -77,9 +80,14 @@ export function App() {
     } catch (err) {
       const message =
         err instanceof UspApiError || err instanceof Error ? err.message : "Pairing failed";
-      useAppStore.getState().setPairError(message);
-      if (useAppStore.getState().homeBackendId === null) {
-        useAppStore.getState().setPhase("unpaired");
+      const nextStore = useAppStore.getState();
+      nextStore.setPairError(message);
+      if (err instanceof UspApiError && (err.status === 429 || err.code === "rate_limited")) {
+        const waitSeconds = err.retryAfterSeconds ?? 15;
+        nextStore.setPairRetryAfterUntil(Date.now() + waitSeconds * 1000);
+      }
+      if (nextStore.homeBackendId === null) {
+        nextStore.setPhase("unpaired");
       }
     } finally {
       useAppStore.getState().setPairBusy(false);
@@ -397,7 +405,12 @@ export function App() {
   if (phase === "unpaired") {
     return (
       <Suspense fallback={null}>
-        <PairingScreen busy={pairBusy} error={pairError} onSubmitPairing={handleManualPair} />
+        <PairingScreen
+          busy={pairBusy}
+          error={pairError}
+          retryAfterUntil={pairRetryAfterUntil}
+          onSubmitPairing={handleManualPair}
+        />
       </Suspense>
     );
   }

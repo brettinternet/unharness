@@ -226,10 +226,30 @@ describe("reference-server auth, pairing, CLI, and SQLite persistence", () => {
     expect(forbiddenApprove.status).toBe(403);
 
     // Cookie credential omits token from body and enforces exact Origin validation
+    // including on POST /pair itself (without consuming the pairing code on rejection).
     const cookieLink = await handle.mintPairingCode();
+    const badCookiePairRes = await fetch(`${handle.url}${USP_BASE_PATH}/pair`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Origin: "https://sibling.example.ts.net",
+        "Sec-Fetch-Site": "same-site",
+      },
+      body: JSON.stringify({
+        code: cookieLink.code,
+        device_name: "Home PWA",
+        credential: "cookie",
+      }),
+    });
+    expect(badCookiePairRes.status).toBe(403);
+
     const cookiePairRes = await fetch(`${handle.url}${USP_BASE_PATH}/pair`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        Origin: handle.url,
+        "Sec-Fetch-Site": "same-origin",
+      },
       body: JSON.stringify({
         code: cookieLink.code,
         device_name: "Home PWA",

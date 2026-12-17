@@ -1,17 +1,51 @@
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useState } from "react";
 
 export interface PairingScreenProps {
   busy: boolean;
   error: string | null;
+  retryAfterUntil?: number | null;
   onSubmitPairing: (rawInput: string) => void;
 }
 
-export function PairingScreen({ busy, error, onSubmitPairing }: PairingScreenProps) {
+function remainingCooldownSeconds(
+  retryAfterUntil: number | null | undefined,
+  nowMs: number,
+): number {
+  if (!retryAfterUntil || retryAfterUntil <= nowMs) return 0;
+  return Math.max(0, Math.ceil((retryAfterUntil - nowMs) / 1000));
+}
+
+export function PairingScreen({
+  busy,
+  error,
+  retryAfterUntil = null,
+  onSubmitPairing,
+}: PairingScreenProps) {
   const [input, setInput] = useState("");
+  const [cooldownSeconds, setCooldownSeconds] = useState(() =>
+    remainingCooldownSeconds(retryAfterUntil, Date.now()),
+  );
+
+  useEffect(() => {
+    const next = remainingCooldownSeconds(retryAfterUntil, Date.now());
+    setCooldownSeconds(next);
+    if (next <= 0) return;
+
+    const timer = window.setInterval(() => {
+      const remaining = remainingCooldownSeconds(retryAfterUntil, Date.now());
+      setCooldownSeconds(remaining);
+      if (remaining <= 0) {
+        window.clearInterval(timer);
+      }
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [retryAfterUntil]);
+
+  const throttled = cooldownSeconds > 0;
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy) return;
+    if (busy || throttled) return;
     onSubmitPairing(input);
   }
 
@@ -31,6 +65,8 @@ export function PairingScreen({ busy, error, onSubmitPairing }: PairingScreenPro
             type="text"
             name="pairing"
             autoComplete="off"
+            autoCorrect="off"
+            autoCapitalize="off"
             spellCheck={false}
             aria-label="Pairing link or code"
             placeholder="Pairing link or code"
@@ -46,10 +82,10 @@ export function PairingScreen({ busy, error, onSubmitPairing }: PairingScreenPro
           ) : null}
           <button
             type="submit"
-            disabled={busy || input.trim().length === 0}
+            disabled={busy || throttled || input.trim().length === 0}
             className="touch-target state-transition rounded-xl bg-[var(--accent)] px-4 text-base font-medium text-[var(--accent-fg)] hover:bg-[var(--accent-hover)] disabled:opacity-40"
           >
-            {busy ? "Pairing…" : "Pair"}
+            {busy ? "Pairing…" : throttled ? `Wait ${cooldownSeconds}s` : "Pair"}
           </button>
         </form>
       </div>

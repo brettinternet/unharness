@@ -48,11 +48,11 @@ services:
       # - "../../apps/web/dist:/srv/unharness-web:ro"
     labels:
       traefik.enable: "true"
-      # Primary router: static Unharness PWA + /usp/v1/* API & resumable SSE
-      traefik.http.routers.agent.rule: Host(`agent.${PUBLIC_DOMAIN:-example.com}`)
+      # Primary router: static Unharness PWA + /usp/v1/* API & resumable SSE (keep /healthz local-only)
+      traefik.http.routers.agent.rule: Host(`agent.${PUBLIC_DOMAIN:-example.com}`) && !Path(`/healthz`)
       traefik.http.routers.agent.entrypoints: websecure
       traefik.http.routers.agent.service: agent
-      # Tighter rate limit on the only unauthenticated API endpoint (POST /usp/v1/pair)
+      # Tighter per-client-IP rate limit on the only unauthenticated API endpoint (POST /usp/v1/pair)
       traefik.http.routers.agent-pair.rule: Host(`agent.${PUBLIC_DOMAIN:-example.com}`) && Path(`/usp/v1/pair`)
       traefik.http.routers.agent-pair.entrypoints: websecure
       traefik.http.routers.agent-pair.priority: "100"
@@ -61,6 +61,7 @@ services:
       traefik.http.middlewares.agent-pair-ratelimit.ratelimit.average: "5"
       traefik.http.middlewares.agent-pair-ratelimit.ratelimit.burst: "10"
       traefik.http.middlewares.agent-pair-ratelimit.ratelimit.period: 1m
+      traefik.http.middlewares.agent-pair-ratelimit.ratelimit.sourcecriterion.ipstrategy.excludedips: "${DOCKER_SUBNET:-172.16.0.0/12}"
       # Flush SSE token deltas promptly without proxy buffering
       traefik.http.services.agent.loadbalancer.server.port: "4174"
       traefik.http.services.agent.loadbalancer.responseforwarding.flushinterval: 100ms
