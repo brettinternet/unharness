@@ -6,7 +6,7 @@ priority: low
 labels: [protocol, security, pwa]
 related: [UNH-67]
 created: 2026-12-16T16:13:57Z
-updated: 2026-12-16T22:35:26Z
+updated: 2026-12-17T18:45:09Z
 ---
 
 Future Tier 3 extensibility option (explicitly deferred per `docs/security.md` ยง5 until read-only `card` artifacts in UNH-54 and interactive revision-bound declarative surfaces in UNH-67 prove insufficient for bespoke interactive visual widgets).
@@ -27,3 +27,7 @@ Future Tier 3 extensibility option (explicitly deferred per `docs/security.md` ย
 - [ ] Every checked acceptance criterion has --evidence naming the verification command and its result
 - [ ] No test was deleted, skipped, or weakened
 - [ ] User-visible behavior or protocol changes are reflected in README.md or docs/ in the same change
+
+## Notes
+
+MCP Apps is now a Final extension (SEP-1865, https://modelcontextprotocol.io/seps/1865-mcp-apps-interactive-user-interfaces-for-mcp): `ui://` resources of type `text/html;profile=mcp-app`, rendered in a sandboxed iframe that talks to the host over MCP JSON-RPC. When this is picked up, implement that host contract on the sandbox origin instead of a bespoke `postMessage` protocol.

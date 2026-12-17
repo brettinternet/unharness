@@ -6,7 +6,7 @@ priority: low
 labels: [protocol, security, voice, ux]
 related: [UNH-68, UNH-16]
 created: 2026-12-17T18:05:08Z
-updated: 2026-12-17T18:15:31Z
+updated: 2026-12-17T18:45:09Z
 ---
 
 Design a provider-agnostic **Live Voice** architecture for Unharness where a fast, full-duplex realtime voice model acts as the conversational front stage and delegates memory, tools, artifacts, and durable work to the backend's durable agent—similar to `pi-live-codex`, while preserving Unharness's thin client, security invariants, and existing review-first `voice_stt` dictation.
@@ -54,3 +54,11 @@ The Unharness client must never hold voice-model API keys, prompts, or provider-
 - [ ] Every checked acceptance criterion has --evidence naming the verification command and its result
 - [ ] No test was deleted, skipped, or weakened
 - [ ] User-visible behavior or protocol changes are reflected in README.md or docs/ in the same change
+
+## Notes
+
+Spike inputs (checked 2026-12-17; confirm each on current hardware):
+
+- Installed web apps on iOS lose audio once backgrounded or screen-locked (long-standing, https://bugs.webkit.org/show_bug.cgi?id=198277), and WebKit mutes `getUserMedia` capture when the page is not visible. Only a native `AVAudioSession` background mode survives lock, so expect a call to need Screen Wake Lock for its whole duration. Record the measured lock and background behavior as the go/no-go input for UNH-16 and for the hands-free sheet in UNH-75.
+- `navigator.audioSession.type = "play-and-record"` controls routing and ducking in the foreground. Secondary reports describe an installed-web-app audio regression in iOS 26.0, partly fixed in 26.1 and 26.2, so test both a Safari tab and the Home Screen app.
+- GPT-Live sideband (https://developers.openai.com/api/docs/guides/voice-server-controls): attaching replays only the preceding 3 seconds, so attach right after `POST /v1/live/sessions` and deduplicate by `event_id`. `session.thinking.append` is the quiet channel and `session.commentary.append` the speakable one. Startup settings (frontend model, audio configuration) stay fixed for the session.
