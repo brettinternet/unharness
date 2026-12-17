@@ -39,6 +39,7 @@ import {
   type SessionEventLog,
   type UspSessionHub,
 } from "@unharness/protocol/server";
+import { computeModelFallbackOptions } from "./session-options";
 import type { ApprovalExecutionModel, ReferenceStore } from "./store";
 
 const utf8Encoder = new TextEncoder();
@@ -1563,6 +1564,24 @@ export class ReferenceSimulator {
     await this.sleepForRun(control, stepMs);
     if (control.stopped) {
       return;
+    }
+
+    if (lower.includes("fallback")) {
+      const currentOptions = session.getSessionOptions();
+      if (currentOptions !== undefined) {
+        const fallback = computeModelFallbackOptions(currentOptions);
+        if (fallback !== null) {
+          session.setSessionOptions(fallback.options, {
+            changed_by: "backend",
+            reason: fallback.reason,
+          });
+          this.store.updateSessionOptions(session.id, fallback.values);
+        }
+      }
+      await this.sleepForRun(control, stepMs);
+      if (control.stopped) {
+        return;
+      }
     }
 
     // Handle paused-run approval model when requested via prompt keyword

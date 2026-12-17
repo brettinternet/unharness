@@ -20,6 +20,8 @@ import {
   RetryWaitRequestSchema,
   SearchRequestSchema,
   SendMessageRequestSchema,
+  type SessionCapabilitiesOverride,
+  SetSessionOptionRequestSchema,
   StopRequestSchema,
   UpdateSessionRequestSchema,
   USP_BASE_PATH,
@@ -58,6 +60,11 @@ import {
   type ScenarioName,
   seedScenario,
 } from "./scenarios";
+import {
+  applySessionOptionUpdate,
+  buildMultiAgentSessionOptions,
+  extractSessionOptionValues,
+} from "./session-options";
 import { REFERENCE_COMMANDS, ReferenceSimulator } from "./simulator";
 import { InvalidSearchCursorError, ReferenceStore } from "./store";
 
@@ -110,6 +117,7 @@ export interface ReferenceServerCapabilitiesOverride {
   create_session?: boolean | CreateSessionCapability;
   rename_session?: boolean;
   archive_session?: boolean;
+  session_options?: boolean;
   wait_status?: boolean;
   plans?: boolean;
   steer?: boolean;
@@ -327,6 +335,8 @@ export async function startReferenceServer(
         : true;
   const renameSessionCap = options.capabilities?.rename_session ?? true;
   const archiveSessionCap = options.capabilities?.archive_session ?? true;
+  const sessionOptionsCap =
+    options.capabilities?.session_options ?? options.scenario === "multi-agent";
 
   let scenarioClockMs: number | null = null;
   const now = (): number => scenarioClockMs ?? Date.now();
@@ -493,6 +503,10 @@ export async function startReferenceServer(
     simulator.setRehydrating(true);
     try {
       for (const row of existingSessions) {
+        const sessionOptions =
+          sessionOptionsCap && row.capabilities?.session_options !== false
+            ? buildMultiAgentSessionOptions(row.options)
+            : undefined;
         const log = hub.createSession({
           id: row.id,
           title: row.title,
@@ -503,6 +517,7 @@ export async function startReferenceServer(
           context: row.context,
           capabilities: row.capabilities,
           commands: row.commands,
+          sessionOptions,
           epoch: row.epoch,
         });
         const storedEvents = store.listEvents(row.id);
@@ -709,6 +724,7 @@ export async function startReferenceServer(
           create_session: createSessionCap,
           rename_session: renameSessionCap,
           archive_session: archiveSessionCap,
+          session_options: sessionOptionsCap,
           wait_status: options.capabilities?.wait_status ?? true,
           plans: options.capabilities?.plans ?? true,
           steer: options.capabilities?.steer ?? true,
@@ -1022,6 +1038,11 @@ export async function startReferenceServer(
             selectedAgent && selectedAgent.id in MULTI_AGENT_PROFILES
               ? MULTI_AGENT_PROFILES[selectedAgent.id as keyof typeof MULTI_AGENT_PROFILES]
               : undefined;
+          const profileCaps: SessionCapabilitiesOverride | undefined = profile?.capabilities;
+          const initialSessionOptions =
+            sessionOptionsCap && profileCaps?.session_options !== false
+              ? buildMultiAgentSessionOptions(req.options)
+              : undefined;
           const log = hub.createSession({
             id: sessionId,
             title,
@@ -1029,6 +1050,7 @@ export async function startReferenceServer(
             context: selectedContextEntries,
             capabilities: profile?.capabilities,
             commands: profile?.commands,
+            sessionOptions: initialSessionOptions,
           });
           const summary = log.getSummary();
           store.saveSession({
@@ -1042,7 +1064,10 @@ export async function startReferenceServer(
             context: summary.context,
             capabilities: summary.capabilities,
             commands: summary.commands,
-            options: req.options,
+            options:
+              initialSessionOptions !== undefined
+                ? extractSessionOptionValues(initialSessionOptions)
+                : req.options,
             epoch: summary.epoch,
             last_seq: summary.last_seq,
             read_seq: summary.read_seq,
@@ -1501,14 +1526,102 @@ export async function startReferenceServer(
       return new Response(null, { status: 204 });
     }
 
-    // Session-scoped routes: /sessions/:id/{events,history,search,messages,read,stop,retry,archive,restore}
+    // PUT /usp/v1/sessions/:id/options/:option_id (send scope)
+    const setOptionMatch = /^\/sessions\/([^/]+)\/options\/([^/]+)$/.exec(subPath);
+    if (method === "PUT" && setOptionMatch?.[1] !== undefined && setOptionMatch[2] !== undefined) {
+      const auth = await registry.authenticateRequest(request, {
+        requiredScope: "send",
+        allowedOrigins: getAllowedOrigins(),
+      });
+      if (!auth.ok) {
+        return auth.response();
+      }
+      if (!sessionOptionsCap) {
+        return problemResponse(501, "capability_unsupported", {
+          title: "Capability Unsupported",
+          detail: "Session options are not enabled on this backend",
+        });
+      }
+      const sessionId = decodeURIComponent(setOptionMatch[1]);
+      const optionId = decodeURIComponent(setOptionMatch[2]);
+      const session = hub.getSession(sessionId);
+      if (session === null) {
+        return problemResponse(404, "not_found", {
+          detail: `Session "${sessionId}" not found`,
+        });
+      }
+      if (session.getCapabilities()?.session_options === false) {
+        return problemResponse(501, "capability_unsupported", {
+          title: "Capability Unsupported",
+          detail: `Session "${sessionId}" does not support session options`,
+        });
+      }
+      const body = await readBoundedJsonBody(request, 16 * 1024);
+      if (!body.ok) {
+        return body.response;
+      }
+      const parsed = SetSessionOptionRequestSchema.safeParse(body.data);
+      if (!parsed.success) {
+        return problemResponse(400, "invalid_request", {
+          title: "Invalid Option Request",
+          detail: parsed.error.issues[0]?.message ?? "Request body failed schema validation",
+        });
+      }
+      const currentOptions = session.getSessionOptions() ?? [];
+      const updated = applySessionOptionUpdate(
+        currentOptions,
+        optionId,
+        parsed.data.value,
+        session.getActiveRuns().length > 0,
+      );
+      if (!updated.ok) {
+        return problemResponse(updated.status, updated.code, {
+          title: updated.title,
+          detail: updated.detail,
+        });
+      }
+      const nextOptions = session.setSessionOptions(updated.options, { changed_by: "user" });
+      store.updateSessionOptions(session.id, updated.values);
+      return jsonResponse({ options: nextOptions }, 200);
+    }
+
+    // Session-scoped routes: /sessions/:id/{events,history,search,messages,read,stop,retry,archive,restore,options}
     const sessionMatch =
-      /^\/sessions\/([^/]+)\/(events|history|search|messages|read|stop|retry|archive|restore)$/.exec(
+      /^\/sessions\/([^/]+)\/(events|history|search|messages|read|stop|retry|archive|restore|options)$/.exec(
         subPath,
       );
     if (sessionMatch?.[1] !== undefined && sessionMatch[2] !== undefined) {
       const sessionId = decodeURIComponent(sessionMatch[1]);
       const action = sessionMatch[2];
+
+      if (method === "GET" && action === "options") {
+        const auth = await registry.authenticateRequest(request, {
+          requiredScope: "read",
+          allowedOrigins: getAllowedOrigins(),
+        });
+        if (!auth.ok) {
+          return auth.response();
+        }
+        if (!sessionOptionsCap) {
+          return problemResponse(501, "capability_unsupported", {
+            title: "Capability Unsupported",
+            detail: "Session options are not enabled on this backend",
+          });
+        }
+        const session = hub.getSession(sessionId);
+        if (session === null) {
+          return problemResponse(404, "not_found", {
+            detail: `Session "${sessionId}" not found`,
+          });
+        }
+        if (session.getCapabilities()?.session_options === false) {
+          return problemResponse(501, "capability_unsupported", {
+            title: "Capability Unsupported",
+            detail: `Session "${sessionId}" does not support session options`,
+          });
+        }
+        return jsonResponse({ options: session.getSessionOptions() ?? [] }, 200);
+      }
 
       if (method === "POST" && action === "archive") {
         const auth = await registry.authenticateRequest(request, {

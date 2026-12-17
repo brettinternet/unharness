@@ -1,6 +1,11 @@
-import type { SearchMatch } from "@unharness/protocol";
+import type { SearchMatch, SessionOption, SessionOptionValue } from "@unharness/protocol";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useFocusTrap } from "../lib/a11y";
+import {
+  filterOptionSearchEntries,
+  formatOptionsButtonSummary,
+  type PaletteOptionEntry,
+} from "../lib/session-options";
 import {
   filterSessions,
   formatSessionContext,
@@ -10,7 +15,7 @@ import {
 } from "../lib/sessions";
 import { formatFullTimestamp } from "../lib/thread-ergonomics";
 import { isCoarsePointerDevice } from "../lib/touch-feedback";
-import { LayersIcon, PlusIcon, SearchIcon, SettingsIcon } from "./Icons";
+import { LayersIcon, PlusIcon, SearchIcon, SettingsIcon, SlidersIcon } from "./Icons";
 import { SessionStateMark } from "./SessionStateMark";
 
 const PALETTE_SEARCH_DEBOUNCE_MS = 160;
@@ -34,6 +39,11 @@ export interface SessionPaletteProps {
   canCreateSession?: boolean;
   createDisabled?: boolean;
   onCreateSession?: () => void;
+  sessionOptions?: readonly SessionOption[];
+  isRunActive?: boolean;
+  canSend?: boolean;
+  onOpenSessionOptions?: () => void;
+  onChangeSessionOption?: (optionId: string, value: SessionOptionValue) => void;
   artifactCount?: number;
   linkCount?: number;
   canSearchBackend?: boolean;
@@ -48,7 +58,7 @@ export interface SessionPaletteProps {
 
 interface PaletteActionItem {
   readonly kind: "action";
-  readonly id: "new_session" | "artifacts" | "search" | "settings";
+  readonly id: "new_session" | "session_options" | "artifacts" | "search" | "settings";
   readonly label: string;
   readonly badge?: string;
   readonly disabled?: boolean;
@@ -66,7 +76,11 @@ interface PaletteSearchMatchItem {
   readonly match: SearchMatch;
 }
 
-type PaletteEntry = PaletteSessionItem | PaletteActionItem | PaletteSearchMatchItem;
+type PaletteEntry =
+  | PaletteSessionItem
+  | PaletteActionItem
+  | PaletteOptionEntry
+  | PaletteSearchMatchItem;
 
 export function SessionPalette({
   open,
@@ -77,6 +91,11 @@ export function SessionPalette({
   canCreateSession = false,
   createDisabled = false,
   onCreateSession,
+  sessionOptions = [],
+  isRunActive = false,
+  canSend = true,
+  onOpenSessionOptions,
+  onChangeSessionOption,
   artifactCount = 0,
   linkCount = 0,
   canSearchBackend = false,
@@ -168,6 +187,16 @@ export function SessionPalette({
         run: onCreateSession,
       });
     }
+    if (sessionOptions.length > 0 && onOpenSessionOptions) {
+      actions.push({
+        kind: "action",
+        id: "session_options",
+        label: "Session options",
+        badge: formatOptionsButtonSummary(sessionOptions),
+        testId: "palette-session-options-button",
+        run: onOpenSessionOptions,
+      });
+    }
     const indexCount = artifactCount + linkCount;
     if (indexCount > 0 && onOpenArtifactIndex) {
       const label =
@@ -210,6 +239,17 @@ export function SessionPalette({
       }
     }
 
+    if (q && sessionOptions.length > 0 && onChangeSessionOption) {
+      for (const optEntry of filterOptionSearchEntries(
+        sessionOptions,
+        query,
+        isRunActive,
+        canSend,
+      )) {
+        list.push(optEntry);
+      }
+    }
+
     if (canSearchBackend && q.length > 0) {
       for (const match of searchMatches) {
         list.push({ kind: "search_match", match });
@@ -221,17 +261,22 @@ export function SessionPalette({
     artifactCount,
     canCreateSession,
     canSearchBackend,
+    canSend,
     createDisabled,
     hasMultipleSessions,
+    isRunActive,
     linkCount,
+    onChangeSessionOption,
     onCreateSession,
     onOpenArtifactIndex,
     onOpenSearch,
+    onOpenSessionOptions,
     onOpenSettings,
     ordered.allIncludingArchived,
     ordered.archived.length,
     query,
     searchMatches,
+    sessionOptions,
   ]);
 
   useEffect(() => {
@@ -265,12 +310,14 @@ export function SessionPalette({
   const commitSelection = (index: number) => {
     const target = entries[index];
     if (!target) return;
-    if (target.kind === "action" && target.disabled) return;
+    if ((target.kind === "action" || target.kind === "option") && target.disabled) return;
     onClose();
     if (target.kind === "session") {
       onSelect(target.item.session.id);
     } else if (target.kind === "search_match") {
       onSelectSearchMatch?.(target.match);
+    } else if (target.kind === "option") {
+      onChangeSessionOption?.(target.optionId, target.value);
     } else {
       target.run();
     }
@@ -455,6 +502,37 @@ export function SessionPalette({
                 );
               }
 
+              if (entry.kind === "option") {
+                const firstOptionGroup = idx > 0 && entries[idx - 1]?.kind !== "option";
+                return (
+                  <button
+                    key={entry.key}
+                    type="button"
+                    role="option"
+                    aria-selected={isSelected}
+                    disabled={entry.disabled}
+                    data-testid={entry.testId}
+                    onMouseEnter={() => setSelectedIndex(idx)}
+                    onClick={() => commitSelection(idx)}
+                    className={`touch-target state-transition flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm font-medium disabled:opacity-40 ${
+                      firstOptionGroup ? "mt-1 border-t border-[var(--border-subtle)] pt-2" : ""
+                    } ${
+                      isSelected
+                        ? "bg-[var(--surface-subtle)] text-[var(--text-primary)]"
+                        : "text-[var(--text-secondary)]"
+                    }`}
+                  >
+                    <SlidersIcon size={15} className="shrink-0 opacity-75" />
+                    <span className="flex-1 truncate">
+                      {entry.optionLabel}: {entry.valueLabel}
+                    </span>
+                    {entry.active ? (
+                      <span className="text-xs font-medium text-[var(--accent)]">Current</span>
+                    ) : null}
+                  </button>
+                );
+              }
+
               const firstActionAfterSessions = idx > 0 && entries[idx - 1]?.kind === "session";
               return (
                 <button
@@ -478,6 +556,8 @@ export function SessionPalette({
                 >
                   {entry.id === "new_session" ? (
                     <PlusIcon size={16} />
+                  ) : entry.id === "session_options" ? (
+                    <SlidersIcon size={16} />
                   ) : entry.id === "artifacts" ? (
                     <LayersIcon size={16} />
                   ) : entry.id === "search" ? (

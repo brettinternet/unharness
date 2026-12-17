@@ -4,6 +4,8 @@ import {
   type MessageFeedbackRequest,
   type QuestionRequest,
   type SearchMatch,
+  type SessionOption,
+  type SessionOptionValue,
   type SessionSummary,
 } from "@unharness/protocol";
 import {
@@ -22,6 +24,7 @@ import { useAnimatedPresence } from "../lib/motion";
 import { NoticeManager } from "../lib/notices";
 import { type AppRoute, getRouteSessionId, navigateAppRoute } from "../lib/router";
 import { resolveCreateSessionSpec, resolveSessionCapabilities } from "../lib/session-capabilities";
+import { applyOptimisticOptionValue } from "../lib/session-options";
 import {
   computeSessionMetadataVisibility,
   countNeedsYouBySession,
@@ -146,6 +149,12 @@ export function Shell({
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(
     () => readStoredSidebarOpen() ?? hasMultipleSessions,
   );
+  const [optionsOpen, setOptionsOpen] = useState(false);
+  const seenOptionsUpdateIdRef = useRef<number>(0);
+  const pendingLocalOptionPutRef = useRef<{
+    sessionId: string;
+    expiresAt: number;
+  } | null>(null);
   const [clearedThroughSeq, setClearedThroughSeqState] = useState<number>(() =>
     getClearedThroughSeq(backend.backendId, sessionId),
   );
@@ -157,6 +166,7 @@ export function Shell({
   // Sync local `/clear` fold watermark when switching backend or session.
   useEffect(() => {
     setClearedThroughSeqState(getClearedThroughSeq(backend.backendId, sessionId));
+    setOptionsOpen(false);
   }, [backend.backendId, sessionId]);
 
   // Sidebar opens itself the moment a second session appears unless the user saved an explicit choice.
@@ -851,6 +861,108 @@ export function Shell({
     ],
   );
 
+  const activeSessionOptions: readonly SessionOption[] = activeSessionCaps.sessionOptions
+    ? (activeThread?.options ?? [])
+    : [];
+
+  // Populate session options on demand when supported and not yet received via snapshot.
+  useEffect(() => {
+    if (
+      !activeSessionCaps.sessionOptions ||
+      activeThread?.options !== undefined ||
+      backend.connectionState === "unreachable"
+    ) {
+      return;
+    }
+    let canceled = false;
+    void import("../lib/session-actions")
+      .then(({ fetchSessionOptions }) => fetchSessionOptions(backend.origin, sessionId))
+      .then((res) => {
+        if (canceled) return;
+        useAppStore.getState().setSessionOptions(backend.backendId, sessionId, res.options, true);
+      })
+      .catch(() => {
+        // Non-fatal: snapshot/SSE remains authoritative when available.
+      });
+    return () => {
+      canceled = true;
+    };
+  }, [
+    activeSessionCaps.sessionOptions,
+    activeThread?.options,
+    backend.backendId,
+    backend.connectionState,
+    backend.origin,
+    sessionId,
+  ]);
+
+  // Surface a quiet notice when the backend or another device changes session options.
+  useEffect(() => {
+    const update = activeThread?.lastOptionsUpdate;
+    if (!update || update.id <= seenOptionsUpdateIdRef.current) return;
+    seenOptionsUpdateIdRef.current = update.id;
+
+    if (update.changedBy === "backend" || update.reason !== undefined) {
+      noticeManager.push({
+        id: `session-options-update:${sessionId}`,
+        message: update.summary,
+      });
+      return;
+    }
+
+    if (update.changedBy === "user") {
+      const pending = pendingLocalOptionPutRef.current;
+      if (pending && pending.sessionId === sessionId && Date.now() < pending.expiresAt) {
+        pendingLocalOptionPutRef.current = null;
+        return;
+      }
+      noticeManager.push({
+        id: `session-options-update:${sessionId}`,
+        message: update.summary,
+      });
+    }
+  }, [activeThread?.lastOptionsUpdate, noticeManager, sessionId]);
+
+  const handleChangeSessionOption = useCallback(
+    async (optionId: string, value: SessionOptionValue) => {
+      const store = useAppStore.getState();
+      const currentThread = store.backends[backend.backendId]?.threads[sessionId];
+      const previousOptions = currentThread?.options;
+      if (!previousOptions || previousOptions.length === 0) return;
+
+      const previousVersion = currentThread.optionsVersion ?? 0;
+      const optimistic = applyOptimisticOptionValue(previousOptions, optionId, value);
+      store.setSessionOptions(backend.backendId, sessionId, optimistic, false);
+      pendingLocalOptionPutRef.current = {
+        sessionId,
+        expiresAt: Date.now() + 4000,
+      };
+
+      try {
+        const { setSessionOption } = await import("../lib/session-actions");
+        const res = await setSessionOption(backend.origin, sessionId, optionId, value);
+        useAppStore.getState().setSessionOptions(backend.backendId, sessionId, res.options, true);
+      } catch (err) {
+        pendingLocalOptionPutRef.current = null;
+        if (err instanceof UspApiError && err.status === 401) {
+          onUnauthorized?.();
+          return;
+        }
+        const latestThread = useAppStore.getState().backends[backend.backendId]?.threads[sessionId];
+        if ((latestThread?.optionsVersion ?? 0) === previousVersion) {
+          useAppStore
+            .getState()
+            .setSessionOptions(backend.backendId, sessionId, previousOptions, false);
+        }
+        noticeManager.push({
+          id: `session-options-error:${sessionId}`,
+          message: err instanceof Error ? err.message : "Could not update session option",
+        });
+      }
+    },
+    [backend.backendId, backend.origin, noticeManager, onUnauthorized, sessionId],
+  );
+
   const navProps = {
     hasMultipleSessions,
     status: backend.connectionState,
@@ -1151,6 +1263,9 @@ export function Shell({
             hiddenOnMobile={search.open}
             replyTarget={replyTarget}
             replyTargetSessionTitle={replyTargetSessionTitle}
+            optionsOpen={optionsOpen}
+            onOptionsOpenChange={setOptionsOpen}
+            onChangeSessionOption={handleChangeSessionOption}
             onFocus={handleComposerFocus}
             onClearScreen={handleClearScreen}
             onDismissReplyTarget={handleDismissReplyTarget}
@@ -1231,6 +1346,11 @@ export function Shell({
             canCreateSession={canCreateSession}
             createDisabled={backend.connectionState === "unreachable" || creatingSession}
             onCreateSession={handleStartNewSession}
+            sessionOptions={activeSessionOptions}
+            isRunActive={isRunActive}
+            canSend={canSend}
+            onOpenSessionOptions={() => setOptionsOpen(true)}
+            onChangeSessionOption={handleChangeSessionOption}
             artifactCount={artifacts.entries.length}
             linkCount={artifacts.links.length}
             canSearchBackend={canSearchBackend}

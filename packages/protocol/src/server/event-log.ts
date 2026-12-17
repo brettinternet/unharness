@@ -27,6 +27,9 @@ import type {
   SessionCapabilitiesOverride,
   SessionContextEntry,
   SessionError,
+  SessionOption,
+  SessionOptionsChangedBy,
+  SessionOptionsUpdatedEvent,
   SessionPlan,
 } from "../schemas/session-model";
 import type {
@@ -56,6 +59,8 @@ export interface SessionEventLogOptions {
   context?: readonly SessionContextEntry[];
   capabilities?: SessionCapabilitiesOverride;
   commands?: readonly CommandInfo[];
+  /** Optional backend-declared session options (`session.snapshot.options` and `session.options.updated`). */
+  sessionOptions?: readonly SessionOption[];
   /** Optional initial epoch (defaults to a random 96-bit base64url token). */
   epoch?: string;
   /** Optional initial last_seq when hydrating from an external durable store after pruning (default: 0). */
@@ -143,6 +148,7 @@ export class SessionEventLog {
   private readonly subscribers = new Map<SseStreamHandle, string | null>();
   private sessionError: SessionError | null = null;
   private plan: SessionPlan | null = null;
+  private sessionOptions: SessionOption[] | undefined;
 
   constructor(options: SessionEventLogOptions) {
     this.id = options.id;
@@ -155,6 +161,10 @@ export class SessionEventLog {
     this.context = options.context ? options.context.map((c) => ({ ...c })) : undefined;
     this.capabilities = options.capabilities ? { ...options.capabilities } : undefined;
     this.commands = options.commands ? options.commands.map((c) => ({ ...c })) : undefined;
+    this.sessionOptions =
+      options.sessionOptions !== undefined
+        ? structuredClone([...options.sessionOptions])
+        : undefined;
     this.epoch = options.epoch ?? randomBase64Url(12);
     if (options.initialLastSeq !== undefined) {
       if (!Number.isInteger(options.initialLastSeq) || options.initialLastSeq < 0) {
@@ -668,6 +678,34 @@ export class SessionEventLog {
     return summary;
   }
 
+  /** Return a defensive clone of the current session options, or `undefined` if none are declared. */
+  getSessionOptions(): SessionOption[] | undefined {
+    return this.sessionOptions !== undefined ? structuredClone(this.sessionOptions) : undefined;
+  }
+
+  /**
+   * Replace the session's current options and broadcast non-durable `session.options.updated`
+   * on all connected session streams. Never allocates a durable `seq`.
+   */
+  setSessionOptions(
+    options: readonly SessionOption[],
+    meta?: { changed_by?: SessionOptionsChangedBy; reason?: string },
+  ): SessionOption[] {
+    const cloned = structuredClone([...options]);
+    this.sessionOptions = cloned;
+    const payload: SessionOptionsUpdatedEvent = {
+      options: structuredClone(cloned),
+    };
+    if (meta?.changed_by !== undefined) {
+      payload.changed_by = meta.changed_by;
+    }
+    if (meta?.reason !== undefined) {
+      payload.reason = meta.reason;
+    }
+    this.broadcastLive("session.options.updated", payload);
+    return structuredClone(cloned);
+  }
+
   /**
    * Advance the device-independent read cursor (`POST /sessions/:id/read`).
    *
@@ -720,7 +758,7 @@ export class SessionEventLog {
         ? visibleEvents
         : visibleEvents.slice(visibleEvents.length - eventLimit);
 
-    return {
+    const snapshot: SessionSnapshotEvent = {
       epoch: this.epoch,
       last_seq: this.lastSeq,
       session: this.getSummary(),
@@ -730,6 +768,10 @@ export class SessionEventLog {
       active_runs: this.getActiveRuns(),
       ...(this.plan !== null ? { plan: structuredClone(this.plan) } : {}),
     };
+    if (this.sessionOptions !== undefined) {
+      snapshot.options = this.getSessionOptions();
+    }
+    return snapshot;
   }
 
   /**
@@ -842,6 +884,11 @@ export class SessionEventLog {
       if (this.plan !== null) {
         handle.send("plan.updated", structuredClone(this.plan));
       }
+      if (this.sessionOptions !== undefined) {
+        handle.send("session.options.updated", {
+          options: this.getSessionOptions(),
+        });
+      }
     }
 
     handle.send("replay.complete", { last_seq: this.lastSeq });
@@ -897,6 +944,7 @@ export interface CreateSessionOptions {
   context?: readonly SessionContextEntry[];
   capabilities?: SessionCapabilitiesOverride;
   commands?: readonly CommandInfo[];
+  sessionOptions?: readonly SessionOption[];
   epoch?: string;
   maxRetainedEvents?: number;
   snapshotEventLimit?: number;
@@ -958,6 +1006,7 @@ export class UspSessionHub {
       context: options.context,
       capabilities: options.capabilities,
       commands: options.commands,
+      sessionOptions: options.sessionOptions,
       epoch: options.epoch,
       maxRetainedEvents: options.maxRetainedEvents ?? this.defaultMaxRetainedEvents,
       snapshotEventLimit: options.snapshotEventLimit ?? this.defaultSnapshotEventLimit,

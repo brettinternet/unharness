@@ -12,6 +12,10 @@ export const LIVE_EVENT_NAMES = new Set([
   "text.delta",
   "thinking.delta",
   "tool.progress",
+  "run.wait.updated",
+  "session.options.updated",
+  "plan.updated",
+  "plan.removed",
   "session.updated",
   "replay.complete",
 ]);

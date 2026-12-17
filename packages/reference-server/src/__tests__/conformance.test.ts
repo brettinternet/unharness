@@ -97,11 +97,14 @@ describe("USP conformance suite against reference-server", () => {
       expect(failures).toEqual([]);
       expect(report.ok).toBe(true);
       expect(report.summary.failed).toBe(0);
-      // Every check passes except the https-only TLS probe on loopback http://
-      const nonTlsSkipped = report.checks.filter(
-        (c) => c.status === "skip" && c.id !== "transport.tls_x25519mlkem768",
+      // Every check passes except the https-only TLS probe and session_options.contract (only advertised on multi-agent)
+      const unexpectedSkipped = report.checks.filter(
+        (c) =>
+          c.status === "skip" &&
+          c.id !== "transport.tls_x25519mlkem768" &&
+          c.id !== "session_options.contract",
       );
-      expect(nonTlsSkipped).toEqual([]);
+      expect(unexpectedSkipped).toEqual([]);
       expect(report.checks.find((c) => c.id === "messages.delete_message")?.status).toBe("pass");
       expect(report.checks.find((c) => c.id === "messages.message_feedback")?.status).toBe("pass");
       expect(report.checks.find((c) => c.id === "messages.attachments_echo")?.status).toBe("pass");
@@ -131,7 +134,11 @@ describe("USP conformance suite against reference-server", () => {
       expect(
         report.checks.find((c) => c.id === "device_admin.revoke_closes_live_stream")?.status,
       ).toBe("pass");
-      expect(report.summary.passed).toBe(33);
+      expect(report.checks.find((c) => c.id === "session_options.capability_gating")?.status).toBe(
+        "pass",
+      );
+      expect(report.checks.find((c) => c.id === "session_options.contract")?.status).toBe("skip");
+      expect(report.summary.passed).toBe(34);
     } finally {
       handle.stop();
     }
@@ -214,7 +221,10 @@ describe("USP conformance suite against reference-server", () => {
       expect(
         parsed.checks.find((c) => c.id === "device_admin.revoke_closes_live_stream")?.status,
       ).toBe("pass");
-      expect(parsed.summary.passed).toBe(32);
+      expect(parsed.checks.find((c) => c.id === "session_options.capability_gating")?.status).toBe(
+        "pass",
+      );
+      expect(parsed.summary.passed).toBe(33);
     } finally {
       handle.stop();
     }
@@ -337,6 +347,10 @@ describe("USP conformance suite against reference-server", () => {
       expect(report.checks.find((c) => c.id === "sessions.create_session")?.status).toBe("pass");
       expect(report.checks.find((c) => c.id === "sessions.rename_session")?.status).toBe("pass");
       expect(report.checks.find((c) => c.id === "sessions.archive_session")?.status).toBe("pass");
+      expect(report.checks.find((c) => c.id === "session_options.capability_gating")?.status).toBe(
+        "pass",
+      );
+      expect(report.checks.find((c) => c.id === "session_options.contract")?.status).toBe("pass");
     } finally {
       handle.stop();
     }

@@ -4,8 +4,10 @@ import type {
   CreateSessionCapability,
   SessionCapabilitiesOverride,
   SessionContextEntry,
+  SessionOption,
 } from "@unharness/protocol";
 import type { SessionEventLog, UspSessionHub } from "@unharness/protocol/server";
+import { buildMultiAgentSessionOptions, extractSessionOptionValues } from "./session-options";
 import type { ReferenceSimulator } from "./simulator";
 import type { ReferenceStore } from "./store";
 
@@ -36,6 +38,7 @@ export const MULTI_AGENT_PROFILES = {
       approvals: true,
       questions: true,
       plans: true,
+      session_options: true,
     },
     commands: [
       { name: "status", description: "Show Pi session status" },
@@ -53,6 +56,7 @@ export const MULTI_AGENT_PROFILES = {
       approvals: true,
       questions: true,
       plans: true,
+      session_options: true,
     },
     commands: [
       { name: "status", description: "Show Claude Code session status" },
@@ -94,8 +98,21 @@ export const MULTI_AGENT_CREATE_CAPABILITY: CreateSessionCapability = {
       category: "model",
       value: "sonnet",
       choices: [
-        { value: "sonnet", label: "Sonnet" },
-        { value: "opus", label: "Opus" },
+        { value: "sonnet", label: "Sonnet 4" },
+        { value: "opus", label: "Opus 4" },
+        { value: "haiku", label: "Haiku 4" },
+      ],
+    },
+    {
+      id: "effort",
+      label: "Effort",
+      type: "select",
+      category: "effort",
+      value: "medium",
+      choices: [
+        { value: "low", label: "Low" },
+        { value: "medium", label: "Medium" },
+        { value: "high", label: "High" },
       ],
     },
     {
@@ -139,6 +156,7 @@ function createPersistedSession(
     context?: readonly SessionContextEntry[];
     capabilities?: SessionCapabilitiesOverride;
     commands?: readonly CommandInfo[];
+    sessionOptions?: readonly SessionOption[];
   },
 ): SessionEventLog {
   const session = ctx.hub.createSession({
@@ -152,6 +170,7 @@ function createPersistedSession(
     context: options.context,
     capabilities: options.capabilities,
     commands: options.commands,
+    sessionOptions: options.sessionOptions,
   });
   const summary = session.getSummary();
   ctx.store.saveSession({
@@ -165,6 +184,10 @@ function createPersistedSession(
     context: summary.context,
     capabilities: summary.capabilities,
     commands: summary.commands,
+    options:
+      options.sessionOptions !== undefined
+        ? extractSessionOptionValues(options.sessionOptions)
+        : undefined,
     epoch: summary.epoch,
     last_seq: summary.last_seq,
     read_seq: summary.read_seq,
@@ -961,6 +984,12 @@ async function seedMultiAgent(ctx: ScenarioSeedContext): Promise<void> {
     ],
     capabilities: pi.capabilities,
     commands: pi.commands,
+    sessionOptions: buildMultiAgentSessionOptions({
+      model: "sonnet",
+      effort: "medium",
+      mode: "code",
+      fast: false,
+    }),
   });
 
   ctx.simulator.appendDurable(
@@ -993,6 +1022,12 @@ async function seedMultiAgent(ctx: ScenarioSeedContext): Promise<void> {
     ],
     capabilities: claude.capabilities,
     commands: claude.commands,
+    sessionOptions: buildMultiAgentSessionOptions({
+      model: "opus",
+      effort: "high",
+      mode: "code",
+      fast: false,
+    }),
   });
 
   ctx.simulator.appendDurable(
@@ -1039,6 +1074,12 @@ async function seedMultiAgent(ctx: ScenarioSeedContext): Promise<void> {
     ],
     capabilities: pi.capabilities,
     commands: pi.commands,
+    sessionOptions: buildMultiAgentSessionOptions({
+      model: "sonnet",
+      effort: "medium",
+      mode: "code",
+      fast: true,
+    }),
   });
 
   ctx.simulator.appendDurable(
