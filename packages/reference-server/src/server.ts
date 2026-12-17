@@ -1,9 +1,11 @@
 import { resolve } from "node:path";
 import {
   type BusyMode,
+  type CreateSessionCapability,
   CreateSessionRequestSchema,
   DevicePresenceRequestSchema,
   type DurableEventType,
+  generateUuidV7,
   HistoryQuerySchema,
   type InfoResponse,
   MessageFeedbackRequestSchema,
@@ -15,6 +17,7 @@ import {
   RetryWaitRequestSchema,
   SendMessageRequestSchema,
   StopRequestSchema,
+  UpdateSessionRequestSchema,
   USP_BASE_PATH,
   USP_PROTOCOL_VERSION,
 } from "@unharness/protocol";
@@ -45,7 +48,12 @@ import {
   UspSessionHub,
   validateCookieOrigin,
 } from "@unharness/protocol/server";
-import { type ScenarioName, seedScenario } from "./scenarios";
+import {
+  MULTI_AGENT_CREATE_CAPABILITY,
+  MULTI_AGENT_PROFILES,
+  type ScenarioName,
+  seedScenario,
+} from "./scenarios";
 import { REFERENCE_COMMANDS, ReferenceSimulator } from "./simulator";
 import { ReferenceStore } from "./store";
 
@@ -94,6 +102,23 @@ export interface ServerConfig {
   port: number;
 }
 
+export interface ReferenceServerCapabilitiesOverride {
+  create_session?: boolean | CreateSessionCapability;
+  rename_session?: boolean;
+  archive_session?: boolean;
+  wait_status?: boolean;
+  steer?: boolean;
+  follow_up?: boolean;
+  stop?: boolean;
+  approvals?: boolean;
+  batch_approvals?: boolean;
+  questions?: boolean;
+  artifacts?: boolean;
+  voice_stt?: boolean;
+  delete_message?: boolean;
+  message_feedback?: boolean;
+}
+
 export interface ReferenceServerOptions {
   hostname?: string;
   port?: number;
@@ -128,6 +153,8 @@ export interface ReferenceServerOptions {
   webDistDir?: string | false;
   /** Push notification configuration. Enabled by default; pass `false` to disable push capability. */
   push?: ReferenceServerPushOptions | false;
+  /** Optional capability overrides for testing backends with/without specific capabilities. */
+  capabilities?: ReferenceServerCapabilitiesOverride;
 }
 
 export const DEFAULT_WEB_DIST_DIR = resolve(import.meta.dirname, "../../../apps/web/dist");
@@ -277,6 +304,15 @@ export async function startReferenceServer(
   const serveWebBundle =
     webDistDir !== null ? createStaticBundleHandler({ rootDir: webDistDir }) : null;
 
+  const createSessionCap: boolean | CreateSessionCapability =
+    options.capabilities?.create_session !== undefined
+      ? options.capabilities.create_session
+      : options.scenario === "multi-agent"
+        ? MULTI_AGENT_CREATE_CAPABILITY
+        : true;
+  const renameSessionCap = options.capabilities?.rename_session ?? true;
+  const archiveSessionCap = options.capabilities?.archive_session ?? true;
+
   let scenarioClockMs: number | null = null;
   const now = (): number => scenarioClockMs ?? Date.now();
 
@@ -352,7 +388,7 @@ export async function startReferenceServer(
     fastStreamTokenDelayMs: options.fastStreamTokenDelayMs,
     now,
     onDurableEvent: (session, eventType, data) => {
-      if (pushDispatcher === null) {
+      if (pushDispatcher === null || session.isArchived()) {
         return;
       }
       const attention = hub.getAttention();
@@ -436,6 +472,12 @@ export async function startReferenceServer(
           id: row.id,
           title: row.title,
           default: row.is_default,
+          archived: row.archived,
+          archivedAt: row.archived_at ?? undefined,
+          agent: row.agent,
+          context: row.context,
+          capabilities: row.capabilities,
+          commands: row.commands,
           epoch: row.epoch,
         });
         const storedEvents = store.listEvents(row.id);
@@ -636,18 +678,20 @@ export async function startReferenceServer(
         scopes: [...auth.device.scopes],
         commands: [...REFERENCE_COMMANDS],
         capabilities: {
-          create_session: true,
-          wait_status: true,
-          steer: true,
-          follow_up: true,
-          stop: true,
-          approvals: true,
-          batch_approvals: true,
-          questions: true,
-          artifacts: true,
-          voice_stt: true,
-          delete_message: true,
-          message_feedback: true,
+          create_session: createSessionCap,
+          rename_session: renameSessionCap,
+          archive_session: archiveSessionCap,
+          wait_status: options.capabilities?.wait_status ?? true,
+          steer: options.capabilities?.steer ?? true,
+          follow_up: options.capabilities?.follow_up ?? true,
+          stop: options.capabilities?.stop ?? true,
+          approvals: options.capabilities?.approvals ?? true,
+          batch_approvals: options.capabilities?.batch_approvals ?? true,
+          questions: options.capabilities?.questions ?? true,
+          artifacts: options.capabilities?.artifacts ?? true,
+          voice_stt: options.capabilities?.voice_stt ?? true,
+          delete_message: options.capabilities?.delete_message ?? true,
+          message_feedback: options.capabilities?.message_feedback ?? true,
           push:
             pushEnabled && vapidPublicKey !== null
               ? {
@@ -703,6 +747,12 @@ export async function startReferenceServer(
       if (!auth.ok) {
         return auth.response();
       }
+      if (createSessionCap === false) {
+        return problemResponse(501, "capability_unsupported", {
+          title: "Capability Unsupported",
+          detail: "Session creation is not enabled on this backend",
+        });
+      }
       const bodyResult = await readBoundedJsonBody(request, 64 * 1024);
       if (!bodyResult.ok) {
         return bodyResult.response;
@@ -714,6 +764,87 @@ export async function startReferenceServer(
         });
       }
       const req = parsed.data;
+      const capObj = typeof createSessionCap === "object" ? createSessionCap : null;
+
+      // Validate backend-declared creation options (USP §4.1)
+      let selectedAgent: { id: string; label: string } | undefined;
+      if (req.agent_id !== undefined) {
+        const declaredAgents = capObj?.agents ?? [];
+        const matched = declaredAgents.find((a) => a.id === req.agent_id);
+        if (matched === undefined) {
+          return problemResponse(400, "invalid_request", {
+            title: "Invalid Agent",
+            detail: `Unknown agent_id "${req.agent_id}"`,
+          });
+        }
+        selectedAgent = { id: matched.id, label: matched.label };
+      } else if (capObj?.agents?.[0] !== undefined) {
+        selectedAgent = { id: capObj.agents[0].id, label: capObj.agents[0].label };
+      }
+
+      let selectedContextLabel: string | undefined;
+      let selectedContextEntries:
+        | Array<{
+            kind: "cwd" | "repo" | "branch" | "host" | "other";
+            value: string;
+            label?: string;
+          }>
+        | undefined;
+      if (req.context_id !== undefined) {
+        const declaredContexts = capObj?.contexts ?? [];
+        const matched = declaredContexts.find((c) => c.id === req.context_id);
+        if (matched === undefined) {
+          return problemResponse(400, "invalid_request", {
+            title: "Invalid Context",
+            detail: `Unknown context_id "${req.context_id}"`,
+          });
+        }
+        selectedContextLabel = matched.label;
+        selectedContextEntries =
+          matched.entries && matched.entries.length > 0
+            ? matched.entries.map((entry) => ({ ...entry }))
+            : [{ kind: "other", value: matched.label }];
+      }
+
+      const trimmedInitialMessage = req.initial_message?.trim() ?? "";
+      if (req.initial_message !== undefined && capObj?.allow_initial_message !== true) {
+        return problemResponse(400, "invalid_request", {
+          title: "Initial Message Not Supported",
+          detail: "This backend does not accept initial_message on session creation",
+        });
+      }
+
+      if (req.options !== undefined) {
+        const declaredOptions = capObj?.options ?? [];
+        for (const [optId, optVal] of Object.entries(req.options)) {
+          const schemaOpt = declaredOptions.find((o) => o.id === optId);
+          if (schemaOpt === undefined) {
+            return problemResponse(400, "invalid_request", {
+              title: "Invalid Option",
+              detail: `Unknown creation option "${optId}"`,
+            });
+          }
+          if (schemaOpt.type === "boolean") {
+            if (typeof optVal !== "boolean") {
+              return problemResponse(400, "invalid_request", {
+                title: "Invalid Option Value",
+                detail: `Option "${optId}" requires a boolean value`,
+              });
+            }
+          } else {
+            if (
+              typeof optVal !== "string" ||
+              !schemaOpt.choices.some((choice) => choice.value === optVal)
+            ) {
+              return problemResponse(400, "invalid_request", {
+                title: "Invalid Option Value",
+                detail: `Option "${optId}" does not allow value ${JSON.stringify(optVal)}`,
+              });
+            }
+          }
+        }
+      }
+
       const result = await idempotency.execute(
         {
           deviceId: auth.device.device_id,
@@ -723,20 +854,58 @@ export async function startReferenceServer(
         req,
         () => {
           const sessionId = `sess_${randomBase64Url(9)}`;
-          const title = req.title?.trim() || "New Session";
-          const log = hub.createSession({ id: sessionId, title });
+          const defaultTitle =
+            selectedAgent && selectedContextLabel
+              ? `${selectedAgent.label} · ${selectedContextLabel}`
+              : selectedAgent
+                ? selectedAgent.label
+                : selectedContextLabel
+                  ? selectedContextLabel
+                  : "New Session";
+          const title = req.title?.trim() || defaultTitle;
+          const profile =
+            selectedAgent && selectedAgent.id in MULTI_AGENT_PROFILES
+              ? MULTI_AGENT_PROFILES[selectedAgent.id as keyof typeof MULTI_AGENT_PROFILES]
+              : undefined;
+          const log = hub.createSession({
+            id: sessionId,
+            title,
+            agent: selectedAgent,
+            context: selectedContextEntries,
+            capabilities: profile?.capabilities,
+            commands: profile?.commands,
+          });
           const summary = log.getSummary();
           store.saveSession({
             id: summary.id,
             title: summary.title,
             status: summary.status,
             is_default: summary.default === true,
+            archived: summary.archived === true,
+            archived_at: summary.archived_at ?? null,
+            agent: summary.agent,
+            context: summary.context,
+            capabilities: summary.capabilities,
+            commands: summary.commands,
+            options: req.options,
             epoch: summary.epoch,
             last_seq: summary.last_seq,
             read_seq: summary.read_seq,
             updated_at: summary.updated_at,
           });
-          return { session: summary };
+
+          if (trimmedInitialMessage.length > 0) {
+            simulator.handleSendMessage(
+              log,
+              {
+                idempotency_key: generateUuidV7(),
+                text: trimmedInitialMessage,
+              },
+              auth.device.device_id,
+            );
+          }
+
+          return { session: log.getSummary() };
         },
       );
       if (result.status === "conflict") {
@@ -746,6 +915,71 @@ export async function startReferenceServer(
         });
       }
       return jsonResponse(result.value, 201);
+    }
+
+    // PATCH /usp/v1/sessions/:id (scope: send) — rename session
+    const renameSessionMatch = /^\/sessions\/([^/]+)$/.exec(subPath);
+    if (method === "PATCH" && renameSessionMatch?.[1] !== undefined) {
+      const auth = await registry.authenticateRequest(request, {
+        requiredScope: "send",
+        allowedOrigins: getAllowedOrigins(),
+      });
+      if (!auth.ok) {
+        return auth.response();
+      }
+      if (!renameSessionCap) {
+        return problemResponse(501, "capability_unsupported", {
+          title: "Capability Unsupported",
+          detail: "Session renaming is not enabled on this backend",
+        });
+      }
+      const sessionId = decodeURIComponent(renameSessionMatch[1]);
+      const session = hub.getSession(sessionId);
+      if (session === null) {
+        return problemResponse(404, "not_found", {
+          detail: `Session "${sessionId}" not found`,
+        });
+      }
+      if (session.getCapabilities()?.rename_session === false) {
+        return problemResponse(501, "capability_unsupported", {
+          title: "Capability Unsupported",
+          detail: `Session "${sessionId}" does not support renaming`,
+        });
+      }
+      const bodyResult = await readBoundedJsonBody(request, 16 * 1024);
+      if (!bodyResult.ok) {
+        return bodyResult.response;
+      }
+      const parsed = UpdateSessionRequestSchema.safeParse(bodyResult.data);
+      if (!parsed.success) {
+        return problemResponse(400, "invalid_request", {
+          detail: parsed.error.message,
+        });
+      }
+      const trimmedTitle = parsed.data.title.trim();
+      if (trimmedTitle.length === 0 || trimmedTitle.length > 200) {
+        return problemResponse(400, "invalid_request", {
+          detail: "Session title must be 1–200 non-whitespace characters",
+        });
+      }
+      const summary = session.updateMetadata({ title: trimmedTitle });
+      store.saveSession({
+        id: summary.id,
+        title: summary.title,
+        status: summary.status,
+        is_default: summary.default === true,
+        archived: summary.archived === true,
+        archived_at: summary.archived_at ?? null,
+        agent: summary.agent,
+        context: summary.context,
+        capabilities: summary.capabilities,
+        commands: summary.commands,
+        epoch: summary.epoch,
+        last_seq: summary.last_seq,
+        read_seq: summary.read_seq,
+        updated_at: summary.updated_at,
+      });
+      return jsonResponse({ session: summary }, 200);
     }
 
     // GET /usp/v1/attention (scope: read)
@@ -1072,13 +1306,125 @@ export async function startReferenceServer(
       return new Response(null, { status: 204 });
     }
 
-    // Session-scoped routes: /sessions/:id/{events,history,messages,read,stop,retry}
-    const sessionMatch = /^\/sessions\/([^/]+)\/(events|history|messages|read|stop|retry)$/.exec(
-      subPath,
-    );
+    // Session-scoped routes: /sessions/:id/{events,history,messages,read,stop,retry,archive,restore}
+    const sessionMatch =
+      /^\/sessions\/([^/]+)\/(events|history|messages|read|stop|retry|archive|restore)$/.exec(
+        subPath,
+      );
     if (sessionMatch?.[1] !== undefined && sessionMatch[2] !== undefined) {
       const sessionId = decodeURIComponent(sessionMatch[1]);
       const action = sessionMatch[2];
+
+      if (method === "POST" && action === "archive") {
+        const auth = await registry.authenticateRequest(request, {
+          requiredScope: "send",
+          allowedOrigins: getAllowedOrigins(),
+        });
+        if (!auth.ok) {
+          return auth.response();
+        }
+        if (!archiveSessionCap) {
+          return problemResponse(501, "capability_unsupported", {
+            title: "Capability Unsupported",
+            detail: "Session archiving is not enabled on this backend",
+          });
+        }
+        const session = hub.getSession(sessionId);
+        if (session === null) {
+          return problemResponse(404, "not_found", {
+            detail: `Session "${sessionId}" not found`,
+          });
+        }
+        if (session.getCapabilities()?.archive_session === false) {
+          return problemResponse(501, "capability_unsupported", {
+            title: "Capability Unsupported",
+            detail: `Session "${sessionId}" does not support archiving`,
+          });
+        }
+        if (session.isDefaultSession()) {
+          return problemResponse(409, "invalid_request", {
+            title: "Cannot Archive Default Session",
+            detail: "The default session cannot be archived",
+          });
+        }
+        if (session.isArchived()) {
+          return jsonResponse({ session: session.getSummary() }, 200);
+        }
+        await simulator.archiveSession(session);
+        const summary = session.updateMetadata({
+          archived: true,
+          archivedAt: new Date(now()).toISOString(),
+        });
+        store.saveSession({
+          id: summary.id,
+          title: summary.title,
+          status: summary.status,
+          is_default: summary.default === true,
+          archived: summary.archived === true,
+          archived_at: summary.archived_at ?? null,
+          agent: summary.agent,
+          context: summary.context,
+          capabilities: summary.capabilities,
+          commands: summary.commands,
+          epoch: summary.epoch,
+          last_seq: summary.last_seq,
+          read_seq: summary.read_seq,
+          updated_at: summary.updated_at,
+        });
+        return jsonResponse({ session: summary }, 200);
+      }
+
+      if (method === "POST" && action === "restore") {
+        const auth = await registry.authenticateRequest(request, {
+          requiredScope: "send",
+          allowedOrigins: getAllowedOrigins(),
+        });
+        if (!auth.ok) {
+          return auth.response();
+        }
+        if (!archiveSessionCap) {
+          return problemResponse(501, "capability_unsupported", {
+            title: "Capability Unsupported",
+            detail: "Session archiving is not enabled on this backend",
+          });
+        }
+        const session = hub.getSession(sessionId);
+        if (session === null) {
+          return problemResponse(404, "not_found", {
+            detail: `Session "${sessionId}" not found`,
+          });
+        }
+        if (session.getCapabilities()?.archive_session === false) {
+          return problemResponse(501, "capability_unsupported", {
+            title: "Capability Unsupported",
+            detail: `Session "${sessionId}" does not support restoring`,
+          });
+        }
+        if (!session.isArchived()) {
+          return jsonResponse({ session: session.getSummary() }, 200);
+        }
+        const summary = session.updateMetadata({
+          archived: false,
+          archivedAt: null,
+        });
+        store.saveSession({
+          id: summary.id,
+          title: summary.title,
+          status: summary.status,
+          is_default: summary.default === true,
+          archived: summary.archived === true,
+          archived_at: summary.archived_at ?? null,
+          agent: summary.agent,
+          context: summary.context,
+          capabilities: summary.capabilities,
+          commands: summary.commands,
+          epoch: summary.epoch,
+          last_seq: summary.last_seq,
+          read_seq: summary.read_seq,
+          updated_at: summary.updated_at,
+        });
+        return jsonResponse({ session: summary }, 200);
+      }
 
       if (method === "GET" && action === "events") {
         const auth = await registry.authenticateRequest(request, {
@@ -1144,6 +1490,12 @@ export async function startReferenceServer(
         if (session === null) {
           return problemResponse(404, "not_found", {
             detail: `Session "${sessionId}" not found`,
+          });
+        }
+        if (session.isArchived()) {
+          return problemResponse(409, "invalid_request", {
+            title: "Session Archived",
+            detail: `Session "${sessionId}" is archived; restore it before sending messages`,
           });
         }
         const bodyResult = await readBoundedJsonBody(request, maxRequestBytes);

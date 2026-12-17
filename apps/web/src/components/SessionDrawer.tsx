@@ -33,6 +33,7 @@ export function SessionDrawer({
   open,
   onClose,
   onSelect,
+  onCreateSession,
   onOpenSettings,
   onOpenArtifactIndex,
   dragHandleRef,
@@ -199,6 +200,14 @@ export function SessionDrawer({
             onSelect(id);
             onClose();
           }}
+          onCreateSession={
+            onCreateSession
+              ? () => {
+                  onClose();
+                  onCreateSession();
+                }
+              : undefined
+          }
           onOpenSettings={() => {
             onOpenSettings();
             onClose();

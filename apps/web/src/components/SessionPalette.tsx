@@ -1,8 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useFocusTrap } from "../lib/a11y";
-import { filterSessions, type OrderedSessions, type SessionListItem } from "../lib/sessions";
+import {
+  filterSessions,
+  formatSessionContext,
+  type OrderedSessions,
+  type SessionListItem,
+  type SessionMetadataVisibility,
+} from "../lib/sessions";
 import { isCoarsePointerDevice } from "../lib/touch-feedback";
-import { LayersIcon, SearchIcon, SettingsIcon } from "./Icons";
+import { LayersIcon, PlusIcon, SearchIcon, SettingsIcon } from "./Icons";
 import { SessionStateMark } from "./SessionStateMark";
 
 /**
@@ -19,6 +25,10 @@ export interface SessionPaletteProps {
   hasMultipleSessions: boolean;
   ordered: OrderedSessions;
   activeSessionId: string;
+  metadataVisibility?: SessionMetadataVisibility;
+  canCreateSession?: boolean;
+  createDisabled?: boolean;
+  onCreateSession?: () => void;
   artifactCount?: number;
   linkCount?: number;
   onOpenArtifactIndex?: () => void;
@@ -30,9 +40,10 @@ export interface SessionPaletteProps {
 
 interface PaletteActionItem {
   readonly kind: "action";
-  readonly id: "artifacts" | "search" | "settings";
+  readonly id: "new_session" | "artifacts" | "search" | "settings";
   readonly label: string;
   readonly badge?: string;
+  readonly disabled?: boolean;
   readonly testId: string;
   readonly run: () => void;
 }
@@ -49,6 +60,10 @@ export function SessionPalette({
   hasMultipleSessions,
   ordered,
   activeSessionId,
+  metadataVisibility = { showAgent: false, showContext: false },
+  canCreateSession = false,
+  createDisabled = false,
+  onCreateSession,
   artifactCount = 0,
   linkCount = 0,
   onOpenArtifactIndex,
@@ -72,13 +87,23 @@ export function SessionPalette({
     const q = query.trim().toLowerCase();
     const list: PaletteEntry[] = [];
 
-    if (hasMultipleSessions) {
-      for (const item of filterSessions(ordered.all, query)) {
+    if (hasMultipleSessions || ordered.archived.length > 0) {
+      for (const item of filterSessions(ordered.allIncludingArchived, query)) {
         list.push({ kind: "session", item });
       }
     }
 
     const actions: PaletteActionItem[] = [];
+    if (canCreateSession && onCreateSession) {
+      actions.push({
+        kind: "action",
+        id: "new_session",
+        label: "New session",
+        disabled: createDisabled,
+        testId: "palette-new-session-button",
+        run: onCreateSession,
+      });
+    }
     const indexCount = artifactCount + linkCount;
     if (indexCount > 0 && onOpenArtifactIndex) {
       const label =
@@ -124,20 +149,26 @@ export function SessionPalette({
     return list;
   }, [
     artifactCount,
+    canCreateSession,
+    createDisabled,
     hasMultipleSessions,
     linkCount,
+    onCreateSession,
     onOpenArtifactIndex,
     onOpenSearch,
     onOpenSettings,
-    ordered.all,
+    ordered.allIncludingArchived,
+    ordered.archived.length,
     query,
   ]);
 
   useEffect(() => {
     if (!open) return;
     setQuery("");
-    if (hasMultipleSessions) {
-      const activeIdx = ordered.all.findIndex((item) => item.session.id === activeSessionId);
+    if (hasMultipleSessions || ordered.archived.length > 0) {
+      const activeIdx = ordered.allIncludingArchived.findIndex(
+        (item) => item.session.id === activeSessionId,
+      );
       setSelectedIndex(Math.max(activeIdx, 0));
     } else {
       setSelectedIndex(0);
@@ -145,7 +176,13 @@ export function SessionPalette({
     if (shouldAutofocusPaletteInput()) {
       queueMicrotask(() => inputRef.current?.focus());
     }
-  }, [open, hasMultipleSessions, ordered.all, activeSessionId]);
+  }, [
+    open,
+    hasMultipleSessions,
+    ordered.allIncludingArchived,
+    ordered.archived.length,
+    activeSessionId,
+  ]);
 
   useEffect(() => {
     setSelectedIndex((prev) => (entries.length === 0 ? 0 : Math.min(prev, entries.length - 1)));
@@ -156,6 +193,7 @@ export function SessionPalette({
   const commitSelection = (index: number) => {
     const target = entries[index];
     if (!target) return;
+    if (target.kind === "action" && target.disabled) return;
     onClose();
     if (target.kind === "session") {
       onSelect(target.item.session.id);
@@ -235,6 +273,13 @@ export function SessionPalette({
               const isSelected = idx === selectedIndex;
               if (entry.kind === "session") {
                 const { item } = entry;
+                const agentLabel = metadataVisibility.showAgent
+                  ? (item.session.agent?.label ?? "")
+                  : "";
+                const contextLabel = metadataVisibility.showContext
+                  ? formatSessionContext(item.session.context)
+                  : "";
+                const metaLine = [agentLabel, contextLabel].filter(Boolean).join(" · ");
                 return (
                   <button
                     key={item.session.id}
@@ -243,6 +288,7 @@ export function SessionPalette({
                     aria-selected={isSelected}
                     data-testid="session-palette-option"
                     data-session-id={item.session.id}
+                    data-archived={item.session.archived ? "true" : "false"}
                     onMouseEnter={() => setSelectedIndex(idx)}
                     onClick={() => commitSelection(idx)}
                     className={`flex w-full items-center gap-2 rounded-xl px-3 py-2.5 text-left text-sm font-medium ${
@@ -254,12 +300,19 @@ export function SessionPalette({
                     <SessionStateMark
                       status={item.session.status}
                       needsYouCount={item.needsYouCount}
-                      unreadCount={item.session.unread_count}
+                      unreadCount={item.session.archived ? 0 : item.session.unread_count}
                     />
-                    <span className="min-w-0 flex-1 truncate">
-                      {item.session.title || item.session.id}
+                    <span className="flex min-w-0 flex-1 flex-col">
+                      <span className="truncate">{item.session.title || item.session.id}</span>
+                      {metaLine ? (
+                        <span className="truncate text-xs font-normal text-[var(--text-muted)]">
+                          {metaLine}
+                        </span>
+                      ) : null}
                     </span>
-                    {item.pinned ? (
+                    {item.session.archived ? (
+                      <span className="text-xs text-[var(--text-muted)]">Archived</span>
+                    ) : item.pinned ? (
                       <span className="text-xs text-[var(--accent)]">Pinned</span>
                     ) : null}
                     {item.needsYouCount > 0 ? (
@@ -267,7 +320,7 @@ export function SessionPalette({
                         {item.needsYouCount}
                       </span>
                     ) : null}
-                    {item.session.unread_count > 0 ? (
+                    {!item.session.archived && item.session.unread_count > 0 ? (
                       <span className="inline-flex shrink-0 items-center rounded-full bg-[var(--accent-subtle)] px-1.5 py-0.5 text-xs font-medium text-[var(--accent)]">
                         {item.session.unread_count}
                       </span>
@@ -283,10 +336,11 @@ export function SessionPalette({
                   type="button"
                   role="option"
                   aria-selected={isSelected}
+                  disabled={entry.disabled}
                   data-testid={entry.testId}
                   onMouseEnter={() => setSelectedIndex(idx)}
                   onClick={() => commitSelection(idx)}
-                  className={`touch-target state-transition flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm font-medium ${
+                  className={`touch-target state-transition flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm font-medium disabled:opacity-40 ${
                     firstActionAfterSessions
                       ? "mt-1 border-t border-[var(--border-subtle)] pt-2"
                       : ""
@@ -296,7 +350,9 @@ export function SessionPalette({
                       : "text-[var(--text-secondary)]"
                   }`}
                 >
-                  {entry.id === "artifacts" ? (
+                  {entry.id === "new_session" ? (
+                    <PlusIcon size={16} />
+                  ) : entry.id === "artifacts" ? (
                     <LayersIcon size={16} />
                   ) : entry.id === "search" ? (
                     <SearchIcon size={16} />

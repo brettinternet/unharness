@@ -2,12 +2,17 @@ import { Database } from "bun:sqlite";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import type {
+  AgentIdentity,
   ApprovalRequest,
   ArtifactMetadata,
+  CommandInfo,
   DurableEventEnvelope,
   DurableEventType,
   QuestionRequest,
   Scope,
+  SessionCapabilitiesOverride,
+  SessionContextEntry,
+  SessionOptionValue,
   SessionStatus,
 } from "@unharness/protocol";
 import {
@@ -31,6 +36,13 @@ export interface StoredSessionRow {
   title: string;
   status: SessionStatus;
   is_default: boolean;
+  archived?: boolean;
+  archived_at?: string | null;
+  agent?: AgentIdentity;
+  context?: SessionContextEntry[];
+  capabilities?: SessionCapabilitiesOverride;
+  commands?: CommandInfo[];
+  options?: Record<string, SessionOptionValue>;
   epoch: string;
   last_seq: number;
   read_seq: number;
@@ -413,6 +425,13 @@ export class ReferenceStore {
         title TEXT NOT NULL,
         status TEXT NOT NULL,
         is_default INTEGER NOT NULL DEFAULT 0,
+        archived INTEGER NOT NULL DEFAULT 0,
+        archived_at TEXT,
+        agent_json TEXT,
+        context_json TEXT,
+        capabilities_json TEXT,
+        commands_json TEXT,
+        options_json TEXT,
         epoch TEXT NOT NULL,
         last_seq INTEGER NOT NULL DEFAULT 0,
         read_seq INTEGER NOT NULL DEFAULT 0,
@@ -487,6 +506,26 @@ export class ReferenceStore {
         FOREIGN KEY (device_id) REFERENCES devices(device_id) ON DELETE CASCADE
       );
     `);
+
+    const existingCols = new Set(
+      (this.db.query("PRAGMA table_info(sessions)").all() as Array<{ name: string }>).map(
+        (c) => c.name,
+      ),
+    );
+    const migrations: ReadonlyArray<[string, string]> = [
+      ["archived", "ALTER TABLE sessions ADD COLUMN archived INTEGER NOT NULL DEFAULT 0"],
+      ["archived_at", "ALTER TABLE sessions ADD COLUMN archived_at TEXT"],
+      ["agent_json", "ALTER TABLE sessions ADD COLUMN agent_json TEXT"],
+      ["context_json", "ALTER TABLE sessions ADD COLUMN context_json TEXT"],
+      ["capabilities_json", "ALTER TABLE sessions ADD COLUMN capabilities_json TEXT"],
+      ["commands_json", "ALTER TABLE sessions ADD COLUMN commands_json TEXT"],
+      ["options_json", "ALTER TABLE sessions ADD COLUMN options_json TEXT"],
+    ];
+    for (const [col, sql] of migrations) {
+      if (!existingCols.has(col)) {
+        this.db.exec(sql);
+      }
+    }
   }
 
   close(): void {
@@ -607,11 +646,22 @@ export class ReferenceStore {
       .query("SELECT created_order FROM sessions WHERE id = ?")
       .get(session.id) as { created_order: number } | null;
 
+    const archived = session.archived === true ? 1 : 0;
+    const archivedAt = session.archived === true ? (session.archived_at ?? null) : null;
+    const agentJson = session.agent !== undefined ? JSON.stringify(session.agent) : null;
+    const contextJson = session.context !== undefined ? JSON.stringify(session.context) : null;
+    const capabilitiesJson =
+      session.capabilities !== undefined ? JSON.stringify(session.capabilities) : null;
+    const commandsJson = session.commands !== undefined ? JSON.stringify(session.commands) : null;
+    const optionsJson = session.options !== undefined ? JSON.stringify(session.options) : null;
+
     if (existing !== null) {
       this.db
         .query(
           `UPDATE sessions
-           SET title = ?, status = ?, is_default = ?, epoch = ?,
+           SET title = ?, status = ?, is_default = ?, archived = ?, archived_at = ?,
+               agent_json = ?, context_json = ?, capabilities_json = ?, commands_json = ?,
+               options_json = COALESCE(?, options_json), epoch = ?,
                last_seq = ?, read_seq = ?, updated_at = ?
            WHERE id = ?`,
         )
@@ -619,6 +669,13 @@ export class ReferenceStore {
           session.title,
           session.status,
           session.is_default ? 1 : 0,
+          archived,
+          archivedAt,
+          agentJson,
+          contextJson,
+          capabilitiesJson,
+          commandsJson,
+          optionsJson,
           session.epoch,
           session.last_seq,
           session.read_seq,
@@ -635,14 +692,23 @@ export class ReferenceStore {
     this.db
       .query(
         `INSERT INTO sessions (
-           id, title, status, is_default, epoch, last_seq, read_seq, updated_at, created_order
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           id, title, status, is_default, archived, archived_at,
+           agent_json, context_json, capabilities_json, commands_json, options_json,
+           epoch, last_seq, read_seq, updated_at, created_order
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         session.id,
         session.title,
         session.status,
         session.is_default ? 1 : 0,
+        archived,
+        archivedAt,
+        agentJson,
+        contextJson,
+        capabilitiesJson,
+        commandsJson,
+        optionsJson,
         session.epoch,
         session.last_seq,
         session.read_seq,
@@ -654,7 +720,9 @@ export class ReferenceStore {
   listSessions(): StoredSessionRow[] {
     const rows = this.db
       .query(
-        `SELECT id, title, status, is_default, epoch, last_seq, read_seq, updated_at
+        `SELECT id, title, status, is_default, archived, archived_at,
+                agent_json, context_json, capabilities_json, commands_json, options_json,
+                epoch, last_seq, read_seq, updated_at
          FROM sessions
          ORDER BY created_order ASC`,
       )
@@ -663,6 +731,13 @@ export class ReferenceStore {
       title: string;
       status: SessionStatus;
       is_default: number;
+      archived: number;
+      archived_at: string | null;
+      agent_json: string | null;
+      context_json: string | null;
+      capabilities_json: string | null;
+      commands_json: string | null;
+      options_json: string | null;
       epoch: string;
       last_seq: number;
       read_seq: number;
@@ -674,6 +749,23 @@ export class ReferenceStore {
       title: row.title,
       status: row.status,
       is_default: row.is_default === 1,
+      archived: row.archived === 1,
+      archived_at: row.archived_at,
+      agent: row.agent_json !== null ? (JSON.parse(row.agent_json) as AgentIdentity) : undefined,
+      context:
+        row.context_json !== null
+          ? (JSON.parse(row.context_json) as SessionContextEntry[])
+          : undefined,
+      capabilities:
+        row.capabilities_json !== null
+          ? (JSON.parse(row.capabilities_json) as SessionCapabilitiesOverride)
+          : undefined,
+      commands:
+        row.commands_json !== null ? (JSON.parse(row.commands_json) as CommandInfo[]) : undefined,
+      options:
+        row.options_json !== null
+          ? (JSON.parse(row.options_json) as Record<string, SessionOptionValue>)
+          : undefined,
       epoch: row.epoch,
       last_seq: row.last_seq,
       read_seq: row.read_seq,

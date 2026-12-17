@@ -1,4 +1,9 @@
-import type { ApprovalRequest, QuestionRequest, SessionSummary } from "@unharness/protocol";
+import type {
+  ApprovalRequest,
+  QuestionRequest,
+  SessionContextEntry,
+  SessionSummary,
+} from "@unharness/protocol";
 
 export type SessionStateKind = "working" | "waiting" | "needs_you" | "error" | "unread" | "idle";
 
@@ -48,6 +53,65 @@ export interface OrderedSessions {
   pinned: SessionListItem[];
   recent: SessionListItem[];
   all: SessionListItem[];
+  archived: SessionListItem[];
+  allIncludingArchived: SessionListItem[];
+}
+
+export interface SessionMetadataVisibility {
+  showAgent: boolean;
+  showContext: boolean;
+}
+
+/**
+ * Format a concise single-line summary of a session's working context entries
+ * (preferring repo/cwd + branch, falling back to first entry's label/value).
+ */
+export function formatSessionContext(context?: readonly SessionContextEntry[]): string {
+  if (!context || context.length === 0) return "";
+  const repo = context.find((entry) => entry.kind === "repo");
+  const cwd = context.find((entry) => entry.kind === "cwd");
+  const branch = context.find((entry) => entry.kind === "branch");
+  const primary = repo ?? cwd;
+  if (primary) {
+    const base = primary.label ?? primary.value;
+    if (branch) {
+      return `${base} (${branch.label ?? branch.value})`;
+    }
+    return base;
+  }
+  const first = context[0];
+  return first ? (first.label ?? first.value) : "";
+}
+
+/**
+ * Show agent and context metadata on session rows ONLY when the listed sessions
+ * differ in them, so a single-assistant backend looks identical to today.
+ */
+export function computeSessionMetadataVisibility(
+  sessions: readonly SessionSummary[],
+): SessionMetadataVisibility {
+  if (sessions.length <= 1) {
+    return { showAgent: false, showContext: false };
+  }
+  const agents = new Set<string>();
+  let anyAgent = false;
+  const contexts = new Set<string>();
+  let anyContext = false;
+
+  for (const session of sessions) {
+    const agentKey = session.agent?.id ?? "";
+    if (agentKey !== "") anyAgent = true;
+    agents.add(agentKey);
+
+    const ctxKey = formatSessionContext(session.context);
+    if (ctxKey !== "") anyContext = true;
+    contexts.add(ctxKey);
+  }
+
+  return {
+    showAgent: anyAgent && agents.size > 1,
+    showContext: anyContext && contexts.size > 1,
+  };
 }
 
 export function countNeedsYouBySession(
@@ -89,6 +153,7 @@ export function orderSessions(
 
   const pinned: SessionListItem[] = [];
   const recent: SessionListItem[] = [];
+  const archived: SessionListItem[] = [];
 
   for (const session of Object.values(sessions)) {
     const isPinned = pinnedIndex.has(session.id);
@@ -97,10 +162,14 @@ export function orderSessions(
     const item: SessionListItem = {
       session,
       pinned: isPinned,
-      needsYouCount: Math.max(liveNeedsYou, summaryNeedsYou),
-      recencyKey: sessionRecency[session.id] ?? session.updated_at,
+      needsYouCount: session.archived ? 0 : Math.max(liveNeedsYou, summaryNeedsYou),
+      recencyKey: session.archived
+        ? (session.archived_at ?? sessionRecency[session.id] ?? session.updated_at)
+        : (sessionRecency[session.id] ?? session.updated_at),
     };
-    if (isPinned) {
+    if (session.archived) {
+      archived.push(item);
+    } else if (isPinned) {
       pinned.push(item);
     } else {
       recent.push(item);
@@ -113,11 +182,16 @@ export function orderSessions(
     return ai - bi;
   });
   recent.sort(compareRecencyDesc);
+  archived.sort(compareRecencyDesc);
+
+  const active = [...pinned, ...recent];
 
   return {
     pinned,
     recent,
-    all: [...pinned, ...recent],
+    all: active,
+    archived,
+    allIncludingArchived: [...active, ...archived],
   };
 }
 
@@ -127,9 +201,17 @@ export function filterSessions(
 ): SessionListItem[] {
   const normalized = query.trim().toLowerCase();
   if (!normalized) return [...items];
-  return items.filter(
-    (item) =>
+  return items.filter((item) => {
+    if (
       item.session.title.toLowerCase().includes(normalized) ||
-      item.session.id.toLowerCase().includes(normalized),
-  );
+      item.session.id.toLowerCase().includes(normalized)
+    ) {
+      return true;
+    }
+    if (item.session.agent?.label.toLowerCase().includes(normalized)) {
+      return true;
+    }
+    const ctx = formatSessionContext(item.session.context);
+    return ctx.toLowerCase().includes(normalized);
+  });
 }

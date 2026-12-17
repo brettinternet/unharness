@@ -6,8 +6,15 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { SessionStateMark } from "../components/SessionStateMark";
 import {
+  resolveCreateSessionSpec,
+  resolveSessionCapabilities,
+  resolveSessionCommands,
+} from "../lib/session-capabilities";
+import {
+  computeSessionMetadataVisibility,
   countNeedsYouBySession,
   filterSessions,
+  formatSessionContext,
   orderSessions,
   resolveSessionStateMark,
 } from "../lib/sessions";
@@ -15,6 +22,7 @@ import { type ReducibleBackendState, reduceBackendEvent } from "../state/reducer
 
 function makeSession(overrides: Partial<SessionSummary> & { id: string }): SessionSummary {
   return {
+    ...overrides,
     id: overrides.id,
     title: overrides.title ?? overrides.id,
     default: overrides.default ?? false,
@@ -265,5 +273,117 @@ describe("shape-coded session state marks", () => {
     expect(tokensCss).toMatch(
       /@media \(prefers-reduced-motion: reduce\)[\s\S]*\.session-mark-quad\s*\{[\s\S]*animation:\s*none;/,
     );
+  });
+});
+
+describe("session lifecycle, metadata visibility, and per-session capability overrides (UNH-77)", () => {
+  test("partitions archived sessions into archived[] while keeping allIncludingArchived searchable", () => {
+    const sessions: Record<string, SessionSummary> = {
+      main: makeSession({ id: "main", title: "Main", default: true }),
+      ops: makeSession({
+        id: "ops",
+        title: "Ops",
+        archived: true,
+        archived_at: "2026-12-16T10:00:00.000Z",
+      }),
+    };
+    const ordered = orderSessions(sessions, ["ops"], {});
+    expect(ordered.pinned).toHaveLength(0);
+    expect(ordered.all.map((i) => i.session.id)).toEqual(["main"]);
+    expect(ordered.archived.map((i) => i.session.id)).toEqual(["ops"]);
+    expect(ordered.allIncludingArchived.map((i) => i.session.id)).toEqual(["main", "ops"]);
+  });
+
+  test("shows agent and context metadata only when listed sessions differ in them", () => {
+    const sameAgent = [
+      makeSession({
+        id: "a",
+        agent: { id: "pi", label: "Pi" },
+        context: [{ kind: "repo", value: "acme/unharness" }],
+      }),
+      makeSession({
+        id: "b",
+        agent: { id: "pi", label: "Pi" },
+        context: [{ kind: "repo", value: "acme/unharness" }],
+      }),
+    ];
+    expect(computeSessionMetadataVisibility(sameAgent)).toEqual({
+      showAgent: false,
+      showContext: false,
+    });
+
+    const differing = [
+      makeSession({
+        id: "a",
+        agent: { id: "pi", label: "Pi" },
+        context: [
+          { kind: "repo", value: "acme/unharness" },
+          { kind: "branch", value: "main" },
+        ],
+      }),
+      makeSession({
+        id: "b",
+        agent: { id: "claude", label: "Claude Code" },
+        context: [
+          { kind: "repo", value: "acme/homelab" },
+          { kind: "branch", value: "ops" },
+        ],
+      }),
+    ];
+    expect(computeSessionMetadataVisibility(differing)).toEqual({
+      showAgent: true,
+      showContext: true,
+    });
+    expect(formatSessionContext(differing[0]?.context)).toBe("acme/unharness (main)");
+  });
+
+  test("resolves per-session capabilities, commands, and create_session spec", () => {
+    const backendCaps = {
+      create_session: true,
+      rename_session: true,
+      archive_session: true,
+      steer: true,
+      follow_up: true,
+      stop: true,
+      approvals: true,
+    };
+    const claudeSession = makeSession({
+      id: "claude",
+      capabilities: { steer: false, default_busy_mode: "follow_up" },
+      commands: [{ name: "review", description: "Review changes" }],
+    });
+
+    const resolved = resolveSessionCapabilities(backendCaps, "steer", claudeSession);
+    expect(resolved.steer).toBe(false);
+    expect(resolved.followUp).toBe(true);
+    expect(resolved.defaultBusyMode).toBe("follow_up");
+
+    const backendCommands = [{ name: "status", description: "Status" }];
+    expect(resolveSessionCommands(backendCommands, claudeSession).map((c) => c.name)).toEqual([
+      "review",
+    ]);
+    expect(
+      resolveSessionCommands(backendCommands, makeSession({ id: "empty", commands: [] })),
+    ).toEqual([]);
+    expect(
+      resolveSessionCommands(backendCommands, makeSession({ id: "inherit" })).map((c) => c.name),
+    ).toEqual(["status"]);
+
+    expect(resolveCreateSessionSpec(false)).toEqual({
+      supported: false,
+      hasFormFields: false,
+      spec: null,
+    });
+    expect(resolveCreateSessionSpec(true)).toEqual({
+      supported: true,
+      hasFormFields: false,
+      spec: null,
+    });
+    expect(resolveCreateSessionSpec({})).toEqual({
+      supported: true,
+      hasFormFields: false,
+      spec: {},
+    });
+    expect(resolveCreateSessionSpec({ allow_title: true }).hasFormFields).toBe(true);
   });
 });

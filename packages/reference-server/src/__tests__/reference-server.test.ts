@@ -1471,3 +1471,171 @@ describe("DELETE /sessions/:id/messages/:message_id (UNH-55)", () => {
     );
   });
 });
+
+describe("Session lifecycle and multi-agent scenario (UNH-77)", () => {
+  test("multi-agent scenario supports declared options, per-session capabilities/commands, archive cleanup, and SQLite persistence", async () => {
+    const dbPath = makeTempDbPath("multi-agent.sqlite");
+    const handle = trackServer(
+      await startReferenceServer({
+        port: 0,
+        dbPath,
+        scenario: "multi-agent",
+        stepDelayMs: 40,
+        webDistDir: false,
+      }),
+    );
+
+    const user = await pairBearer(handle, "Multi-Agent Tester");
+    const authHeaders = {
+      Authorization: `Bearer ${user.token}`,
+      "Content-Type": "application/json",
+    };
+
+    // Info advertises structured create_session, rename_session, archive_session
+    const infoRes = await fetch(`${handle.url}${USP_BASE_PATH}/info`, { headers: authHeaders });
+    const info = (await infoRes.json()) as InfoResponse;
+    expect(typeof info.capabilities.create_session).toBe("object");
+    expect(info.capabilities.rename_session).toBe(true);
+    expect(info.capabilities.archive_session).toBe(true);
+
+    // Per-session commands: /review is handled on claude-unharness, /diff on main
+    const reviewRes = await fetch(
+      `${handle.url}${USP_BASE_PATH}/sessions/claude-unharness/messages`,
+      {
+        method: "POST",
+        headers: authHeaders,
+        body: JSON.stringify({ idempotency_key: nextUuidV7(), text: "/review" }),
+      },
+    );
+    expect(reviewRes.status).toBe(202);
+    expect(((await reviewRes.json()) as SendMessageResponse).disposition).toBe("handled");
+
+    // Per-session capabilities: claude-unharness cannot steer during active run
+    const startRun = await fetch(
+      `${handle.url}${USP_BASE_PATH}/sessions/claude-unharness/messages`,
+      {
+        method: "POST",
+        headers: authHeaders,
+        body: JSON.stringify({ idempotency_key: nextUuidV7(), text: "deep work" }),
+      },
+    );
+    expect(startRun.status).toBe(202);
+
+    const steerReject = await fetch(
+      `${handle.url}${USP_BASE_PATH}/sessions/claude-unharness/messages`,
+      {
+        method: "POST",
+        headers: authHeaders,
+        body: JSON.stringify({
+          idempotency_key: nextUuidV7(),
+          text: "try to steer",
+          mode: "steer",
+        }),
+      },
+    );
+    expect(steerReject.status).toBe(409);
+
+    // Create a session with declared agent_id, context_id, options, and initial_message
+    const createRes = await fetch(`${handle.url}${USP_BASE_PATH}/sessions`, {
+      method: "POST",
+      headers: authHeaders,
+      body: JSON.stringify({
+        idempotency_key: nextUuidV7(),
+        title: "Ops Triage",
+        agent_id: "claude",
+        context_id: "homelab",
+        initial_message: "Check NAS health",
+        options: { model: "opus", fast: true },
+      }),
+    });
+    expect(createRes.status).toBe(201);
+    const created = (await createRes.json()) as {
+      session: {
+        id: string;
+        title: string;
+        agent?: { id: string; label: string };
+        context?: Array<{ kind: string; value: string }>;
+        capabilities?: { steer?: boolean };
+        last_seq: number;
+      };
+    };
+    expect(created.session.title).toBe("Ops Triage");
+    expect(created.session.agent).toEqual({ id: "claude", label: "Claude Code" });
+    expect(created.session.context?.some((c) => c.value === "acme/homelab")).toBe(true);
+    expect(created.session.capabilities?.steer).toBe(false);
+    expect(created.session.last_seq).toBeGreaterThan(0);
+
+    // Add a pending approval and open question to the new session, then archive it
+    const targetSession = handle.hub.getSession(created.session.id)!;
+    await handle.simulator.requestApproval(
+      {
+        session_id: created.session.id,
+        tool_name: "restart_service",
+        args: { service: "caddy" },
+        title: "Restart caddy",
+        risk: "normal",
+        warnings: [],
+        expires_at: "2030-12-14T15:19:00.000Z",
+        options: [{ id: "allow", label: "Allow", kind: "allow_once" }],
+      },
+      "direct_host",
+    );
+    handle.simulator.requestQuestion(targetSession, {
+      prompt: "Proceed with reboot?",
+      options: [{ id: "yes", label: "Yes" }],
+      allow_text: false,
+    });
+
+    const archiveRes = await fetch(
+      `${handle.url}${USP_BASE_PATH}/sessions/${encodeURIComponent(created.session.id)}/archive`,
+      { method: "POST", headers: authHeaders },
+    );
+    expect(archiveRes.status).toBe(200);
+    const archived = (await archiveRes.json()) as {
+      session: {
+        archived?: boolean;
+        archived_at?: string;
+        unread_count: number;
+        pending_approvals: number;
+        open_questions: number;
+      };
+    };
+    expect(archived.session.archived).toBe(true);
+    expect(archived.session.archived_at).toBeDefined();
+    expect(archived.session.unread_count).toBe(0);
+    expect(archived.session.pending_approvals).toBe(0);
+    expect(archived.session.open_questions).toBe(0);
+
+    // Rename persists across SQLite restart
+    const renameRes = await fetch(
+      `${handle.url}${USP_BASE_PATH}/sessions/${encodeURIComponent(created.session.id)}`,
+      {
+        method: "PATCH",
+        headers: authHeaders,
+        body: JSON.stringify({ title: "Ops Triage (Archived)" }),
+      },
+    );
+    expect(renameRes.status).toBe(200);
+
+    handle.stop();
+    const restarted = trackServer(
+      await startReferenceServer({
+        port: 0,
+        dbPath,
+        scenario: "multi-agent",
+        stepDelayMs: 5,
+        webDistDir: false,
+      }),
+    );
+
+    const listRes = await fetch(`${restarted.url}${USP_BASE_PATH}/sessions`, {
+      headers: { Authorization: `Bearer ${user.token}` },
+    });
+    const list = (await listRes.json()) as ListSessionsResponse;
+    const restoredRow = list.sessions.find((s) => s.id === created.session.id);
+    expect(restoredRow?.title).toBe("Ops Triage (Archived)");
+    expect(restoredRow?.archived).toBe(true);
+    expect(restoredRow?.agent).toEqual({ id: "claude", label: "Claude Code" });
+    expect(restoredRow?.capabilities?.steer).toBe(false);
+  });
+});

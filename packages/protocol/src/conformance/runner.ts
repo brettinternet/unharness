@@ -13,6 +13,7 @@ import { runDeleteMessageCheck } from "./checks/delete-message";
 import { runMessageFeedbackCheck } from "./checks/message-feedback";
 import { runMessageChecks } from "./checks/messages";
 import { runPresenceCheck } from "./checks/presence";
+import { runSessionLifecycleChecks } from "./checks/session-lifecycle";
 import { runStreamChecks } from "./checks/streams";
 import { runWaitStatusChecks } from "./checks/wait-status";
 import {
@@ -104,6 +105,7 @@ export async function runConformanceSuite(
     await runMessageFeedbackCheck(ctx);
     await runPresenceCheck(ctx);
     await runWaitStatusChecks(ctx);
+    await runSessionLifecycleChecks(ctx);
     await runApprovalChecks(ctx);
   } finally {
     await ctx.cleanupScopedCredentials();

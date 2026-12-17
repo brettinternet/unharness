@@ -16,9 +16,17 @@ import type {
   ThinkingDeltaEvent,
   ToolProgressEvent,
 } from "../schemas/events";
+import type { CommandInfo } from "../schemas/info";
 import type { MessagePart, MessageRole } from "../schemas/messages";
 import type { QuestionRequest } from "../schemas/questions";
-import type { RunWait, RunWaitUpdatedEvent, SessionError } from "../schemas/session-model";
+import type {
+  AgentIdentity,
+  RunWait,
+  RunWaitUpdatedEvent,
+  SessionCapabilitiesOverride,
+  SessionContextEntry,
+  SessionError,
+} from "../schemas/session-model";
 import type {
   AttentionResponse,
   HistoryQuery,
@@ -40,6 +48,12 @@ export interface SessionEventLogOptions {
   title: string;
   status?: SessionStatus;
   default?: boolean;
+  archived?: boolean;
+  archivedAt?: string;
+  agent?: AgentIdentity;
+  context?: readonly SessionContextEntry[];
+  capabilities?: SessionCapabilitiesOverride;
+  commands?: readonly CommandInfo[];
   /** Optional initial epoch (defaults to a random 96-bit base64url token). */
   epoch?: string;
   /** Optional initial last_seq when hydrating from an external durable store after pruning (default: 0). */
@@ -96,6 +110,12 @@ export class SessionEventLog {
   private title: string;
   private status: SessionStatus;
   private readonly isDefault: boolean;
+  private archived: boolean;
+  private archivedAt: string | null;
+  private agent: AgentIdentity | undefined;
+  private context: SessionContextEntry[] | undefined;
+  private capabilities: SessionCapabilitiesOverride | undefined;
+  private commands: CommandInfo[] | undefined;
   private epoch: string;
   private lastSeq = 0;
   private readSeq = 0;
@@ -124,6 +144,12 @@ export class SessionEventLog {
     this.title = options.title;
     this.status = options.status ?? "idle";
     this.isDefault = options.default ?? false;
+    this.archived = options.archived === true;
+    this.archivedAt = this.archived ? (options.archivedAt ?? null) : null;
+    this.agent = options.agent ? { ...options.agent } : undefined;
+    this.context = options.context ? options.context.map((c) => ({ ...c })) : undefined;
+    this.capabilities = options.capabilities ? { ...options.capabilities } : undefined;
+    this.commands = options.commands ? options.commands.map((c) => ({ ...c })) : undefined;
     this.epoch = options.epoch ?? randomBase64Url(12);
     if (options.initialLastSeq !== undefined) {
       if (!Number.isInteger(options.initialLastSeq) || options.initialLastSeq < 0) {
@@ -188,13 +214,41 @@ export class SessionEventLog {
     return "idle";
   }
 
+  isDefaultSession(): boolean {
+    return this.isDefault;
+  }
+
+  isArchived(): boolean {
+    return this.archived;
+  }
+
+  getArchivedAt(): string | null {
+    return this.archivedAt;
+  }
+
+  getAgent(): AgentIdentity | undefined {
+    return this.agent ? { ...this.agent } : undefined;
+  }
+
+  getContext(): SessionContextEntry[] | undefined {
+    return this.context ? this.context.map((c) => ({ ...c })) : undefined;
+  }
+
+  getCapabilities(): SessionCapabilitiesOverride | undefined {
+    return this.capabilities ? { ...this.capabilities } : undefined;
+  }
+
+  getCommands(): CommandInfo[] | undefined {
+    return this.commands ? this.commands.map((c) => ({ ...c })) : undefined;
+  }
+
   getSummary(): SessionSummary {
     const activeWait = this.getActiveWait();
     const summary: SessionSummary = {
       id: this.id,
       title: this.title,
       status: this.status,
-      unread_count: Math.max(0, this.lastSeq - this.readSeq),
+      unread_count: this.archived ? 0 : Math.max(0, this.lastSeq - this.readSeq),
       pending_approvals: this.pendingApprovals.size,
       open_questions: this.openQuestions.size,
       updated_at: this.updatedAt,
@@ -210,6 +264,24 @@ export class SessionEventLog {
     }
     if (this.sessionError !== null) {
       summary.error = structuredClone(this.sessionError);
+    }
+    if (this.archived) {
+      summary.archived = true;
+      if (this.archivedAt !== null) {
+        summary.archived_at = this.archivedAt;
+      }
+    }
+    if (this.agent !== undefined) {
+      summary.agent = { ...this.agent };
+    }
+    if (this.context !== undefined) {
+      summary.context = this.context.map((c) => ({ ...c }));
+    }
+    if (this.capabilities !== undefined) {
+      summary.capabilities = { ...this.capabilities };
+    }
+    if (this.commands !== undefined) {
+      summary.commands = this.commands.map((c) => ({ ...c }));
     }
     return summary;
   }
@@ -257,13 +329,48 @@ export class SessionEventLog {
     return false;
   }
 
-  /** Update mutable session metadata (title/status) and broadcast non-durable `session.updated`. */
-  updateMetadata(patch: { title?: string; status?: SessionStatus }): SessionSummary {
+  /** Update mutable session metadata and broadcast non-durable `session.updated`. */
+  updateMetadata(patch: {
+    title?: string;
+    status?: SessionStatus;
+    archived?: boolean;
+    archivedAt?: string | null;
+    agent?: AgentIdentity | null;
+    context?: readonly SessionContextEntry[] | null;
+    capabilities?: SessionCapabilitiesOverride | null;
+    commands?: readonly CommandInfo[] | null;
+  }): SessionSummary {
     if (patch.title !== undefined) {
       this.title = patch.title;
     }
     if (patch.status !== undefined) {
       this.status = patch.status;
+    }
+    if (patch.archived !== undefined) {
+      this.archived = patch.archived;
+      if (!patch.archived) {
+        this.archivedAt = null;
+      } else if (patch.archivedAt !== undefined) {
+        this.archivedAt = patch.archivedAt;
+      } else if (this.archivedAt === null) {
+        this.archivedAt = new Date(this.now()).toISOString();
+      }
+    } else if (patch.archivedAt !== undefined) {
+      this.archivedAt = this.archived ? patch.archivedAt : null;
+    }
+    if (patch.agent !== undefined) {
+      this.agent = patch.agent === null ? undefined : { ...patch.agent };
+    }
+    if (patch.context !== undefined) {
+      this.context =
+        patch.context === null ? undefined : patch.context.map((entry) => ({ ...entry }));
+    }
+    if (patch.capabilities !== undefined) {
+      this.capabilities = patch.capabilities === null ? undefined : { ...patch.capabilities };
+    }
+    if (patch.commands !== undefined) {
+      this.commands =
+        patch.commands === null ? undefined : patch.commands.map((cmd) => ({ ...cmd }));
     }
     this.updatedAt = new Date(this.now()).toISOString();
     const summary = this.getSummary();
@@ -717,6 +824,12 @@ export interface CreateSessionOptions {
   title: string;
   status?: SessionStatus;
   default?: boolean;
+  archived?: boolean;
+  archivedAt?: string;
+  agent?: AgentIdentity;
+  context?: readonly SessionContextEntry[];
+  capabilities?: SessionCapabilitiesOverride;
+  commands?: readonly CommandInfo[];
   epoch?: string;
   maxRetainedEvents?: number;
   snapshotEventLimit?: number;
@@ -772,6 +885,12 @@ export class UspSessionHub {
       title: options.title,
       status: options.status,
       default: options.default,
+      archived: options.archived,
+      archivedAt: options.archivedAt,
+      agent: options.agent,
+      context: options.context,
+      capabilities: options.capabilities,
+      commands: options.commands,
       epoch: options.epoch,
       maxRetainedEvents: options.maxRetainedEvents ?? this.defaultMaxRetainedEvents,
       snapshotEventLimit: options.snapshotEventLimit ?? this.defaultSnapshotEventLimit,

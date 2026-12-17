@@ -1,4 +1,9 @@
 import {
+  type ArchiveSessionResponse,
+  ArchiveSessionResponseSchema,
+  type CreateSessionRequest,
+  type CreateSessionResponse,
+  CreateSessionResponseSchema,
   generateUuidV7,
   type HistoryResponse,
   HistoryResponseSchema,
@@ -11,6 +16,8 @@ import {
   type StopRequest,
   type StopResponse,
   StopResponseSchema,
+  type UpdateSessionResponse,
+  UpdateSessionResponseSchema,
 } from "@unharness/protocol";
 import { buildHomeEndpoint, type FetchLike, readProblem, UspApiError } from "./api";
 
@@ -191,6 +198,131 @@ export async function retrySessionWait(
   const parsed = RetryWaitResponseSchema.safeParse(json);
   if (!parsed.success) {
     throw new UspApiError(502, "invalid_response", "Invalid /retry payload from backend");
+  }
+  return parsed.data;
+}
+
+export async function createSession(
+  origin: string,
+  request: CreateSessionRequest,
+  fetchFn: FetchLike = fetch,
+): Promise<CreateSessionResponse> {
+  const url = buildHomeEndpoint(origin, "/sessions");
+  const response = await fetchFn(url, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "application/json",
+    },
+    body: JSON.stringify(request),
+  });
+
+  if (!response.ok) {
+    const problem = await readProblem(response);
+    throw new UspApiError(
+      response.status,
+      problem?.code ?? "invalid_request",
+      problem?.detail ?? problem?.title ?? `Create session failed (HTTP ${response.status})`,
+      problem,
+    );
+  }
+
+  const parsed = CreateSessionResponseSchema.safeParse(await response.json());
+  if (!parsed.success) {
+    throw new UspApiError(502, "invalid_response", "Invalid create session payload from backend");
+  }
+  return parsed.data;
+}
+
+export async function renameSession(
+  origin: string,
+  sessionId: string,
+  title: string,
+  fetchFn: FetchLike = fetch,
+): Promise<UpdateSessionResponse> {
+  const url = buildHomeEndpoint(origin, `/sessions/${encodeURIComponent(sessionId)}`);
+  const response = await fetchFn(url, {
+    method: "PATCH",
+    credentials: "same-origin",
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "application/json",
+    },
+    body: JSON.stringify({ title }),
+  });
+
+  if (!response.ok) {
+    const problem = await readProblem(response);
+    throw new UspApiError(
+      response.status,
+      problem?.code ?? "invalid_request",
+      problem?.detail ?? problem?.title ?? `Rename session failed (HTTP ${response.status})`,
+      problem,
+    );
+  }
+
+  const parsed = UpdateSessionResponseSchema.safeParse(await response.json());
+  if (!parsed.success) {
+    throw new UspApiError(502, "invalid_response", "Invalid rename session payload from backend");
+  }
+  return parsed.data;
+}
+
+export async function archiveSession(
+  origin: string,
+  sessionId: string,
+  fetchFn: FetchLike = fetch,
+): Promise<ArchiveSessionResponse> {
+  const url = buildHomeEndpoint(origin, `/sessions/${encodeURIComponent(sessionId)}/archive`);
+  const response = await fetchFn(url, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { Accept: "application/json" },
+  });
+
+  if (!response.ok) {
+    const problem = await readProblem(response);
+    throw new UspApiError(
+      response.status,
+      problem?.code ?? "invalid_request",
+      problem?.detail ?? problem?.title ?? `Archive session failed (HTTP ${response.status})`,
+      problem,
+    );
+  }
+
+  const parsed = ArchiveSessionResponseSchema.safeParse(await response.json());
+  if (!parsed.success) {
+    throw new UspApiError(502, "invalid_response", "Invalid archive session payload from backend");
+  }
+  return parsed.data;
+}
+
+export async function restoreSession(
+  origin: string,
+  sessionId: string,
+  fetchFn: FetchLike = fetch,
+): Promise<ArchiveSessionResponse> {
+  const url = buildHomeEndpoint(origin, `/sessions/${encodeURIComponent(sessionId)}/restore`);
+  const response = await fetchFn(url, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { Accept: "application/json" },
+  });
+
+  if (!response.ok) {
+    const problem = await readProblem(response);
+    throw new UspApiError(
+      response.status,
+      problem?.code ?? "invalid_request",
+      problem?.detail ?? problem?.title ?? `Restore session failed (HTTP ${response.status})`,
+      problem,
+    );
+  }
+
+  const parsed = ArchiveSessionResponseSchema.safeParse(await response.json());
+  if (!parsed.success) {
+    throw new UspApiError(502, "invalid_response", "Invalid restore session payload from backend");
   }
   return parsed.data;
 }
