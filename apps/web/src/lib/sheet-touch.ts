@@ -169,6 +169,17 @@ const DETENT_DISMISS_RATIO = 0.28;
 const DETENT_MAX_OVERSHOOT_PX = 28;
 
 /**
+ * Convert a detent drag frame into the single GPU-composited `translateY` offset (px) for a
+ * mobile sheet panel whose layout height stays fixed at `expandedPx` (zero per-frame reflow).
+ */
+export function computeSheetDetentPanelTranslateY(
+  frame: Pick<SheetDetentDragFrame, "heightPx" | "translateYPx">,
+  expandedPx: number,
+): number {
+  return expandedPx - frame.heightPx + frame.translateYPx;
+}
+
+/**
  * Compute live mobile sheet geometry during a vertical detent drag (`dy < 0` drags up to expand,
  * `dy > 0` drags down to collapse or pull-to-dismiss).
  */

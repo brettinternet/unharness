@@ -703,53 +703,152 @@ describe("E2E: inline rich artifact previews and full-screen viewer", () => {
         expect(indexMetrics?.docScrollWidth).toBeLessThanOrEqual(indexMetrics?.innerWidth ?? 0);
         expect(indexMetrics?.panelRight).toBeLessThanOrEqual(indexMetrics?.innerWidth ?? 0);
 
-        // Mobile ArtifactIndexSheet opens at a stable default detent (~58dvh), expands to ~90dvh
-        // via its top drag handle, and never shrinks to content height when filtering to 0 rows.
-        const initialHeight = await page.evaluate(
+        // Mobile ArtifactIndexSheet animates open via GPU transform only (no height transition)
+        // to a stable default detent (~58% viewport), expands to ~90% via its top drag handle,
+        // and never shrinks to content height when filtering to 0 rows.
+        await page.waitForFunction(
           () =>
-            document
-              .querySelector<HTMLElement>('[data-testid="artifact-index"] > div')
-              ?.getBoundingClientRect().height ?? 0,
+            document.querySelector('[data-testid="artifact-index"]')?.getAttribute("data-state") ===
+            "open",
+          { timeout: 3000 },
         );
+        const readVisibleSheetHeight = () =>
+          page.evaluate(() => {
+            const overlay = document.querySelector<HTMLElement>('[data-testid="artifact-index"]');
+            const panel = overlay?.querySelector<HTMLElement>(".detent-sheet-panel");
+            if (!overlay || !panel) return 0;
+            return overlay.getBoundingClientRect().bottom - panel.getBoundingClientRect().top;
+          });
+        const panelMotion = await page.evaluate(() => {
+          const panel = document.querySelector<HTMLElement>(
+            '[data-testid="artifact-index"] .detent-sheet-panel',
+          );
+          if (!panel) return null;
+          const style = getComputedStyle(panel);
+          return {
+            transitionProperty: style.transitionProperty,
+            overflow: style.overflow,
+          };
+        });
+        expect(panelMotion?.transitionProperty).toBe("transform");
+        expect(panelMotion?.overflow).toBe("clip");
+
+        await page.waitForFunction(
+          () => {
+            const overlay = document.querySelector<HTMLElement>('[data-testid="artifact-index"]');
+            const panel = overlay?.querySelector<HTMLElement>(".detent-sheet-panel");
+            if (!overlay || !panel) return false;
+            const visible =
+              overlay.getBoundingClientRect().bottom - panel.getBoundingClientRect().top;
+            return Math.abs(visible - window.innerHeight * 0.58) < 4;
+          },
+          { timeout: 3000 },
+        );
+        const initialHeight = await readVisibleSheetHeight();
         expect(initialHeight).toBeGreaterThan(450);
         expect(initialHeight).toBeLessThan(530);
         expect(await indexSheet.getAttribute("data-sheet-detent")).toBe("default");
 
-        // Tapping the top drag handle expands to ~90dvh and tapping again collapses to ~58dvh.
+        // Tapping the top drag handle expands to ~90% and tapping again collapses to ~58%.
         const handleBtn = indexSheet.locator('[data-testid="artifact-index-handle"]');
         await handleBtn.click();
         expect(await indexSheet.getAttribute("data-sheet-detent")).toBe("expanded");
         await page.waitForFunction(
-          () =>
-            (document
-              .querySelector<HTMLElement>('[data-testid="artifact-index"] > div')
-              ?.getBoundingClientRect().height ?? 0) > 700,
+          () => {
+            const overlay = document.querySelector<HTMLElement>('[data-testid="artifact-index"]');
+            const panel = overlay?.querySelector<HTMLElement>(".detent-sheet-panel");
+            if (!overlay || !panel) return false;
+            return overlay.getBoundingClientRect().bottom - panel.getBoundingClientRect().top > 700;
+          },
           { timeout: 3000 },
         );
         await handleBtn.click();
         expect(await indexSheet.getAttribute("data-sheet-detent")).toBe("default");
         await page.waitForFunction(
-          () =>
-            (document
-              .querySelector<HTMLElement>('[data-testid="artifact-index"] > div')
-              ?.getBoundingClientRect().height ?? 0) < 540,
+          () => {
+            const overlay = document.querySelector<HTMLElement>('[data-testid="artifact-index"]');
+            const panel = overlay?.querySelector<HTMLElement>(".detent-sheet-panel");
+            if (!overlay || !panel) return false;
+            return overlay.getBoundingClientRect().bottom - panel.getBoundingClientRect().top < 540;
+          },
           { timeout: 3000 },
         );
 
-        // Focusing/filtering on coarse pointer auto-expands; collapsing back to default while
-        // filtered to 0 rows keeps the exact same default height (zero vertical jump).
+        // Focusing/filtering on coarse pointer auto-expands; simulate iOS soft keyboard shrinking
+        // visualViewport height and panning offsetTop so header & filter must remain on-screen.
         const filterInput = indexSheet.locator('[data-testid="artifact-index-filter"]');
-        await filterInput.fill("zzzz-no-match");
+        await filterInput.focus();
+        await page.evaluate(() => {
+          document.documentElement.style.setProperty("--app-viewport-height", "440px");
+          document.documentElement.style.setProperty("--app-viewport-offset-top", "200px");
+          document.documentElement.dataset.keyboardOpen = "true";
+        });
         expect(await indexSheet.getAttribute("data-sheet-detent")).toBe("expanded");
+        await page.waitForFunction(
+          () => {
+            const panel = document.querySelector<HTMLElement>(
+              '[data-testid="artifact-index"] .detent-sheet-panel',
+            );
+            const filter = document.querySelector<HTMLElement>(
+              '[data-testid="artifact-index-filter"]',
+            );
+            if (!panel || !filter) return false;
+            const p = panel.getBoundingClientRect();
+            const f = filter.getBoundingClientRect();
+            return p.top >= 200 && f.top >= 200 && f.bottom <= 640;
+          },
+          { timeout: 3000 },
+        );
+        const keyboardBounds = await page.evaluate(() => {
+          const overlay = document.querySelector<HTMLElement>('[data-testid="artifact-index"]');
+          const panel = overlay?.querySelector<HTMLElement>(".detent-sheet-panel");
+          const handle = document.querySelector<HTMLElement>(
+            '[data-testid="artifact-index-handle"]',
+          );
+          const filter = document.querySelector<HTMLElement>(
+            '[data-testid="artifact-index-filter"]',
+          );
+          if (!overlay || !panel || !handle || !filter) return null;
+          return {
+            overlayTop: overlay.getBoundingClientRect().top,
+            overlayBottom: overlay.getBoundingClientRect().bottom,
+            panelTop: panel.getBoundingClientRect().top,
+            handleTop: handle.getBoundingClientRect().top,
+            filterTop: filter.getBoundingClientRect().top,
+            filterBottom: filter.getBoundingClientRect().bottom,
+          };
+        });
+        expect(keyboardBounds).not.toBeNull();
+        expect(keyboardBounds?.overlayTop).toBeCloseTo(200, 0);
+        expect(keyboardBounds?.overlayBottom).toBeCloseTo(640, 0);
+        expect(keyboardBounds?.panelTop ?? 0).toBeGreaterThanOrEqual(200);
+        expect(keyboardBounds?.handleTop ?? 0).toBeGreaterThanOrEqual(200);
+        expect(keyboardBounds?.filterTop ?? 0).toBeGreaterThanOrEqual(200);
+        expect(keyboardBounds?.filterBottom ?? 9999).toBeLessThanOrEqual(640);
+
+        // Restore full viewport (keyboard dismissed), then verify collapsing while filtered to 0 rows
+        // keeps the exact same default visible height (zero vertical jump).
+        await filterInput.fill("zzzz-no-match");
+        await filterInput.blur();
+        await page.evaluate(() => {
+          document.documentElement.style.setProperty(
+            "--app-viewport-height",
+            `${window.innerHeight}px`,
+          );
+          document.documentElement.style.setProperty("--app-viewport-offset-top", "0px");
+          document.documentElement.dataset.keyboardOpen = "false";
+        });
         await handleBtn.click();
         expect(await indexSheet.getAttribute("data-sheet-detent")).toBe("default");
         await page.waitForFunction(
-          (target) =>
-            Math.abs(
-              (document
-                .querySelector<HTMLElement>('[data-testid="artifact-index"] > div')
-                ?.getBoundingClientRect().height ?? 0) - target,
-            ) < 4,
+          (target) => {
+            const overlay = document.querySelector<HTMLElement>('[data-testid="artifact-index"]');
+            const panel = overlay?.querySelector<HTMLElement>(".detent-sheet-panel");
+            if (!overlay || !panel) return false;
+            const visible =
+              overlay.getBoundingClientRect().bottom - panel.getBoundingClientRect().top;
+            return Math.abs(visible - target) < 4;
+          },
           initialHeight,
           { timeout: 3000 },
         );

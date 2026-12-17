@@ -759,10 +759,11 @@ export function Shell({
         </Suspense>
       ) : null}
 
-      {artifacts.indexOpen ? (
+      {artifacts.indexPresence.mounted ? (
         <Suspense fallback={null}>
           <ArtifactIndexSheet
             open={artifacts.indexOpen}
+            visualState={artifacts.indexOpen && artifacts.indexPresence.visible ? "open" : "closed"}
             entries={artifacts.entries}
             links={artifacts.links}
             onOpenArtifact={artifacts.openArtifact}

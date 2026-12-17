@@ -12,6 +12,7 @@ import {
   attachNonPassiveTouchMoveGuard,
   attachScrollableSheetDragGuard,
   computeSheetDetentDragFrame,
+  computeSheetDetentPanelTranslateY,
   createIsolatedSheetDragHandlers,
   readSheetTransformOffset,
   resolveSheetDetentOutcome,
@@ -310,20 +311,24 @@ describe("mobile sheet non-passive touchmove guards", () => {
     const metrics = { defaultPx: 490, expandedPx: 760 };
 
     // Dragging up resizes height linearly between default and expanded, clamping overshoot above expanded.
-    expect(computeSheetDetentDragFrame({ startHeightPx: 490, dy: -150, metrics })).toEqual({
+    const expanding = computeSheetDetentDragFrame({ startHeightPx: 490, dy: -150, metrics });
+    expect(expanding).toEqual({
       heightPx: 640,
       translateYPx: 0,
       backdropOpacity: 1,
     });
+    expect(computeSheetDetentPanelTranslateY(expanding, metrics.expandedPx)).toBe(120);
     const over = computeSheetDetentDragFrame({ startHeightPx: 760, dy: -300, metrics });
     expect(over.heightPx).toBe(788);
     expect(over.translateYPx).toBe(0);
+    expect(computeSheetDetentPanelTranslateY(over, metrics.expandedPx)).toBe(-28);
 
     // Dragging below default translates downward and fades backdrop.
     const pullingDown = computeSheetDetentDragFrame({ startHeightPx: 490, dy: 245, metrics });
     expect(pullingDown.heightPx).toBe(490);
     expect(pullingDown.translateYPx).toBe(245);
     expect(pullingDown.backdropOpacity).toBeCloseTo(0.5, 2);
+    expect(computeSheetDetentPanelTranslateY(pullingDown, metrics.expandedPx)).toBe(515);
 
     // Fast flick up expands; fast flick down from expanded steps down to default rather than dismissing.
     expect(

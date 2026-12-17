@@ -1,5 +1,4 @@
 import {
-  type CSSProperties,
   Fragment,
   memo,
   type TouchEvent as ReactTouchEvent,
@@ -19,12 +18,16 @@ import {
   splitLinksByRecency,
 } from "../lib/artifact-index";
 import { formatByteSize } from "../lib/format";
+import { readElementTransformOffset } from "../lib/gestures";
+import { prefersReducedMotion } from "../lib/motion";
 import {
   attachNonPassiveTouchMoveGuard,
   attachScrollableSheetDragGuard,
   computeSheetDetentDragFrame,
+  computeSheetDetentPanelTranslateY,
   resolveSheetDetentOutcome,
   type SheetDetent,
+  type SheetDetentMetrics,
 } from "../lib/sheet-touch";
 import type { ArtifactRef } from "../lib/timeline";
 import { isCoarsePointerDevice } from "../lib/touch-feedback";
@@ -40,13 +43,20 @@ function isMobileSheetViewport(): boolean {
   return typeof window !== "undefined" && !window.matchMedia("(min-width: 768px)").matches;
 }
 
-function readSheetMetrics(): { defaultPx: number; expandedPx: number } {
+function readSheetMetrics(panel: HTMLDivElement | null): SheetDetentMetrics {
   const vh =
     typeof window !== "undefined" ? (window.visualViewport?.height ?? window.innerHeight) : 844;
-  return {
-    defaultPx: Math.round((vh * DEFAULT_DETENT_DVH) / 100),
-    expandedPx: Math.round((vh * EXPANDED_DETENT_DVH) / 100),
-  };
+  let expandedPx = Math.round((vh * EXPANDED_DETENT_DVH) / 100);
+  if (panel && panel.offsetHeight > 0) {
+    const marginBottom = Number.parseFloat(getComputedStyle(panel).marginBottom);
+    const skirtPx = Number.isFinite(marginBottom) && marginBottom < 0 ? -marginBottom : 0;
+    const measured = Math.round(panel.offsetHeight - skirtPx);
+    if (measured > 0) {
+      expandedPx = measured;
+    }
+  }
+  const defaultPx = Math.min(expandedPx, Math.round((vh * DEFAULT_DETENT_DVH) / 100));
+  return { defaultPx, expandedPx };
 }
 
 const KIND_LABELS: Record<ArtifactRef["kind"], string> = {
@@ -65,6 +75,8 @@ export type ArtifactIndexTab = "artifacts" | "links";
 
 export interface ArtifactIndexSheetProps {
   open: boolean;
+  /** Compositor transition state (`"open"` / `"closed"`). Defaults to `"open"` when `open` is true. */
+  visualState?: "open" | "closed";
   entries: readonly SessionArtifactEntry[];
   links?: readonly SessionLinkEntry[];
   onOpenArtifact: OpenArtifactFn;
@@ -74,6 +86,7 @@ export interface ArtifactIndexSheetProps {
 
 export const ArtifactIndexSheet = memo(function ArtifactIndexSheet({
   open,
+  visualState,
   entries,
   links = EMPTY_LINKS,
   onOpenArtifact,
@@ -88,6 +101,9 @@ export const ArtifactIndexSheet = memo(function ArtifactIndexSheet({
   const [query, setQuery] = useState("");
   const [detent, setDetent] = useState<SheetDetent>("default");
   const [showOlderLinks, setShowOlderLinks] = useState(false);
+  const [entered, setEntered] = useState(
+    () => typeof window === "undefined" || prefersReducedMotion(),
+  );
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const backdropRef = useRef<HTMLButtonElement | null>(null);
@@ -97,6 +113,7 @@ export const ArtifactIndexSheet = memo(function ArtifactIndexSheet({
   const headerGuardCleanupRef = useRef<(() => void) | null>(null);
   const listGuardCleanupRef = useRef<(() => void) | null>(null);
   const suppressHandleClickRef = useRef(false);
+  const wasOpenRef = useRef(false);
   const dragRef = useRef<{
     active: boolean;
     fromList: boolean;
@@ -108,7 +125,13 @@ export const ArtifactIndexSheet = memo(function ArtifactIndexSheet({
     velocityY: number;
     startHeightPx: number;
     startDetent: SheetDetent;
+    metrics: SheetDetentMetrics;
   } | null>(null);
+
+  const handleClose = useCallback(() => {
+    inputRef.current?.blur();
+    onClose();
+  }, [onClose]);
 
   const activeTab: ArtifactIndexTab = hasBoth
     ? tab
@@ -144,16 +167,12 @@ export const ArtifactIndexSheet = memo(function ArtifactIndexSheet({
     }
   }, []);
 
-  const resetDragStyles = useCallback((targetDetent: SheetDetent) => {
+  const clearDragStyles = useCallback(() => {
     const panel = containerRef.current;
     const backdrop = backdropRef.current;
     if (panel) {
       delete panel.dataset.dragging;
       panel.style.transform = "";
-      panel.style.setProperty(
-        "--sheet-height",
-        `${targetDetent === "expanded" ? EXPANDED_DETENT_DVH : DEFAULT_DETENT_DVH}dvh`,
-      );
     }
     if (backdrop) {
       delete backdrop.dataset.dragging;
@@ -164,14 +183,18 @@ export const ArtifactIndexSheet = memo(function ArtifactIndexSheet({
   const beginDetentDrag = useCallback(
     (event: ReactTouchEvent<HTMLElement>, fromList: boolean) => {
       event.stopPropagation();
-      if (!isMobileSheetViewport() || event.touches.length !== 1) return;
+      if (!open || !isMobileSheetViewport() || event.touches.length !== 1) return;
       if (fromList && (listRef.current?.scrollTop ?? 0) > 0) return;
       const touch = event.touches[0];
       if (!touch) return;
-      const metrics = readSheetMetrics();
-      const startHeightPx =
-        containerRef.current?.getBoundingClientRect().height ||
-        (detent === "expanded" ? metrics.expandedPx : metrics.defaultPx);
+      const panel = containerRef.current;
+      const metrics = readSheetMetrics(panel);
+      const liveTranslateY = readElementTransformOffset(panel, "y");
+      const startHeightPx = panel
+        ? Math.max(0, metrics.expandedPx - liveTranslateY)
+        : detent === "expanded"
+          ? metrics.expandedPx
+          : metrics.defaultPx;
       dragRef.current = {
         active: true,
         fromList,
@@ -183,9 +206,10 @@ export const ArtifactIndexSheet = memo(function ArtifactIndexSheet({
         velocityY: 0,
         startHeightPx,
         startDetent: detent,
+        metrics,
       };
     },
-    [detent],
+    [detent, open],
   );
 
   const moveDetentDrag = useCallback((event: ReactTouchEvent<HTMLElement>) => {
@@ -218,20 +242,18 @@ export const ArtifactIndexSheet = memo(function ArtifactIndexSheet({
     drag.lastY = touch.clientY;
     drag.lastTs = now;
 
-    const metrics = readSheetMetrics();
     const frame = computeSheetDetentDragFrame({
       startHeightPx: drag.startHeightPx,
       dy,
-      metrics,
+      metrics: drag.metrics,
     });
+    const panelTranslateY = computeSheetDetentPanelTranslateY(frame, drag.metrics.expandedPx);
 
     const panel = containerRef.current;
     const backdrop = backdropRef.current;
     if (panel) {
       panel.dataset.dragging = "true";
-      panel.style.setProperty("--sheet-height", `${Math.round(frame.heightPx)}px`);
-      panel.style.transform =
-        frame.translateYPx > 0 ? `translate3d(0, ${Math.round(frame.translateYPx)}px, 0)` : "";
+      panel.style.transform = `translate3d(0, ${Math.round(panelTranslateY)}px, 0)`;
     }
     if (backdrop) {
       backdrop.dataset.dragging = "true";
@@ -247,28 +269,26 @@ export const ArtifactIndexSheet = memo(function ArtifactIndexSheet({
       if (!drag?.locked) return;
 
       const dy = drag.lastY - drag.startY;
-      const metrics = readSheetMetrics();
       const outcome = resolveSheetDetentOutcome({
         startDetent: drag.startDetent,
         startHeightPx: drag.startHeightPx,
         dy,
         velocityY: drag.velocityY,
-        metrics,
+        metrics: drag.metrics,
       });
 
+      clearDragStyles();
       if (outcome === "dismiss") {
-        resetDragStyles("default");
-        onClose();
+        handleClose();
       } else {
         setDetent(outcome);
-        resetDragStyles(outcome);
       }
 
       queueMicrotask(() => {
         suppressHandleClickRef.current = false;
       });
     },
-    [onClose, resetDragStyles],
+    [clearDragStyles, handleClose],
   );
 
   const cancelDetentDrag = useCallback(
@@ -277,10 +297,10 @@ export const ArtifactIndexSheet = memo(function ArtifactIndexSheet({
       const drag = dragRef.current;
       dragRef.current = null;
       if (!drag?.locked) return;
-      resetDragStyles(drag.startDetent);
+      clearDragStyles();
       suppressHandleClickRef.current = false;
     },
-    [resetDragStyles],
+    [clearDragStyles],
   );
 
   const trimmedQuery = query.trim();
@@ -310,27 +330,56 @@ export const ArtifactIndexSheet = memo(function ArtifactIndexSheet({
 
   useFocusTrap(containerRef, { active: open, focusKey: open ? "open" : "closed" });
 
+  // Ensure the very first lazy-loaded mount still animates cleanly from closed -> open.
   useEffect(() => {
-    if (!open) return;
-    setQuery("");
-    setDetent("default");
-    setShowOlderLinks(false);
-    setTab(entries.length > 0 ? "artifacts" : "links");
-    if (!isCoarsePointerDevice()) {
-      queueMicrotask(() => inputRef.current?.focus());
+    if (!open || entered) return;
+    if (prefersReducedMotion()) {
+      setEntered(true);
+      return;
+    }
+    let raf2 = 0;
+    const raf1 = window.requestAnimationFrame(() => {
+      raf2 = window.requestAnimationFrame(() => {
+        setEntered(true);
+      });
+    });
+    return () => {
+      window.cancelAnimationFrame(raf1);
+      if (raf2) window.cancelAnimationFrame(raf2);
+    };
+  }, [entered, open]);
+
+  useEffect(() => {
+    if (!open) {
+      wasOpenRef.current = false;
+      return;
+    }
+    if (!wasOpenRef.current) {
+      wasOpenRef.current = true;
+      clearDragStyles();
+      setQuery("");
+      setDetent("default");
+      setShowOlderLinks(false);
+      setTab(hasArtifacts ? "artifacts" : "links");
+      if (!isCoarsePointerDevice()) {
+        queueMicrotask(() => inputRef.current?.focus());
+      }
     }
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         event.preventDefault();
         event.stopPropagation();
-        onClose();
+        handleClose();
       }
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [entries.length, open, onClose]);
+  }, [clearDragStyles, handleClose, hasArtifacts, open]);
 
-  if (!open) return null;
+  if (visualState === undefined && !open) return null;
+
+  const targetVisualState = visualState ?? (open ? "open" : "closed");
+  const effectiveVisualState = targetVisualState === "open" && entered ? "open" : "closed";
 
   const dialogLabel = hasBoth
     ? "Session artifacts and links"
@@ -338,37 +387,38 @@ export const ArtifactIndexSheet = memo(function ArtifactIndexSheet({
       ? "Session links"
       : "Session artifacts";
 
-  const sheetStyle = {
-    "--sheet-height": `${detent === "expanded" ? EXPANDED_DETENT_DVH : DEFAULT_DETENT_DVH}dvh`,
-    paddingBottom: "env(safe-area-inset-bottom)",
-  } as CSSProperties;
-
   return (
     <div
       data-testid="artifact-index"
+      data-state={effectiveVisualState}
       data-active-tab={activeTab}
       data-sheet-detent={detent}
       role="dialog"
       aria-modal="true"
       aria-label={dialogLabel}
+      aria-hidden={!open || undefined}
       onTouchStart={(event) => event.stopPropagation()}
       onTouchMove={(event) => event.stopPropagation()}
-      className="fixed inset-0 z-50 flex items-end justify-center overflow-x-hidden md:items-start md:px-4 md:pt-[12vh]"
+      className={`detent-sheet-overlay z-50 flex items-end justify-center overflow-clip md:items-start md:px-4 md:pt-[12vh]${
+        open ? "" : " pointer-events-none"
+      }`}
     >
       <button
         ref={setBackdropRef}
         type="button"
         data-no-touch-press="true"
         data-testid="artifact-index-backdrop"
+        data-state={effectiveVisualState}
         aria-label={`Close ${dialogLabel.toLowerCase()}`}
-        onClick={onClose}
-        className="fixed inset-0 touch-none overscroll-none bg-black/45"
+        onClick={handleClose}
+        className="sheet-backdrop fixed inset-0 touch-none overscroll-none bg-black/45"
       />
       <div
         ref={containerRef}
         tabIndex={-1}
-        className="detent-sheet-panel relative z-10 flex w-full max-w-full flex-col overflow-hidden overflow-x-hidden rounded-t-2xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] shadow-2xl md:max-w-lg md:rounded-2xl"
-        style={sheetStyle}
+        data-state={effectiveVisualState}
+        data-sheet-detent={detent}
+        className="detent-sheet-panel relative z-10 flex w-full max-w-full flex-col overflow-clip rounded-t-2xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] shadow-2xl md:max-w-lg md:rounded-2xl"
       >
         <div
           ref={setHeaderDragRef}
@@ -449,7 +499,7 @@ export const ArtifactIndexSheet = memo(function ArtifactIndexSheet({
               type="button"
               aria-label={`Close ${dialogLabel.toLowerCase()}`}
               data-testid="artifact-index-close"
-              onClick={onClose}
+              onClick={handleClose}
               className="touch-target state-transition -mr-2 flex items-center justify-center rounded-xl text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
             >
               <CloseIcon />
@@ -481,7 +531,7 @@ export const ArtifactIndexSheet = memo(function ArtifactIndexSheet({
           onTouchMove={moveDetentDrag}
           onTouchEnd={endDetentDrag}
           onTouchCancel={cancelDetentDrag}
-          className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-1.5"
+          className="detent-sheet-list min-h-0 flex-1 overflow-y-auto overscroll-contain p-1.5"
         >
           {activeTab === "links" ? (
             visibleLinks.length === 0 ? (
@@ -502,7 +552,7 @@ export const ArtifactIndexSheet = memo(function ArtifactIndexSheet({
                       target="_blank"
                       rel="noopener noreferrer nofollow"
                       data-testid="artifact-index-link-open"
-                      onClick={onClose}
+                      onClick={handleClose}
                       className="touch-target flex min-w-0 flex-1 items-center gap-2 rounded-xl px-3 py-2 text-left"
                     >
                       <span className="min-w-0 flex-1 truncate text-sm font-medium text-[var(--text-primary)]">
@@ -520,7 +570,7 @@ export const ArtifactIndexSheet = memo(function ArtifactIndexSheet({
                       data-testid="artifact-index-jump"
                       aria-label={`Jump to ${link.label} in thread`}
                       onClick={() => {
-                        onClose();
+                        handleClose();
                         onJumpToRow(link.rowKey);
                       }}
                       className="touch-target state-transition shrink-0 rounded-xl px-2.5 text-xs font-medium text-[var(--accent)] hover:bg-[var(--accent-subtle)]"
@@ -572,7 +622,7 @@ export const ArtifactIndexSheet = memo(function ArtifactIndexSheet({
                         type="button"
                         data-testid="artifact-index-open"
                         onClick={() => {
-                          onClose();
+                          handleClose();
                           onOpenArtifact(artifact, {
                             fullscreen: isMedia,
                             gallery: isMedia && sessionMedia.length > 1 ? sessionMedia : undefined,
@@ -598,7 +648,7 @@ export const ArtifactIndexSheet = memo(function ArtifactIndexSheet({
                           data-testid="artifact-index-jump"
                           aria-label={`Jump to ${artifact.title} in thread`}
                           onClick={() => {
-                            onClose();
+                            handleClose();
                             onJumpToRow(rowKey);
                           }}
                           className="touch-target state-transition shrink-0 rounded-xl px-2.5 text-xs font-medium text-[var(--accent)] hover:bg-[var(--accent-subtle)]"

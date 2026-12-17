@@ -34,6 +34,7 @@ export interface UseArtifactNavigationResult {
   rendered: OpenArtifactState | null;
   presence: ReturnType<typeof useAnimatedPresence>;
   indexOpen: boolean;
+  indexPresence: ReturnType<typeof useAnimatedPresence>;
   setIndexOpen: React.Dispatch<React.SetStateAction<boolean>>;
   entries: readonly SessionArtifactEntry[];
   links: readonly SessionLinkEntry[];
@@ -113,6 +114,7 @@ export function useArtifactNavigation({
         : "Session artifacts";
 
   const artifactPresence = useAnimatedPresence(openArtifact !== null);
+  const indexPresence = useAnimatedPresence(artifactIndexOpen);
   const lastArtifactRef = useRef(openArtifact);
   if (openArtifact !== null) {
     lastArtifactRef.current = openArtifact;
@@ -241,6 +243,7 @@ export function useArtifactNavigation({
     rendered: renderedArtifact,
     presence: artifactPresence,
     indexOpen: artifactIndexOpen,
+    indexPresence,
     setIndexOpen: setArtifactIndexOpen,
     entries: sessionArtifacts,
     links: sessionLinks,
