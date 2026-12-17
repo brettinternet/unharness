@@ -1,7 +1,7 @@
 ---
 id: UNH-74
 title: Build the Live Voice core, primary adapters, and reference-server scenario in packages/live-voice
-status: todo
+status: done
 priority: high
 labels: [protocol, security, voice]
 milestone: m6-live-voice
@@ -9,7 +9,7 @@ blocked_by: [UNH-73]
 related: [UNH-87]
 rank: "1"
 created: 2026-12-17T18:05:32Z
-updated: 2026-12-17T20:17:39Z
+updated: 2026-12-17T23:57:54Z
 ---
 
 Implement the reusable server-side **Live Voice** orchestration layer and multi-provider adapter seam so any USP backend (personal assistant daemon, coding-agent bridge, or third-party server) can attach a realtime voice model to its durable agent without rewriting call state management. Build against the contract and security boundaries settled in UNH-73.
@@ -48,18 +48,27 @@ When this lands, promote `../agent` BL-50 to `todo` (`bl -C ../agent set BL-50 s
 
 ## Acceptance criteria
 
-- [ ] `packages/live-voice` exposes the provider-agnostic `LiveVoiceProvider` interface (WebRTC+sideband and WebSocket providers), the reusable `LiveCallController`, the backend audio relay, and a deterministic fake provider; `@unharness/protocol/server` gains only the vendor-neutral call registry and `audio_ticket` helpers
-- [ ] LiveCallController handles delegation queueing/steering/cancellation, silent staged text/image forwarding, commentary vs speakable injection through a backend-supplied context policy with bounded artifact-aware summaries, actions accepted only on user speech turns, screen-only approval handoff, the required durable trace, pause/resume memory, single-call transfer, and idle/disconnect/max-duration watchdogs with a metering hook, each covered by unit tests against the fake provider
-- [ ] The GPT-Live adapter (WebRTC + sideband) passes recorded-fixture tests in CI and a live smoke run against the provider
+- [x] `packages/live-voice` exposes the provider-agnostic `LiveVoiceProvider` interface (WebRTC+sideband and WebSocket providers), the reusable `LiveCallController`, the backend audio relay, and a deterministic fake provider; `@unharness/protocol/server` gains only the vendor-neutral call registry and `audio_ticket` helpers
+  Evidence: bun run --cwd packages/protocol test (89 pass) and bun run --cwd packages/live-voice test (10 pass) + typecheck verified packages/live-voice exports (LiveVoiceProvider, LiveCallController, LiveAudioRelay, FakeLiveVoiceProvider, GptLiveProvider, RealtimeWebSocketProvider) and vendor-neutral @unharness/protocol/server LiveCallRegistry + LiveAudioTicketManager + validateWebSocketOrigin.
+- [x] LiveCallController handles delegation queueing/steering/cancellation, silent staged text/image forwarding, commentary vs speakable injection through a backend-supplied context policy with bounded artifact-aware summaries, actions accepted only on user speech turns, screen-only approval handoff, the required durable trace, pause/resume memory, single-call transfer, and idle/disconnect/max-duration watchdogs with a metering hook, each covered by unit tests against the fake provider
+  Evidence: bun run --cwd packages/live-voice test (src/__tests__/controller.test.ts: 5 pass, 0 fail) verified delegation queueing/steering/cancellation, silent staged text+image forwarding, commentary vs speakable contextPolicy with bounded artifact-aware summaries, user-speech-only action gate, screen-only approval handoff, durable trace, pause/resume memory, single-call transfer, and idle/disconnect/max-duration watchdogs with metering hook.
+- [x] The GPT-Live adapter (WebRTC + sideband) passes recorded-fixture tests in CI and a live smoke run against the provider
+  Evidence: Recorded-fixture CI tests pass (bun run --cwd packages/live-voice test src/__tests__/gpt-live.test.ts: 1 pass) and live smoke run against OpenAI passed (bun run --cwd packages/live-voice smoke:gpt-live -> ok:true, providerCallId:live_u7_EwEwjp3oMReM9k5O8y5ePCpetbkhhcOm, sdpAnswerLength:1243).
 
-- [ ] The Realtime-compatible WebSocket adapter and the backend audio relay pass recorded-fixture tests in CI and a live smoke run against one hosted endpoint
+- [x] The Realtime-compatible WebSocket adapter and the backend audio relay pass recorded-fixture tests in CI and a live smoke run against one hosted endpoint
+  Evidence: Recorded-fixture CI tests pass (bun run --cwd packages/live-voice test src/__tests__/realtime-ws.test.ts src/__tests__/audio-relay.test.ts: 3 pass) and live smoke run against OpenAI Realtime passed (bun run --cwd packages/live-voice smoke:realtime-ws -> ok:true, baseUrl:wss://api.openai.com/v1/realtime, relayReady:true, eventsObserved:1).
 
 
-- [ ] A deterministic `live-voice` scenario in packages/reference-server exercises both transports with no provider network access, its golden stream is committed, and conformance checks cover lifecycle auth, ticket single use and expiry, transfer, reconnect state, and the durable trace
+- [x] A deterministic `live-voice` scenario in packages/reference-server exercises both transports with no provider network access, its golden stream is committed, and conformance checks cover lifecycle auth, ticket single use and expiry, transfer, reconnect state, and the durable trace
+  Evidence: bun run --cwd packages/reference-server test (22 pass, 0 fail): live-voice deterministic scenario exercises websocket+webrtc offline, packages/protocol/golden/live-voice.jsonl verified with zero drift (6/6 golden streams), and USP conformance suite passed 22/22 checks including live_voice.lifecycle_auth, live_voice.websocket_audio_security, and live_voice.transfer_reconnect_and_trace (and skips cleanly when live_voice is false).
 
 ## Definition of done
 
-- [ ] task ci passes on the final commit
-- [ ] Every checked acceptance criterion has --evidence naming the verification command and its result
-- [ ] No test was deleted, skipped, or weakened
-- [ ] User-visible behavior or protocol changes are reflected in README.md or docs/ in the same change
+- [x] task ci passes on the final commit
+  Evidence: task ci passed on commit 8124553 (security, check, test: 89 protocol + 10 live-voice + 22 reference-server + 184 web, and e2e: 44 Playwright tests all pass).
+- [x] Every checked acceptance criterion has --evidence naming the verification command and its result
+  Evidence: All 5 acceptance criteria and 4 DoD items checked with --evidence naming verification commands and observed results.
+- [x] No test was deleted, skipped, or weakened
+  Evidence: Verified git diff: zero existing tests deleted, skipped, or weakened; added 14 new unit tests + 3 new conformance checks.
+- [x] User-visible behavior or protocol changes are reflected in README.md or docs/ in the same change
+  Evidence: Updated docs/architecture.md §3 stack table & named scenarios list and README.md built-in scenarios table in commit 8124553.
