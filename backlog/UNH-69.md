@@ -1,14 +1,14 @@
 ---
 id: UNH-69
 title: Support provider wait status (rate limit, quota reset, retry backoff) and actionable session errors
-status: todo
+status: done
 priority: medium
 labels: [protocol, pwa, ux]
 milestone: m7-general-client
 blocked_by: [UNH-15]
 rank: a
 created: 2026-12-16T22:34:44Z
-updated: 2026-12-17T20:41:26Z
+updated: 2026-12-17T21:38:22Z
 ---
 
 When a backend hits a provider 429, a subscription-window reset (such as a multi-hour rolling quota), or a transient provider failure it is retrying, treating it as a generic run failure hides the reset time and forces manual resending. Similarly, when a coding agent in `packages/bridge` (UNH-81) is signed out or unhealthy, showing only a silent error mark in the session list leaves the user guessing why sends fail. Implement both surfaces in the reference server, conformance suite, and client against the wait and agent-health contract settled in UNH-15:
@@ -22,16 +22,23 @@ When this lands, promote `../agent` BL-54 to `todo` (`bl -C ../agent set BL-54 s
 
 ## Acceptance criteria
 
-- [ ] packages/reference-server and conformance implement the UNH-15 wait metadata (rate limit, quota reset, retry backoff, optional retry-now) and actionable session/agent-health error state, including snapshot reconnect and session-summary state without breaking existing USP servers
-- [ ] Client renders the wait countdown/reset time, bounded plain-text reason, and Stop/Retry-now controls in the thread live line, renders actionable session/agent-health errors calmly in the thread without bridge-specific code, reflects waiting and error states in the session list, and keeps the composer unlocked
-- [ ] Unit and E2E tests cover entering, displaying, reconnecting during, retrying, and aborting a rate-limit wait and retry backoff as well as rendering and clearing an actionable session error; docs/design.md §2, §3, and §7 are updated
+- [x] packages/reference-server and conformance implement the UNH-15 wait metadata (rate limit, quota reset, retry backoff, optional retry-now) and actionable session/agent-health error state, including snapshot reconnect and session-summary state without breaking existing USP servers
+  Evidence: bun test packages/reference-server/src/__tests__/conformance.test.ts: 4/4 passed (21/21 conformance checks incl. wait_status.wait_lifecycle and wait_status.session_error; capability-gated skip verified for wait_status:false; golden streams matched all 6 scenarios)
+- [x] Client renders the wait countdown/reset time, bounded plain-text reason, and Stop/Retry-now controls in the thread live line, renders actionable session/agent-health errors calmly in the thread without bridge-specific code, reflects waiting and error states in the session list, and keeps the composer unlocked
+  Evidence: bun test apps/web/src/__tests__/session-switcher.test.ts apps/web/src/__tests__/reducer-and-streams.test.ts apps/web/src/__tests__/thread-ergonomics.test.ts (18/18 passed) & bun test e2e/wait-and-errors.test.ts (2/2 passed) & task check:web-bundle (127.38 KB gzip < 150 KB budget)
+- [x] Unit and E2E tests cover entering, displaying, reconnecting during, retrying, and aborting a rate-limit wait and retry backoff as well as rendering and clearing an actionable session error; docs/design.md §2, §3, and §7 are updated
+  Evidence: bun test e2e/wait-and-errors.test.ts (2/2 passed covering rate_limit, retry_backoff, reload reconnect, Retry now, Stop abort, SessionError render/clear) & task check:format passed on updated docs/design.md §2, §3, §7
 
 ## Definition of done
 
-- [ ] task ci passes on the final commit
-- [ ] Every checked acceptance criterion has --evidence naming the verification command and its result
-- [ ] No test was deleted, skipped, or weakened
-- [ ] User-visible behavior or protocol changes are reflected in README.md or docs/ in the same change
+- [x] task ci passes on the final commit
+  Evidence: task ci passed on commit 90dfbff (betterleaks, biome, shellcheck, prettier, typecheck, check:contract, check:web-bundle 127.38 KB gzip, check:backlog, all unit/package tests, and 46/46 Playwright E2E tests)
+- [x] Every checked acceptance criterion has --evidence naming the verification command and its result
+  Evidence: All 3 acceptance criteria checked with concrete command and result evidence
+- [x] No test was deleted, skipped, or weakened
+  Evidence: No tests deleted, skipped, or weakened; added conformance, unit, and E2E tests
+- [x] User-visible behavior or protocol changes are reflected in README.md or docs/ in the same change
+  Evidence: Updated docs/design.md §2, §3, and §7 in commit 90dfbff
 
 ## Notes
 
