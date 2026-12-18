@@ -795,15 +795,45 @@ describe("E2E: inline rich artifact previews and full-screen viewer", () => {
         );
 
         // Focusing/filtering on coarse pointer auto-expands; simulate iOS soft keyboard shrinking
-        // visualViewport height and panning offsetTop so header & filter must remain on-screen.
+        // visualViewport height with and without offsetTop pan so the expanded sheet top never
+        // jumps vertically and extends behind the keyboard with no gap.
         const filterInput = indexSheet.locator('[data-testid="artifact-index-filter"]');
         await filterInput.focus();
+        expect(await indexSheet.getAttribute("data-sheet-detent")).toBe("expanded");
+        await page.waitForFunction(
+          () => {
+            const panel = document.querySelector<HTMLElement>(
+              '[data-testid="artifact-index"] .detent-sheet-panel',
+            );
+            if (!panel) return false;
+            return Math.abs(panel.getBoundingClientRect().top - window.innerHeight * 0.1) < 4;
+          },
+          { timeout: 3000 },
+        );
+        const expandedTopBeforeKeyboard = await page.evaluate(() => {
+          const panel = document.querySelector<HTMLElement>(
+            '[data-testid="artifact-index"] .detent-sheet-panel',
+          );
+          return panel ? panel.getBoundingClientRect().top : -1;
+        });
+        await page.evaluate(() => {
+          document.documentElement.style.setProperty("--app-viewport-height", "440px");
+          document.documentElement.style.setProperty("--app-viewport-offset-top", "0px");
+          document.documentElement.dataset.keyboardOpen = "true";
+        });
+        const expandedTopWithKeyboard = await page.evaluate(() => {
+          const panel = document.querySelector<HTMLElement>(
+            '[data-testid="artifact-index"] .detent-sheet-panel',
+          );
+          return panel ? panel.getBoundingClientRect().top : -1;
+        });
+        expect(expandedTopWithKeyboard).toBeCloseTo(expandedTopBeforeKeyboard, 0);
+
         await page.evaluate(() => {
           document.documentElement.style.setProperty("--app-viewport-height", "440px");
           document.documentElement.style.setProperty("--app-viewport-offset-top", "200px");
           document.documentElement.dataset.keyboardOpen = "true";
         });
-        expect(await indexSheet.getAttribute("data-sheet-detent")).toBe("expanded");
         await page.waitForFunction(
           () => {
             const panel = document.querySelector<HTMLElement>(
@@ -833,15 +863,18 @@ describe("E2E: inline rich artifact previews and full-screen viewer", () => {
             overlayTop: overlay.getBoundingClientRect().top,
             overlayBottom: overlay.getBoundingClientRect().bottom,
             panelTop: panel.getBoundingClientRect().top,
+            panelBottom: panel.getBoundingClientRect().bottom,
             handleTop: handle.getBoundingClientRect().top,
             filterTop: filter.getBoundingClientRect().top,
             filterBottom: filter.getBoundingClientRect().bottom,
+            innerHeight: window.innerHeight,
           };
         });
         expect(keyboardBounds).not.toBeNull();
         expect(keyboardBounds?.overlayTop).toBeCloseTo(200, 0);
-        expect(keyboardBounds?.overlayBottom).toBeCloseTo(640, 0);
+        expect(keyboardBounds?.overlayBottom).toBeCloseTo(keyboardBounds?.innerHeight ?? 844, 0);
         expect(keyboardBounds?.panelTop ?? 0).toBeGreaterThanOrEqual(200);
+        expect(keyboardBounds?.panelBottom ?? 0).toBeGreaterThanOrEqual(640);
         expect(keyboardBounds?.handleTop ?? 0).toBeGreaterThanOrEqual(200);
         expect(keyboardBounds?.filterTop ?? 0).toBeGreaterThanOrEqual(200);
         expect(keyboardBounds?.filterBottom ?? 9999).toBeLessThanOrEqual(640);

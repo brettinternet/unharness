@@ -193,16 +193,20 @@ export function useShellEnvironment({
       } else {
         maxHeight = Math.max(maxHeight, window.innerHeight, vv.height);
       }
-      document.documentElement.style.setProperty("--app-viewport-height", `${vv.height}px`);
-      document.documentElement.style.setProperty(
-        "--app-viewport-offset-top",
-        `${Math.max(0, vv.offsetTop)}px`,
-      );
       const activeTag = document.activeElement?.tagName;
       const inputFocused = activeTag === "TEXTAREA" || activeTag === "INPUT";
       const coarsePointer = window.matchMedia("(pointer: coarse)").matches;
       const viewportShrank = window.innerHeight - vv.height > 120 || maxHeight - vv.height > 120;
       const isKeyboardOpen = viewportShrank || (coarsePointer && inputFocused);
+      const layoutHeight = isKeyboardOpen
+        ? Math.max(window.innerHeight, maxHeight)
+        : Math.max(window.innerHeight, vv.height);
+      document.documentElement.style.setProperty("--app-viewport-height", `${vv.height}px`);
+      document.documentElement.style.setProperty("--app-layout-height", `${layoutHeight}px`);
+      document.documentElement.style.setProperty(
+        "--app-viewport-offset-top",
+        `${Math.max(0, vv.offsetTop)}px`,
+      );
       document.documentElement.dataset.keyboardOpen = isKeyboardOpen ? "true" : "false";
     };
     syncViewport();
@@ -216,6 +220,7 @@ export function useShellEnvironment({
       document.removeEventListener("focusin", syncViewport);
       document.removeEventListener("focusout", syncViewport);
       document.documentElement.style.removeProperty("--app-viewport-height");
+      document.documentElement.style.removeProperty("--app-layout-height");
       document.documentElement.style.removeProperty("--app-viewport-offset-top");
       delete document.documentElement.dataset.keyboardOpen;
     };
