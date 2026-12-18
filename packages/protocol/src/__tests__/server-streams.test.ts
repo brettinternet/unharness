@@ -211,14 +211,68 @@ describe("SessionEventLog durable/live split, replay, snapshot fallback, resume 
     const hub = new UspSessionHub();
     const session = hub.createSession({ id: "main", title: "Assistant", default: true });
 
+    // Non-message lifecycle events, user messages, and thinking-only assistant messages do not increment unread_count.
+    session.appendDurable("message.created", {
+      message_id: "msg_user_1",
+      role: "user",
+      origin: "user",
+      parts: [{ type: "text", text: "Check status" }],
+    });
+    session.appendDurable("run.started", { run_id: "run_1", trigger: "user" });
+    session.appendDurable("message.created", {
+      message_id: "msg_think_1",
+      run_id: "run_1",
+      role: "assistant",
+      origin: "user",
+      parts: [{ type: "thinking", text: "Inspecting services" }],
+    });
+    session.appendDurable("tool.started", {
+      tool_call_id: "tc_1",
+      run_id: "run_1",
+      name: "status",
+      label: "Check status",
+    });
+    session.appendDurable("tool.completed", {
+      tool_call_id: "tc_1",
+      run_id: "run_1",
+      status: "ok",
+    });
     session.appendDurable("marker.created", { marker_id: "m1", kind: "context_compacted" });
-    session.appendDurable("marker.created", { marker_id: "m2", kind: "context_reset" });
-    expect(session.getLastSeq()).toBe(2);
+    expect(session.getSummary().unread_count).toBe(0);
+
+    // Visible assistant/system messages increment unread_count; deleting one decrements it.
+    session.appendDurable("message.created", {
+      message_id: "msg_asst_1",
+      run_id: "run_1",
+      role: "assistant",
+      origin: "user",
+      parts: [{ type: "text", text: "All services healthy." }],
+    });
+    session.appendDurable("message.created", {
+      message_id: "msg_sys_1",
+      role: "system",
+      origin: "proactive",
+      parts: [{ type: "artifact", artifact_id: "art_1" }],
+    });
+    session.appendDurable("message.created", {
+      message_id: "msg_asst_deleted",
+      role: "assistant",
+      origin: "proactive",
+      parts: [{ type: "text", text: "Retracted update" }],
+    });
+    expect(session.getSummary().unread_count).toBe(3);
+    session.appendDurable("message.deleted", {
+      message_id: "msg_asst_deleted",
+      deleted_by: "user",
+    });
+    session.appendDurable("run.finished", { run_id: "run_1", status: "completed" });
+    const tailSeq = session.getLastSeq();
+    expect(tailSeq).toBe(11);
     expect(session.getSummary().unread_count).toBe(2);
 
     // Open both backend stream and session stream.
     const backendResp = hub.openBackendStream({ keepaliveIntervalMs: 0 });
-    const sessionResp = hub.openSessionStream("main", `${session.getEpoch()}:2`, {
+    const sessionResp = hub.openSessionStream("main", `${session.getEpoch()}:${tailSeq}`, {
       keepaliveIntervalMs: 0,
     });
     if (sessionResp === null) {
@@ -228,13 +282,13 @@ describe("SessionEventLog durable/live split, replay, snapshot fallback, resume 
     const backendPromise = collectFrames(backendResp, 4);
     const sessionPromise = collectFrames(sessionResp, 3);
 
-    // Advance read cursor to 2; lower value (1) is ignored.
-    expect(session.advanceReadCursor(2)).toBe(2);
-    expect(session.advanceReadCursor(1)).toBe(2);
-    expect(session.getLastSeq()).toBe(2);
+    // Advance read cursor to tailSeq; lower value is ignored.
+    expect(session.advanceReadCursor(tailSeq)).toBe(tailSeq);
+    expect(session.advanceReadCursor(tailSeq - 1)).toBe(tailSeq);
+    expect(session.getLastSeq()).toBe(tailSeq);
     expect(session.getSummary().unread_count).toBe(0);
 
-    // Emit a question to verify attention streaming on GET /events.
+    // Emit a question to verify attention streaming on GET /events (does not bump unread_count).
     session.appendDurable("question.requested", {
       session_id: "main",
       question_id: "q_1",
@@ -245,6 +299,7 @@ describe("SessionEventLog durable/live split, replay, snapshot fallback, resume 
       ],
       allow_text: false,
     });
+    expect(session.getSummary().unread_count).toBe(0);
 
     const [backendFrames, sessionFrames] = await Promise.all([backendPromise, sessionPromise]);
 
@@ -259,19 +314,19 @@ describe("SessionEventLog durable/live split, replay, snapshot fallback, resume 
       expect(frame.id).toBeUndefined();
     }
     const readCursorUpdate = parseFrameJson(backendFrames[1]);
-    expect(readCursorUpdate.read_seq).toBe(2);
-    expect(readCursorUpdate.last_seq).toBe(2);
+    expect(readCursorUpdate.read_seq).toBe(tailSeq);
+    expect(readCursorUpdate.last_seq).toBe(tailSeq);
     expect(readCursorUpdate.unread_count).toBe(0);
 
-    // Session stream: replay.complete -> session.updated (no id, last_seq still 2) -> question.requested (durable id seq 3).
+    // Session stream: replay.complete -> session.updated (no id, last_seq unchanged) -> question.requested (durable id seq tailSeq + 1).
     expect(sessionFrames.map((f) => f.event)).toEqual([
       "replay.complete",
       "session.updated",
       "question.requested",
     ]);
     expect(sessionFrames[1]?.id).toBeUndefined();
-    expect(parseFrameJson(sessionFrames[1]).last_seq).toBe(2);
-    expect(sessionFrames[2]?.id).toBe(`${session.getEpoch()}:3`);
+    expect(parseFrameJson(sessionFrames[1]).last_seq).toBe(tailSeq);
+    expect(sessionFrames[2]?.id).toBe(`${session.getEpoch()}:${tailSeq + 1}`);
 
     hub.closeAllStreams();
   });

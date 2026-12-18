@@ -838,7 +838,7 @@ describe("named deterministic scenarios", () => {
     ).json()) as ListSessionsResponse;
     const main = sessions.sessions.find((s) => s.id === "main");
     expect(main?.last_seq).toBe(2000);
-    expect(main?.unread_count).toBe(5);
+    expect(main?.unread_count).toBe(1);
 
     const page1 = (await (
       await fetch(`${handle.url}${USP_BASE_PATH}/sessions/main/history?before_seq=2001&limit=50`, {
@@ -1717,7 +1717,10 @@ describe("Session lifecycle and multi-agent scenario (UNH-77)", () => {
     expect(created.session.last_seq).toBeGreaterThan(0);
 
     // Add a pending approval and open question to the new session, then archive it
-    const targetSession = handle.hub.getSession(created.session.id)!;
+    const targetSession = handle.hub.getSession(created.session.id);
+    if (!targetSession) {
+      throw new Error(`Expected created session ${created.session.id} in hub`);
+    }
     await handle.simulator.requestApproval(
       {
         session_id: created.session.id,

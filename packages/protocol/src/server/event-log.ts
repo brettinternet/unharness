@@ -109,6 +109,18 @@ function cloneParts(parts: readonly MessagePart[]): MessagePart[] {
   return parts.map((part) => ({ ...part }));
 }
 
+function hasVisibleMessageContent(parts: readonly MessagePart[]): boolean {
+  for (const part of parts) {
+    if (part.type === "text" && typeof part.text === "string" && part.text.trim().length > 0) {
+      return true;
+    }
+    if (part.type === "artifact" && typeof part.artifact_id === "string") {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Per-session durable event log + live progress state + resumable SSE stream host.
  *
@@ -149,6 +161,7 @@ export class SessionEventLog {
   private readonly createdMessageIds = new Set<string>();
   private readonly messageRoles = new Map<string, MessageRole>();
   private readonly deletedMessageIds = new Set<string>();
+  private readonly unreadMessageSeqs = new Map<string, number>();
   private readonly queuedMessageIds = new Set<string>();
   private readonly activeRuns = new Map<string, ActiveRun>();
   private readonly messagePartials = new Map<string, MessagePartialEvent>();
@@ -281,7 +294,7 @@ export class SessionEventLog {
       id: this.id,
       title: this.title,
       status: this.status,
-      unread_count: this.archived ? 0 : Math.max(0, this.lastSeq - this.readSeq),
+      unread_count: this.archived ? 0 : this.unreadMessageSeqs.size,
       pending_approvals: this.pendingApprovals.size,
       open_questions: this.openQuestions.size,
       updated_at: this.updatedAt,
@@ -510,6 +523,14 @@ export class SessionEventLog {
         if (envelope.data.disposition === "queued") {
           this.queuedMessageIds.add(envelope.data.message_id);
         }
+        if (
+          envelope.data.role !== "user" &&
+          envelope.data.seq > this.readSeq &&
+          !this.deletedMessageIds.has(envelope.data.message_id) &&
+          hasVisibleMessageContent(envelope.data.parts)
+        ) {
+          this.unreadMessageSeqs.set(envelope.data.message_id, envelope.data.seq);
+        }
         break;
       }
       case "message.updated": {
@@ -520,6 +541,7 @@ export class SessionEventLog {
       }
       case "message.deleted": {
         this.deletedMessageIds.add(envelope.data.message_id);
+        this.unreadMessageSeqs.delete(envelope.data.message_id);
         this.queuedMessageIds.delete(envelope.data.message_id);
         this.messagePartials.delete(envelope.data.message_id);
         break;
@@ -797,6 +819,11 @@ export class SessionEventLog {
       return this.readSeq;
     }
     this.readSeq = clamped;
+    for (const [messageId, messageSeq] of this.unreadMessageSeqs) {
+      if (messageSeq <= this.readSeq) {
+        this.unreadMessageSeqs.delete(messageId);
+      }
+    }
     const summary = this.getSummary();
     this.broadcastSessionUpdated(summary, true);
     return this.readSeq;
@@ -861,6 +888,7 @@ export class SessionEventLog {
     this.createdMessageIds.clear();
     this.messageRoles.clear();
     this.deletedMessageIds.clear();
+    this.unreadMessageSeqs.clear();
     this.queuedMessageIds.clear();
     this.activeRuns.clear();
     this.messagePartials.clear();

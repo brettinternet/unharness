@@ -283,6 +283,11 @@ credential.
 
 - `status`: `idle | working | waiting | error`. Attention is derived, never stored: a session needs
   you when `pending_approvals + open_questions > 0`.
+- `unread_count`: number of unread visible non-user messages (`assistant` or `system`
+  `message.created` events containing non-empty text or artifact parts with `seq > read_seq`,
+  excluding deleted messages, `user` messages, thinking-only messages, and tool/run/marker
+  lifecycle events; always `0` when `archived: true`). `read_seq` and `last_seq` remain the
+  authoritative durable sequence cursor for replay and the inline unread divider.
 - `default: true` marks the session the client opens on launch (at most one per backend). Pins are
   client-local.
 - `durable: true` marks a long-lived session (for example, a personal assistant or proactive
