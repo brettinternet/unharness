@@ -20,7 +20,12 @@ import {
   buildSettledTimeline,
   formatActivitySummary,
 } from "../lib/timeline";
-import { reduceUnreadDividerAfterSeq } from "../lib/useThreadScrollWindow";
+import {
+  evaluateScrollPinState,
+  PIN_REENGAGE_THRESHOLD_PX,
+  reduceUnreadDividerAfterSeq,
+  UNPIN_THRESHOLD_PX,
+} from "../lib/useThreadScrollWindow";
 import {
   applyDurableEventToThread,
   applyLiveDeltaBatchToThread,
@@ -1349,6 +1354,123 @@ describe("unread divider lifecycle", () => {
         isFocused: false,
       }),
     ).toBe(10);
+  });
+});
+
+describe("thread scroll pinning hysteresis", () => {
+  test("keeps pinned on container/composer resizes and content shrinks without flashing Jump-to-Latest", () => {
+    // Composer grows (clientHeight shrinks 600 -> 520): repin without unpinning.
+    expect(
+      evaluateScrollPinState({
+        pinned: true,
+        atLiveTail: true,
+        currentTop: 1400,
+        lastScrollTop: 1400,
+        clientHeight: 520,
+        lastClientHeight: 600,
+        scrollHeight: 2000,
+        lastScrollHeight: 2000,
+        containerResizePending: false,
+        userScrollingUp: false,
+      }),
+    ).toEqual({ pinned: true, shouldRepin: true });
+
+    // Composer shrinks (clientHeight grows 520 -> 600, browser clamps scrollTop down 1480 -> 1400): stays pinned.
+    expect(
+      evaluateScrollPinState({
+        pinned: true,
+        atLiveTail: true,
+        currentTop: 1400,
+        lastScrollTop: 1480,
+        clientHeight: 600,
+        lastClientHeight: 520,
+        scrollHeight: 2000,
+        lastScrollHeight: 2000,
+        containerResizePending: false,
+        userScrollingUp: false,
+      }),
+    ).toEqual({ pinned: true, shouldRepin: true });
+
+    // Content shrinks (e.g. draft settles shorter) and clamps scrollTop to new bottom: stays pinned.
+    expect(
+      evaluateScrollPinState({
+        pinned: true,
+        atLiveTail: true,
+        currentTop: 1320,
+        lastScrollTop: 1400,
+        clientHeight: 600,
+        lastClientHeight: 600,
+        scrollHeight: 1920,
+        lastScrollHeight: 2000,
+        containerResizePending: false,
+        userScrollingUp: false,
+      }),
+    ).toEqual({ pinned: true, shouldRepin: false });
+  });
+
+  test("applies magnetic hysteresis between upward breakaway and downward re-pin", () => {
+    // Small upward nudge within UNPIN_THRESHOLD_PX stays pinned without flashing Jump-to-Latest.
+    expect(
+      evaluateScrollPinState({
+        pinned: true,
+        atLiveTail: true,
+        currentTop: 1400 - (UNPIN_THRESHOLD_PX - 10),
+        lastScrollTop: 1400,
+        clientHeight: 600,
+        lastClientHeight: 600,
+        scrollHeight: 2000,
+        lastScrollHeight: 2000,
+        containerResizePending: false,
+        userScrollingUp: true,
+      }),
+    ).toEqual({ pinned: true, shouldRepin: false });
+
+    // Deliberate upward scroll past UNPIN_THRESHOLD_PX unpins (even while content grows during streaming).
+    expect(
+      evaluateScrollPinState({
+        pinned: true,
+        atLiveTail: true,
+        currentTop: 1400 - (UNPIN_THRESHOLD_PX + 20),
+        lastScrollTop: 1400,
+        clientHeight: 600,
+        lastClientHeight: 600,
+        scrollHeight: 2040,
+        lastScrollHeight: 2000,
+        containerResizePending: false,
+        userScrollingUp: true,
+      }),
+    ).toEqual({ pinned: false, shouldRepin: false });
+
+    // Scrolling back down into the deadband stays unpinned until entering PIN_REENGAGE_THRESHOLD_PX.
+    expect(
+      evaluateScrollPinState({
+        pinned: false,
+        atLiveTail: true,
+        currentTop: 1400 - (PIN_REENGAGE_THRESHOLD_PX + 15),
+        lastScrollTop: 1200,
+        clientHeight: 600,
+        lastClientHeight: 600,
+        scrollHeight: 2000,
+        lastScrollHeight: 2000,
+        containerResizePending: false,
+        userScrollingUp: false,
+      }),
+    ).toEqual({ pinned: false, shouldRepin: false });
+
+    expect(
+      evaluateScrollPinState({
+        pinned: false,
+        atLiveTail: true,
+        currentTop: 1400 - (PIN_REENGAGE_THRESHOLD_PX - 5),
+        lastScrollTop: 1300,
+        clientHeight: 600,
+        lastClientHeight: 600,
+        scrollHeight: 2000,
+        lastScrollHeight: 2000,
+        containerResizePending: false,
+        userScrollingUp: false,
+      }),
+    ).toEqual({ pinned: true, shouldRepin: false });
   });
 });
 

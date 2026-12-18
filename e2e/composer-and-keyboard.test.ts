@@ -583,4 +583,108 @@ describe("E2E: modern composer, + menu, and mobile keyboard pinning", () => {
       },
     );
   }, 30000);
+
+  test("desktop composer multiline resize stays magnetically pinned to bottom without flashing jump-to-latest", async () => {
+    await withScenario(
+      browser,
+      {
+        viewport: { width: 1200, height: 800 },
+        beforeNavigate(server) {
+          const main = server.hub.getSession("main");
+          if (!main) throw new Error("Missing main session");
+          for (let i = 1; i <= 24; i += 1) {
+            main.appendDurable("message.created", {
+              message_id: `msg_pin_${i}`,
+              role: i % 2 === 0 ? "assistant" : "user",
+              origin: "user",
+              parts: [
+                {
+                  type: "text",
+                  text: `Thread message ${i}: verifying magnetic scroll pinning across desktop composer resizes.`,
+                },
+              ],
+            });
+          }
+          // Mark all seeded messages read so the thread lands pinned at bottom.
+          main.advanceReadCursor(main.getLastSeq());
+        },
+      },
+      async ({ page }) => {
+        const input = page.locator("#composer-input");
+        const jump = page.locator('[data-testid="jump-to-latest"]');
+        await input.waitFor({ state: "visible", timeout: 5000 });
+        await page.waitForFunction(
+          () => {
+            const el = document.querySelector<HTMLElement>('[data-region="thread"]');
+            return el !== null && el.scrollHeight > el.clientHeight + 200;
+          },
+          { timeout: 5000 },
+        );
+        await page.waitForTimeout(150);
+
+        expect(await distFromBottom(page)).toBeLessThanOrEqual(2);
+        expect(await jump.count()).toBe(0);
+
+        // Grow composer line by line past the 192px cap, typing on each line (triggers auto-resize on every keystroke).
+        await input.click();
+        for (let line = 1; line <= 9; line += 1) {
+          if (line > 1) {
+            await page.keyboard.press("Shift+Enter");
+          }
+          await page.keyboard.type(`line ${line} text`);
+          await page.waitForTimeout(40);
+          expect(await distFromBottom(page)).toBeLessThanOrEqual(2);
+          expect(await jump.count()).toBe(0);
+        }
+
+        // Shrink composer back down to a single line and verify bottom pin never breaks.
+        await input.fill("single line again");
+        await page.waitForTimeout(80);
+        expect(await distFromBottom(page)).toBeLessThanOrEqual(2);
+        expect(await jump.count()).toBe(0);
+
+        await input.fill("");
+        await page.waitForTimeout(80);
+        expect(await distFromBottom(page)).toBeLessThanOrEqual(2);
+        expect(await jump.count()).toBe(0);
+
+        // Small upward nudge within the magnetic deadband does not flash jump-to-latest.
+        await page.evaluate(() => {
+          const el = document.querySelector<HTMLElement>('[data-region="thread"]');
+          if (!el) throw new Error("Missing thread region");
+          el.scrollTop = Math.max(0, el.scrollTop - 50);
+          el.dispatchEvent(new Event("scroll"));
+        });
+        await page.waitForTimeout(80);
+        expect(await jump.count()).toBe(0);
+
+        // Deliberate upward scroll breaks the pin and reveals jump-to-latest; resizing composer while unpinned keeps scrollTop put.
+        const unpinnedTop = await page.evaluate(() => {
+          const el = document.querySelector<HTMLElement>('[data-region="thread"]');
+          if (!el) throw new Error("Missing thread region");
+          el.scrollTop = Math.max(0, el.scrollTop - 250);
+          el.dispatchEvent(new Event("scroll"));
+          return el.scrollTop;
+        });
+        await jump.waitFor({ state: "visible", timeout: 5000 });
+
+        await input.fill("line 1\nline 2\nline 3\nline 4\nline 5");
+        await page.waitForTimeout(80);
+        const topAfterComposerGrow = await page.evaluate(
+          () => document.querySelector<HTMLElement>('[data-region="thread"]')?.scrollTop ?? -1,
+        );
+        expect(Math.abs(topAfterComposerGrow - unpinnedTop)).toBeLessThanOrEqual(2);
+        expect(await jump.count()).toBe(1);
+
+        // Scrolling back down near the bottom magnetically re-pins and hides jump-to-latest.
+        await page.evaluate(() => {
+          const el = document.querySelector<HTMLElement>('[data-region="thread"]');
+          if (!el) throw new Error("Missing thread region");
+          el.scrollTop = el.scrollHeight - el.clientHeight - 20;
+          el.dispatchEvent(new Event("scroll"));
+        });
+        await jump.waitFor({ state: "detached", timeout: 5000 });
+      },
+    );
+  }, 30000);
 });

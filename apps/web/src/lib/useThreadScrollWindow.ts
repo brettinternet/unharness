@@ -23,9 +23,74 @@ const WINDOW_STEP = 30;
 const HISTORY_PAGE_LIMIT = 100;
 const TOP_PAGING_THRESHOLD_PX = 240;
 const BOTTOM_PAGING_THRESHOLD_PX = 240;
-const PIN_THRESHOLD_PX = 40;
+/** Distance from bottom within which scrolling back down magnetically re-engages bottom pinning. */
+export const PIN_REENGAGE_THRESHOLD_PX = 40;
+/** Distance from bottom that an upward scroll must cross to break bottom pinning and reveal Jump-to-Latest. */
+export const UNPIN_THRESHOLD_PX = 80;
+const USER_SCROLL_UP_WINDOW_MS = 160;
 const READ_CURSOR_DEBOUNCE_MS = 120;
 const SEARCH_HIGHLIGHT_MS = 1800;
+
+export interface ScrollPinInput {
+  pinned: boolean;
+  atLiveTail: boolean;
+  currentTop: number;
+  lastScrollTop: number;
+  clientHeight: number;
+  lastClientHeight: number;
+  scrollHeight: number;
+  lastScrollHeight: number;
+  containerResizePending: boolean;
+  userScrollingUp: boolean;
+}
+
+export interface ScrollPinDecision {
+  pinned: boolean;
+  shouldRepin: boolean;
+}
+
+export function evaluateScrollPinState(input: ScrollPinInput): ScrollPinDecision {
+  const {
+    pinned,
+    atLiveTail,
+    currentTop,
+    lastScrollTop,
+    clientHeight,
+    lastClientHeight,
+    scrollHeight,
+    lastScrollHeight,
+    containerResizePending,
+    userScrollingUp,
+  } = input;
+
+  const distFromBottom = Math.max(0, scrollHeight - currentTop - clientHeight);
+  const clientHeightChanged = Math.abs(clientHeight - lastClientHeight) > 0.5;
+  const scrollHeightChanged = Math.abs(scrollHeight - lastScrollHeight) > 0.5;
+  const scrolledUp = currentTop < lastScrollTop - 2;
+
+  if (!atLiveTail) return { pinned: false, shouldRepin: false };
+
+  // Viewport, composer, or dock resize while pinned must never unpin or flash Jump-to-Latest.
+  if ((containerResizePending || clientHeightChanged) && !userScrollingUp) {
+    if (pinned) return { pinned: true, shouldRepin: true };
+    return { pinned: distFromBottom <= PIN_REENGAGE_THRESHOLD_PX, shouldRepin: false };
+  }
+
+  // Content height changed while pinned (settled row shrank & clamped, or grew before ResizeObserver).
+  if (pinned && scrollHeightChanged) {
+    if (distFromBottom <= 2) return { pinned: true, shouldRepin: false };
+    if (!scrolledUp && !userScrollingUp) return { pinned: true, shouldRepin: true };
+  }
+
+  if (pinned) {
+    return {
+      pinned: !(scrolledUp && distFromBottom > UNPIN_THRESHOLD_PX),
+      shouldRepin: false,
+    };
+  }
+
+  return { pinned: distFromBottom <= PIN_REENGAGE_THRESHOLD_PX, shouldRepin: false };
+}
 
 export interface ThreadSearchTarget {
   rowKey: string;
@@ -176,9 +241,15 @@ export function useThreadScrollWindow({
   const landedSessionKeyRef = useRef<string | null>(null);
   const pendingUnreadScrollRef = useRef(false);
   const pinnedToBottomRef = useRef(true);
+  const atLiveTailRef = useRef(true);
   const programmaticTargetScrollTopRef = useRef<number | null>(null);
   const lastScrollTopRef = useRef(0);
   const lastClientHeightRef = useRef(0);
+  const lastScrollHeightRef = useRef(0);
+  const userScrollingUpRef = useRef(false);
+  const scrollbarDraggingRef = useRef(false);
+  const userScrollUpTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastTouchYRef = useRef<number | null>(null);
   const containerResizeRafRef = useRef<number | null>(null);
   const lastScrollToBottomSeqRef = useRef(scrollToBottomSeq);
   const anchorRef = useRef<ScrollAnchor | null>(null);
@@ -206,12 +277,34 @@ export function useThreadScrollWindow({
     rowCount: settledRows.length,
   });
 
+  const clearUserScrollUp = useCallback(() => {
+    userScrollingUpRef.current = false;
+    if (userScrollUpTimerRef.current !== null) {
+      clearTimeout(userScrollUpTimerRef.current);
+      userScrollUpTimerRef.current = null;
+    }
+  }, []);
+
+  const markUserScrollUp = useCallback(() => {
+    userScrollingUpRef.current = true;
+    if (userScrollUpTimerRef.current !== null) {
+      clearTimeout(userScrollUpTimerRef.current);
+    }
+    userScrollUpTimerRef.current = setTimeout(() => {
+      userScrollUpTimerRef.current = null;
+      userScrollingUpRef.current = false;
+    }, USER_SCROLL_UP_WINDOW_MS);
+  }, []);
+
   // Reset per-session view state synchronously in useLayoutEffect (before landing effect) when switching sessions.
   useLayoutEffect(() => {
     landedSessionKeyRef.current = null;
     prevLastSeqRef.current = null;
     pendingUnreadScrollRef.current = false;
     pinnedToBottomRef.current = true;
+    scrollbarDraggingRef.current = false;
+    lastTouchYRef.current = null;
+    clearUserScrollUp();
     if (containerResizeRafRef.current !== null) {
       cancelAnimationFrame(containerResizeRafRef.current);
       containerResizeRafRef.current = null;
@@ -286,6 +379,7 @@ export function useThreadScrollWindow({
     ? Math.min(totalSettled, Math.max(effectiveStart + 1, windowRange.end))
     : totalSettled;
   const atLiveTail = effectiveEnd >= totalSettled;
+  atLiveTailRef.current = atLiveTail;
 
   const visibleSettledRows = useMemo(
     () => settledRows.slice(effectiveStart, effectiveEnd),
@@ -311,6 +405,12 @@ export function useThreadScrollWindow({
       if (el instanceof HTMLElement) {
         pinnedToBottomRef.current = false;
         el.scrollIntoView({ block: "center" });
+        syncScrollMetrics(container, true);
+        const distFromBottom =
+          container.scrollHeight - container.scrollTop - container.clientHeight;
+        const isAtBottom = atLiveTailRef.current && distFromBottom <= PIN_REENGAGE_THRESHOLD_PX;
+        pinnedToBottomRef.current = isAtBottom;
+        setShowJumpToLatest(!isAtBottom);
         el.setAttribute("data-open-target", "true");
         openTargetHistoryKeyRef.current = null;
         useAppStore.getState().setPendingOpenTarget(null);
@@ -469,12 +569,21 @@ export function useThreadScrollWindow({
     }, READ_CURSOR_DEBOUNCE_MS);
   }, [evaluateReadCursor]);
 
-  const pinContainerToBottom = useCallback((container: HTMLElement) => {
-    container.scrollTop = container.scrollHeight;
-    programmaticTargetScrollTopRef.current = container.scrollTop;
-    lastScrollTopRef.current = container.scrollTop;
+  const syncScrollMetrics = useCallback((container: HTMLElement, programmatic = false) => {
+    const top = container.scrollTop;
+    if (programmatic) programmaticTargetScrollTopRef.current = top;
+    lastScrollTopRef.current = top;
     lastClientHeightRef.current = container.clientHeight;
+    lastScrollHeightRef.current = container.scrollHeight;
   }, []);
+
+  const pinContainerToBottom = useCallback(
+    (container: HTMLElement) => {
+      container.scrollTop = container.scrollHeight;
+      syncScrollMetrics(container, true);
+    },
+    [syncScrollMetrics],
+  );
 
   useEffect(() => {
     return () => {
@@ -486,12 +595,13 @@ export function useThreadScrollWindow({
         clearTimeout(highlightTimerRef.current);
         highlightTimerRef.current = null;
       }
+      clearUserScrollUp();
       if (containerResizeRafRef.current !== null) {
         cancelAnimationFrame(containerResizeRafRef.current);
         containerResizeRafRef.current = null;
       }
     };
-  }, []);
+  }, [clearUserScrollUp]);
 
   // Scroll to active search match, shifting the sliding window first if needed, and briefly highlight.
   useLayoutEffect(() => {
@@ -555,11 +665,10 @@ export function useThreadScrollWindow({
         Math.max(0, (container.clientHeight - elRect.height) / 2),
     );
     container.scrollTop = targetScrollTop;
-    programmaticTargetScrollTopRef.current = container.scrollTop;
-    lastScrollTopRef.current = container.scrollTop;
+    syncScrollMetrics(container, true);
 
     const distFromBottom = container.scrollHeight - container.scrollTop - container.clientHeight;
-    const isAtBottom = atLiveTail && distFromBottom <= PIN_THRESHOLD_PX;
+    const isAtBottom = atLiveTail && distFromBottom <= PIN_REENGAGE_THRESHOLD_PX;
     pinnedToBottomRef.current = isAtBottom;
     setShowJumpToLatest(!isAtBottom);
 
@@ -621,6 +730,7 @@ export function useThreadScrollWindow({
     }
 
     // Caught up: pin to bottom.
+    clearUserScrollUp();
     pinnedToBottomRef.current = true;
     setShowJumpToLatest(false);
     if (container) {
@@ -628,6 +738,7 @@ export function useThreadScrollWindow({
     }
     scheduleReadCursorCheck();
   }, [
+    clearUserScrollUp,
     effectiveLastSeq,
     hasVisibleContent,
     pinContainerToBottom,
@@ -656,16 +767,21 @@ export function useThreadScrollWindow({
       container.scrollTop + (dividerRect.top - containerRect.top) - 16,
     );
     container.scrollTop = nextScrollTop;
-    programmaticTargetScrollTopRef.current = container.scrollTop;
-    lastScrollTopRef.current = container.scrollTop;
+    syncScrollMetrics(container, true);
 
     const distFromBottom = container.scrollHeight - container.scrollTop - container.clientHeight;
-    const isAtBottom = atLiveTail && distFromBottom <= PIN_THRESHOLD_PX;
+    const isAtBottom = atLiveTail && distFromBottom <= PIN_REENGAGE_THRESHOLD_PX;
     pinnedToBottomRef.current = isAtBottom;
     setShowJumpToLatest(!isAtBottom);
 
     scheduleReadCursorCheck();
-  }, [atLiveTail, scheduleReadCursorCheck, scrollContainerRef, unreadDividerRowKey]);
+  }, [
+    atLiveTail,
+    scheduleReadCursorCheck,
+    scrollContainerRef,
+    syncScrollMetrics,
+    unreadDividerRowKey,
+  ]);
 
   // Restore exact anchor row position after window shifts or history prepends (zero scroll jump).
   useLayoutEffect(() => {
@@ -689,8 +805,7 @@ export function useThreadScrollWindow({
     const delta = currentOffset - anchor.topOffset;
     if (Math.abs(delta) > 0.5) {
       container.scrollTop += delta;
-      programmaticTargetScrollTopRef.current = container.scrollTop;
-      lastScrollTopRef.current = container.scrollTop;
+      syncScrollMetrics(container, true);
     }
   });
 
@@ -701,11 +816,18 @@ export function useThreadScrollWindow({
       }
       containerResizeRafRef.current = requestAnimationFrame(() => {
         containerResizeRafRef.current = null;
-        if (!pinnedToBottomRef.current || !atLiveTail) return;
+        if (
+          !pinnedToBottomRef.current ||
+          !atLiveTailRef.current ||
+          userScrollingUpRef.current ||
+          scrollbarDraggingRef.current
+        ) {
+          return;
+        }
         pinContainerToBottom(container);
       });
     },
-    [atLiveTail, pinContainerToBottom],
+    [pinContainerToBottom],
   );
 
   // Always follow newly sent messages to the bottom (even if scrolled up or viewing earlier history).
@@ -719,6 +841,7 @@ export function useThreadScrollWindow({
     if (scrollToBottomSeq === lastScrollToBottomSeqRef.current) return;
     lastScrollToBottomSeqRef.current = scrollToBottomSeq;
 
+    clearUserScrollUp();
     setWindowRange(null);
     pendingUnreadScrollRef.current = false;
     setUnreadDividerAfterSeq((current) =>
@@ -732,6 +855,7 @@ export function useThreadScrollWindow({
     pinContainerToBottom(container);
     scheduleContainerResizeRepin(container);
   }, [
+    clearUserScrollUp,
     pinContainerToBottom,
     scheduleContainerResizeRepin,
     scrollContainerRef,
@@ -745,7 +869,14 @@ export function useThreadScrollWindow({
   const optimisticSignature = optimisticMessages.map((m) => m.idempotencyKey).join(":");
 
   useLayoutEffect(() => {
-    if (!pinnedToBottomRef.current || !atLiveTail) return;
+    if (
+      !pinnedToBottomRef.current ||
+      !atLiveTail ||
+      userScrollingUpRef.current ||
+      scrollbarDraggingRef.current
+    ) {
+      return;
+    }
     if (landedSessionKeyRef.current !== sessionKey) return;
     const container = scrollContainerRef.current;
     if (!container) return;
@@ -771,16 +902,25 @@ export function useThreadScrollWindow({
     if (!container) return;
 
     lastClientHeightRef.current = container.clientHeight;
-    const repin = (viewportChanged: boolean) => {
-      const heightChanged = container.clientHeight !== lastClientHeightRef.current;
+    lastScrollHeightRef.current = container.scrollHeight;
+    const repin = (containerResized: boolean, fromVisualViewport = false) => {
+      const heightChanged = Math.abs(container.clientHeight - lastClientHeightRef.current) > 0.5;
       lastClientHeightRef.current = container.clientHeight;
-      if (!pinnedToBottomRef.current || !atLiveTail || landedSessionKeyRef.current !== sessionKey) {
+      lastScrollHeightRef.current = container.scrollHeight;
+      if (
+        !pinnedToBottomRef.current ||
+        !atLiveTailRef.current ||
+        landedSessionKeyRef.current !== sessionKey ||
+        scrollbarDraggingRef.current ||
+        (!containerResized && !fromVisualViewport && userScrollingUpRef.current)
+      ) {
         return;
       }
-      if (viewportChanged) {
-        // Defer to rAF so Shell's visualViewport listener updates --app-viewport-height first.
+      if (containerResized || fromVisualViewport) {
+        // Keep the resize guard armed across the next frame so Shell's visualViewport update
+        // or any clamped scroll event settles without unpinning.
         scheduleContainerResizeRepin(container);
-        if (!heightChanged) return;
+        if (fromVisualViewport && !heightChanged) return;
       }
       pinContainerToBottom(container);
     };
@@ -791,7 +931,7 @@ export function useThreadScrollWindow({
         : new ResizeObserver((entries) => repin(entries.some((e) => e.target === container)));
     if (contentEl) observer?.observe(contentEl);
     observer?.observe(container);
-    const onVvResize = () => repin(true);
+    const onVvResize = () => repin(false, true);
     const vv = window.visualViewport;
     vv?.addEventListener("resize", onVvResize);
     return () => {
@@ -799,7 +939,6 @@ export function useThreadScrollWindow({
       vv?.removeEventListener("resize", onVvResize);
     };
   }, [
-    atLiveTail,
     contentRef,
     hasVisibleContent,
     pinContainerToBottom,
@@ -865,43 +1004,75 @@ export function useThreadScrollWindow({
     const container = scrollContainerRef.current;
     if (!container) return;
 
+    const handleWheel = (event: WheelEvent) => {
+      if (event.deltaY < 0) markUserScrollUp();
+      else if (event.deltaY > 0) clearUserScrollUp();
+    };
+    const handleTouchStart = (event: TouchEvent) => {
+      lastTouchYRef.current = event.touches[0]?.clientY ?? null;
+    };
+    const handleTouchMove = (event: TouchEvent) => {
+      const y = event.touches[0]?.clientY;
+      if (y !== undefined && lastTouchYRef.current !== null) {
+        const dy = y - lastTouchYRef.current;
+        if (dy > 2) markUserScrollUp();
+        else if (dy < -2) clearUserScrollUp();
+      }
+      lastTouchYRef.current = y ?? null;
+    };
+    const handleTouchEnd = () => {
+      lastTouchYRef.current = null;
+    };
+    const handlePointerDown = (event: PointerEvent) => {
+      if (
+        event.target === container &&
+        event.clientX >= container.getBoundingClientRect().left + container.clientWidth
+      ) {
+        scrollbarDraggingRef.current = true;
+      }
+    };
+    const handlePointerEnd = () => {
+      scrollbarDraggingRef.current = false;
+    };
+
     const handleScroll = () => {
       const currentTop = container.scrollTop;
-      // Viewport resize (keyboard / composer height change) while pinned must never unpin or reveal Jump-to-Latest.
-      if (
-        containerResizeRafRef.current !== null ||
-        container.clientHeight !== lastClientHeightRef.current
-      ) {
-        lastClientHeightRef.current = container.clientHeight;
-        if (pinnedToBottomRef.current && atLiveTail) {
-          pinContainerToBottom(container);
-          return;
-        }
-      }
       if (
         programmaticTargetScrollTopRef.current !== null &&
-        Math.abs(currentTop - programmaticTargetScrollTopRef.current) <= 2
+        Math.abs(currentTop - programmaticTargetScrollTopRef.current) <= 2 &&
+        Math.abs(container.clientHeight - lastClientHeightRef.current) <= 0.5
       ) {
         programmaticTargetScrollTopRef.current = null;
-        lastScrollTopRef.current = currentTop;
+        syncScrollMetrics(container);
         return;
       }
       programmaticTargetScrollTopRef.current = null;
 
-      const distFromBottom = container.scrollHeight - currentTop - container.clientHeight;
-      const scrolledUp = currentTop < lastScrollTopRef.current - 2;
-      lastScrollTopRef.current = currentTop;
+      const wasPinned = pinnedToBottomRef.current;
+      const decision = evaluateScrollPinState({
+        pinned: wasPinned,
+        atLiveTail,
+        currentTop,
+        lastScrollTop: lastScrollTopRef.current,
+        clientHeight: container.clientHeight,
+        lastClientHeight: lastClientHeightRef.current,
+        scrollHeight: container.scrollHeight,
+        lastScrollHeight: lastScrollHeightRef.current,
+        containerResizePending: containerResizeRafRef.current !== null,
+        userScrollingUp: userScrollingUpRef.current || scrollbarDraggingRef.current,
+      });
 
-      if (scrolledUp && distFromBottom > PIN_THRESHOLD_PX) {
-        pinnedToBottomRef.current = false;
-        setShowJumpToLatest(true);
-      } else if (atLiveTail && distFromBottom <= PIN_THRESHOLD_PX) {
-        pinnedToBottomRef.current = true;
-        setShowJumpToLatest(false);
-      } else if (!atLiveTail) {
-        pinnedToBottomRef.current = false;
-        setShowJumpToLatest(true);
+      pinnedToBottomRef.current = decision.pinned;
+      setShowJumpToLatest(!decision.pinned);
+      if (decision.shouldRepin) {
+        pinContainerToBottom(container);
+        return;
       }
+
+      syncScrollMetrics(container);
+      if (!wasPinned && decision.pinned) clearUserScrollUp();
+
+      const distFromBottom = container.scrollHeight - currentTop - container.clientHeight;
 
       // Upward window shift or server history paging near top.
       if (currentTop < TOP_PAGING_THRESHOLD_PX) {
@@ -946,24 +1117,33 @@ export function useThreadScrollWindow({
       scheduleReadCursorCheck();
     };
 
-    container.addEventListener("scroll", handleScroll, { passive: true });
-    document.addEventListener("visibilitychange", handleFocusOrVisibility);
-    window.addEventListener("focus", handleFocusOrVisibility);
-    return () => {
-      container.removeEventListener("scroll", handleScroll);
-      document.removeEventListener("visibilitychange", handleFocusOrVisibility);
-      window.removeEventListener("focus", handleFocusOrVisibility);
-    };
+    const ac = new AbortController();
+    const opts = { passive: true, signal: ac.signal } as const;
+    container.addEventListener("scroll", handleScroll, opts);
+    container.addEventListener("wheel", handleWheel, opts);
+    container.addEventListener("touchstart", handleTouchStart, opts);
+    container.addEventListener("touchmove", handleTouchMove, opts);
+    container.addEventListener("touchend", handleTouchEnd, opts);
+    container.addEventListener("touchcancel", handleTouchEnd, opts);
+    container.addEventListener("pointerdown", handlePointerDown, opts);
+    window.addEventListener("pointerup", handlePointerEnd, opts);
+    window.addEventListener("pointercancel", handlePointerEnd, opts);
+    document.addEventListener("visibilitychange", handleFocusOrVisibility, { signal: ac.signal });
+    window.addEventListener("focus", handleFocusOrVisibility, { signal: ac.signal });
+    return () => ac.abort();
   }, [
     atLiveTail,
+    clearUserScrollUp,
     effectiveEnd,
     effectiveStart,
     hasFoldedHistory,
     loadOlderHistory,
+    markUserScrollUp,
     pinContainerToBottom,
     scheduleReadCursorCheck,
     scrollContainerRef,
     sessionKey,
+    syncScrollMetrics,
     thread?.hasMoreHistory,
     totalSettled,
   ]);
@@ -995,6 +1175,8 @@ export function useThreadScrollWindow({
   ]);
 
   const handleJumpToLatest = useCallback(() => {
+    clearUserScrollUp();
+    scrollbarDraggingRef.current = false;
     setWindowRange(null);
     pinnedToBottomRef.current = true;
     setShowJumpToLatest(false);
@@ -1002,16 +1184,18 @@ export function useThreadScrollWindow({
       trimThreadToTail(backendId, sessionId, MAX_PERSISTED_THREAD_EVENTS);
     }
 
-    requestAnimationFrame(() => {
-      const container = scrollContainerRef.current;
-      if (!container) return;
+    const container = scrollContainerRef.current;
+    if (container) {
       pinContainerToBottom(container);
-      scheduleReadCursorCheck();
-    });
+      scheduleContainerResizeRepin(container);
+    }
+    scheduleReadCursorCheck();
   }, [
     backendId,
+    clearUserScrollUp,
     loadedEventCount,
     pinContainerToBottom,
+    scheduleContainerResizeRepin,
     scheduleReadCursorCheck,
     scrollContainerRef,
     sessionId,

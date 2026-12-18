@@ -245,12 +245,25 @@ export function Composer({
     [applyDraft, features.disarmQuote, features.resetHistoryNavigation],
   );
 
-  // Auto-resize composer textarea synchronously before paint without layout jump.
+  // Auto-resize composer textarea synchronously before paint without collapsing
+  // the surrounding layout (which would otherwise clamp the thread scroller).
   useLayoutEffect(() => {
     const el = textareaRef.current;
     if (!el) return;
+    const parent = el.parentElement;
+    const prevHeight = el.getBoundingClientRect().height;
+    const prevScrollTop = el.scrollTop;
+    if (parent && prevHeight > 0) {
+      parent.style.minHeight = `${prevHeight}px`;
+    }
     el.style.height = "auto";
     el.style.height = `${Math.min(el.scrollHeight, 192)}px`;
+    if (parent) {
+      parent.style.minHeight = "";
+    }
+    if (el.scrollTop !== prevScrollTop) {
+      el.scrollTop = prevScrollTop;
+    }
   }, [draft]);
 
   // Reset palette, voice, and input-source state when switching sessions.
