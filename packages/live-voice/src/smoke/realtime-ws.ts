@@ -27,7 +27,6 @@ const provider = new RealtimeWebSocketProvider({
   baseUrl,
   apiKey,
   model,
-  headers: baseUrl.includes("api.openai.com") ? { "OpenAI-Beta": "realtime=v1" } : undefined,
 });
 
 const controller = new AbortController();
