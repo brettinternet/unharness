@@ -183,7 +183,7 @@ async function installMockLiveVoiceBrowserApis(page: Page): Promise<void> {
 }
 
 describe("Live Voice E2E (WebSocket & WebRTC transports against reference-server)", () => {
-  test("coexists with voice_stt, enters via composer/header/Cmd+K/Cmd+Shift+L, runs WebSocket call with context staging, sheet, durable trace, and voice picker", async () => {
+  test("coexists with voice_stt, enters via composer/Cmd+K/Cmd+Shift+L, runs WebSocket call with context staging, sheet, durable trace, and voice picker", async () => {
     await withScenario(
       browser,
       {
@@ -237,10 +237,8 @@ describe("Live Voice E2E (WebSocket & WebRTC transports against reference-server
         await composerInput.fill("");
         await expect(await actionButton.getAttribute("data-action")).toBe("live-voice");
 
-        // Header entry point and Cmd+K entry point are present
-        await page
-          .locator('[data-testid="header-live-voice-button"]')
-          .waitFor({ state: "visible" });
+        // Cmd+K entry point is present (and Live Voice does not crowd the top header)
+        expect(await page.locator('[data-testid="header-live-voice-button"]').count()).toBe(0);
         await page.keyboard.press("Meta+k");
         await page
           .locator('[data-testid="palette-live-voice-button"]')

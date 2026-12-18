@@ -1217,10 +1217,6 @@ export function Shell({
           searchOpen={search.open}
           canRename={canRenameActiveSession}
           onRename={canRenameActiveSession ? handleRenameActiveSession : undefined}
-          canLiveVoice={canLiveVoice}
-          liveVoiceActive={liveVoiceActive}
-          remoteLiveCall={remoteLiveCall}
-          onStartLiveVoice={handleStartLiveVoice}
           onNavClick={handleNavButton}
           onToggleArtifactIndex={handleToggleArtifactIndex}
           onToggleSearch={search.toggle}

@@ -420,8 +420,8 @@ backend's sessions, dock, or sends while its own cached sessions stay readable.
 - **Live Voice (coexisting with `voice_stt`):** When `capabilities.live_voice` is advertised (with
   `read` + `send` scopes), the existing `🎤` review-first dictation control stays untouched and Live
   Voice enters through the empty-idle composer's rightmost circular action slot (swapping cleanly
-  with `↑` Send when typing/attaching and `■` Stop during an active run), plus the header, `Cmd+K`,
-  and `Cmd+Shift+L` anytime. Active calls dock a calm `LiveVoiceBar` between the Needs You dock and
+  with `↑` Send when typing/attaching and `■` Stop during an active run), plus `Cmd+K` and
+  `Cmd+Shift+L` anytime. Active calls dock a calm `LiveVoiceBar` between the Needs You dock and
   composer so the thread and Needs You approvals remain visible and operable without hanging up,
   showing phase (`Connecting`, `Listening`, `Thinking`, `Speaking`, `Delegating`, `Muted`,
   `Paused`), a reduced-motion-safe idle-halting audio meter, 1–2 line live captions (on by default),
