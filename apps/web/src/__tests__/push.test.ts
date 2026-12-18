@@ -133,6 +133,12 @@ interface SwHarnessOptions {
     previewKey: CryptoKey | null;
     displayName: string;
   } | null;
+  /** Optional mutable provider for IDB behavior across pushes/retries. */
+  getIdbOutcome?: () =>
+    | { kind: "ok"; pushState: SwHarnessOptions["pushState"] }
+    | { kind: "error" }
+    | { kind: "blocked" }
+    | { kind: "tx_abort" };
   fetchImpl?: typeof fetch;
   windowClients?: Array<{
     url: string;
@@ -153,7 +159,23 @@ function loadServiceWorkerHarness(options: SwHarnessOptions = {}) {
   const mockIndexedDb = {
     open() {
       const req: Record<string, unknown> = {};
+      const outcome = options.getIdbOutcome
+        ? options.getIdbOutcome()
+        : { kind: "ok" as const, pushState: options.pushState ?? null };
       queueMicrotask(() => {
+        if (outcome.kind === "error") {
+          if (typeof req.onerror === "function") {
+            (req.onerror as () => void)();
+          }
+          return;
+        }
+        if (outcome.kind === "blocked") {
+          if (typeof req.onblocked === "function") {
+            (req.onblocked as () => void)();
+          }
+          return;
+        }
+        const currentPushState = outcome.kind === "ok" ? outcome.pushState : null;
         const db = {
           objectStoreNames: {
             contains: (name: string) => name === "pushState" || name === "backends",
@@ -161,6 +183,12 @@ function loadServiceWorkerHarness(options: SwHarnessOptions = {}) {
           transaction() {
             const tx: Record<string, unknown> = {};
             setTimeout(() => {
+              if (outcome.kind === "tx_abort") {
+                if (typeof tx.onabort === "function") {
+                  (tx.onabort as () => void)();
+                }
+                return;
+              }
               if (typeof tx.oncomplete === "function") {
                 (tx.oncomplete as () => void)();
               }
@@ -171,10 +199,10 @@ function loadServiceWorkerHarness(options: SwHarnessOptions = {}) {
                   get(key: string) {
                     const getReq: Record<string, unknown> = {};
                     queueMicrotask(() => {
-                      if (storeName === "pushState" && options.pushState?.backendId === key) {
-                        getReq.result = options.pushState;
-                      } else if (storeName === "backends" && options.pushState?.backendId === key) {
-                        getReq.result = { displayName: options.pushState.displayName };
+                      if (storeName === "pushState" && currentPushState?.backendId === key) {
+                        getReq.result = currentPushState;
+                      } else if (storeName === "backends" && currentPushState?.backendId === key) {
+                        getReq.result = { displayName: currentPushState.displayName };
                       } else {
                         getReq.result = undefined;
                       }
@@ -563,7 +591,7 @@ describe("Service Worker push doorbell & notificationclick handling (apps/web/pu
       "Approval waiting · Personal Assistant",
     );
 
-    // Missing key -> generic prompt
+    // Missing key -> generic prompt (preserves server's declarative title when IDB has no displayName)
     const swMissingKey = loadServiceWorkerHarness({ pushState: null });
     await swMissingKey.dispatch("push", {
       notification: buildDeclarativePushMessage({
@@ -573,7 +601,88 @@ describe("Service Worker push doorbell & notificationclick handling (apps/web/pu
       }).notification,
       data: null,
     });
-    expect(swMissingKey.shownNotifications[0]?.title).toBe("Approval waiting · Unharness");
+    expect(swMissingKey.shownNotifications[0]?.title).toBe("Approval waiting · Personal Assistant");
+  });
+
+  test("retries transient IndexedDB failures, falls back to SW memory cache, and preserves declarative title on cold IDB outage", async () => {
+    const { cryptoKey, base64UrlKey } = await generateSealedPreviewKey();
+    const messageDoorbell: PushDoorbell = {
+      kind: "message",
+      backend_id: "acme-personal",
+      session_id: "main",
+      target_id: "msg_idb_1",
+      urgency: "high",
+      badge: 0,
+    };
+    const sealed = await sealPreview(base64UrlKey, messageDoorbell, {
+      title: "Personal Assistant",
+      body: "Noon review alert details",
+    });
+    const declarative = buildDeclarativePushMessage({
+      homeOrigin: "https://agent.example.com",
+      displayName: "Personal Assistant",
+      doorbell: { ...messageDoorbell, sealed },
+    });
+
+    const activeState = {
+      backendId: "acme-personal",
+      previewsEnabled: true,
+      previewKey: cryptoKey,
+      displayName: "Personal Assistant",
+    };
+
+    // 1. Cold SW wake where all IDB attempts fail: preserves server's declarative title instead of "Unharness".
+    const swColdFail = loadServiceWorkerHarness({
+      getIdbOutcome: () => ({ kind: "error" }),
+    });
+    await swColdFail.dispatch("push", {
+      notification: declarative.notification,
+      data: null,
+    });
+    expect(swColdFail.shownNotifications[0]?.title).toBe("New message · Personal Assistant");
+    expect(swColdFail.shownNotifications[0]?.options.body).toBe("Open to read");
+
+    // 2. Transient IDB error on first attempt recovers on retry, then subsequent full IDB outage
+    //    uses in-memory cache, and a definitive previews-off read invalidates the cache.
+    const outcomes: Array<
+      | { kind: "ok"; pushState: SwHarnessOptions["pushState"] }
+      | { kind: "error" }
+      | { kind: "tx_abort" }
+    > = [
+      // Push 1: fails once, succeeds on retry -> decrypts and populates cache
+      { kind: "error" },
+      { kind: "ok", pushState: activeState },
+      // Push 2: all 3 attempts fail -> uses cached key to decrypt
+      { kind: "tx_abort" },
+      { kind: "error" },
+      { kind: "error" },
+      // Push 3: definitive IDB read with previews off -> overwrites cache, shows generic prompt
+      {
+        kind: "ok",
+        pushState: {
+          backendId: "acme-personal",
+          previewsEnabled: false,
+          previewKey: null,
+          displayName: "Personal Assistant",
+        },
+      },
+    ];
+    let idx = 0;
+    const swResilient = loadServiceWorkerHarness({
+      getIdbOutcome: () => outcomes[idx++] ?? { kind: "error" },
+    });
+
+    await swResilient.dispatch("push", { notification: declarative.notification, data: null });
+    expect(swResilient.shownNotifications[0]?.title).toBe("Personal Assistant");
+    expect(swResilient.shownNotifications[0]?.options.body).toBe("Noon review alert details");
+
+    await swResilient.dispatch("push", { notification: declarative.notification, data: null });
+    expect(swResilient.shownNotifications[1]?.title).toBe("Personal Assistant");
+    expect(swResilient.shownNotifications[1]?.options.body).toBe("Noon review alert details");
+
+    await swResilient.dispatch("push", { notification: declarative.notification, data: null });
+    expect(swResilient.shownNotifications[2]?.title).toBe("New message · Personal Assistant");
+    expect(swResilient.shownNotifications[2]?.options.body).toBe("Open to read");
   });
 
   test("notificationclick focuses existing window and posts open message, or opens new window", async () => {
