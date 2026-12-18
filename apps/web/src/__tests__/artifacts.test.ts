@@ -999,7 +999,6 @@ describe("ArtifactViewer rich renderers (JSON tree, CSV/TSV table, enhanced diff
     // Recency splitting and grouping: links >30 days old fold behind "Show N older", artifacts group only when spanning buckets.
     const nowMs = new Date(2026, 11, 17, 15, 0, 0).getTime();
     const recentTs = new Date(nowMs - 2 * 60 * 60 * 1000).toISOString();
-    const weekTs = new Date(nowMs - 4 * 24 * 60 * 60 * 1000).toISOString();
     const oldTs = new Date(nowMs - 45 * 24 * 60 * 60 * 1000).toISOString();
     const baseLink = linkEntries[0];
     if (!baseLink) throw new Error("Expected base link");
@@ -1037,23 +1036,29 @@ describe("ArtifactViewer rich renderers (JSON tree, CSV/TSV table, enhanced diff
     expect(mixedLinksHtml).toContain('data-testid="artifact-index-show-older-links"');
     expect(mixedLinksHtml).toContain("Show 1 older");
 
+    const groupNowMs = new Date(2026, 11, 18, 12, 0, 0).getTime();
     const grouped = groupEntriesByRecency(
       [
-        { artifact: sampleArtifact, rowKey: "msg:m3:3", seq: 3, timestamp: recentTs },
+        {
+          artifact: sampleArtifact,
+          rowKey: "msg:m3:3",
+          seq: 3,
+          timestamp: new Date(groupNowMs - 2 * 60 * 60 * 1000).toISOString(),
+        },
         {
           artifact: { ...sampleArtifact, artifactId: "art_2" },
           rowKey: "msg:m2:2",
           seq: 2,
-          timestamp: weekTs,
+          timestamp: new Date(groupNowMs - 4 * 24 * 60 * 60 * 1000).toISOString(),
         },
         {
           artifact: { ...sampleArtifact, artifactId: "art_3" },
           rowKey: "msg:m1:1",
           seq: 1,
-          timestamp: oldTs,
+          timestamp: new Date(groupNowMs - 45 * 24 * 60 * 60 * 1000).toISOString(),
         },
       ],
-      nowMs,
+      groupNowMs,
     );
     expect(grouped.map((g) => g.label)).toEqual(["Today", "Last 7 days", "Older"]);
   });
