@@ -36,9 +36,9 @@ describe("E2E: modern composer, + menu, and mobile keyboard pinning", () => {
         const menu = page.locator('[role="menu"]');
         const mic = page.locator('[data-testid="voice-record-button"]');
 
-        // Idle: textarea mounted, no action button, compact pill.
+        // Idle: textarea mounted, Live Voice in empty-idle action slot, compact pill.
         expect(await input.count()).toBe(1);
-        expect(await action.count()).toBe(0);
+        expect(await action.getAttribute("data-action")).toBe("live-voice");
         expect(await card.getAttribute("data-expanded")).toBe("false");
         const idleCardBox = await card.boundingBox();
 

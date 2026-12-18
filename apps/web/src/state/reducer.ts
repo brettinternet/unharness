@@ -6,6 +6,9 @@ import {
   type ClientContext,
   type DurableEventEnvelope,
   formatEventId,
+  type LiveCallEndReason,
+  type LiveCallPhase,
+  type LiveVoiceTransport,
   type MessageDisposition,
   type MessagePart,
   type MessageQueueStatus,
@@ -74,6 +77,36 @@ export interface LiveToolProgress {
   text: string;
 }
 
+export interface LiveTranscriptLine {
+  turnId: string;
+  role: "user" | "assistant";
+  text: string;
+  finalized: boolean;
+}
+
+export interface LiveCallState {
+  callId: string;
+  deviceId: string;
+  transport: LiveVoiceTransport;
+  voice?: string;
+  phase: LiveCallPhase;
+  muted: boolean;
+  queuedDelegations: number;
+  activeBackgroundCount: number;
+  /** Ephemeral live captions (`live.transcript`); bounded, never persisted, never enters timeline. */
+  transcript: LiveTranscriptLine[];
+}
+
+export interface LiveCallEndInfo {
+  callId: string;
+  reason: LiveCallEndReason;
+  error?: string;
+  seq: number;
+}
+
+const MAX_LIVE_TRANSCRIPT_LINES = 60;
+let nextLiveCallEndSeq = 1;
+
 export interface SessionOptionsUpdateNotice {
   id: number;
   changedBy?: SessionOptionsChangedBy;
@@ -108,6 +141,10 @@ export interface ThreadState {
   optionsVersion?: number;
   /** Latest non-durable `session.options.updated` notification metadata for quiet notices. */
   lastOptionsUpdate?: SessionOptionsUpdateNotice;
+  /** Ephemeral active Live Voice call state (`live.*`); never persisted or entered in timeline. */
+  liveCall?: LiveCallState | null;
+  /** Latest ephemeral `live.ended` notice for teardown/announcement. */
+  lastEndedLiveCall?: LiveCallEndInfo | null;
   /** True when older durable events may exist before `events[0]?.data.seq`. */
   hasMoreHistory: boolean;
   /** True between stream open/snapshot and `replay.complete`. */
@@ -730,6 +767,7 @@ function applySessionSnapshot<T extends ReducibleBackendState>(
           epoch: snapshot.epoch,
           drafts: {},
           toolProgress: {},
+          liveCall: null,
           replaying: true,
         };
 
@@ -1104,11 +1142,115 @@ function applySessionStreamEvent<T extends ReducibleBackendState>(
       };
     }
 
-    case "live.started":
-    case "live.transcript":
-    case "live.status":
-    case "live.ended":
-      return backend;
+    case "live.started": {
+      const existing = backend.threads[sessionId] ?? createEmptyThreadState(sessionId);
+      const liveCall: LiveCallState = {
+        callId: event.data.call_id,
+        deviceId: event.data.device_id,
+        transport: event.data.transport,
+        voice: event.data.voice,
+        phase: "connecting",
+        muted: false,
+        queuedDelegations: 0,
+        activeBackgroundCount: 0,
+        transcript: [],
+      };
+      return {
+        ...backend,
+        threads: {
+          ...backend.threads,
+          [sessionId]: {
+            ...existing,
+            liveCall,
+          },
+        },
+      };
+    }
+
+    case "live.status": {
+      const existing = backend.threads[sessionId];
+      if (!existing?.liveCall || existing.liveCall.callId !== event.data.call_id) {
+        return backend;
+      }
+      return {
+        ...backend,
+        threads: {
+          ...backend.threads,
+          [sessionId]: {
+            ...existing,
+            liveCall: {
+              ...existing.liveCall,
+              phase: event.data.phase,
+              queuedDelegations: event.data.queued_delegations,
+              activeBackgroundCount: event.data.active_background_count,
+              muted: event.data.muted ?? existing.liveCall.muted,
+            },
+          },
+        },
+      };
+    }
+
+    case "live.transcript": {
+      const existing = backend.threads[sessionId];
+      if (!existing?.liveCall || existing.liveCall.callId !== event.data.call_id) {
+        return backend;
+      }
+      const prevLines = existing.liveCall.transcript;
+      const idx = prevLines.findIndex(
+        (line) => line.turnId === event.data.turn_id && line.role === event.data.role,
+      );
+      const nextLine: LiveTranscriptLine = {
+        turnId: event.data.turn_id,
+        role: event.data.role,
+        text: event.data.text,
+        finalized: event.data.finalized,
+      };
+      let nextLines: LiveTranscriptLine[];
+      if (idx >= 0) {
+        nextLines = prevLines.slice();
+        nextLines[idx] = nextLine;
+      } else {
+        nextLines = [...prevLines, nextLine];
+        if (nextLines.length > MAX_LIVE_TRANSCRIPT_LINES) {
+          nextLines = nextLines.slice(nextLines.length - MAX_LIVE_TRANSCRIPT_LINES);
+        }
+      }
+      return {
+        ...backend,
+        threads: {
+          ...backend.threads,
+          [sessionId]: {
+            ...existing,
+            liveCall: {
+              ...existing.liveCall,
+              transcript: nextLines,
+            },
+          },
+        },
+      };
+    }
+
+    case "live.ended": {
+      const existing = backend.threads[sessionId] ?? createEmptyThreadState(sessionId);
+      const matchesActive = existing.liveCall?.callId === event.data.call_id;
+      const endInfo: LiveCallEndInfo = {
+        callId: event.data.call_id,
+        reason: event.data.reason,
+        error: event.data.error,
+        seq: nextLiveCallEndSeq++,
+      };
+      return {
+        ...backend,
+        threads: {
+          ...backend.threads,
+          [sessionId]: {
+            ...existing,
+            liveCall: matchesActive ? null : existing.liveCall,
+            lastEndedLiveCall: endInfo,
+          },
+        },
+      };
+    }
   }
 }
 

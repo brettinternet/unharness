@@ -1,4 +1,5 @@
 import {
+  type Attachment,
   type CreateSessionRequest,
   generateUuidV7,
   type MessageFeedbackRequest,
@@ -50,6 +51,7 @@ import { type BackendState, toPersistedBackendRecord, useAppStore } from "../sta
 import { Composer } from "./Composer";
 import { EdgeNoticeToast } from "./EdgeNoticeToast";
 import { ArrowDownIcon } from "./Icons";
+import type { LiveVoiceControllerHandle } from "./LiveVoiceController";
 import type { DrawerDragHandle } from "./SessionDrawer";
 import { ShellHeader } from "./ShellHeader";
 import { ThreadView } from "./ThreadView";
@@ -79,6 +81,9 @@ const SettingsView = lazy(() =>
 );
 const NewSessionSheet = lazy(() =>
   import("./NewSessionSheet").then((m) => ({ default: m.NewSessionSheet })),
+);
+const LiveVoiceController = lazy(() =>
+  import("./LiveVoiceController").then((m) => ({ default: m.LiveVoiceController })),
 );
 
 const SIDEBAR_STORAGE_KEY = "unharness:sidebar-open";
@@ -391,6 +396,57 @@ export function Shell({
   const canSearchBackend = backend.capabilities.search === true && canRead;
   const canSearchSession =
     (activeSession?.capabilities?.search ?? backend.capabilities.search) === true && canRead;
+  const liveVoiceCap = activeSessionCaps.liveVoice;
+  const canLiveVoice = liveVoiceCap !== null && canRead && canSend && !activeSession?.archived;
+  const activeLiveCall = activeThread?.liveCall ?? null;
+  const [localLiveCallId, setLocalLiveCallId] = useState<string | null>(null);
+  const [liveVoiceMounted, setLiveVoiceMounted] = useState<boolean>(activeLiveCall !== null);
+  const [liveVoiceStartSeq, setLiveVoiceStartSeq] = useState(0);
+  const liveVoiceControllerRef = useRef<LiveVoiceControllerHandle | null>(null);
+
+  useEffect(() => {
+    if (activeLiveCall !== null) {
+      setLiveVoiceMounted(true);
+    }
+  }, [activeLiveCall]);
+
+  const liveVoiceActive = localLiveCallId !== null;
+  const remoteLiveCall = activeLiveCall !== null && activeLiveCall.callId !== localLiveCallId;
+
+  const handleStartLiveVoice = useCallback(() => {
+    if (!canLiveVoice) return;
+    if (liveVoiceControllerRef.current) {
+      liveVoiceControllerRef.current.startOrFocus();
+      return;
+    }
+    setLiveVoiceMounted(true);
+    setLiveVoiceStartSeq((seq) => seq + 1);
+  }, [canLiveVoice]);
+
+  const handleStageLiveContext = useCallback(
+    async (input: { text?: string; attachments?: Attachment[] }) => {
+      if (!liveVoiceControllerRef.current) return false;
+      return await liveVoiceControllerRef.current.stageContext(input);
+    },
+    [],
+  );
+
+  const handleLiveVoiceNotice = useCallback(
+    (message: string) => {
+      noticeManager.push({ message });
+    },
+    [noticeManager],
+  );
+
+  const handleFocusNeedsYou = useCallback(() => {
+    const target = document.querySelector<HTMLElement>(
+      '[data-region="dock"] [data-dock-nav-item="true"]',
+    );
+    if (target) {
+      target.focus();
+      target.scrollIntoView?.({ block: "nearest" });
+    }
+  }, []);
 
   const totalNeedsYouCount = useMemo(
     () =>
@@ -527,8 +583,10 @@ export function Shell({
     sessionId,
     overlayOpen: anyOverlayOpen,
     searchOpen: search.open,
+    canLiveVoice,
     onTogglePalette: handleTogglePalette,
     onOpenSearch: search.openSearch,
+    onStartLiveVoice: handleStartLiveVoice,
   });
 
   const { drawerOpenDragHandlers, threadSwipeHandlers } = useShellGestures(
@@ -1144,6 +1202,10 @@ export function Shell({
           sessionIndexLabel={artifacts.indexLabel}
           artifactIndexOpen={artifacts.indexOpen}
           searchOpen={search.open}
+          canLiveVoice={canLiveVoice}
+          liveVoiceActive={liveVoiceActive}
+          remoteLiveCall={remoteLiveCall}
+          onStartLiveVoice={handleStartLiveVoice}
           onNavClick={handleNavButton}
           onToggleArtifactIndex={handleToggleArtifactIndex}
           onToggleSearch={search.toggle}
@@ -1342,6 +1404,27 @@ export function Shell({
           </Suspense>
         ) : null}
 
+        {/* Lazy-loaded Live Voice docked strip & expandable hands-free sheet */}
+        {liveVoiceMounted && liveVoiceCap && canLiveVoice ? (
+          <Suspense fallback={null}>
+            <LiveVoiceController
+              controllerRef={liveVoiceControllerRef}
+              backendId={backend.backendId}
+              origin={backend.origin}
+              sessionId={sessionId}
+              capability={liveVoiceCap}
+              liveCall={activeLiveCall}
+              lastEndedLiveCall={activeThread?.lastEndedLiveCall ?? null}
+              needsYouCount={totalNeedsYouCount}
+              startRequestSeq={liveVoiceStartSeq}
+              onLocalCallChange={setLocalLiveCallId}
+              onNotice={handleLiveVoiceNotice}
+              onFocusNeedsYou={handleFocusNeedsYou}
+              onUnauthorized={() => onUnauthorized?.(backend.backendId)}
+            />
+          </Suspense>
+        ) : null}
+
         {/* Region 3: Composer (always unlocked, single thumb-zone action button; archived sessions offer Restore) */}
         {activeSession?.archived ? (
           <footer
@@ -1376,6 +1459,12 @@ export function Shell({
             optionsOpen={optionsOpen}
             onOptionsOpenChange={setOptionsOpen}
             onChangeSessionOption={handleChangeSessionOption}
+            canLiveVoice={canLiveVoice}
+            liveVoiceActive={liveVoiceActive}
+            remoteLiveCall={remoteLiveCall}
+            liveContextStagingEnabled={liveVoiceCap?.context_staging === true}
+            onStartLiveVoice={handleStartLiveVoice}
+            onStageLiveContext={handleStageLiveContext}
             onFocus={handleComposerFocus}
             onClearScreen={handleClearScreen}
             onDismissReplyTarget={handleDismissReplyTarget}
@@ -1474,6 +1563,10 @@ export function Shell({
             onOpenArtifactIndex={() => artifacts.setIndexOpen(true)}
             onOpenSearch={search.openSearch}
             onOpenSettings={handleOpenSettings}
+            canLiveVoice={canLiveVoice}
+            liveVoiceActive={liveVoiceActive}
+            remoteLiveCall={remoteLiveCall}
+            onStartLiveVoice={handleStartLiveVoice}
             onSelectSearchMatch={handleSelectPaletteSearchMatch}
             onSelect={handleSelectSession}
             onClose={() => setPaletteOpen(false)}

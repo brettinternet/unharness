@@ -16,7 +16,7 @@ import {
 } from "../lib/sessions";
 import { formatFullTimestamp } from "../lib/thread-ergonomics";
 import { isCoarsePointerDevice } from "../lib/touch-feedback";
-import { LayersIcon, PlusIcon, SearchIcon, SettingsIcon, SlidersIcon } from "./Icons";
+import { LayersIcon, PlusIcon, SearchIcon, SettingsIcon, SlidersIcon, WaveformIcon } from "./Icons";
 import { SessionStateMark } from "./SessionStateMark";
 
 const PALETTE_SEARCH_DEBOUNCE_MS = 160;
@@ -54,6 +54,10 @@ export interface SessionPaletteProps {
   onOpenArtifactIndex?: () => void;
   onOpenSearch?: () => void;
   onOpenSettings?: () => void;
+  canLiveVoice?: boolean;
+  liveVoiceActive?: boolean;
+  remoteLiveCall?: boolean;
+  onStartLiveVoice?: () => void;
   onSelectSearchMatch?: (match: SearchMatch) => void;
   onSelect: (sessionId: string, backendId?: string) => void;
   onClose: () => void;
@@ -61,7 +65,13 @@ export interface SessionPaletteProps {
 
 interface PaletteActionItem {
   readonly kind: "action";
-  readonly id: "new_session" | "session_options" | "artifacts" | "search" | "settings";
+  readonly id:
+    | "new_session"
+    | "live_voice"
+    | "session_options"
+    | "artifacts"
+    | "search"
+    | "settings";
   readonly label: string;
   readonly badge?: string;
   readonly disabled?: boolean;
@@ -108,6 +118,10 @@ export function SessionPalette({
   onOpenArtifactIndex,
   onOpenSearch,
   onOpenSettings,
+  canLiveVoice = false,
+  liveVoiceActive = false,
+  remoteLiveCall = false,
+  onStartLiveVoice,
   onSelectSearchMatch,
   onSelect,
   onClose,
@@ -192,6 +206,20 @@ export function SessionPalette({
         run: onCreateSession,
       });
     }
+    if (canLiveVoice && onStartLiveVoice) {
+      actions.push({
+        kind: "action",
+        id: "live_voice",
+        label: liveVoiceActive
+          ? "Open Live Voice"
+          : remoteLiveCall
+            ? "Take over Live Voice"
+            : "Start Live Voice",
+        badge: "Cmd+Shift+L",
+        testId: "palette-live-voice-button",
+        run: onStartLiveVoice,
+      });
+    }
     if (sessionOptions.length > 0 && onOpenSessionOptions) {
       actions.push({
         kind: "action",
@@ -265,21 +293,25 @@ export function SessionPalette({
   }, [
     artifactCount,
     canCreateSession,
+    canLiveVoice,
     canSearchBackend,
     canSend,
     createDisabled,
     hasMultipleSessions,
     isRunActive,
     linkCount,
+    liveVoiceActive,
     onChangeSessionOption,
     onCreateSession,
     onOpenArtifactIndex,
     onOpenSearch,
     onOpenSessionOptions,
     onOpenSettings,
+    onStartLiveVoice,
     ordered.allIncludingArchived,
     ordered.archived.length,
     query,
+    remoteLiveCall,
     searchMatches,
     sessionOptions,
   ]);
@@ -576,6 +608,8 @@ export function SessionPalette({
                 >
                   {entry.id === "new_session" ? (
                     <PlusIcon size={16} />
+                  ) : entry.id === "live_voice" ? (
+                    <WaveformIcon size={16} />
                   ) : entry.id === "session_options" ? (
                     <SlidersIcon size={16} />
                   ) : entry.id === "artifacts" ? (

@@ -195,6 +195,7 @@ export default defineConfig(() => {
         "/usp/v1": {
           target: serverConfig.apiUrl,
           changeOrigin: false,
+          ws: true,
         },
       },
     },
@@ -206,6 +207,7 @@ export default defineConfig(() => {
         "/usp/v1": {
           target: serverConfig.apiUrl,
           changeOrigin: false,
+          ws: true,
         },
       },
     },

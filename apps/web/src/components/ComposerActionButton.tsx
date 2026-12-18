@@ -1,11 +1,12 @@
 import { type PointerEvent, type RefObject, useCallback, useEffect, useRef, useState } from "react";
-import { ArrowUpIcon, StopSquareIcon } from "./Icons";
+import { ArrowUpIcon, StopSquareIcon, WaveformIcon } from "./Icons";
 
 const LONG_PRESS_MS = 450;
 const LONG_PRESS_MOVE_SLOP_PX = 12;
 
 export interface ComposerActionButtonProps {
   showStop: boolean;
+  showLiveVoice?: boolean;
   stopBusy: boolean;
   canSend: boolean;
   canFollowUp: boolean;
@@ -14,10 +15,12 @@ export interface ComposerActionButtonProps {
   textareaRef: RefObject<HTMLTextAreaElement | null>;
   onSend: (mode: "steer" | "follow_up") => void;
   onStop: () => void;
+  onStartLiveVoice?: () => void;
 }
 
 export function ComposerActionButton({
   showStop,
+  showLiveVoice = false,
   stopBusy,
   canSend,
   canFollowUp,
@@ -26,6 +29,7 @@ export function ComposerActionButton({
   textareaRef,
   onSend,
   onStop,
+  onStartLiveVoice,
 }: ComposerActionButtonProps) {
   const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const longPressOriginRef = useRef<{ x: number; y: number } | null>(null);
@@ -56,6 +60,21 @@ export function ComposerActionButton({
         className="touch-target state-transition flex shrink-0 items-center justify-center rounded-full border border-[var(--attention-border)] bg-[var(--attention-subtle)] text-[var(--attention-fg)] hover:opacity-90 disabled:opacity-50"
       >
         <StopSquareIcon size={20} />
+      </button>
+    );
+  }
+
+  if (showLiveVoice && onStartLiveVoice) {
+    return (
+      <button
+        type="button"
+        data-testid="composer-action-button"
+        data-action="live-voice"
+        aria-label="Start Live Voice"
+        onClick={onStartLiveVoice}
+        className="touch-target state-transition flex shrink-0 items-center justify-center rounded-full bg-[var(--action-primary-bg)] text-[var(--action-primary-fg)] hover:opacity-90"
+      >
+        <WaveformIcon size={20} />
       </button>
     );
   }
