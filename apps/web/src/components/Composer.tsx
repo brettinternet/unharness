@@ -133,7 +133,6 @@ export function Composer({
   const [voiceActive, setVoiceActive] = useState(false);
   const [draftInput, setDraftInput] = useState<ClientContext["input"]>("text");
   const [focused, setFocused] = useState(false);
-  const focusTapRef = useRef<{ id: number; x: number; y: number } | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [localOptionsOpen, setLocalOptionsOpen] = useState(false);
   const optionsOpen = controlledOptionsOpen ?? localOptionsOpen;
@@ -919,52 +918,6 @@ export function Composer({
                 onPaste={handlePaste}
                 onDoubleClick={features.handleTextareaDoubleClick}
                 onClick={features.disarmQuote}
-                onTouchStart={(event) => {
-                  const textarea = textareaRef.current;
-                  if (
-                    !textarea ||
-                    document.activeElement === textarea ||
-                    event.touches.length !== 1
-                  ) {
-                    focusTapRef.current = null;
-                    return;
-                  }
-                  const touch = event.touches[0];
-                  if (!touch) return;
-                  focusTapRef.current = {
-                    id: touch.identifier,
-                    x: touch.clientX,
-                    y: touch.clientY,
-                  };
-                }}
-                onTouchCancel={() => {
-                  focusTapRef.current = null;
-                }}
-                onTouchEnd={(event) => {
-                  const start = focusTapRef.current;
-                  focusTapRef.current = null;
-                  const textarea = textareaRef.current;
-                  if (
-                    !start ||
-                    !textarea ||
-                    document.activeElement === textarea ||
-                    !event.cancelable
-                  ) {
-                    return;
-                  }
-                  const touch = Array.from(event.changedTouches).find(
-                    (t) => t.identifier === start.id,
-                  );
-                  if (!touch) return;
-                  if (
-                    Math.abs(touch.clientX - start.x) > 10 ||
-                    Math.abs(touch.clientY - start.y) > 10
-                  ) {
-                    return;
-                  }
-                  event.preventDefault();
-                  textarea.focus({ preventScroll: true });
-                }}
                 onFocus={() => {
                   setFocused(true);
                   onFocus?.();

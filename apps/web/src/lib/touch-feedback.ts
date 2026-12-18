@@ -29,6 +29,50 @@ const EXCLUDED_PRESS_SELECTOR = [
   ".dialog-sheet-backdrop",
 ].join(", ");
 
+const NON_TEXT_INPUT_TYPES = new Set([
+  "button",
+  "checkbox",
+  "color",
+  "file",
+  "hidden",
+  "image",
+  "radio",
+  "range",
+  "reset",
+  "submit",
+]);
+
+interface PendingTextFocus {
+  element: HTMLInputElement | HTMLTextAreaElement;
+  touchId: number;
+  startX: number;
+  startY: number;
+}
+
+export function resolveTextFocusTarget(
+  target: EventTarget | null,
+): HTMLInputElement | HTMLTextAreaElement | null {
+  if (!target || typeof (target as Element).closest !== "function") {
+    return null;
+  }
+  const match = (target as Element).closest("textarea, input");
+  if (!match) return null;
+  const tag = match.tagName;
+  if (tag === "TEXTAREA") {
+    const el = match as HTMLTextAreaElement;
+    return el.disabled || el.readOnly ? null : el;
+  }
+  if (tag === "INPUT") {
+    const el = match as HTMLInputElement;
+    const type = (el.getAttribute("type") ?? el.type ?? "text").toLowerCase();
+    if (NON_TEXT_INPUT_TYPES.has(type) || el.disabled || el.readOnly) {
+      return null;
+    }
+    return el;
+  }
+  return null;
+}
+
 interface ActiveTouchPress {
   element: HTMLElement;
   pointerId: number;
@@ -93,6 +137,7 @@ export function installTouchFeedback(
   if (!doc) return () => {};
 
   let activePress: ActiveTouchPress | null = null;
+  let pendingTextFocus: PendingTextFocus | null = null;
 
   const clearPress = () => {
     if (!activePress) return;
@@ -174,24 +219,76 @@ export function installTouchFeedback(
 
   const onBlur = () => {
     clearPress();
+    pendingTextFocus = null;
+  };
+
+  // Focus text inputs on unfocused single-finger taps with `preventScroll: true` so iOS Safari
+  // opens the virtual keyboard without panning `visualViewport.offsetTop` mid-animation.
+  const onTouchStart = (event: TouchEvent) => {
+    if (event.touches.length !== 1) {
+      pendingTextFocus = null;
+      return;
+    }
+    const element = resolveTextFocusTarget(event.target);
+    const touch = event.touches[0];
+    if (!element || !touch || doc.activeElement === element) {
+      pendingTextFocus = null;
+      return;
+    }
+    pendingTextFocus = {
+      element,
+      touchId: touch.identifier,
+      startX: touch.clientX,
+      startY: touch.clientY,
+    };
+  };
+
+  const onTouchCancel = () => {
+    pendingTextFocus = null;
+  };
+
+  const onTouchEnd = (event: TouchEvent) => {
+    const pending = pendingTextFocus;
+    pendingTextFocus = null;
+    if (!pending || doc.activeElement === pending.element || !event.cancelable) {
+      return;
+    }
+    const touch = Array.from(event.changedTouches).find((t) => t.identifier === pending.touchId);
+    if (!touch) return;
+    if (
+      Math.abs(touch.clientX - pending.startX) > 10 ||
+      Math.abs(touch.clientY - pending.startY) > 10
+    ) {
+      return;
+    }
+    event.preventDefault();
+    pending.element.focus({ preventScroll: true });
   };
 
   const capturePassive: AddEventListenerOptions = { capture: true, passive: true };
+  const captureActive: AddEventListenerOptions = { capture: true, passive: false };
   doc.addEventListener("pointerdown", onPointerDown, capturePassive);
   doc.addEventListener("pointermove", onPointerMove, capturePassive);
   doc.addEventListener("pointerup", onPointerEnd, capturePassive);
   doc.addEventListener("pointercancel", onPointerEnd, capturePassive);
   doc.addEventListener("lostpointercapture", onPointerEnd, capturePassive);
+  doc.addEventListener("touchstart", onTouchStart, capturePassive);
+  doc.addEventListener("touchend", onTouchEnd, captureActive);
+  doc.addEventListener("touchcancel", onTouchCancel, capturePassive);
   doc.addEventListener("scroll", onScroll, capturePassive);
   win?.addEventListener("blur", onBlur, { passive: true });
 
   return () => {
     clearPress();
+    pendingTextFocus = null;
     doc.removeEventListener("pointerdown", onPointerDown, true);
     doc.removeEventListener("pointermove", onPointerMove, true);
     doc.removeEventListener("pointerup", onPointerEnd, true);
     doc.removeEventListener("pointercancel", onPointerEnd, true);
     doc.removeEventListener("lostpointercapture", onPointerEnd, true);
+    doc.removeEventListener("touchstart", onTouchStart, true);
+    doc.removeEventListener("touchend", onTouchEnd, true);
+    doc.removeEventListener("touchcancel", onTouchCancel, true);
     doc.removeEventListener("scroll", onScroll, true);
     win?.removeEventListener("blur", onBlur);
   };
