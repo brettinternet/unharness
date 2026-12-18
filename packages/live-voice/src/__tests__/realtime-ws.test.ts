@@ -79,14 +79,23 @@ describe("RealtimeWebSocketProvider + LiveAudioRelay (recorded-fixture tests)", 
     expect(wsCalls[0]?.url).toBe("wss://api.x.ai/v1/realtime?model=grok-2-voice");
     expect(wsCalls[0]?.headers.Authorization).toBe("Bearer synthetic-xai-key");
 
-    // First outbound message must be session.update with pcm16 + tools
+    // First outbound message must be GA session.update with audio/pcm + tools
     const sessionUpdate = JSON.parse(upstreamSocket.sent[0] ?? "{}") as {
       type: string;
-      session: { input_audio_format: string; output_audio_format: string; tools: unknown[] };
+      session: {
+        type: string;
+        audio: {
+          input: { format: { type: string; rate: number }; transcription?: { model: string } };
+          output: { format: { type: string; rate: number }; voice?: string };
+        };
+        tools: unknown[];
+      };
     };
     expect(sessionUpdate.type).toBe("session.update");
-    expect(sessionUpdate.session.input_audio_format).toBe("pcm16");
-    expect(sessionUpdate.session.output_audio_format).toBe("pcm16");
+    expect(sessionUpdate.session.type).toBe("realtime");
+    expect(sessionUpdate.session.audio.input.format).toEqual({ type: "audio/pcm", rate: 24_000 });
+    expect(sessionUpdate.session.audio.output.format).toEqual({ type: "audio/pcm", rate: 24_000 });
+    expect(sessionUpdate.session.audio.output.voice).toBe("ash");
     expect(sessionUpdate.session.tools.length).toBeGreaterThanOrEqual(5);
 
     // Wire LiveAudioRelay in front of the provider
@@ -152,10 +161,9 @@ describe("RealtimeWebSocketProvider + LiveAudioRelay (recorded-fixture tests)", 
     expect(JSON.parse(upstreamSocket.sent.at(-2) ?? "{}").type).toBe("conversation.item.create");
     expect(JSON.parse(upstreamSocket.sent.at(-1) ?? "{}").type).toBe("response.create");
 
-    // Barge-in: client flush -> provider response.cancel + output_audio_buffer.clear
+    // Barge-in: client flush -> provider response.cancel (output_audio_buffer.clear is WebRTC-only in GA)
     await relay.handleMessage(JSON.stringify({ type: "flush" }));
-    expect(JSON.parse(upstreamSocket.sent.at(-2) ?? "{}").type).toBe("response.cancel");
-    expect(JSON.parse(upstreamSocket.sent.at(-1) ?? "{}").type).toBe("output_audio_buffer.clear");
+    expect(JSON.parse(upstreamSocket.sent.at(-1) ?? "{}").type).toBe("response.cancel");
 
     // Provider events -> normalized transcripts, actions, and speech_started -> browser flush
     const events: LiveProviderEvent[] = [];
@@ -228,10 +236,17 @@ describe("RealtimeWebSocketProvider + LiveAudioRelay (recorded-fixture tests)", 
 
     const sessionUpdate = JSON.parse(upstreamSocket.sent[0] ?? "{}") as {
       type: string;
-      session: Record<string, unknown>;
+      session: {
+        audio: {
+          input: { format: { type: string; rate: number }; transcription?: unknown };
+          output: { format: { type: string; rate: number } };
+        };
+      };
     };
     expect(sessionUpdate.type).toBe("session.update");
-    expect("input_audio_transcription" in sessionUpdate.session).toBe(false);
+    expect(sessionUpdate.session.audio.input.format).toEqual({ type: "audio/pcm", rate: 16_000 });
+    expect(sessionUpdate.session.audio.output.format).toEqual({ type: "audio/pcm", rate: 24_000 });
+    expect("transcription" in sessionUpdate.session.audio.input).toBe(false);
 
     const ticketManager = new LiveAudioTicketManager();
     const issued = await ticketManager.issue({
@@ -323,5 +338,34 @@ describe("RealtimeWebSocketProvider + LiveAudioRelay (recorded-fixture tests)", 
 
     relay.close();
     await call.session.close("ended");
+  });
+
+  test("emits fatal error on 4xxx upstream close instead of waiting out disconnect watchdog", async () => {
+    const upstreamSocket = new RecordedRealtimeSocket();
+    const provider = new RealtimeWebSocketProvider({
+      baseUrl: "wss://api.openai.com/v1/realtime",
+      apiKey: "synthetic-key",
+      model: "gpt-realtime",
+      createWebSocket: () => upstreamSocket,
+    });
+
+    const call = await provider.startWebSocketCall({
+      instructions: "Be concise.",
+      sessionId: "main",
+    });
+
+    const events: LiveProviderEvent[] = [];
+    call.session.onEvent((ev) => events.push(ev));
+
+    upstreamSocket.close(4000, "invalid_request_error.beta_api_shape_disabled");
+
+    expect(events).toEqual([
+      {
+        type: "error",
+        message: "invalid_request_error.beta_api_shape_disabled",
+        code: "4000",
+        fatal: true,
+      },
+    ]);
   });
 });

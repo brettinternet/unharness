@@ -34,7 +34,7 @@ export interface RealtimeWebSocketProviderOptions {
   inputSampleRate?: number;
   /** Optional `input_audio_transcription` config sent in `session.update` (default `{ model: "whisper-1" }`; pass `null` to omit for self-hosted servers without Whisper). */
   inputAudioTranscription?: { model: string } | null;
-  /** Optional extra WebSocket handshake headers (e.g. `OpenAI-Beta: realtime=v1`). */
+  /** Optional extra WebSocket handshake headers. */
   headers?: Record<string, string>;
   createWebSocket?: AdapterWebSocketFactory;
 }
@@ -122,10 +122,21 @@ class RealtimeWsSession implements LiveProviderSession {
     this.ws.addEventListener("close", (event) => {
       if (!this.closed) {
         this.closeAudioStream();
-        this.emit({
-          type: "disconnected",
-          reason: event.reason || `realtime_ws_closed_${String(event.code ?? 1006)}`,
-        });
+        const code = event.code ?? 1006;
+        const reason = event.reason || `realtime_ws_closed_${String(code)}`;
+        if (code >= 4000 && code < 5000) {
+          this.emit({
+            type: "error",
+            message: reason,
+            code: String(code),
+            fatal: true,
+          });
+        } else {
+          this.emit({
+            type: "disconnected",
+            reason,
+          });
+        }
       }
     });
     this.ws.addEventListener("error", () => {
@@ -182,7 +193,6 @@ class RealtimeWsSession implements LiveProviderSession {
     }
     this.audioQueue.length = 0;
     this.ws.send(JSON.stringify({ type: "response.cancel" }));
-    this.ws.send(JSON.stringify({ type: "output_audio_buffer.clear" }));
   }
 
   createAudioSink(): LiveAudioSink {
@@ -367,11 +377,16 @@ class RealtimeWsSession implements LiveProviderSession {
         const message =
           typeof errObj.message === "string" ? errObj.message : "Realtime WebSocket provider error";
         const code = typeof errObj.code === "string" ? errObj.code : undefined;
+        const fatal =
+          code === "beta_api_shape_disabled" ||
+          code === "invalid_api_key" ||
+          code === "insufficient_quota" ||
+          errObj.type === "authentication_error";
         this.emit({
           type: "error",
           message,
           ...(code !== undefined ? { code } : {}),
-          fatal: false,
+          fatal,
         });
         break;
       }
@@ -442,13 +457,20 @@ export class RealtimeWebSocketProvider implements LiveVoiceProvider {
       JSON.stringify({
         type: "session.update",
         session: {
+          type: "realtime",
           instructions: input.instructions,
-          ...(input.voice !== undefined ? { voice: input.voice } : {}),
-          input_audio_format: "pcm16",
-          output_audio_format: "pcm16",
-          ...(this.inputAudioTranscription !== null
-            ? { input_audio_transcription: this.inputAudioTranscription }
-            : {}),
+          audio: {
+            input: {
+              format: { type: "audio/pcm", rate: this.inputSampleRate },
+              ...(this.inputAudioTranscription !== null
+                ? { transcription: this.inputAudioTranscription }
+                : {}),
+            },
+            output: {
+              format: { type: "audio/pcm", rate: this.sampleRate },
+              ...(input.voice !== undefined ? { voice: input.voice } : {}),
+            },
+          },
           tools: REALTIME_ACTION_TOOLS,
         },
       }),
