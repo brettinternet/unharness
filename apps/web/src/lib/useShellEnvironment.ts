@@ -197,12 +197,9 @@ export function useShellEnvironment({
       if (!isZoomed && (window.scrollX !== 0 || window.scrollY !== 0)) {
         window.scrollTo(0, 0);
       }
-      const activeTag = document.activeElement?.tagName;
-      const inputFocused = activeTag === "TEXTAREA" || activeTag === "INPUT";
-      const coarsePointer = window.matchMedia("(pointer: coarse)").matches;
       const viewportShrank =
         !isZoomed && (window.innerHeight - vv.height > 120 || maxHeight - vv.height > 120);
-      const isKeyboardOpen = viewportShrank || (coarsePointer && inputFocused);
+      const isKeyboardOpen = viewportShrank;
       const layoutHeight = isKeyboardOpen
         ? Math.max(window.innerHeight, maxHeight)
         : Math.max(window.innerHeight, vv.height);

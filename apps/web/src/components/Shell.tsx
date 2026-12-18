@@ -1561,7 +1561,7 @@ export function Shell({
       <div
         ref={mainColumnRef}
         {...drawerOpenDragHandlers}
-        className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+        className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-clip"
       >
         <ShellHeader
           sessionKey={`${backend.backendId}:${sessionId}`}
