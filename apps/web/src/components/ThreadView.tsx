@@ -199,7 +199,7 @@ const SettledRowList = memo(function SettledRowList({
             {unreadDividerRowKey === row.key ? (
               <div
                 data-testid="unread-divider"
-                className="my-2 flex items-center gap-3 text-xs font-medium text-[var(--accent)]"
+                className="pointer-events-none select-none -my-[calc(var(--thread-row-gap)/2)] flex h-0 items-center gap-3 text-[11px] font-medium leading-none text-[var(--accent)]"
               >
                 <span className="h-px flex-1 bg-[var(--accent)]/40" />
                 <span>Unread</span>
