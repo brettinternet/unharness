@@ -14,6 +14,10 @@ const IDB_NAME = "unharness-client";
 const PUSH_STATE_STORE = "pushState";
 const BACKENDS_STORE = "backends";
 const FETCH_PREVIEW_TIMEOUT_MS = 3000;
+const IDB_READ_MAX_ATTEMPTS = 3;
+const IDB_READ_RETRY_DELAYS_MS = [50, 150];
+const IDB_READ_TIMEOUT_MS = 800;
+const pushContextCache = new Map();
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -234,30 +238,50 @@ function resolveNavigateUrl(candidate, doorbell) {
   return buildNavigateUrl(doorbell);
 }
 
-function readPushContextFromIdb(backendId) {
+function readPushContextFromIdbOnce(backendId) {
   if (typeof indexedDB === "undefined") {
-    return Promise.resolve({ pushState: null, displayName: null });
+    return Promise.resolve({ ok: false, pushState: null, displayName: null });
   }
   return new Promise((resolve) => {
     let settled = false;
+    let db = null;
     const finish = (val) => {
       if (!settled) {
         settled = true;
+        clearTimeout(timer);
         resolve(val);
       }
     };
+    const timer = setTimeout(() => {
+      if (db) {
+        try {
+          db.close();
+        } catch {
+          // Ignore close errors on timed-out handle.
+        }
+      }
+      finish({ ok: false, pushState: null, displayName: null });
+    }, IDB_READ_TIMEOUT_MS);
 
     try {
       const req = indexedDB.open(IDB_NAME);
-      req.onerror = () => finish({ pushState: null, displayName: null });
-      req.onblocked = () => finish({ pushState: null, displayName: null });
+      req.onerror = () => finish({ ok: false, pushState: null, displayName: null });
+      req.onblocked = () => finish({ ok: false, pushState: null, displayName: null });
       req.onsuccess = () => {
-        const db = req.result;
+        db = req.result;
+        if (settled) {
+          try {
+            db.close();
+          } catch {
+            // Ignore close errors after timeout.
+          }
+          return;
+        }
         const hasPush = db.objectStoreNames.contains(PUSH_STATE_STORE);
         const hasBackends = db.objectStoreNames.contains(BACKENDS_STORE);
         if (!hasPush && !hasBackends) {
           db.close();
-          finish({ pushState: null, displayName: null });
+          finish({ ok: true, pushState: null, displayName: null });
           return;
         }
         const stores = [];
@@ -288,25 +312,44 @@ function readPushContextFromIdb(backendId) {
           }
           tx.oncomplete = () => {
             db.close();
-            finish({ pushState, displayName });
+            finish({ ok: true, pushState, displayName });
           };
           tx.onerror = () => {
             db.close();
-            finish({ pushState: null, displayName: null });
+            finish({ ok: false, pushState: null, displayName: null });
           };
           tx.onabort = () => {
             db.close();
-            finish({ pushState: null, displayName: null });
+            finish({ ok: false, pushState: null, displayName: null });
           };
         } catch {
           db.close();
-          finish({ pushState: null, displayName: null });
+          finish({ ok: false, pushState: null, displayName: null });
         }
       };
     } catch {
-      finish({ pushState: null, displayName: null });
+      finish({ ok: false, pushState: null, displayName: null });
     }
   });
+}
+
+async function readPushContextFromIdb(backendId) {
+  if (!backendId) {
+    return { pushState: null, displayName: null };
+  }
+  for (let attempt = 0; attempt < IDB_READ_MAX_ATTEMPTS; attempt += 1) {
+    const result = await readPushContextFromIdbOnce(backendId);
+    if (result.ok) {
+      const ctx = { pushState: result.pushState, displayName: result.displayName };
+      pushContextCache.set(backendId, ctx);
+      return ctx;
+    }
+    const delayMs = IDB_READ_RETRY_DELAYS_MS[attempt];
+    if (delayMs !== undefined) {
+      await new Promise((r) => setTimeout(r, delayMs));
+    }
+  }
+  return pushContextCache.get(backendId) || { pushState: null, displayName: null };
 }
 
 async function openSealedPreview(previewKey, doorbell) {
@@ -391,11 +434,19 @@ async function fetchBoundedPreviewTitle(doorbell, displayName) {
   }
 }
 
-async function resolveNotificationContent(doorbell) {
+async function resolveNotificationContent(doorbell, proposedFallback) {
   const backendId =
     doorbell && typeof doorbell.backend_id === "string" ? doorbell.backend_id : null;
   const { pushState, displayName } = await readPushContextFromIdb(backendId);
-  const generic = formatGenericNotification(doorbell?.kind, displayName);
+  const generic =
+    !displayName &&
+    proposedFallback &&
+    typeof proposedFallback.title === "string" &&
+    proposedFallback.title.trim() &&
+    typeof proposedFallback.body === "string" &&
+    proposedFallback.body.trim()
+      ? { title: proposedFallback.title.trim(), body: proposedFallback.body.trim() }
+      : formatGenericNotification(doorbell?.kind, displayName);
 
   // Expired doorbells always fall back to the generic prompt.
   if (doorbell && typeof doorbell.expires_at === "string") {
@@ -438,12 +489,14 @@ self.addEventListener("push", (event) => {
       let tag = "unharness";
       let navigate = `${self.location.origin}/`;
       let badge = null;
+      let proposedFallback = null;
 
       if (isDeclarative) {
         const proposed = event.notification;
         doorbell = proposed.data || null;
         tag = proposed.tag || doorbell?.tag || doorbell?.session_id || "unharness";
         navigate = resolveNavigateUrl(proposed.navigate, doorbell);
+        proposedFallback = { title: proposed.title, body: proposed.body };
       } else {
         let payload = null;
         try {
@@ -456,6 +509,10 @@ self.addEventListener("push", (event) => {
           doorbell = payload.notification.data || null;
           tag = payload.notification.tag || doorbell?.tag || doorbell?.session_id || "unharness";
           navigate = resolveNavigateUrl(payload.notification.navigate, doorbell);
+          proposedFallback = {
+            title: payload.notification.title,
+            body: payload.notification.body,
+          };
           badge =
             typeof payload.app_badge === "number"
               ? payload.app_badge
@@ -483,7 +540,7 @@ self.addEventListener("push", (event) => {
         }
       }
 
-      const content = await resolveNotificationContent(doorbell);
+      const content = await resolveNotificationContent(doorbell, proposedFallback);
       const data =
         doorbell && typeof doorbell === "object" ? { ...doorbell, navigate } : { navigate };
 
