@@ -1162,7 +1162,7 @@ export function Shell({
     <div
       data-region="app-shell"
       data-drop-active={dropActive ? "true" : undefined}
-      className="app-shell relative flex overflow-hidden bg-[var(--surface-canvas)] text-[var(--text-primary)]"
+      className="app-shell relative flex overflow-clip bg-[var(--surface-canvas)] text-[var(--text-primary)]"
     >
       {/* biome-ignore lint/a11y/useValidAnchor: in-page skip link moves focus to #composer-input without mutating URL hash */}
       <a

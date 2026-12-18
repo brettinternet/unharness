@@ -177,6 +177,47 @@ describe("E2E: inline rich artifact previews and full-screen viewer", () => {
         expect(await page.evaluate(() => document.activeElement?.getAttribute("aria-label"))).toBe(
           "View full screen",
         );
+
+        // Opening the desktop side drawer must never scroll app-shell horizontally or pull
+        // the main thread off the left edge while focusing the pre-transition drawer.
+        const initialThreadLeft = await page.evaluate(() => {
+          const thread = document.querySelector<HTMLElement>('[data-region="thread"]');
+          return thread ? thread.getBoundingClientRect().left : -1;
+        });
+        expect(initialThreadLeft).toBeGreaterThanOrEqual(0);
+
+        const drawerMotionPromise = page.evaluate(() => {
+          return new Promise<{ maxScrollLeft: number; minThreadLeft: number }>((resolve) => {
+            const shell = document.querySelector<HTMLElement>('[data-region="app-shell"]');
+            const thread = document.querySelector<HTMLElement>('[data-region="thread"]');
+            let maxScrollLeft = 0;
+            let minThreadLeft = Number.POSITIVE_INFINITY;
+            const start = performance.now();
+            const sample = () => {
+              if (shell) {
+                maxScrollLeft = Math.max(maxScrollLeft, shell.scrollLeft);
+              }
+              if (thread) {
+                minThreadLeft = Math.min(minThreadLeft, thread.getBoundingClientRect().left);
+              }
+              if (performance.now() - start < 260) {
+                requestAnimationFrame(sample);
+              } else {
+                resolve({ maxScrollLeft, minThreadLeft });
+              }
+            };
+            requestAnimationFrame(sample);
+          });
+        });
+
+        await htmlChip.click();
+        await viewer.waitFor({ state: "visible" });
+        expect(await viewer.getAttribute("data-fullscreen")).toBe("false");
+        const drawerMotion = await drawerMotionPromise;
+        expect(drawerMotion.maxScrollLeft).toBe(0);
+        expect(drawerMotion.minThreadLeft).toBeGreaterThanOrEqual(initialThreadLeft - 1);
+        await page.locator('[data-testid="artifact-viewer-close"]').click();
+        await viewer.waitFor({ state: "detached" });
       },
     );
   }, 45000);

@@ -509,7 +509,7 @@
   right: 0;
   top: var(--app-viewport-offset-top, 0px);
   height: var(--app-viewport-height, 100dvh);
-  overflow-x: hidden;
+  overflow: clip;
   padding-top: env(safe-area-inset-top, 0px);
   padding-bottom: env(safe-area-inset-bottom, 0px);
 }

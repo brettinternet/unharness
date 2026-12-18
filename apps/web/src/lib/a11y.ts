@@ -128,12 +128,12 @@ export function useFocusTrap(
     const prev = previousFocusRef.current;
     previousFocusRef.current = null;
     if (prev?.isConnected) {
-      prev.focus();
+      prev.focus({ preventScroll: true });
       return;
     }
     if (fallbackRef.current) {
       const fallback = document.querySelector<HTMLElement>(fallbackRef.current);
-      fallback?.focus();
+      fallback?.focus({ preventScroll: true });
     }
   });
 
@@ -169,7 +169,7 @@ export function useFocusTrap(
 
     const current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     if (!current || !container.contains(current)) {
-      resolveInitialFocusTarget(container, initialFocus).focus();
+      resolveInitialFocusTarget(container, initialFocus).focus({ preventScroll: true });
     }
 
     const onKeyDown = (event: KeyboardEvent) => {
