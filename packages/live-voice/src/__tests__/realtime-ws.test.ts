@@ -3,6 +3,7 @@ import { LiveAudioTicketManager } from "@unharness/protocol/server";
 import {
   type AdapterWebSocketLike,
   LiveAudioRelay,
+  LiveCallController,
   type LiveProviderEvent,
   RealtimeWebSocketProvider,
 } from "../index";
@@ -367,5 +368,165 @@ describe("RealtimeWebSocketProvider + LiveAudioRelay (recorded-fixture tests)", 
         fatal: true,
       },
     ]);
+  });
+
+  test("preserves user-before-assistant transcript order on late async transcription and accumulates deltas", async () => {
+    const upstreamSocket = new RecordedRealtimeSocket();
+    const provider = new RealtimeWebSocketProvider({
+      baseUrl: "wss://api.openai.com/v1/realtime",
+      apiKey: "synthetic-key",
+      model: "gpt-realtime",
+      inputAudioTranscription: { model: "gpt-4o-mini-transcribe" },
+      noiseReduction: { type: "near_field" },
+      turnDetection: { type: "semantic_vad", eagerness: "auto" },
+      createWebSocket: () => upstreamSocket,
+    });
+
+    const call = await provider.startWebSocketCall({
+      instructions: "Be concise.",
+      voice: "cedar",
+      sessionId: "main",
+    });
+
+    const sessionUpdate = JSON.parse(upstreamSocket.sent[0] ?? "{}") as {
+      session: {
+        audio: {
+          input: {
+            transcription?: { model: string };
+            noise_reduction?: { type: string };
+            turn_detection?: { type: string; eagerness?: string };
+          };
+          output: { voice?: string };
+        };
+      };
+    };
+    expect(sessionUpdate.session.audio.input.transcription).toEqual({
+      model: "gpt-4o-mini-transcribe",
+    });
+    expect(sessionUpdate.session.audio.input.noise_reduction).toEqual({ type: "near_field" });
+    expect(sessionUpdate.session.audio.input.turn_detection).toEqual({
+      type: "semantic_vad",
+      eagerness: "auto",
+    });
+    expect(sessionUpdate.session.audio.output.voice).toBe("cedar");
+
+    const emittedTranscripts: Array<{
+      role: string;
+      text: string;
+      finalized: boolean;
+      turn_id: string;
+    }> = [];
+    let summaryMarkdown = "";
+    const delegatedTasks: string[] = [];
+
+    const controller = new LiveCallController({
+      callId: "call_order_1",
+      sessionId: "main",
+      deviceId: "dev_1",
+      transport: "websocket",
+      voice: "cedar",
+      providerSession: call.session,
+      backend: {
+        delegate: (input) => {
+          delegatedTasks.push(input.task);
+          return { disposition: "started" };
+        },
+        cancelCurrent: () => {},
+        cancelSubagent: () => {},
+      },
+      events: {
+        onTranscript: (ev) => emittedTranscripts.push(ev),
+      },
+      traceSink: {
+        appendDelegatedTurn: () => {},
+        appendCallSummary: (summary) => {
+          summaryMarkdown = summary.markdown;
+        },
+      },
+      idleTimeoutMs: null,
+      maxDurationMs: null,
+      disconnectTimeoutMs: null,
+      meteringIntervalMs: null,
+    });
+    controller.start();
+
+    // User finishes speaking -> committed reserves item_user_1 and opens user speech turn
+    upstreamSocket.emitFixture({ type: "input_audio_buffer.committed", item_id: "item_user_1" });
+    // Model calls delegate BEFORE async transcription finishes -> MUST succeed and send function_call_output
+    upstreamSocket.emitFixture({
+      type: "response.function_call_arguments.done",
+      response_id: "resp_fn_1",
+      call_id: "call_fn_1",
+      name: "delegate",
+      arguments: JSON.stringify({ task: "Update notifications.md with Slack channel rule" }),
+    });
+    await Bun.sleep(10);
+    expect(delegatedTasks).toEqual(["Update notifications.md with Slack channel rule"]);
+    const toolOut = JSON.parse(upstreamSocket.sent.at(-2) ?? "{}") as {
+      type: string;
+      item: { type: string; call_id: string; output: string };
+    };
+    const triggerReply = JSON.parse(upstreamSocket.sent.at(-1) ?? "{}") as { type: string };
+    expect(toolOut.type).toBe("conversation.item.create");
+    expect(toolOut.item.type).toBe("function_call_output");
+    expect(toolOut.item.call_id).toBe("call_fn_1");
+    expect(JSON.parse(toolOut.item.output).ok).toBe(true);
+    expect(triggerReply.type).toBe("response.create");
+
+    // Assistant streams incremental deltas and finishes BEFORE Whisper completes user transcript
+    upstreamSocket.emitFixture({
+      type: "response.output_audio_transcript.delta",
+      response_id: "resp_1",
+      delta: "Yes, ",
+    });
+    upstreamSocket.emitFixture({
+      type: "response.output_audio_transcript.delta",
+      response_id: "resp_1",
+      delta: "I can hear you.",
+    });
+    upstreamSocket.emitFixture({
+      type: "response.output_audio_transcript.done",
+      response_id: "resp_1",
+      transcript: "Yes, I can hear you.",
+    });
+    upstreamSocket.emitFixture({
+      type: "conversation.item.input_audio_transcription.completed",
+      item_id: "item_user_1",
+      transcript: "Can you hear me?",
+    });
+
+    await Bun.sleep(10);
+    await controller.end("ended");
+
+    // Partial output deltas were accumulated cumulatively
+    expect(emittedTranscripts.filter((t) => t.role === "assistant")).toEqual([
+      {
+        call_id: "call_order_1",
+        role: "assistant",
+        text: "Yes, ",
+        finalized: false,
+        turn_id: "resp_1",
+      },
+      {
+        call_id: "call_order_1",
+        role: "assistant",
+        text: "Yes, I can hear you.",
+        finalized: false,
+        turn_id: "resp_1",
+      },
+      {
+        call_id: "call_order_1",
+        role: "assistant",
+        text: "Yes, I can hear you.",
+        finalized: true,
+        turn_id: "resp_1",
+      },
+    ]);
+
+    // Saved transcript orders User before Assistant despite late transcription completion
+    const userIdx = summaryMarkdown.indexOf("- **User:** Can you hear me?");
+    const assistantIdx = summaryMarkdown.indexOf("- **Assistant:** Yes, I can hear you.");
+    expect(userIdx).toBeGreaterThan(-1);
+    expect(assistantIdx).toBeGreaterThan(userIdx);
   });
 });

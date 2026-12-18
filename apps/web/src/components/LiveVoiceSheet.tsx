@@ -156,19 +156,21 @@ export const LiveVoiceSheet = memo(function LiveVoiceSheet({
       >
         {captionsVisible ? (
           <div className="flex flex-col gap-3">
-            {transcript.map((line) => (
-              <p
-                key={`${line.turnId}:${line.role}`}
-                data-role={line.role}
-                className={
-                  line.role === "user"
-                    ? "ml-auto max-w-[85%] rounded-2xl bg-[var(--surface-user-bubble)] px-3.5 py-2 text-sm text-[var(--text-primary)]"
-                    : "text-sm leading-[var(--leading-prose)] text-[var(--text-secondary)]"
-                }
-              >
-                {line.text}
-              </p>
-            ))}
+            {transcript.map((line) =>
+              line.text.trim().length > 0 ? (
+                <p
+                  key={`${line.turnId}:${line.role}`}
+                  data-role={line.role}
+                  className={
+                    line.role === "user"
+                      ? "ml-auto max-w-[85%] rounded-2xl bg-[var(--surface-user-bubble)] px-3.5 py-2 text-sm text-[var(--text-primary)]"
+                      : "text-sm leading-[var(--leading-prose)] text-[var(--text-secondary)]"
+                  }
+                >
+                  {line.text}
+                </p>
+              ) : null,
+            )}
             <div ref={transcriptEndRef} />
           </div>
         ) : null}
