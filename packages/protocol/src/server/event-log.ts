@@ -18,6 +18,7 @@ import type {
 } from "../schemas/events";
 import type { CommandInfo } from "../schemas/info";
 import type {
+  LiveComposerPullEvent,
   LiveEndedEvent,
   LiveStartedEvent,
   LiveStatusEvent,
@@ -662,6 +663,11 @@ export class SessionEventLog {
   /** Emit ephemeral `live.transcript` (no `seq`, no SSE `id`, never persisted or replayed). */
   emitLiveTranscript(event: LiveTranscriptEvent): void {
     this.broadcastLive("live.transcript", { ...event });
+  }
+
+  /** Emit ephemeral `live.composer_pull` (no `seq`, no SSE `id`, never persisted or replayed). */
+  emitLiveComposerPull(event: LiveComposerPullEvent): void {
+    this.broadcastLive("live.composer_pull", { ...event });
   }
 
   /** Emit ephemeral `live.ended` (no `seq`, no SSE `id`) and clear active call state if matching. */

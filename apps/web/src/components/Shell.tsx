@@ -2,6 +2,7 @@ import {
   type Attachment,
   type CreateSessionRequest,
   generateUuidV7,
+  type LiveComposerPresence,
   type MessageFeedbackRequest,
   type QuestionRequest,
   type SearchMatch,
@@ -50,7 +51,7 @@ import {
 } from "../lib/useShellEnvironment";
 import { useThreadSearch } from "../lib/useThreadSearch";
 import { type BackendState, toPersistedBackendRecord, useAppStore } from "../state/store";
-import { Composer } from "./Composer";
+import { Composer, type ComposerLiveHandle } from "./Composer";
 import { ArrowDownIcon } from "./Icons";
 import type { LiveVoiceControllerHandle } from "./LiveVoiceController";
 import type { DrawerDragHandle } from "./SessionDrawer";
@@ -507,6 +508,7 @@ export function Shell({
   const [liveVoiceMounted, setLiveVoiceMounted] = useState<boolean>(activeLiveCall !== null);
   const [liveVoiceStartSeq, setLiveVoiceStartSeq] = useState(0);
   const liveVoiceControllerRef = useRef<LiveVoiceControllerHandle | null>(null);
+  const composerLiveRef = useRef<ComposerLiveHandle | null>(null);
 
   useEffect(() => {
     if (activeLiveCall !== null) {
@@ -535,9 +537,20 @@ export function Shell({
     [],
   );
 
+  const handleLiveComposerPresenceChange = useCallback((presence: LiveComposerPresence) => {
+    liveVoiceControllerRef.current?.updateComposerPresence(presence);
+  }, []);
+
+  const handlePullComposerDraft = useCallback(() => {
+    return composerLiveRef.current?.consumeDraftForLiveVoice() ?? null;
+  }, []);
+
   const handleLiveVoiceNotice = useCallback(
-    (message: string) => {
-      noticeManager.push({ message });
+    (message: string, action?: { label: string; onAction: () => void }) => {
+      noticeManager.push({
+        message,
+        ...(action ? { action } : {}),
+      });
     },
     [noticeManager],
   );
@@ -1771,6 +1784,7 @@ export function Shell({
               startRequestSeq={liveVoiceStartSeq}
               onLocalCallChange={setLocalLiveCallId}
               onNotice={handleLiveVoiceNotice}
+              onPullComposerDraft={handlePullComposerDraft}
               onFocusNeedsYou={handleFocusNeedsYou}
               onUnauthorized={() => onUnauthorized?.(backend.backendId)}
             />
@@ -1827,8 +1841,10 @@ export function Shell({
             liveVoiceActive={liveVoiceActive}
             remoteLiveCall={remoteLiveCall}
             liveContextStagingEnabled={liveVoiceCap?.context_staging === true}
+            composerLiveRef={composerLiveRef}
             onStartLiveVoice={handleStartLiveVoice}
             onStageLiveContext={handleStageLiveContext}
+            onLiveComposerPresenceChange={handleLiveComposerPresenceChange}
             onFocus={handleComposerFocus}
             onClearScreen={handleClearScreen}
             onDismissReplyTarget={handleDismissReplyTarget}

@@ -35,6 +35,11 @@ export type LiveProviderAction =
       optionId?: string;
     }
   | {
+      /** Pull the user's current unsubmitted composer draft into staged context when referenced. */
+      kind: "take_composer_draft";
+      reason?: string;
+    }
+  | {
       /** Spoken approval attempts are always rejected by LiveCallController (screen-only invariant). */
       kind: "approve";
       approvalId?: string;

@@ -457,8 +457,29 @@ export async function runLiveVoiceChecks(ctx: ConformanceContext): Promise<void>
           reconnectStream.close();
         }
 
-        // 3. Context staging (when advertised)
+        // 3. Context staging, composer presence, and unstaging (when advertised)
         if (cap.context_staging === true) {
+          const presenceRes = await fetch(
+            ctx.apiUrl(
+              `/sessions/${encodedSession}/live/calls/${encodeURIComponent(call1Id)}/composer`,
+            ),
+            {
+              method: "PUT",
+              headers: ctx.bearerHeaders({ "Content-Type": "application/json" }),
+              body: JSON.stringify({
+                has_text: true,
+                char_count: 32,
+                line_count: 2,
+                has_urls: false,
+                attachment_count: 0,
+              }),
+            },
+          );
+          assert(
+            presenceRes.status === 204,
+            `PUT /live/calls/:id/composer returned ${presenceRes.status}`,
+          );
+
           const stageRes = await fetch(
             ctx.apiUrl(
               `/sessions/${encodedSession}/live/calls/${encodeURIComponent(call1Id)}/context`,
@@ -478,6 +499,24 @@ export async function runLiveVoiceChecks(ctx: ConformanceContext): Promise<void>
           );
           const staged = StageLiveCallContextResponseSchema.parse(await stageRes.json());
           assert(staged.call_id === call1Id, "staged context call_id mismatch");
+          assert(
+            typeof staged.staged_id === "string" && staged.staged_id.length > 0,
+            "staged context missing staged_id",
+          );
+
+          const unstageRes = await fetch(
+            ctx.apiUrl(
+              `/sessions/${encodedSession}/live/calls/${encodeURIComponent(call1Id)}/context/${encodeURIComponent(staged.staged_id)}`,
+            ),
+            {
+              method: "DELETE",
+              headers: ctx.bearerHeaders(),
+            },
+          );
+          assert(
+            unstageRes.status === 204,
+            `DELETE /live/calls/:id/context/:staged_id returned ${unstageRes.status}`,
+          );
         }
 
         // 4. Single-call transfer: start call 2 while call 1 is active

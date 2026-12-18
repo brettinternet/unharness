@@ -112,6 +112,16 @@ export function parseProviderAction(name: string, rawArgs: unknown): LiveProvide
         ...(optionId !== undefined ? { optionId } : {}),
       };
     }
+    case "take_composer_draft": {
+      const reason =
+        typeof args.reason === "string" && args.reason.trim().length > 0
+          ? args.reason.trim()
+          : undefined;
+      return {
+        kind: "take_composer_draft",
+        ...(reason !== undefined ? { reason } : {}),
+      };
+    }
     case "approve":
       return {
         kind: "approve",

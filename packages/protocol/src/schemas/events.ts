@@ -11,6 +11,7 @@ import {
   TimestampSchema,
 } from "./common";
 import {
+  LiveComposerPullEventSchema,
   LiveEndedEventSchema,
   LiveStartedEventSchema,
   LiveStatusEventSchema,
@@ -379,13 +380,14 @@ export const LIVE_AND_CONTROL_EVENT_SCHEMAS = {
   "live.started": LiveStartedEventSchema,
   "live.transcript": LiveTranscriptEventSchema,
   "live.status": LiveStatusEventSchema,
+  "live.composer_pull": LiveComposerPullEventSchema,
   "live.ended": LiveEndedEventSchema,
   "replay.complete": ReplayCompleteEventSchema,
 } as const;
 
 export type LiveOrControlEventType = keyof typeof LIVE_AND_CONTROL_EVENT_SCHEMAS;
 
-/** All 32 canonical USP SSE event schemas (used for per-event JSON Schema generation). */
+/** All 34 canonical USP SSE event schemas (used for per-event JSON Schema generation). */
 export const ALL_EVENT_SCHEMAS = {
   ...DURABLE_EVENT_SCHEMAS,
   ...LIVE_AND_CONTROL_EVENT_SCHEMAS,
@@ -409,6 +411,7 @@ export const SESSION_STREAM_EVENT_SCHEMAS = {
   "live.started": LiveStartedEventSchema,
   "live.transcript": LiveTranscriptEventSchema,
   "live.status": LiveStatusEventSchema,
+  "live.composer_pull": LiveComposerPullEventSchema,
   "live.ended": LiveEndedEventSchema,
   "replay.complete": ReplayCompleteEventSchema,
 } as const;

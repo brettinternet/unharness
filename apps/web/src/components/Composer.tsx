@@ -4,6 +4,7 @@ import {
   type ClientContext,
   type CommandInfo,
   generateUuidV7,
+  type LiveComposerPresence,
   type QuestionRequest,
   type SessionOption,
   type SessionOptionValue,
@@ -13,9 +14,11 @@ import {
   type ClipboardEvent,
   type KeyboardEvent,
   lazy,
+  type RefObject,
   Suspense,
   useCallback,
   useEffect,
+  useImperativeHandle,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -31,6 +34,7 @@ import {
   validateAttachmentsType,
 } from "../lib/attachment-helpers";
 import { createSwipeHandlers } from "../lib/gestures";
+import { computeLiveComposerPresence } from "../lib/live-composer-presence";
 import { useAnimatedPresence } from "../lib/motion";
 import type { RecoveredQueuedMessage } from "../lib/queued-followups";
 import { resolveSessionCapabilities, resolveSessionCommands } from "../lib/session-capabilities";
@@ -73,6 +77,12 @@ const CLEAR_COMMAND: CommandInfo = {
   description: "Clear screen (keeps history)",
 };
 
+import type { PulledComposerDraft } from "./LiveVoiceController";
+
+export interface ComposerLiveHandle {
+  consumeDraftForLiveVoice: () => PulledComposerDraft | null;
+}
+
 export interface ComposerProps {
   backend: BackendState;
   sessionId: string;
@@ -87,8 +97,10 @@ export interface ComposerProps {
   liveVoiceActive?: boolean;
   remoteLiveCall?: boolean;
   liveContextStagingEnabled?: boolean;
+  composerLiveRef?: RefObject<ComposerLiveHandle | null>;
   onStartLiveVoice?: () => void;
   onStageLiveContext?: (input: { text?: string; attachments?: Attachment[] }) => Promise<boolean>;
+  onLiveComposerPresenceChange?: (presence: LiveComposerPresence) => void;
   onFocus?: () => void;
   onClearScreen?: () => void;
   onDismissReplyTarget?: () => void;
@@ -112,8 +124,10 @@ export function Composer({
   liveVoiceActive = false,
   remoteLiveCall = false,
   liveContextStagingEnabled = false,
+  composerLiveRef,
   onStartLiveVoice,
   onStageLiveContext,
+  onLiveComposerPresenceChange,
   onFocus,
   onClearScreen,
   onDismissReplyTarget,
@@ -716,6 +730,72 @@ export function Composer({
     [],
   );
 
+  const isStagingForLiveVoice =
+    liveVoiceActive &&
+    liveContextStagingEnabled &&
+    !replyTarget &&
+    !draft.trimStart().startsWith("/");
+
+  // Report privacy-preserving composer presence metadata (never raw content) during active calls.
+  useEffect(() => {
+    if (!liveVoiceActive || !liveContextStagingEnabled || !onLiveComposerPresenceChange) return;
+    const suppress = Boolean(replyTarget) || draft.trimStart().startsWith("/");
+    onLiveComposerPresenceChange(computeLiveComposerPresence(draft, attachments.length, suppress));
+  }, [
+    attachments.length,
+    draft,
+    liveContextStagingEnabled,
+    liveVoiceActive,
+    onLiveComposerPresenceChange,
+    replyTarget,
+  ]);
+
+  useImperativeHandle(
+    composerLiveRef,
+    () => ({
+      consumeDraftForLiveVoice: () => {
+        if (replyTarget || draft.trimStart().startsWith("/")) {
+          return null;
+        }
+        const expanded = features.expandForSend(draft).trim();
+        if (expanded.length === 0 && attachments.length === 0) {
+          return null;
+        }
+        const savedDraft = draft;
+        const savedAttachments = [...attachments];
+        const protocolAttachments =
+          savedAttachments.length > 0 ? toProtocolAttachments(savedAttachments) : undefined;
+        applyDraft("");
+        if (savedAttachments.length > 0) {
+          clearComposerAttachments(backend.backendId, sessionId);
+        }
+        return {
+          ...(expanded.length > 0 ? { text: expanded } : {}),
+          ...(protocolAttachments ? { attachments: protocolAttachments } : {}),
+          restore: () => {
+            if (savedDraft.length > 0) {
+              applyDraft(savedDraft);
+            }
+            if (savedAttachments.length > 0) {
+              addComposerAttachments(backend.backendId, sessionId, savedAttachments);
+            }
+          },
+        };
+      },
+    }),
+    [
+      addComposerAttachments,
+      applyDraft,
+      attachments,
+      backend.backendId,
+      clearComposerAttachments,
+      draft,
+      features,
+      replyTarget,
+      sessionId,
+    ],
+  );
+
   const showStop = !hasContent && isRunActive && canStop;
   const showLiveVoice =
     !hasContent && !showStop && canLiveVoice && !liveVoiceActive && !remoteLiveCall;
@@ -967,9 +1047,9 @@ export function Composer({
                 id="composer-input"
                 name="message"
                 rows={1}
-                aria-label="Message"
+                aria-label={isStagingForLiveVoice ? "Stage note for Live Voice" : "Message"}
                 aria-autocomplete={allCommands.length > 0 ? "list" : undefined}
-                placeholder="Message"
+                placeholder={isStagingForLiveVoice ? "Stage note for Live Voice..." : "Message"}
                 value={draft}
                 onChange={(event) => updateDraft(event.target.value)}
                 onKeyDown={handleComposerKeyDown}
@@ -1017,6 +1097,7 @@ export function Composer({
                 <ComposerActionButton
                   showStop={showStop}
                   showLiveVoice={showLiveVoice}
+                  isStagingForLiveVoice={isStagingForLiveVoice}
                   stopBusy={stopBusy}
                   canSend={canSend}
                   canFollowUp={canFollowUp}

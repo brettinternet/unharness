@@ -115,6 +115,18 @@ const GEMINI_NON_BLOCKING_TOOLS = [
           required: ["question_id", "answer"],
         },
       },
+      {
+        name: "take_composer_draft",
+        description:
+          "Pull the user's current unsubmitted composer draft (pasted text, links, lists, or attachments) into staged context when the user explicitly references what they pasted or typed in the input box.",
+        behavior: "NON_BLOCKING",
+        parameters: {
+          type: "OBJECT",
+          properties: {
+            reason: { type: "STRING" },
+          },
+        },
+      },
     ],
   },
 ];

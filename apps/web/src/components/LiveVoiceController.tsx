@@ -1,4 +1,4 @@
-import type { Attachment, LiveVoiceCapability } from "@unharness/protocol";
+import type { Attachment, LiveComposerPresence, LiveVoiceCapability } from "@unharness/protocol";
 import { useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { UspApiError } from "../lib/api";
 import {
@@ -8,7 +8,10 @@ import {
   readPreferredLiveVoice,
   selectLiveVoiceTransport,
   stageLiveCallContext,
+  summarizeStagedContextItem,
   unlockLiveVoiceAudioGesture,
+  unstageLiveCallContext,
+  updateLiveComposerPresence,
 } from "../lib/live-voice";
 import { type LiveCallEndInfo, type LiveCallState, useAppStore } from "../state/store";
 import {
@@ -17,12 +20,20 @@ import {
   type LiveVoiceDisplayPhase,
   LiveVoiceRemoteBar,
   resolveLiveVoiceDisplayPhase,
+  type StagedContextChip,
 } from "./LiveVoiceBar";
 import { LiveVoiceSheet } from "./LiveVoiceSheet";
+
+export interface PulledComposerDraft {
+  text?: string;
+  attachments?: Attachment[];
+  restore: () => void;
+}
 
 export interface LiveVoiceControllerHandle {
   startOrFocus: () => void;
   stageContext: (input: { text?: string; attachments?: Attachment[] }) => Promise<boolean>;
+  updateComposerPresence: (presence: LiveComposerPresence) => void;
 }
 
 export interface LiveVoiceControllerProps {
@@ -36,7 +47,8 @@ export interface LiveVoiceControllerProps {
   needsYouCount: number;
   startRequestSeq: number;
   onLocalCallChange: (callId: string | null) => void;
-  onNotice: (message: string) => void;
+  onNotice: (message: string, action?: { label: string; onAction: () => void }) => void;
+  onPullComposerDraft?: () => PulledComposerDraft | null;
   onFocusNeedsYou: () => void;
   onUnauthorized?: () => void;
 }
@@ -53,6 +65,7 @@ export function LiveVoiceController({
   startRequestSeq,
   onLocalCallChange,
   onNotice,
+  onPullComposerDraft,
   onFocusNeedsYou,
   onUnauthorized,
 }: LiveVoiceControllerProps) {
@@ -61,13 +74,18 @@ export function LiveVoiceController({
   const clientRef = useRef<LiveVoiceClient | null>(null);
   const handledStartSeqRef = useRef(0);
   const handledEndSeqRef = useRef<number>(lastEndedLiveCall?.seq ?? 0);
+  const handledPullSeqRef = useRef<number>(liveCall?.pendingComposerPull?.seq ?? 0);
   const lastAnnouncedPhaseRef = useRef<LiveVoiceDisplayPhase | null>(null);
+  const presenceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastPresenceKeyRef = useRef<string | null>(null);
+  const prevServerStagedCountRef = useRef<number>(0);
 
   const [snapshot, setSnapshot] = useState<LiveVoiceClientSnapshot | null>(null);
   const [level, setLevel] = useState(0);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [takeOverBusy, setTakeOverBusy] = useState(false);
   const [endingLocalCount, setEndingLocalCount] = useState(0);
+  const [stagedItems, setStagedItems] = useState<StagedContextChip[]>([]);
   // Captions are the accessible equivalent of the audio and stay on by default.
   const [captionsVisible] = useState(true);
 
@@ -88,6 +106,13 @@ export function LiveVoiceController({
     setLevel(0);
     setSheetOpen(false);
     setTakeOverBusy(false);
+    setStagedItems([]);
+    lastPresenceKeyRef.current = null;
+    prevServerStagedCountRef.current = 0;
+    if (presenceTimerRef.current !== null) {
+      clearTimeout(presenceTimerRef.current);
+      presenceTimerRef.current = null;
+    }
     lastAnnouncedPhaseRef.current = null;
   }, []);
 
@@ -107,12 +132,23 @@ export function LiveVoiceController({
       setSheetOpen(false);
       setTakeOverBusy(false);
       setEndingLocalCount(0);
+      setStagedItems([]);
+      lastPresenceKeyRef.current = null;
+      prevServerStagedCountRef.current = 0;
+      if (presenceTimerRef.current !== null) {
+        clearTimeout(presenceTimerRef.current);
+        presenceTimerRef.current = null;
+      }
       lastAnnouncedPhaseRef.current = null;
     }
   }, [backendId, sessionId]);
 
   useEffect(() => {
     return () => {
+      if (presenceTimerRef.current !== null) {
+        clearTimeout(presenceTimerRef.current);
+        presenceTimerRef.current = null;
+      }
       const client = clientRef.current;
       clientRef.current = null;
       if (client) {
@@ -282,7 +318,11 @@ export function LiveVoiceController({
       const callId = clientRef.current?.getSnapshot().callId;
       if (!callId) return false;
       try {
-        await stageLiveCallContext(origin, sessionId, callId, input);
+        const res = await stageLiveCallContext(origin, sessionId, callId, input);
+        if (res.staged_id) {
+          const label = summarizeStagedContextItem(input);
+          setStagedItems((prev) => [...prev, { stagedId: res.staged_id as string, label }]);
+        }
         onNotice("Staged for Live Voice");
         return true;
       } catch (err) {
@@ -294,13 +334,62 @@ export function LiveVoiceController({
     [onNotice, origin, sessionId],
   );
 
+  const handleUnstageItem = useCallback(
+    (stagedId: string) => {
+      const callId = clientRef.current?.getSnapshot().callId;
+      setStagedItems((prev) => prev.filter((item) => item.stagedId !== stagedId));
+      if (!callId) return;
+      void unstageLiveCallContext(origin, sessionId, callId, stagedId).catch(() => {
+        // Best-effort unstage; server may have already consumed or ended the call.
+      });
+    },
+    [origin, sessionId],
+  );
+
+  const updateComposerPresence = useCallback(
+    (presence: LiveComposerPresence) => {
+      if (capability.context_staging !== true) return;
+      const callId = clientRef.current?.getSnapshot().callId;
+      if (!callId) return;
+      const key = `${presence.has_text ? 1 : 0}:${presence.char_count}:${presence.line_count}:${presence.has_urls ? 1 : 0}:${presence.attachment_count}`;
+      if (key === lastPresenceKeyRef.current) return;
+      const wasEmpty =
+        lastPresenceKeyRef.current === null || lastPresenceKeyRef.current.startsWith("0:0:0:0:0");
+      const isEmpty = !presence.has_text && presence.attachment_count === 0;
+      lastPresenceKeyRef.current = key;
+
+      if (presenceTimerRef.current !== null) {
+        clearTimeout(presenceTimerRef.current);
+        presenceTimerRef.current = null;
+      }
+      const send = () => {
+        const activeCallId = clientRef.current?.getSnapshot().callId;
+        if (!activeCallId || activeCallId !== callId) return;
+        void updateLiveComposerPresence(origin, sessionId, activeCallId, presence).catch(() => {
+          // Presence is advisory; ignore transient failures.
+        });
+      };
+      // Send immediately on empty <-> non-empty transitions; debounce mid-edit updates.
+      if (wasEmpty || isEmpty) {
+        send();
+      } else {
+        presenceTimerRef.current = setTimeout(() => {
+          presenceTimerRef.current = null;
+          send();
+        }, 250);
+      }
+    },
+    [capability.context_staging, origin, sessionId],
+  );
+
   useImperativeHandle(
     controllerRef,
     () => ({
       startOrFocus: startCall,
       stageContext,
+      updateComposerPresence,
     }),
-    [stageContext, startCall],
+    [stageContext, startCall, updateComposerPresence],
   );
 
   // `Space` toggles mute during an active call when the composer input is empty and focus is not
@@ -330,6 +419,69 @@ export function LiveVoiceController({
 
   const matchingServerCall =
     liveCall && localCallId && liveCall.callId === localCallId ? liveCall : null;
+
+  // Clear local staged chips when server reports staged_count dropped to 0 (consumed by delegation).
+  useEffect(() => {
+    const serverStaged = matchingServerCall?.stagedCount ?? 0;
+    if (prevServerStagedCountRef.current > 0 && serverStaged === 0) {
+      setStagedItems([]);
+    }
+    prevServerStagedCountRef.current = serverStaged;
+  }, [matchingServerCall?.stagedCount]);
+
+  // Handle on-demand `live.composer_pull` requests on the device holding the active call.
+  const pendingPull = matchingServerCall?.pendingComposerPull ?? null;
+  useEffect(() => {
+    if (!pendingPull || !localCallId || pendingPull.seq <= handledPullSeqRef.current) {
+      return;
+    }
+    handledPullSeqRef.current = pendingPull.seq;
+    const pullId = pendingPull.pullId;
+    const pulled = onPullComposerDraft?.() ?? null;
+    if (!pulled) {
+      void stageLiveCallContext(origin, sessionId, localCallId, {
+        pullId,
+        empty: true,
+      }).catch(() => {
+        // Ignore transient failures on empty pull reply.
+      });
+      return;
+    }
+    void stageLiveCallContext(origin, sessionId, localCallId, {
+      text: pulled.text,
+      attachments: pulled.attachments,
+      pullId,
+    })
+      .then((res) => {
+        const stagedId = res.staged_id;
+        if (stagedId) {
+          const label = summarizeStagedContextItem(pulled);
+          setStagedItems((prev) => [...prev, { stagedId, label }]);
+        }
+        onNotice("Pulled into Live Voice", {
+          label: "Undo",
+          onAction: () => {
+            pulled.restore();
+            if (stagedId) {
+              handleUnstageItem(stagedId);
+            }
+          },
+        });
+      })
+      .catch((err) => {
+        pulled.restore();
+        const message = err instanceof Error ? err.message : "Failed to pull composer draft";
+        onNotice(message);
+      });
+  }, [
+    handleUnstageItem,
+    localCallId,
+    onNotice,
+    onPullComposerDraft,
+    origin,
+    pendingPull,
+    sessionId,
+  ]);
 
   const displayPhase: LiveVoiceDisplayPhase | null = localCallActive
     ? resolveLiveVoiceDisplayPhase({
@@ -367,6 +519,8 @@ export function LiveVoiceController({
           captionsVisible={captionsVisible}
           latestCaption={latestCaption}
           workCount={workCount}
+          stagedItems={stagedItems}
+          onUnstageItem={handleUnstageItem}
           onToggleMute={handleToggleMute}
           onTogglePause={handleTogglePause}
           onExpand={() => setSheetOpen(true)}

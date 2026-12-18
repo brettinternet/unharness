@@ -20,6 +20,7 @@ export const LIVE_EVENT_NAMES = new Set([
   "live.started",
   "live.transcript",
   "live.status",
+  "live.composer_pull",
   "live.ended",
   "replay.complete",
 ]);

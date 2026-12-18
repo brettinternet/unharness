@@ -4,6 +4,8 @@ import type {
   KnownDurableEventEnvelope,
   LiveCallEndReason,
   LiveCallPhase,
+  LiveComposerPresence,
+  LiveComposerPullEvent,
   LiveEndedEvent,
   LiveStartedEvent,
   LiveStatusEvent,
@@ -23,6 +25,7 @@ export const DEFAULT_IDLE_TIMEOUT_MS = 180_000;
 export const DEFAULT_MAX_DURATION_MS = 3_600_000;
 export const DEFAULT_DISCONNECT_TIMEOUT_MS = 15_000;
 export const DEFAULT_METERING_INTERVAL_MS = 15_000;
+export const DEFAULT_COMPOSER_PULL_TIMEOUT_MS = 4_000;
 
 export interface StagedLiveContextItem {
   stagedId: string;
@@ -80,6 +83,7 @@ export interface LiveCallEventSink {
   onStarted?(event: LiveStartedEvent): void;
   onStatus?(event: LiveStatusEvent): void;
   onTranscript?(event: LiveTranscriptEvent): void;
+  onComposerPull?(event: LiveComposerPullEvent): void;
   onEnded?(event: LiveEndedEvent): void;
 }
 
@@ -140,6 +144,7 @@ export interface LiveCallControllerOptions {
   maxDurationMs?: number | null;
   disconnectTimeoutMs?: number | null;
   meteringIntervalMs?: number | null;
+  composerPullTimeoutMs?: number;
   onMeter?: (sample: LiveCallMeteringSample) => void;
   onActionRejected?: (record: RejectedLiveActionRecord) => void;
   now?: () => number;
@@ -228,6 +233,7 @@ export class LiveCallController {
   private readonly maxDurationMs: number | null;
   private readonly disconnectTimeoutMs: number | null;
   private readonly meteringIntervalMs: number | null;
+  private readonly composerPullTimeoutMs: number;
   private readonly onMeter?: (sample: LiveCallMeteringSample) => void;
   private readonly onActionRejected?: (record: RejectedLiveActionRecord) => void;
   private readonly now: () => number;
@@ -265,6 +271,15 @@ export class LiveCallController {
   private disconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private meteringTimer: ReturnType<typeof setInterval> | null = null;
   private stagedCounter = 0;
+  private pullCounter = 0;
+  private lastPresenceSignature: string | null = null;
+  private readonly pendingComposerPulls = new Map<
+    string,
+    {
+      resolve: (item: StagedLiveContextItem | null) => void;
+      timer: ReturnType<typeof setTimeout>;
+    }
+  >();
 
   constructor(options: LiveCallControllerOptions) {
     this.callId = options.callId;
@@ -291,6 +306,10 @@ export class LiveCallController {
       options.meteringIntervalMs === undefined
         ? DEFAULT_METERING_INTERVAL_MS
         : options.meteringIntervalMs;
+    this.composerPullTimeoutMs =
+      options.composerPullTimeoutMs === undefined
+        ? DEFAULT_COMPOSER_PULL_TIMEOUT_MS
+        : options.composerPullTimeoutMs;
     this.onMeter = options.onMeter;
     this.onActionRejected = options.onActionRejected;
     this.now = options.now ?? Date.now;
@@ -344,6 +363,7 @@ export class LiveCallController {
       queued_delegations: this.queuedDelegations,
       active_background_count: this.activeBackgroundCount,
       muted: this.muted,
+      staged_count: this.stagedContext.length,
     };
   }
 
@@ -423,16 +443,19 @@ export class LiveCallController {
 
   /**
    * Stage silent text notes and/or image attachments for the next spoken delegation.
-   * Immediately injects silent `commentary` reference context without starting a turn.
+   * Immediately injects silent `commentary` reference context without starting a turn,
+   * or resolves a pending `take_composer_draft` pull when `pullId` is supplied.
    */
   async stageContext(input: {
     text?: string;
     attachments?: readonly Attachment[];
     stagedId?: string;
+    pullId?: string;
   }): Promise<StagedLiveContextItem> {
     if (this.ended) {
       throw new Error(`Cannot stage context on ended call "${this.callId}"`);
     }
+
     this.stagedCounter += 1;
     const item: StagedLiveContextItem = {
       stagedId: input.stagedId ?? `stg_${this.callId}_${this.stagedCounter}`,
@@ -441,6 +464,11 @@ export class LiveCallController {
       stagedAt: new Date(this.now()).toISOString(),
     };
     this.stagedContext.push(item);
+    this.emitStatus();
+
+    if (input.pullId !== undefined && this.resolveComposerPull(input.pullId, item)) {
+      return item;
+    }
 
     const injection = this.contextPolicy.evaluateStagedContext?.({
       stagedId: item.stagedId,
@@ -451,6 +479,65 @@ export class LiveCallController {
       await this.deliverContextInjection({ ...injection, channel: "commentary" });
     }
     return item;
+  }
+
+  /**
+   * Resolve a pending `take_composer_draft` pull when the client's composer is empty.
+   */
+  resolveEmptyComposerPull(pullId: string): boolean {
+    if (this.ended) {
+      return false;
+    }
+    return this.resolveComposerPull(pullId, null);
+  }
+
+  /**
+   * Remove a previously staged context item before it is consumed by a delegation.
+   * Idempotent: returns `false` if the item was already removed or consumed.
+   */
+  unstageContext(stagedId: string): boolean {
+    if (this.ended) {
+      return false;
+    }
+    const idx = this.stagedContext.findIndex((item) => item.stagedId === stagedId);
+    if (idx === -1) {
+      return false;
+    }
+    this.stagedContext.splice(idx, 1);
+    this.emitStatus();
+    return true;
+  }
+
+  /**
+   * Record privacy-preserving composer presence metadata (never draft content) and inject
+   * silent `commentary` only when the presence bucket meaningfully changes.
+   */
+  async updateComposerPresence(presence: LiveComposerPresence): Promise<void> {
+    if (this.ended) {
+      return;
+    }
+    const isEmpty = !presence.has_text && presence.attachment_count === 0;
+    if (isEmpty && this.lastPresenceSignature === null) {
+      return;
+    }
+    const charBucket =
+      presence.char_count === 0
+        ? 0
+        : presence.char_count < 100
+          ? 1
+          : presence.char_count < 500
+            ? 2
+            : 3;
+    const signature = `${presence.has_text ? 1 : 0}:${charBucket}:${presence.line_count > 1 ? 1 : 0}:${presence.has_urls ? 1 : 0}:${presence.attachment_count}`;
+    if (signature === this.lastPresenceSignature) {
+      return;
+    }
+    this.lastPresenceSignature = isEmpty ? null : signature;
+
+    const injection = this.contextPolicy.evaluateComposerPresence?.(presence);
+    if (injection !== null && injection !== undefined) {
+      await this.deliverContextInjection({ ...injection, channel: "commentary" });
+    }
   }
 
   /** Feed intermediate assistant text as silent `commentary` via `contextPolicy`. */
@@ -844,7 +931,77 @@ export class LiveCallController {
         await this.sendActionFeedback(callId, { ok: true, message: msg }, msg);
         break;
       }
+
+      case "take_composer_draft": {
+        const pulled = await this.requestComposerPull(action.reason);
+        if (pulled === null) {
+          const msg = "Composer draft is empty or unavailable.";
+          await this.sendActionFeedback(callId, { ok: false, empty: true, message: msg }, msg);
+          break;
+        }
+        const summary =
+          this.contextPolicy.evaluateStagedContext?.({
+            stagedId: pulled.stagedId,
+            text: pulled.text,
+            attachments: pulled.attachments,
+          })?.text ??
+          frameUntrustedVoiceContext(
+            "staged.context",
+            pulled.text ?? `${pulled.attachments?.length ?? 0} attachment(s) staged`,
+          );
+        const payload = {
+          ok: true,
+          staged_id: pulled.stagedId,
+          summary,
+          full_content_queued_for_delegation: true,
+        };
+        if (callId !== undefined && this.providerSession.sendActionResult !== undefined) {
+          await this.providerSession.sendActionResult({
+            callId,
+            output: JSON.stringify(payload),
+            speak: true,
+          });
+        } else {
+          await this.deliverContextInjection({
+            channel: "commentary",
+            text: summary,
+            correlationId: pulled.stagedId,
+          });
+        }
+        break;
+      }
     }
+  }
+
+  private requestComposerPull(reason?: string): Promise<StagedLiveContextItem | null> {
+    if (this.ended || this.events.onComposerPull === undefined) {
+      return Promise.resolve(null);
+    }
+    this.pullCounter += 1;
+    const pullId = `pull_${this.callId}_${this.pullCounter}`;
+    return new Promise<StagedLiveContextItem | null>((resolve) => {
+      const timer = setTimeout(() => {
+        this.pendingComposerPulls.delete(pullId);
+        resolve(null);
+      }, this.composerPullTimeoutMs);
+      this.pendingComposerPulls.set(pullId, { resolve, timer });
+      this.events.onComposerPull?.({
+        call_id: this.callId,
+        pull_id: pullId,
+        ...(reason !== undefined ? { reason } : {}),
+      });
+    });
+  }
+
+  private resolveComposerPull(pullId: string, item: StagedLiveContextItem | null): boolean {
+    const pending = this.pendingComposerPulls.get(pullId);
+    if (pending === undefined) {
+      return false;
+    }
+    this.pendingComposerPulls.delete(pullId);
+    clearTimeout(pending.timer);
+    pending.resolve(item);
+    return true;
   }
 
   private reserveUtteranceOrder(role: "user" | "assistant", turnId: string): number {
@@ -1002,5 +1159,10 @@ export class LiveCallController {
       clearInterval(this.meteringTimer);
       this.meteringTimer = null;
     }
+    for (const [, pending] of this.pendingComposerPulls) {
+      clearTimeout(pending.timer);
+      pending.resolve(null);
+    }
+    this.pendingComposerPulls.clear();
   }
 }

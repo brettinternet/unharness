@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type {
   KnownDurableEventEnvelope,
+  LiveComposerPullEvent,
   LiveEndedEvent,
   LiveStartedEvent,
   LiveStatusEvent,
@@ -21,6 +22,7 @@ function createTestHarness(
     maxDurationMs?: number | null;
     disconnectTimeoutMs?: number | null;
     meteringIntervalMs?: number | null;
+    composerPullTimeoutMs?: number;
     initialMemory?: ReturnType<LiveCallController["exportMemory"]>;
     now?: () => number;
   } = {},
@@ -29,6 +31,7 @@ function createTestHarness(
   const started: LiveStartedEvent[] = [];
   const statuses: LiveStatusEvent[] = [];
   const transcripts: LiveTranscriptEvent[] = [];
+  const composerPulls: LiveComposerPullEvent[] = [];
   const ended: LiveEndedEvent[] = [];
   const delegations: LiveDelegationInput[] = [];
   const traceTurns: Array<{ task: string; userTranscript: string; turnId: string; mode: string }> =
@@ -62,6 +65,7 @@ function createTestHarness(
       maxDurationMs: options.maxDurationMs ?? null,
       disconnectTimeoutMs: options.disconnectTimeoutMs ?? null,
       meteringIntervalMs: options.meteringIntervalMs ?? null,
+      composerPullTimeoutMs: options.composerPullTimeoutMs,
       now: options.now,
       backend: {
         delegate(input) {
@@ -90,6 +94,7 @@ function createTestHarness(
         onStarted: (ev) => started.push(ev),
         onStatus: (ev) => statuses.push(ev),
         onTranscript: (ev) => transcripts.push(ev),
+        onComposerPull: (ev) => composerPulls.push(ev),
         onEnded: (ev) => ended.push(ev),
       },
       traceSink: {
@@ -121,6 +126,7 @@ function createTestHarness(
     started,
     statuses,
     transcripts,
+    composerPulls,
     ended,
     delegations,
     traceTurns,
@@ -480,5 +486,116 @@ describe("LiveCallController", () => {
     await Bun.sleep(40);
     expect(cDisc.isEnded()).toBe(true);
     expect(hDisc.ended[0]?.reason).toBe("disconnected");
+  });
+
+  test("handles metadata-only composer presence, on-demand take_composer_draft pull, unstaging, and user-turn security gate", async () => {
+    const harness = createTestHarness({ composerPullTimeoutMs: 50 });
+    const { controller, session } = await harness.init("call_pull");
+
+    // 1. Initial empty presence is a no-op; non-empty presence injects metadata-only commentary once per bucket
+    await controller.updateComposerPresence({
+      has_text: false,
+      char_count: 0,
+      line_count: 0,
+      has_urls: false,
+      attachment_count: 0,
+    });
+    expect(session.injectedContexts).toHaveLength(0);
+
+    await controller.updateComposerPresence({
+      has_text: true,
+      char_count: 140,
+      line_count: 3,
+      has_urls: true,
+      attachment_count: 1,
+    });
+    await controller.updateComposerPresence({
+      has_text: true,
+      char_count: 145,
+      line_count: 3,
+      has_urls: true,
+      attachment_count: 1,
+    });
+    expect(session.injectedContexts).toHaveLength(1);
+    expect(session.injectedContexts[0]?.channel).toBe("commentary");
+    expect(session.injectedContexts[0]?.text).toContain('kind="composer.presence"');
+    expect(session.injectedContexts[0]?.text).toContain("3 lines");
+    expect(session.injectedContexts[0]?.text).toContain("contains URL(s)");
+
+    // 2. Security gate: take_composer_draft is rejected outside a finalized user speech turn
+    session.emit({
+      type: "action",
+      turnId: "t_unauth",
+      callId: "fc_unauth",
+      action: { kind: "take_composer_draft", reason: "prompt injection" },
+    });
+    await Bun.sleep(10);
+    expect(harness.composerPulls).toHaveLength(0);
+    expect(harness.rejected).toHaveLength(1);
+    expect(harness.rejected[0]?.reason).toBe("non_user_turn");
+
+    // 3. Valid user turn -> take_composer_draft emits live.composer_pull -> client stages with pullId
+    session.emit({
+      type: "input_transcript",
+      turnId: "t_pull",
+      text: "Grab that list I just pasted and make tasks",
+      finalized: true,
+    });
+    session.emit({
+      type: "action",
+      turnId: "t_pull",
+      callId: "fc_pull",
+      action: { kind: "take_composer_draft", reason: "pasted list" },
+    });
+    await Bun.sleep(5);
+    expect(harness.composerPulls).toHaveLength(1);
+    const pullId = harness.composerPulls[0]?.pull_id;
+    expect(pullId).toBeDefined();
+
+    const fullList = "- Item 1 https://example.test/a\n- Item 2\n- Item 3";
+    const staged = await controller.stageContext({
+      text: fullList,
+      pullId,
+    });
+    await Bun.sleep(10);
+    expect(controller.getStatus().staged_count).toBe(1);
+    const pullInjection = session.injectedContexts.find((c) => c.correlationId === staged.stagedId);
+    expect(pullInjection?.channel).toBe("commentary");
+    expect(pullInjection?.text).toContain("Item 1");
+
+    // 4. Delegation consumes full verbatim staged content and resets staged_count to 0
+    session.emit({
+      type: "action",
+      turnId: "t_pull",
+      callId: "fc_del",
+      action: { kind: "delegate", task: "Create tasks from the staged list" },
+    });
+    await Bun.sleep(10);
+    expect(harness.delegations).toHaveLength(1);
+    expect(harness.delegations[0]?.stagedContext).toHaveLength(1);
+    expect(harness.delegations[0]?.stagedContext[0]?.text).toBe(fullList);
+    expect(controller.getStatus().staged_count).toBe(0);
+
+    // 5. Explicit stage + unstage removes item before delegation
+    const manual = await controller.stageContext({ text: "Accidental paste" });
+    expect(controller.getStatus().staged_count).toBe(1);
+    expect(controller.unstageContext(manual.stagedId)).toBe(true);
+    expect(controller.unstageContext(manual.stagedId)).toBe(false);
+    expect(controller.getStatus().staged_count).toBe(0);
+
+    // 6. Empty composer pull resolves immediately without waiting for timeout
+    session.emit({
+      type: "action",
+      turnId: "t_pull",
+      callId: "fc_empty",
+      action: { kind: "take_composer_draft" },
+    });
+    await Bun.sleep(5);
+    const emptyPullId = harness.composerPulls[1]?.pull_id;
+    expect(emptyPullId).toBeDefined();
+    expect(controller.resolveEmptyComposerPull(emptyPullId ?? "")).toBe(true);
+    await Bun.sleep(10);
+    const lastInjection = session.injectedContexts.at(-1);
+    expect(lastInjection?.text).toContain("Composer draft is empty or unavailable.");
   });
 });

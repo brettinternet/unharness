@@ -1457,6 +1457,21 @@
                       ],
                       "properties": {
                         "event": {
+                          "const": "live.composer_pull"
+                        },
+                        "data": {
+                          "$ref": "#/components/schemas/LiveComposer_pullEvent"
+                        }
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "required": [
+                        "event",
+                        "data"
+                      ],
+                      "properties": {
+                        "event": {
                           "const": "live.ended"
                         },
                         "data": {
@@ -2749,6 +2764,182 @@
           },
           "415": {
             "description": "Attachment MIME type is not accepted by this backend",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "live_voice or context_staging capability unsupported",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/sessions/{id}/live/calls/{call_id}/context/{staged_id}": {
+      "delete": {
+        "operationId": "unstageLiveCallContext",
+        "summary": "Remove a previously staged silent context item before it is consumed by a delegation",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Opaque session identifier",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "call_id",
+            "in": "path",
+            "required": true,
+            "description": "Opaque live voice call identifier",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "staged_id",
+            "in": "path",
+            "required": true,
+            "description": "Opaque staged live context identifier",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Staged context removed (idempotent if already removed or consumed)"
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden (missing required scope)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Session or active live call not found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "live_voice or context_staging capability unsupported",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/sessions/{id}/live/calls/{call_id}/composer": {
+      "put": {
+        "operationId": "updateLiveCallComposerPresence",
+        "summary": "Report privacy-preserving composer draft presence metadata (never draft content) for an active live call",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Opaque session identifier",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "call_id",
+            "in": "path",
+            "required": true,
+            "description": "Opaque live voice call identifier",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LiveComposerPresence"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Composer presence metadata updated"
+          },
+          "400": {
+            "description": "Invalid composer presence payload",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden (missing required scope)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Session or active live call not found",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -5432,6 +5623,13 @@
               ],
               "additionalProperties": {}
             }
+          },
+          "pull_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "empty": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -5449,11 +5647,47 @@
           "call_id": {
             "type": "string",
             "minLength": 1
+          },
+          "empty": {
+            "type": "boolean"
           }
         },
         "required": [
-          "staged_id",
           "call_id"
+        ],
+        "additionalProperties": {}
+      },
+      "LiveComposerPresence": {
+        "type": "object",
+        "properties": {
+          "has_text": {
+            "type": "boolean"
+          },
+          "char_count": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "line_count": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "has_urls": {
+            "type": "boolean"
+          },
+          "attachment_count": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "has_text",
+          "char_count",
+          "line_count",
+          "has_urls",
+          "attachment_count"
         ],
         "additionalProperties": {}
       },
@@ -13443,6 +13677,28 @@
         ],
         "additionalProperties": {}
       },
+      "LiveComposer_pullEvent": {
+        "type": "object",
+        "properties": {
+          "call_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "pull_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "call_id",
+          "pull_id"
+        ],
+        "additionalProperties": {}
+      },
       "LiveEndedEvent": {
         "type": "object",
         "properties": {
@@ -13531,6 +13787,11 @@
           },
           "muted": {
             "type": "boolean"
+          },
+          "staged_count": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
           }
         },
         "required": [

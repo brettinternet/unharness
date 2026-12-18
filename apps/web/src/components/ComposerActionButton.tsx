@@ -7,6 +7,7 @@ const LONG_PRESS_MOVE_SLOP_PX = 12;
 export interface ComposerActionButtonProps {
   showStop: boolean;
   showLiveVoice?: boolean;
+  isStagingForLiveVoice?: boolean;
   stopBusy: boolean;
   canSend: boolean;
   canFollowUp: boolean;
@@ -21,6 +22,7 @@ export interface ComposerActionButtonProps {
 export function ComposerActionButton({
   showStop,
   showLiveVoice = false,
+  isStagingForLiveVoice = false,
   stopBusy,
   canSend,
   canFollowUp,
@@ -134,10 +136,16 @@ export function ComposerActionButton({
     <button
       type="button"
       data-testid="composer-action-button"
-      data-action="send"
+      data-action={isStagingForLiveVoice ? "stage-live-voice" : "send"}
       disabled={!canSend}
-      aria-label="Send"
-      title={isRunActive && canFollowUp ? "Send (Enter) · Hold or Opt+Enter to queue" : undefined}
+      aria-label={isStagingForLiveVoice ? "Stage for Live Voice" : "Send"}
+      title={
+        isStagingForLiveVoice
+          ? "Stage note for Live Voice"
+          : isRunActive && canFollowUp
+            ? "Send (Enter) · Hold or Opt+Enter to queue"
+            : undefined
+      }
       onMouseDown={(event) => event.preventDefault()}
       onClick={handleClick}
       onPointerDown={handlePointerDown}

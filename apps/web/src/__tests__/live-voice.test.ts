@@ -9,6 +9,7 @@ import { LiveVoiceSheet } from "../components/LiveVoiceSheet";
 import type { FetchLike } from "../lib/api";
 import {
   buildLiveAudioWebSocketUrl,
+  computeLiveComposerPresence,
   LIVE_VOICE_WORKLET_URL,
   LiveVoiceClient,
   type LiveVoiceNavigatorLike,
@@ -16,6 +17,8 @@ import {
   selectLiveVoiceTransport,
   stageLiveCallContext,
   unlockLiveVoiceAudioGesture,
+  unstageLiveCallContext,
+  updateLiveComposerPresence,
 } from "../lib/live-voice";
 import { buildSettledTimeline } from "../lib/timeline";
 import type { WakeLockDocumentLike } from "../lib/voice";
@@ -707,6 +710,23 @@ describe("Live Voice reducer and UI invariants", () => {
       event: {
         known: true,
         durable: false,
+        event: "live.composer_pull",
+        data: { call_id: "call_1", pull_id: "pull_1", reason: "pasted list" },
+      },
+    });
+    expect(state.threads.main?.liveCall?.pendingComposerPull).toEqual({
+      pullId: "pull_1",
+      reason: "pasted list",
+      seq: 1,
+    });
+    expect(state.threads.main?.events).toHaveLength(0);
+
+    state = reduceBackendEvent(state, {
+      stream: "session",
+      sessionId: "main",
+      event: {
+        known: true,
+        durable: false,
         event: "live.ended",
         data: { call_id: "call_1", reason: "transferred" },
       },
@@ -752,6 +772,25 @@ describe("Live Voice reducer and UI invariants", () => {
     );
     expect(typingHtml).toContain('data-action="send"');
 
+    const stagingHtml = renderToStaticMarkup(
+      createElement(ComposerActionButton, {
+        showStop: false,
+        showLiveVoice: false,
+        isStagingForLiveVoice: true,
+        stopBusy: false,
+        canSend: true,
+        canFollowUp: true,
+        hasContent: true,
+        isRunActive: false,
+        textareaRef: { current: null },
+        onSend: () => {},
+        onStop: () => {},
+        onStartLiveVoice: () => {},
+      }),
+    );
+    expect(stagingHtml).toContain('data-action="stage-live-voice"');
+    expect(stagingHtml).toContain('aria-label="Stage for Live Voice"');
+
     const activeRunHtml = renderToStaticMarkup(
       createElement(ComposerActionButton, {
         showStop: true,
@@ -783,6 +822,8 @@ describe("Live Voice reducer and UI invariants", () => {
           finalized: true,
         },
         workCount: 2,
+        stagedItems: [{ stagedId: "stg_1", label: "3 lines" }],
+        onUnstageItem: () => {},
         onToggleMute: () => {},
         onTogglePause: () => {},
         onExpand: () => {},
@@ -793,6 +834,8 @@ describe("Live Voice reducer and UI invariants", () => {
     expect(barHtml).toContain("Listening");
     expect(barHtml).toContain("On it, drafting the update.");
     expect(barHtml).toContain("2 active");
+    expect(barHtml).toContain("Staged: 3 lines");
+    expect(barHtml).toContain('data-testid="live-voice-unstage-button"');
     expect(barHtml).toContain("touch-target");
 
     const remoteHtml = renderToStaticMarkup(
@@ -805,6 +848,7 @@ describe("Live Voice reducer and UI invariants", () => {
           muted: false,
           queuedDelegations: 0,
           activeBackgroundCount: 0,
+          stagedCount: 0,
           transcript: [],
         },
         onTakeOver: () => {},
@@ -836,5 +880,52 @@ describe("Live Voice reducer and UI invariants", () => {
     expect(sheetHtml).toContain('role="dialog"');
     expect(sheetHtml).toContain("Needs You (1)");
     expect(sheetHtml).toContain("Ship it");
+  });
+
+  it("computes metadata-only composer presence and calls composer presence + unstage endpoints", async () => {
+    const presence = computeLiveComposerPresence(
+      "Check https://example.test/docs\n- item 2",
+      1,
+      false,
+    );
+    expect(presence).toEqual({
+      has_text: true,
+      char_count: 40,
+      line_count: 2,
+      has_urls: true,
+      attachment_count: 1,
+    });
+    expect(computeLiveComposerPresence("/clear", 0, true)).toEqual({
+      has_text: false,
+      char_count: 0,
+      line_count: 0,
+      has_urls: false,
+      attachment_count: 0,
+    });
+
+    const seen: Array<{ url: string; method: string; body?: string }> = [];
+    const fetchFn: FetchLike = async (url, init) => {
+      seen.push({
+        url: String(url),
+        method: init?.method ?? "GET",
+        body: typeof init?.body === "string" ? init.body : undefined,
+      });
+      return new Response(null, { status: 204 });
+    };
+
+    await updateLiveComposerPresence("https://agent.example.test", "main", "call_1", presence, {
+      fetchFn,
+      auth: { mode: "cookie" },
+    });
+    await unstageLiveCallContext("https://agent.example.test", "main", "call_1", "stg_1", {
+      fetchFn,
+      auth: { mode: "cookie" },
+    });
+
+    expect(seen[0]?.method).toBe("PUT");
+    expect(seen[0]?.url).toContain("/sessions/main/live/calls/call_1/composer");
+    expect(seen[0]?.body).not.toContain("example.test");
+    expect(seen[1]?.method).toBe("DELETE");
+    expect(seen[1]?.url).toContain("/sessions/main/live/calls/call_1/context/stg_1");
   });
 });

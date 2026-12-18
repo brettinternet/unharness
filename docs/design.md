@@ -436,9 +436,13 @@ backend's sessions, dock, or sends while its own cached sessions stay readable.
   showing phase (`Connecting`, `Listening`, `Thinking`, `Speaking`, `Delegating`, `Muted`,
   `Paused`), a reduced-motion-safe idle-halting audio meter, 1–2 line live captions (on by default),
   active work count, Mute (`Space` when input is empty), Pause/Resume, Expand, and End. While a call
-  is active and `context_staging` is enabled, typing/pasting or attaching files in the composer
-  stages silent reference context without interrupting the call (Needs You question replies and `/`
-  commands keep their normal send path). Expanding opens a hands-free `LiveVoiceSheet` with large
+  is active and `context_staging` is enabled, the composer switches to
+  `Stage note for Live Voice...` so typing/pasting or attaching files stages silent reference
+  context without interrupting the call (Needs You question replies and `/` commands keep their
+  normal send path); unsubmitted drafts advertise only metadata-only presence (never content) until
+  the user references them aloud and the voice model pulls the draft on demand (`live.composer_pull`
+  with an `Undo` notice), and staged items remain visible as removable chips in `LiveVoiceBar` until
+  consumed by delegation. Expanding opens a hands-free `LiveVoiceSheet` with large
   controls, scrolling live transcript, Needs You banner, swipe-down collapse, and a Screen Wake Lock
   held for the active call; visibility loss or VPN drops transition cleanly to a one-tap Resume bar,
   and hang-up tears down all `MediaStreamTrack`s and resets `audioSession` immediately so Bluetooth

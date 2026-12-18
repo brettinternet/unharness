@@ -2,6 +2,7 @@ import type {
   ArtifactMetadata,
   Attachment,
   KnownDurableEventEnvelope,
+  LiveComposerPresence,
   MessagePart,
 } from "@unharness/protocol";
 import type { LiveContextChannel } from "./provider";
@@ -32,6 +33,7 @@ export interface LiveContextPolicy {
     text?: string;
     attachments?: readonly Attachment[];
   }): LiveContextInjection | null;
+  evaluateComposerPresence?(presence: LiveComposerPresence): LiveContextInjection | null;
 }
 
 /** Bound untrusted text length cleanly on a UTF-16 boundary with an ellipsis marker. */
@@ -315,6 +317,42 @@ export function createDefaultLiveContextPolicy(
           maxChars,
         ),
         correlationId: stagedId,
+      };
+    },
+
+    evaluateComposerPresence(presence): LiveContextInjection | null {
+      if (!presence.has_text && presence.attachment_count === 0) {
+        return {
+          channel: "commentary",
+          text: frameUntrustedVoiceContext(
+            "composer.presence",
+            "User composer draft is now empty.",
+            maxChars,
+          ),
+        };
+      }
+      const details: string[] = [];
+      if (presence.has_text) {
+        details.push(`~${presence.char_count} chars`);
+        if (presence.line_count > 1) {
+          details.push(`${presence.line_count} lines`);
+        }
+        if (presence.has_urls) {
+          details.push("contains URL(s)");
+        }
+      }
+      if (presence.attachment_count > 0) {
+        details.push(
+          `${presence.attachment_count} attachment${presence.attachment_count === 1 ? "" : "s"}`,
+        );
+      }
+      return {
+        channel: "commentary",
+        text: frameUntrustedVoiceContext(
+          "composer.presence",
+          `User has an unsubmitted draft in the composer (${details.join(", ")}). Do not read or pull it unless the user explicitly references what they pasted or typed; when they do, call take_composer_draft.`,
+          maxChars,
+        ),
       };
     },
   };

@@ -132,6 +132,11 @@ export const LiveVoiceMeter = memo(function LiveVoiceMeter({
   );
 });
 
+export interface StagedContextChip {
+  stagedId: string;
+  label: string;
+}
+
 export interface LiveVoiceBarProps {
   displayPhase: LiveVoiceDisplayPhase;
   level: number;
@@ -140,6 +145,8 @@ export interface LiveVoiceBarProps {
   captionsVisible: boolean;
   latestCaption: LiveTranscriptLine | null;
   workCount: number;
+  stagedItems?: readonly StagedContextChip[];
+  onUnstageItem?: (stagedId: string) => void;
   onToggleMute: () => void;
   onTogglePause: () => void;
   onExpand: () => void;
@@ -154,6 +161,8 @@ export const LiveVoiceBar = memo(function LiveVoiceBar({
   captionsVisible,
   latestCaption,
   workCount,
+  stagedItems = [],
+  onUnstageItem,
   onToggleMute,
   onTogglePause,
   onExpand,
@@ -259,6 +268,34 @@ export const LiveVoiceBar = memo(function LiveVoiceBar({
             >
               {latestCaption.text}
             </p>
+          ) : null}
+
+          {stagedItems.length > 0 ? (
+            <div
+              data-testid="live-voice-staged-list"
+              className="flex flex-wrap items-center gap-1.5 pt-0.5"
+            >
+              {stagedItems.map((item) => (
+                <span
+                  key={item.stagedId}
+                  data-testid="live-voice-staged-chip"
+                  className="inline-flex max-w-full items-center gap-1 rounded-full border border-[var(--border-subtle)] bg-[var(--surface-subtle)] py-0.5 pl-2.5 pr-1 text-xs text-[var(--text-secondary)]"
+                >
+                  <span className="truncate">Staged: {item.label}</span>
+                  {onUnstageItem ? (
+                    <button
+                      type="button"
+                      data-testid="live-voice-unstage-button"
+                      aria-label={`Remove staged ${item.label}`}
+                      onClick={() => onUnstageItem(item.stagedId)}
+                      className="state-transition flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[var(--text-muted)] hover:bg-[var(--surface-canvas)] hover:text-[var(--text-primary)]"
+                    >
+                      <LvCloseIcon size={12} />
+                    </button>
+                  ) : null}
+                </span>
+              ))}
+            </div>
           ) : null}
         </div>
       </div>

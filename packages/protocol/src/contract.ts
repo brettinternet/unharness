@@ -35,6 +35,7 @@ import {
   CreateLiveCallResponseSchema,
   LiveAudioClientFrameSchema,
   LiveAudioServerFrameSchema,
+  LiveComposerPresenceSchema,
   LiveVoiceCapabilitySchema,
   LiveVoiceVoiceSchema,
   StageLiveCallContextRequestSchema,
@@ -198,6 +199,7 @@ export function generateOpenApiDocument(): JsonObject {
     CreateLiveCallResponse: toComponentSchema(CreateLiveCallResponseSchema),
     StageLiveCallContextRequest: toComponentSchema(StageLiveCallContextRequestSchema),
     StageLiveCallContextResponse: toComponentSchema(StageLiveCallContextResponseSchema),
+    LiveComposerPresence: toComponentSchema(LiveComposerPresenceSchema),
     LiveAudioClientFrame: toComponentSchema(LiveAudioClientFrameSchema),
     LiveAudioServerFrame: toComponentSchema(LiveAudioServerFrameSchema),
     PairRequest: toComponentSchema(PairRequestSchema),
@@ -316,6 +318,14 @@ export function generateOpenApiDocument(): JsonObject {
     in: "path",
     required: true,
     description: "Opaque live voice call identifier",
+    schema: { type: "string", minLength: 1 },
+  };
+
+  const stagedIdParam: JsonObject = {
+    name: "staged_id",
+    in: "path",
+    required: true,
+    description: "Opaque staged live context identifier",
     schema: { type: "string", minLength: 1 },
   };
 
@@ -934,6 +944,41 @@ export function generateOpenApiDocument(): JsonObject {
             "409": problemErrorResponse("Idempotency key reused with different payload"),
             "413": problemErrorResponse("Attachment or request payload too large"),
             "415": problemErrorResponse("Attachment MIME type is not accepted by this backend"),
+            "501": problemErrorResponse("live_voice or context_staging capability unsupported"),
+            ...defaultAuthErrors,
+          },
+        },
+      },
+      "/sessions/{id}/live/calls/{call_id}/context/{staged_id}": {
+        delete: {
+          operationId: "unstageLiveCallContext",
+          summary:
+            "Remove a previously staged silent context item before it is consumed by a delegation",
+          parameters: [sessionIdParam, liveCallIdParam, stagedIdParam],
+          responses: {
+            "204": {
+              description: "Staged context removed (idempotent if already removed or consumed)",
+            },
+            "404": problemErrorResponse("Session or active live call not found"),
+            "501": problemErrorResponse("live_voice or context_staging capability unsupported"),
+            ...defaultAuthErrors,
+          },
+        },
+      },
+      "/sessions/{id}/live/calls/{call_id}/composer": {
+        put: {
+          operationId: "updateLiveCallComposerPresence",
+          summary:
+            "Report privacy-preserving composer draft presence metadata (never draft content) for an active live call",
+          parameters: [sessionIdParam, liveCallIdParam],
+          requestBody: {
+            required: true,
+            content: jsonContent("LiveComposerPresence"),
+          },
+          responses: {
+            "204": { description: "Composer presence metadata updated" },
+            "400": problemErrorResponse("Invalid composer presence payload"),
+            "404": problemErrorResponse("Session or active live call not found"),
             "501": problemErrorResponse("live_voice or context_staging capability unsupported"),
             ...defaultAuthErrors,
           },

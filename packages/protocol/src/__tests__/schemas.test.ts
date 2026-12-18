@@ -571,7 +571,7 @@ describe("USP SSE events: durable vs live, unknown tolerance, and strict known v
       expect(sessionDeleted.value.durable).toBe(false);
     }
 
-    expect(Object.keys(ALL_EVENT_SCHEMAS).length).toBe(33);
+    expect(Object.keys(ALL_EVENT_SCHEMAS).length).toBe(34);
 
     const messageDeleted = parseSessionStreamEvent("message.deleted", {
       seq: 15,
@@ -1138,9 +1138,31 @@ describe("Live Voice additive usp/1 contract schemas", () => {
     ).toBe(false);
 
     expect(
+      StageLiveCallContextRequestSchema.safeParse({
+        idempotency_key: VALID_UUID_V7,
+        pull_id: "pull_01",
+        empty: true,
+      }).success,
+    ).toBe(true);
+
+    expect(
+      StageLiveCallContextRequestSchema.safeParse({
+        idempotency_key: VALID_UUID_V7,
+        empty: true,
+      }).success,
+    ).toBe(false);
+
+    expect(
       StageLiveCallContextResponseSchema.safeParse({
         staged_id: "stg_01",
         call_id: "call_01",
+      }).success,
+    ).toBe(true);
+
+    expect(
+      StageLiveCallContextResponseSchema.safeParse({
+        call_id: "call_01",
+        empty: true,
       }).success,
     ).toBe(true);
   });
@@ -1199,6 +1221,15 @@ describe("Live Voice additive usp/1 contract schemas", () => {
           queued_delegations: 1,
           active_background_count: 1,
           muted: false,
+          staged_count: 1,
+        },
+      ],
+      [
+        "live.composer_pull",
+        {
+          call_id: "call_01",
+          pull_id: "pull_01",
+          reason: "user referenced pasted list",
         },
       ],
       ["live.ended", { call_id: "call_01", reason: "transferred" }],

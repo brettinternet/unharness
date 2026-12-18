@@ -7,6 +7,7 @@ import {
   generateUuidV7,
   LIVE_AUDIO_WS_CLOSE_UNAUTHORIZED,
   LiveAudioServerFrameSchema,
+  type LiveComposerPresence,
   type LiveVoiceCapability,
   type LiveVoiceTransport,
   type StageLiveCallContextRequest,
@@ -184,11 +185,49 @@ export async function createLiveCall(
   return parsed.data;
 }
 
+const URL_PATTERN = /https?:\/\/\S+/i;
+
+export { computeLiveComposerPresence } from "./live-composer-presence";
+
+/** Build a short, calm label for a staged context chip (no raw content leak). */
+export function summarizeStagedContextItem(input: {
+  text?: string;
+  attachments?: readonly Attachment[];
+}): string {
+  const parts: string[] = [];
+  const trimmed = input.text?.trim() ?? "";
+  if (trimmed.length > 0) {
+    const lines = trimmed.split(/\r?\n/).length;
+    if (lines > 1) {
+      parts.push(`${lines} lines`);
+    } else if (URL_PATTERN.test(trimmed) && !/\s/.test(trimmed)) {
+      parts.push("Link");
+    } else if (trimmed.length <= 28) {
+      parts.push(trimmed);
+    } else {
+      parts.push(`${trimmed.slice(0, 25).trimEnd()}…`);
+    }
+  }
+  const count = input.attachments?.length ?? 0;
+  if (count === 1) {
+    parts.push(input.attachments?.[0]?.name || "1 file");
+  } else if (count > 1) {
+    parts.push(`${count} files`);
+  }
+  return parts.join(" · ") || "Note";
+}
+
 export async function stageLiveCallContext(
   origin: string,
   sessionId: string,
   callId: string,
-  input: { text?: string; attachments?: Attachment[]; idempotencyKey?: string },
+  input: {
+    text?: string;
+    attachments?: Attachment[];
+    idempotencyKey?: string;
+    pullId?: string;
+    empty?: boolean;
+  },
   options: { fetchFn?: FetchLike; auth?: UspAuth; signal?: AbortSignal } = {},
 ): Promise<StageLiveCallContextResponse> {
   const fetchFn = options.fetchFn ?? fetch;
@@ -202,6 +241,8 @@ export async function stageLiveCallContext(
     ...(input.attachments !== undefined && input.attachments.length > 0
       ? { attachments: input.attachments }
       : {}),
+    ...(input.pullId !== undefined ? { pull_id: input.pullId } : {}),
+    ...(input.empty === true ? { empty: true } : {}),
   };
   const { credentials, headers } = buildAuthRequestInit(resolveRequestAuth(origin, options.auth), {
     "Content-Type": "application/json",
@@ -231,6 +272,76 @@ export async function stageLiveCallContext(
     throw new UspApiError(502, "invalid_response", "Invalid /context payload from backend");
   }
   return parsed.data;
+}
+
+export async function unstageLiveCallContext(
+  origin: string,
+  sessionId: string,
+  callId: string,
+  stagedId: string,
+  options: { fetchFn?: FetchLike; auth?: UspAuth; signal?: AbortSignal } = {},
+): Promise<void> {
+  const fetchFn = options.fetchFn ?? fetch;
+  const url = buildHomeEndpoint(
+    origin,
+    `/sessions/${encodeURIComponent(sessionId)}/live/calls/${encodeURIComponent(callId)}/context/${encodeURIComponent(stagedId)}`,
+  );
+  const { credentials, headers } = buildAuthRequestInit(resolveRequestAuth(origin, options.auth), {
+    Accept: "application/json",
+  });
+  const response = await fetchFn(url, {
+    method: "DELETE",
+    credentials,
+    headers,
+    signal: options.signal,
+  });
+
+  if (!response.ok && response.status !== 204 && response.status !== 404) {
+    const problem = await readProblem(response);
+    throw new UspApiError(
+      response.status,
+      problem?.code ?? "live_unstage_failed",
+      problem?.detail ?? problem?.title ?? `Unstage context failed (HTTP ${response.status})`,
+      problem,
+    );
+  }
+}
+
+export async function updateLiveComposerPresence(
+  origin: string,
+  sessionId: string,
+  callId: string,
+  presence: LiveComposerPresence,
+  options: { fetchFn?: FetchLike; auth?: UspAuth; signal?: AbortSignal } = {},
+): Promise<void> {
+  const fetchFn = options.fetchFn ?? fetch;
+  const url = buildHomeEndpoint(
+    origin,
+    `/sessions/${encodeURIComponent(sessionId)}/live/calls/${encodeURIComponent(callId)}/composer`,
+  );
+  const { credentials, headers } = buildAuthRequestInit(resolveRequestAuth(origin, options.auth), {
+    "Content-Type": "application/json",
+    Accept: "application/json",
+  });
+  const response = await fetchFn(url, {
+    method: "PUT",
+    credentials,
+    headers,
+    body: JSON.stringify(presence),
+    signal: options.signal,
+  });
+
+  if (!response.ok && response.status !== 204 && response.status !== 404) {
+    const problem = await readProblem(response);
+    throw new UspApiError(
+      response.status,
+      problem?.code ?? "live_composer_presence_failed",
+      problem?.detail ??
+        problem?.title ??
+        `Composer presence update failed (HTTP ${response.status})`,
+      problem,
+    );
+  }
 }
 
 export async function endLiveCall(

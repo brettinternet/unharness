@@ -25,6 +25,7 @@ import {
   type InfoResponse,
   isAcceptedAttachmentType,
   LIVE_VOICE_CHANNEL,
+  LiveComposerPresenceSchema,
   type LiveVoiceTransport,
   type LiveVoiceVoice,
   MessageFeedbackRequestSchema,
@@ -1740,6 +1741,7 @@ export async function startReferenceServer(
                 session.emitLiveStatus(ev);
               },
               onTranscript: (ev) => session.emitLiveTranscript(ev),
+              onComposerPull: (ev) => session.emitLiveComposerPull(ev),
               onEnded: (ev) => {
                 liveCallRegistry.end(callId);
                 session.emitLiveEnded(ev);
@@ -1854,9 +1856,14 @@ export async function startReferenceServer(
         },
         req,
         async () => {
+          if (req.empty === true && req.pull_id !== undefined) {
+            entry.controller.resolveEmptyComposerPull(req.pull_id);
+            return { call_id: callId, empty: true };
+          }
           const staged = await entry.controller.stageContext({
             text: req.text,
             attachments: req.attachments,
+            pullId: req.pull_id,
           });
           return { staged_id: staged.stagedId, call_id: callId };
         },
@@ -1868,6 +1875,81 @@ export async function startReferenceServer(
         });
       }
       return jsonResponse(execResult.value, 202);
+    }
+
+    const liveContextItemMatch =
+      /^\/sessions\/([^/]+)\/live\/calls\/([^/]+)\/context\/([^/]+)$/.exec(subPath);
+    if (
+      method === "DELETE" &&
+      liveContextItemMatch?.[1] !== undefined &&
+      liveContextItemMatch[2] !== undefined &&
+      liveContextItemMatch[3] !== undefined
+    ) {
+      const auth = await registry.authenticateRequest(request, {
+        requiredScopes: ["read", "send"],
+        allowedOrigins: getAllowedOrigins(),
+      });
+      if (!auth.ok) {
+        return auth.response();
+      }
+      if (!liveVoiceEnabled || !liveVoiceContextStaging) {
+        return problemResponse(501, "capability_unsupported", {
+          detail: "Live Voice context staging is disabled on this backend",
+        });
+      }
+      const sessionId = decodeURIComponent(liveContextItemMatch[1]);
+      const callId = decodeURIComponent(liveContextItemMatch[2]);
+      const stagedId = decodeURIComponent(liveContextItemMatch[3]);
+      const entry = activeLiveCalls.get(callId);
+      const activeRecord = liveCallRegistry.getByCallId(callId);
+      if (entry === undefined || activeRecord === null || activeRecord.session_id !== sessionId) {
+        return problemResponse(404, "not_found", {
+          detail: `Active Live Voice call "${callId}" not found on session "${sessionId}"`,
+        });
+      }
+      entry.controller.unstageContext(stagedId);
+      return new Response(null, { status: 204 });
+    }
+
+    const liveComposerMatch = /^\/sessions\/([^/]+)\/live\/calls\/([^/]+)\/composer$/.exec(subPath);
+    if (
+      method === "PUT" &&
+      liveComposerMatch?.[1] !== undefined &&
+      liveComposerMatch[2] !== undefined
+    ) {
+      const auth = await registry.authenticateRequest(request, {
+        requiredScopes: ["read", "send"],
+        allowedOrigins: getAllowedOrigins(),
+      });
+      if (!auth.ok) {
+        return auth.response();
+      }
+      if (!liveVoiceEnabled || !liveVoiceContextStaging) {
+        return problemResponse(501, "capability_unsupported", {
+          detail: "Live Voice context staging is disabled on this backend",
+        });
+      }
+      const sessionId = decodeURIComponent(liveComposerMatch[1]);
+      const callId = decodeURIComponent(liveComposerMatch[2]);
+      const entry = activeLiveCalls.get(callId);
+      const activeRecord = liveCallRegistry.getByCallId(callId);
+      if (entry === undefined || activeRecord === null || activeRecord.session_id !== sessionId) {
+        return problemResponse(404, "not_found", {
+          detail: `Active Live Voice call "${callId}" not found on session "${sessionId}"`,
+        });
+      }
+      const bodyResult = await readBoundedJsonBody(request, maxRequestBytes);
+      if (!bodyResult.ok) {
+        return bodyResult.response;
+      }
+      const parsed = LiveComposerPresenceSchema.safeParse(bodyResult.data);
+      if (!parsed.success) {
+        return problemResponse(400, "invalid_request", {
+          detail: parsed.error.message,
+        });
+      }
+      await entry.controller.updateComposerPresence(parsed.data);
+      return new Response(null, { status: 204 });
     }
 
     const liveCallItemMatch = /^\/sessions\/([^/]+)\/live\/calls\/([^/]+)$/.exec(subPath);

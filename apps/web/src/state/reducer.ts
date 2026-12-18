@@ -93,6 +93,9 @@ export interface LiveCallState {
   muted: boolean;
   queuedDelegations: number;
   activeBackgroundCount: number;
+  stagedCount: number;
+  /** Latest ephemeral `live.composer_pull` request from the voice model. */
+  pendingComposerPull?: { pullId: string; reason?: string; seq: number } | null;
   /** Ephemeral live captions (`live.transcript`); bounded, never persisted, never enters timeline. */
   transcript: LiveTranscriptLine[];
 }
@@ -1214,6 +1217,8 @@ function applySessionStreamEvent<T extends ReducibleBackendState>(
         muted: false,
         queuedDelegations: 0,
         activeBackgroundCount: 0,
+        stagedCount: 0,
+        pendingComposerPull: null,
         transcript: [],
       };
       return {
@@ -1245,6 +1250,32 @@ function applySessionStreamEvent<T extends ReducibleBackendState>(
               queuedDelegations: event.data.queued_delegations,
               activeBackgroundCount: event.data.active_background_count,
               muted: event.data.muted ?? existing.liveCall.muted,
+              stagedCount: event.data.staged_count ?? existing.liveCall.stagedCount,
+            },
+          },
+        },
+      };
+    }
+
+    case "live.composer_pull": {
+      const existing = backend.threads[sessionId];
+      if (!existing?.liveCall || existing.liveCall.callId !== event.data.call_id) {
+        return backend;
+      }
+      const nextSeq = (existing.liveCall.pendingComposerPull?.seq ?? 0) + 1;
+      return {
+        ...backend,
+        threads: {
+          ...backend.threads,
+          [sessionId]: {
+            ...existing,
+            liveCall: {
+              ...existing.liveCall,
+              pendingComposerPull: {
+                pullId: event.data.pull_id,
+                reason: event.data.reason,
+                seq: nextSeq,
+              },
             },
           },
         },

@@ -98,22 +98,35 @@ export const StageLiveCallContextRequestSchema = z
     idempotency_key: IdempotencyKeySchema,
     text: z.optional(z.string()),
     attachments: z.optional(z.array(AttachmentSchema)),
+    pull_id: z.optional(NonEmptyStringSchema),
+    empty: z.optional(z.boolean()),
   })
   .check(
     z.refine(
       (ctx) =>
+        (ctx.empty === true && ctx.pull_id !== undefined) ||
         (ctx.text !== undefined && ctx.text.trim().length > 0) ||
         (ctx.attachments !== undefined && ctx.attachments.length > 0),
-      "Context staging must include non-empty text or at least one attachment",
+      "Context staging must include non-empty text, at least one attachment, or empty: true with pull_id",
     ),
   );
 export type StageLiveCallContextRequest = z.infer<typeof StageLiveCallContextRequestSchema>;
 
 export const StageLiveCallContextResponseSchema = z.looseObject({
-  staged_id: NonEmptyStringSchema,
+  staged_id: z.optional(NonEmptyStringSchema),
   call_id: NonEmptyStringSchema,
+  empty: z.optional(z.boolean()),
 });
 export type StageLiveCallContextResponse = z.infer<typeof StageLiveCallContextResponseSchema>;
+
+export const LiveComposerPresenceSchema = z.looseObject({
+  has_text: z.boolean(),
+  char_count: NonNegativeIntSchema,
+  line_count: NonNegativeIntSchema,
+  has_urls: z.boolean(),
+  attachment_count: NonNegativeIntSchema,
+});
+export type LiveComposerPresence = z.infer<typeof LiveComposerPresenceSchema>;
 
 // ---------------------------------------------------------------------------
 // WebSocket audio control frames (JSON text frames; binary frames are PCM16)
@@ -229,8 +242,16 @@ export const LiveStatusEventSchema = z.looseObject({
   queued_delegations: NonNegativeIntSchema,
   active_background_count: NonNegativeIntSchema,
   muted: z.optional(z.boolean()),
+  staged_count: z.optional(NonNegativeIntSchema),
 });
 export type LiveStatusEvent = z.infer<typeof LiveStatusEventSchema>;
+
+export const LiveComposerPullEventSchema = z.looseObject({
+  call_id: NonEmptyStringSchema,
+  pull_id: NonEmptyStringSchema,
+  reason: z.optional(NonEmptyStringSchema),
+});
+export type LiveComposerPullEvent = z.infer<typeof LiveComposerPullEventSchema>;
 
 export const LiveEndedEventSchema = z.looseObject({
   call_id: NonEmptyStringSchema,

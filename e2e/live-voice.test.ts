@@ -251,7 +251,7 @@ describe("Live Voice E2E (WebSocket & WebRTC transports against reference-server
         const voicePicker = page.locator('[data-testid="live-voice-voice-picker"]');
         await voicePicker.waitFor({ state: "visible", timeout: 5000 });
         await voicePicker.selectOption("coral");
-        await expect(await voicePicker.inputValue()).toBe("coral");
+        expect(await voicePicker.inputValue()).toBe("coral");
         await page.locator('[data-testid="settings-back-button"]').click();
 
         // 3. Start WebSocket Live Voice call via empty-idle composer action button
@@ -263,7 +263,7 @@ describe("Live Voice E2E (WebSocket & WebRTC transports against reference-server
         // Thread remains visible while call is active; worklet loaded from same-origin static path
         await expect(await page.locator('[data-testid="thread-items"]').isVisible()).toBe(true);
 
-        // Verify 44pt minimum touch targets on call controls
+        // Verify touch-target class and desktop pointer-fine (>=32px) bounds on call controls
         for (const testId of [
           "live-voice-mute-button",
           "live-voice-pause-button",
@@ -318,8 +318,13 @@ describe("Live Voice E2E (WebSocket & WebRTC transports against reference-server
         const liveRegionText = await page.locator('[aria-live="polite"]').textContent();
         expect(liveRegionText).not.toContain(ephemeralText);
 
-        // 5. Silent context staging in composer while call is active
+        // 5. Silent context staging, staged chips + unstage, metadata-only presence, and on-demand composer pull
+        expect(await composerInput.getAttribute("placeholder")).toBe(
+          "Stage note for Live Voice...",
+        );
         const stagedRequests: Array<{ url: string; body: unknown }> = [];
+        const presenceRequests: Array<{ url: string; body: Record<string, unknown> }> = [];
+        const unstageRequests: string[] = [];
         page.on("request", (req) => {
           if (
             req.method() === "POST" &&
@@ -327,14 +332,69 @@ describe("Live Voice E2E (WebSocket & WebRTC transports against reference-server
             req.url().endsWith("/context")
           ) {
             stagedRequests.push({ url: req.url(), body: req.postDataJSON() });
+          } else if (
+            req.method() === "PUT" &&
+            req.url().includes("/live/calls/") &&
+            req.url().endsWith("/composer")
+          ) {
+            presenceRequests.push({
+              url: req.url(),
+              body: req.postDataJSON() as Record<string, unknown>,
+            });
+          } else if (req.method() === "DELETE" && req.url().includes("/context/")) {
+            unstageRequests.push(req.url());
           }
         });
+
         await composerInput.fill("Silent reference note for call");
+        expect(await actionButton.getAttribute("data-action")).toBe("stage-live-voice");
         await composerInput.press("Enter");
         await page
           .locator('[data-testid="edge-notice-toast"]', { hasText: "Staged for Live Voice" })
           .waitFor({ state: "visible" });
         expect(stagedRequests.length).toBeGreaterThanOrEqual(1);
+
+        // Staged chip is visible in LiveVoiceBar and removable via ×
+        const stagedChip = page.locator('[data-testid="live-voice-staged-chip"]').first();
+        await stagedChip.waitFor({ state: "visible" });
+        await stagedChip.locator('[data-testid="live-voice-unstage-button"]').click();
+        await page.locator('[data-testid="live-voice-staged-chip"]').waitFor({ state: "detached" });
+        await page.waitForTimeout(100);
+        expect(unstageRequests.length).toBeGreaterThanOrEqual(1);
+
+        // Paste-and-talk without pressing Enter: metadata-only presence + on-demand live.composer_pull + Undo
+        const pastedDraft = "- Check https://example.test/spec\n- Ship feature";
+        const presenceCountBefore = presenceRequests.length;
+        await composerInput.fill(pastedDraft);
+        await page.waitForFunction(() => true, undefined, { timeout: 1000 });
+        await page.waitForTimeout(350);
+        const latestPresence = presenceRequests.at(-1);
+        expect(presenceRequests.length).toBeGreaterThan(presenceCountBefore);
+        expect(latestPresence?.body.has_text).toBe(true);
+        expect(latestPresence?.body.has_urls).toBe(true);
+        expect(latestPresence?.body.line_count).toBe(2);
+        expect(JSON.stringify(latestPresence?.body)).not.toContain("example.test");
+
+        const stagedCountBeforePull = stagedRequests.length;
+        mainSession.emitLiveComposerPull({
+          call_id: activeRecord.call_id,
+          pull_id: "pull_e2e_1",
+          reason: "user referenced pasted list",
+        });
+        const pullNotice = page.locator('[data-testid="edge-notice-toast"]', {
+          hasText: "Pulled into Live Voice",
+        });
+        await pullNotice.waitFor({ state: "visible", timeout: 5000 });
+        expect(await composerInput.inputValue()).toBe("");
+        expect(stagedRequests.length).toBeGreaterThan(stagedCountBeforePull);
+        const pulledReq = stagedRequests.at(-1)?.body as Record<string, unknown> | undefined;
+        expect(pulledReq?.pull_id).toBe("pull_e2e_1");
+        expect(pulledReq?.text).toBe(pastedDraft);
+
+        // Clicking Undo restores the draft to the composer and unstages it
+        await pullNotice.getByRole("button", { name: "Undo" }).click();
+        expect(await composerInput.inputValue()).toBe(pastedDraft);
+        await composerInput.fill("");
 
         // 6. Expand hands-free sheet and collapse with Esc (does NOT end call)
         await page.locator('[data-testid="live-voice-expand-button"]').click();

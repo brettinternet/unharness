@@ -109,6 +109,21 @@ const REALTIME_ACTION_TOOLS = [
       required: ["question_id", "answer"],
     },
   },
+  {
+    type: "function",
+    name: "take_composer_draft",
+    description:
+      "Pull the user's current unsubmitted composer draft (pasted text, links, lists, or attachments) into staged context when the user explicitly references what they pasted or typed in the input box.",
+    parameters: {
+      type: "object",
+      properties: {
+        reason: {
+          type: "string",
+          description: "Brief note on what the user asked to take from the composer.",
+        },
+      },
+    },
+  },
 ];
 
 class RealtimeWsSession implements LiveProviderSession {
