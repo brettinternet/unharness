@@ -925,14 +925,20 @@ export function Shell({
   ]);
 
   const handleRenameSession = useCallback(
-    async (targetSessionId: string, nextTitle: string, targetBackendId?: string) => {
+    async (targetSessionId: string, nextTitle: string | null, targetBackendId?: string) => {
       const owner =
         (targetBackendId ? useAppStore.getState().backends[targetBackendId] : undefined) ?? backend;
       try {
         const { renameSession } = await import("../lib/session-actions");
         const res = await renameSession(owner.origin, targetSessionId, nextTitle);
         applySessionSummary(res.session, owner.backendId);
-        useAppStore.getState().announce(`Renamed session to ${res.session.title}`);
+        useAppStore
+          .getState()
+          .announce(
+            nextTitle === null
+              ? `Reset session title to ${res.session.title}`
+              : `Renamed session to ${res.session.title}`,
+          );
       } catch (err) {
         if (err instanceof UspApiError && err.status === 401) {
           onUnauthorized?.(owner.backendId);
@@ -1131,7 +1137,7 @@ export function Shell({
       canRenameSessionFor(activeSession, backend.backendId),
   );
   const handleRenameActiveSession = useCallback(
-    (nextTitle: string) => handleRenameSession(sessionId, nextTitle, backend.backendId),
+    (nextTitle: string | null) => handleRenameSession(sessionId, nextTitle, backend.backendId),
     [backend.backendId, handleRenameSession, sessionId],
   );
 
@@ -1224,6 +1230,7 @@ export function Shell({
           artifactIndexOpen={artifacts.indexOpen}
           searchOpen={search.open}
           canRename={canRenameActiveSession}
+          hasCustomTitle={activeSession?.custom_title === true}
           onRename={canRenameActiveSession ? handleRenameActiveSession : undefined}
           onNavClick={handleNavButton}
           onToggleArtifactIndex={handleToggleArtifactIndex}

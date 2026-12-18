@@ -57,6 +57,7 @@ export type DurableEventPayload<T extends DurableEventType> = Omit<
 export interface SessionEventLogOptions {
   id: string;
   title: string;
+  customTitle?: boolean;
   status?: SessionStatus;
   default?: boolean;
   archived?: boolean;
@@ -123,6 +124,7 @@ function cloneParts(parts: readonly MessagePart[]): MessagePart[] {
 export class SessionEventLog {
   readonly id: string;
   private title: string;
+  private customTitle: boolean;
   private status: SessionStatus;
   private readonly isDefault: boolean;
   private archived: boolean;
@@ -161,6 +163,7 @@ export class SessionEventLog {
   constructor(options: SessionEventLogOptions) {
     this.id = options.id;
     this.title = options.title;
+    this.customTitle = options.customTitle === true;
     this.status = options.status ?? "idle";
     this.isDefault = options.default ?? false;
     this.archived = options.archived === true;
@@ -279,6 +282,9 @@ export class SessionEventLog {
       last_seq: this.lastSeq,
       read_seq: this.readSeq,
     };
+    if (this.customTitle) {
+      summary.custom_title = true;
+    }
     if (this.isDefault) {
       summary.default = true;
     }
@@ -355,6 +361,7 @@ export class SessionEventLog {
   /** Update mutable session metadata and broadcast non-durable `session.updated`. */
   updateMetadata(patch: {
     title?: string;
+    customTitle?: boolean;
     status?: SessionStatus;
     archived?: boolean;
     archivedAt?: string | null;
@@ -365,6 +372,9 @@ export class SessionEventLog {
   }): SessionSummary {
     if (patch.title !== undefined) {
       this.title = patch.title;
+    }
+    if (patch.customTitle !== undefined) {
+      this.customTitle = patch.customTitle;
     }
     if (patch.status !== undefined) {
       this.status = patch.status;
@@ -1000,6 +1010,7 @@ export class SessionEventLog {
 export interface CreateSessionOptions {
   id: string;
   title: string;
+  customTitle?: boolean;
   status?: SessionStatus;
   default?: boolean;
   archived?: boolean;
@@ -1062,6 +1073,7 @@ export class UspSessionHub {
     const log = new SessionEventLog({
       id: options.id,
       title: options.title,
+      customTitle: options.customTitle,
       status: options.status,
       default: options.default,
       archived: options.archived,

@@ -29,6 +29,8 @@ const VALID_SCOPES = new Set<string>(ALL_SCOPES);
 export interface StoredBridgeSession {
   id: string;
   title: string;
+  custom_title?: boolean;
+  derived_title?: string | null;
   status: SessionStatus;
   archived: boolean;
   archived_at: string | null;
@@ -100,6 +102,8 @@ export class BridgeStore {
       CREATE TABLE IF NOT EXISTS sessions (
         id TEXT PRIMARY KEY,
         title TEXT NOT NULL,
+        custom_title INTEGER NOT NULL DEFAULT 0,
+        derived_title TEXT,
         status TEXT NOT NULL DEFAULT 'idle',
         archived INTEGER NOT NULL DEFAULT 0,
         archived_at TEXT,
@@ -190,6 +194,18 @@ export class BridgeStore {
         UNIQUE (device_id, endpoint)
       );
     `);
+
+    const sessionCols = new Set(
+      (this.db.query("PRAGMA table_info(sessions)").all() as Array<{ name: string }>).map(
+        (c) => c.name,
+      ),
+    );
+    if (!sessionCols.has("custom_title")) {
+      this.db.run("ALTER TABLE sessions ADD COLUMN custom_title INTEGER NOT NULL DEFAULT 0;");
+    }
+    if (!sessionCols.has("derived_title")) {
+      this.db.run("ALTER TABLE sessions ADD COLUMN derived_title TEXT;");
+    }
   }
 
   close(): void {
@@ -205,13 +221,13 @@ export class BridgeStore {
       .query(
         `
       INSERT INTO sessions (
-        id, title, status, archived, archived_at,
+        id, title, custom_title, derived_title, status, archived, archived_at,
         agent_id, agent_label, root_id, cwd,
         native_session_id, native_cursor_id,
         context_json, capabilities_json, commands_json, options_json,
         epoch, last_seq, read_seq, updated_at
       ) VALUES (
-        $id, $title, $status, $archived, $archived_at,
+        $id, $title, $custom_title, $derived_title, $status, $archived, $archived_at,
         $agent_id, $agent_label, $root_id, $cwd,
         $native_session_id, $native_cursor_id,
         $context_json, $capabilities_json, $commands_json, $options_json,
@@ -219,6 +235,8 @@ export class BridgeStore {
       )
       ON CONFLICT(id) DO UPDATE SET
         title = excluded.title,
+        custom_title = excluded.custom_title,
+        derived_title = COALESCE(excluded.derived_title, sessions.derived_title),
         status = excluded.status,
         archived = excluded.archived,
         archived_at = excluded.archived_at,
@@ -241,6 +259,8 @@ export class BridgeStore {
       .run({
         $id: session.id,
         $title: session.title,
+        $custom_title: session.custom_title === true ? 1 : 0,
+        $derived_title: session.derived_title ?? null,
         $status: session.status,
         $archived: session.archived ? 1 : 0,
         $archived_at: session.archived_at,
@@ -266,6 +286,8 @@ export class BridgeStore {
     return {
       id: String(row.id),
       title: String(row.title),
+      custom_title: Number(row.custom_title ?? 0) === 1,
+      derived_title: row.derived_title == null ? null : String(row.derived_title),
       status: String(row.status) as SessionStatus,
       archived: Number(row.archived) === 1,
       archived_at: row.archived_at === null ? null : String(row.archived_at),

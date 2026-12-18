@@ -25,6 +25,7 @@ export type SessionStatus = z.infer<typeof SessionStatusSchema>;
 export const SessionSummarySchema = z.looseObject({
   id: NonEmptyStringSchema,
   title: z.string(),
+  custom_title: z.optional(z.boolean()),
   status: SessionStatusSchema,
   default: z.optional(z.boolean()),
   archived: z.optional(z.boolean()),
@@ -66,7 +67,7 @@ export const CreateSessionResponseSchema = z.looseObject({
 export type CreateSessionResponse = z.infer<typeof CreateSessionResponseSchema>;
 
 export const UpdateSessionRequestSchema = z.looseObject({
-  title: z.string().check(z.minLength(1), z.maxLength(200)),
+  title: z.nullable(z.string().check(z.minLength(1), z.maxLength(200))),
 });
 export type UpdateSessionRequest = z.infer<typeof UpdateSessionRequestSchema>;
 

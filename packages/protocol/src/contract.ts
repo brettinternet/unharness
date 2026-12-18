@@ -476,7 +476,8 @@ export function generateOpenApiDocument(): JsonObject {
       "/sessions/{id}": {
         patch: {
           operationId: "updateSession",
-          summary: "Rename a session (requires rename_session capability and send scope)",
+          summary:
+            "Rename a session or reset a custom title to null (requires rename_session capability and send scope)",
           parameters: [sessionIdParam],
           requestBody: {
             required: true,

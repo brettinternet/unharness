@@ -46,6 +46,8 @@ export type ApprovalExecutionModel = "direct_host" | "single_use_grant" | "resum
 export interface StoredSessionRow {
   id: string;
   title: string;
+  custom_title?: boolean;
+  derived_title?: string;
   status: SessionStatus;
   is_default: boolean;
   archived?: boolean;
@@ -666,6 +668,8 @@ export class ReferenceStore {
       CREATE TABLE IF NOT EXISTS sessions (
         id TEXT PRIMARY KEY,
         title TEXT NOT NULL,
+        custom_title INTEGER NOT NULL DEFAULT 0,
+        derived_title TEXT,
         status TEXT NOT NULL,
         is_default INTEGER NOT NULL DEFAULT 0,
         archived INTEGER NOT NULL DEFAULT 0,
@@ -799,6 +803,8 @@ export class ReferenceStore {
       ["capabilities_json", "ALTER TABLE sessions ADD COLUMN capabilities_json TEXT"],
       ["commands_json", "ALTER TABLE sessions ADD COLUMN commands_json TEXT"],
       ["options_json", "ALTER TABLE sessions ADD COLUMN options_json TEXT"],
+      ["custom_title", "ALTER TABLE sessions ADD COLUMN custom_title INTEGER NOT NULL DEFAULT 0"],
+      ["derived_title", "ALTER TABLE sessions ADD COLUMN derived_title TEXT"],
     ];
     for (const [col, sql] of migrations) {
       if (!existingCols.has(col)) {
@@ -999,12 +1005,17 @@ export class ReferenceStore {
       session.capabilities !== undefined ? JSON.stringify(session.capabilities) : null;
     const commandsJson = session.commands !== undefined ? JSON.stringify(session.commands) : null;
     const optionsJson = session.options !== undefined ? JSON.stringify(session.options) : null;
+    const customTitleParam =
+      session.custom_title === undefined ? null : session.custom_title ? 1 : 0;
+    const derivedTitleParam = session.derived_title ?? null;
 
     if (existing !== null) {
       this.db
         .query(
           `UPDATE sessions
-           SET title = ?, status = ?, is_default = ?, archived = ?, archived_at = ?,
+           SET title = ?, custom_title = COALESCE(?, custom_title),
+               derived_title = COALESCE(?, derived_title),
+               status = ?, is_default = ?, archived = ?, archived_at = ?,
                agent_json = ?, context_json = ?, capabilities_json = ?, commands_json = ?,
                options_json = COALESCE(?, options_json), epoch = ?,
                last_seq = ?, read_seq = ?, updated_at = ?
@@ -1012,6 +1023,8 @@ export class ReferenceStore {
         )
         .run(
           session.title,
+          customTitleParam,
+          derivedTitleParam,
           session.status,
           session.is_default ? 1 : 0,
           archived,
@@ -1037,14 +1050,16 @@ export class ReferenceStore {
     this.db
       .query(
         `INSERT INTO sessions (
-           id, title, status, is_default, archived, archived_at,
+           id, title, custom_title, derived_title, status, is_default, archived, archived_at,
            agent_json, context_json, capabilities_json, commands_json, options_json,
            epoch, last_seq, read_seq, updated_at, created_order
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         session.id,
         session.title,
+        session.custom_title === true ? 1 : 0,
+        session.derived_title ?? session.title,
         session.status,
         session.is_default ? 1 : 0,
         archived,
@@ -1062,10 +1077,18 @@ export class ReferenceStore {
       );
   }
 
+  getSessionDerivedTitle(sessionId: string): string | null {
+    const row = this.db.query("SELECT derived_title FROM sessions WHERE id = ?").get(sessionId) as {
+      derived_title: string | null;
+    } | null;
+    const trimmed = row?.derived_title?.trim();
+    return trimmed && trimmed.length > 0 ? trimmed : null;
+  }
+
   listSessions(): StoredSessionRow[] {
     const rows = this.db
       .query(
-        `SELECT id, title, status, is_default, archived, archived_at,
+        `SELECT id, title, custom_title, derived_title, status, is_default, archived, archived_at,
                 agent_json, context_json, capabilities_json, commands_json, options_json,
                 epoch, last_seq, read_seq, updated_at
          FROM sessions
@@ -1074,6 +1097,8 @@ export class ReferenceStore {
       .all() as Array<{
       id: string;
       title: string;
+      custom_title: number;
+      derived_title: string | null;
       status: SessionStatus;
       is_default: number;
       archived: number;
@@ -1092,6 +1117,8 @@ export class ReferenceStore {
     return rows.map((row) => ({
       id: row.id,
       title: row.title,
+      custom_title: row.custom_title === 1,
+      derived_title: row.derived_title ?? undefined,
       status: row.status,
       is_default: row.is_default === 1,
       archived: row.archived === 1,

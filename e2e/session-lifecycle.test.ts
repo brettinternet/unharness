@@ -145,6 +145,47 @@ describe("E2E: session lifecycle, multi-agent metadata/overrides, keyboard-only,
             { timeout: 10000 },
           );
 
+          // Reset custom title via context menu -> restores derived default title
+          const customTitledRow = sidebar
+            .locator('[data-testid="session-row"]')
+            .filter({ hasText: "Lifecycle Renamed" })
+            .first();
+          await customTitledRow.locator("button").first().click({ button: "right" });
+          await customTitledRow.locator('[data-testid="session-action-reset-title"]').click();
+          await page.waitForFunction(
+            () => document.querySelector("header h1")?.textContent === "Pi · homelab",
+            { timeout: 5000 },
+          );
+
+          // Rename via header title, then clear to reset back to derived title, then rename again for archive checks
+          await page.locator('[data-testid="header-title-button"]').click();
+          const headerInput = page.locator('[data-testid="header-title-input"]');
+          await headerInput.waitFor({ state: "visible", timeout: 5000 });
+          await headerInput.fill("Header Custom");
+          await headerInput.press("Enter");
+          await page.waitForFunction(
+            () => document.querySelector("header h1")?.textContent === "Header Custom",
+            { timeout: 5000 },
+          );
+
+          await page.locator('[data-testid="header-title-button"]').click();
+          await headerInput.waitFor({ state: "visible", timeout: 5000 });
+          await headerInput.fill("");
+          await headerInput.press("Enter");
+          await page.waitForFunction(
+            () => document.querySelector("header h1")?.textContent === "Pi · homelab",
+            { timeout: 5000 },
+          );
+
+          await page.locator('[data-testid="header-title-button"]').click();
+          await headerInput.waitFor({ state: "visible", timeout: 5000 });
+          await headerInput.fill("Lifecycle Renamed");
+          await headerInput.press("Enter");
+          await page.waitForFunction(
+            () => document.querySelector("header h1")?.textContent === "Lifecycle Renamed",
+            { timeout: 5000 },
+          );
+
           // Archive via context menu -> Undo notice restores it
           const renamedRow = sidebar
             .locator('[data-testid="session-row"]')
@@ -486,7 +527,7 @@ describe("E2E: session lifecycle, multi-agent metadata/overrides, keyboard-only,
             { timeout: 5000 },
           );
 
-          // Archive using keyboard only (ArrowDown -> Pin -> ArrowDown -> Archive -> Enter)
+          // Archive using keyboard only (ArrowDown -> Reset title -> ArrowDown -> Pin -> ArrowDown -> Archive -> Enter)
           const renamedRow = sidebar
             .locator('[data-testid="session-row"]')
             .filter({ hasText: "Keyboard Renamed" })
@@ -496,6 +537,7 @@ describe("E2E: session lifecycle, multi-agent metadata/overrides, keyboard-only,
           await renamedRow
             .locator('[data-testid="session-row-menu"]')
             .waitFor({ state: "visible", timeout: 5000 });
+          await page.keyboard.press("ArrowDown");
           await page.keyboard.press("ArrowDown");
           await page.keyboard.press("ArrowDown");
           await page.keyboard.press("Enter");
@@ -515,7 +557,8 @@ describe("E2E: session lifecycle, multi-agent metadata/overrides, keyboard-only,
           await archivedRow
             .locator('[data-testid="session-row-menu"]')
             .waitFor({ state: "visible", timeout: 5000 });
-          await page.keyboard.press("ArrowDown"); // Rename -> Restore
+          await page.keyboard.press("ArrowDown"); // Rename -> Reset title
+          await page.keyboard.press("ArrowDown"); // Reset title -> Restore
           await page.keyboard.press("Enter");
           await toggle.waitFor({ state: "detached", timeout: 5000 });
         },

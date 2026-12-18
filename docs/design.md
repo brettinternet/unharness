@@ -69,7 +69,9 @@ Mobile                               Desktop (>1 session + artifact open)
   desktop, long-press on touch, or the row's keyboard-focusable `⋯` trigger, which stays collapsed
   until hover or focus on desktop so titles use the full row width) for client-local Pin/Unpin, plus
   in-place rename and archive with an Undo notice when `rename_session` or `archive_session` is
-  advertised, and tapping the active session title in the header also renames it in place; archived
+  advertised, and tapping the active session title in the header also renames it in place (clearing
+  a custom title or choosing **Reset title** in the session menu restores the backend's derived
+  title); archived
   sessions move into a folded `Archived` group at the end of the list, stay reachable via `Cmd+K`
   and deep links as read-only threads with a one-tap Restore bar, and never count toward unread or
   Needs You badges. `Cmd+K` opens the command palette in both single-session and multi-session modes

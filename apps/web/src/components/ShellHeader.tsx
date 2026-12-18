@@ -14,7 +14,8 @@ export interface ShellHeaderProps {
   artifactIndexOpen: boolean;
   searchOpen: boolean;
   canRename?: boolean;
-  onRename?: (nextTitle: string) => void | Promise<void>;
+  hasCustomTitle?: boolean;
+  onRename?: (nextTitle: string | null) => void | Promise<void>;
   onNavClick: () => void;
   onToggleArtifactIndex: () => void;
   onToggleSearch: () => void;
@@ -32,6 +33,7 @@ export const ShellHeader = memo(function ShellHeader({
   artifactIndexOpen,
   searchOpen,
   canRename = false,
+  hasCustomTitle = false,
   onRename,
   onNavClick,
   onToggleArtifactIndex,
@@ -86,12 +88,14 @@ export const ShellHeader = memo(function ShellHeader({
     doneRef.current = true;
     setEditing(false);
     const trimmed = draftTitle.trim();
-    if (trimmed.length > 0 && trimmed !== headerTitle) {
+    if (trimmed.length === 0 && hasCustomTitle) {
+      void onRename?.(null);
+    } else if (trimmed.length > 0 && trimmed !== headerTitle) {
       void onRename?.(trimmed);
     } else {
       setDraftTitle(headerTitle);
     }
-  }, [draftTitle, headerTitle, onRename]);
+  }, [draftTitle, hasCustomTitle, headerTitle, onRename]);
 
   return (
     <header className="sticky top-0 z-10 h-12 shrink-0 touch-none border-b border-[var(--border-subtle)] bg-[var(--surface-canvas)]">

@@ -332,6 +332,7 @@ export async function startBridgeServer(
     const log = hub.createSession({
       id: stored.id,
       title: stored.title,
+      customTitle: stored.custom_title === true,
       status: "idle",
       archived: stored.archived,
       archivedAt: stored.archived_at ?? undefined,
@@ -390,6 +391,7 @@ export async function startBridgeServer(
     store.saveSession({
       ...existing,
       title: summary.title,
+      custom_title: summary.custom_title === true,
       status: summary.status,
       archived: summary.archived === true,
       archived_at: summary.archived_at ?? null,
@@ -708,8 +710,17 @@ export async function startBridgeServer(
         }
 
         case "title.updated": {
-          log.updateMetadata({ title: ev.title });
-          persistSessionRow(sessionId);
+          const existingRow = store.getSession(sessionId);
+          if (existingRow !== null) {
+            store.saveSession({
+              ...existingRow,
+              derived_title: ev.title,
+            });
+          }
+          if (log.getSummary().custom_title !== true) {
+            log.updateMetadata({ title: ev.title });
+            persistSessionRow(sessionId);
+          }
           break;
         }
 
@@ -993,6 +1004,8 @@ export async function startBridgeServer(
           const row: StoredBridgeSession = {
             id: sessionId,
             title: summary.title,
+            custom_title: false,
+            derived_title: title,
             status: summary.status,
             archived: false,
             archived_at: null,
@@ -1368,10 +1381,10 @@ export async function startBridgeServer(
               throw new Error(`Adapter "${selectedAgentCfg.id}" not registered`);
             }
             const sessionId = `sess_${randomBase64Url(10)}`;
-            const title =
-              reqData.title !== undefined && reqData.title.trim().length > 0
-                ? reqData.title.trim()
-                : `${selectedAgentCfg.label} · ${selectedRoot.label}`;
+            const defaultTitle = `${selectedAgentCfg.label} · ${selectedRoot.label}`;
+            const customTitleInput = reqData.title?.trim() ?? "";
+            const hasCustomTitle = customTitleInput.length > 0;
+            const title = hasCustomTitle ? customTitleInput : defaultTitle;
 
             const adapterSession = await adapter.startSession({
               sessionId,
@@ -1383,6 +1396,7 @@ export async function startBridgeServer(
             const log = hub.createSession({
               id: sessionId,
               title,
+              customTitle: hasCustomTitle,
               status: "idle",
               agent: { id: selectedAgentCfg.id, label: selectedAgentCfg.label },
               context: defaultContextEntries(selectedRoot),
@@ -1396,6 +1410,8 @@ export async function startBridgeServer(
             store.saveSession({
               id: sessionId,
               title: summary.title,
+              custom_title: hasCustomTitle,
+              derived_title: defaultTitle,
               status: summary.status,
               archived: false,
               archived_at: null,
@@ -1496,20 +1512,42 @@ export async function startBridgeServer(
             corsHeaders,
           );
         }
-        const trimmedTitle = parsed.data.title.trim();
-        if (trimmedTitle.length === 0) {
-          return problemResponse(
-            400,
-            "invalid_request",
-            { title: "Invalid Title", detail: "Session title must not be empty" },
-            corsHeaders,
-          );
+        let nextTitle: string;
+        let nextCustomTitle: boolean;
+        if (parsed.data.title === null) {
+          const existingRow = store.getSession(sessionId);
+          const rootLabel =
+            config.roots.find((r) => r.id === existingRow?.root_id)?.label ?? existingRow?.root_id;
+          const fallbackTitle =
+            existingRow !== null
+              ? rootLabel
+                ? `${existingRow.agent.label} · ${rootLabel}`
+                : existingRow.agent.label
+              : "Session";
+          const derived = existingRow?.derived_title?.trim();
+          nextTitle = derived && derived.length > 0 ? derived : fallbackTitle;
+          nextCustomTitle = false;
+        } else {
+          const trimmedTitle = parsed.data.title.trim();
+          if (trimmedTitle.length === 0) {
+            return problemResponse(
+              400,
+              "invalid_request",
+              { title: "Invalid Title", detail: "Session title must not be empty" },
+              corsHeaders,
+            );
+          }
+          nextTitle = trimmedTitle;
+          nextCustomTitle = true;
         }
         const live = liveSessions.get(sessionId);
         if (live !== undefined) {
-          await live.adapterSession.setTitle?.(trimmedTitle);
+          await live.adapterSession.setTitle?.(nextTitle);
         }
-        const summary = log.updateMetadata({ title: trimmedTitle });
+        const summary = log.updateMetadata({
+          title: nextTitle,
+          customTitle: nextCustomTitle,
+        });
         persistSessionRow(sessionId);
         return jsonResponse({ session: summary }, 200, corsHeaders);
       }

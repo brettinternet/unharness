@@ -426,7 +426,7 @@
     "/sessions/{id}": {
       "patch": {
         "operationId": "updateSession",
-        "summary": "Rename a session (requires rename_session capability and send scope)",
+        "summary": "Rename a session or reset a custom title to null (requires rename_session capability and send scope)",
         "parameters": [
           {
             "name": "id",
@@ -5760,6 +5760,9 @@
           "title": {
             "type": "string"
           },
+          "custom_title": {
+            "type": "boolean"
+          },
           "status": {
             "type": "string",
             "enum": [
@@ -6067,6 +6070,9 @@
                 },
                 "title": {
                   "type": "string"
+                },
+                "custom_title": {
+                  "type": "boolean"
                 },
                 "status": {
                   "type": "string",
@@ -6427,6 +6433,9 @@
               "title": {
                 "type": "string"
               },
+              "custom_title": {
+                "type": "boolean"
+              },
               "status": {
                 "type": "string",
                 "enum": [
@@ -6730,9 +6739,16 @@
         "type": "object",
         "properties": {
           "title": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 200
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -6752,6 +6768,9 @@
               },
               "title": {
                 "type": "string"
+              },
+              "custom_title": {
+                "type": "boolean"
               },
               "status": {
                 "type": "string",
@@ -7064,6 +7083,9 @@
               },
               "title": {
                 "type": "string"
+              },
+              "custom_title": {
+                "type": "boolean"
               },
               "status": {
                 "type": "string",
@@ -14337,6 +14359,9 @@
               "title": {
                 "type": "string"
               },
+              "custom_title": {
+                "type": "boolean"
+              },
               "status": {
                 "type": "string",
                 "enum": [
@@ -16318,6 +16343,9 @@
           "title": {
             "type": "string"
           },
+          "custom_title": {
+            "type": "boolean"
+          },
           "status": {
             "type": "string",
             "enum": [
@@ -16625,6 +16653,9 @@
                 },
                 "title": {
                   "type": "string"
+                },
+                "custom_title": {
+                  "type": "boolean"
                 },
                 "status": {
                   "type": "string",

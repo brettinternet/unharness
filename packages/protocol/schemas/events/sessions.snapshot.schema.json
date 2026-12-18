@@ -16,6 +16,9 @@
           "title": {
             "type": "string"
           },
+          "custom_title": {
+            "type": "boolean"
+          },
           "status": {
             "type": "string",
             "enum": [

@@ -307,8 +307,67 @@ export async function runSessionLifecycleChecks(ctx: ConformanceContext): Promis
           "session.updated from rename must be non-durable (no SSE id)",
         );
 
-        // Restore original title if we renamed the pre-existing session
-        if (createdSessionId === null) {
+        // Reset custom title with {"title": null} -> restores derived/default title with custom_title !== true
+        const resetBackendStart = backendStream.frames.length;
+        const resetSessionStart = sessionStream.frames.length;
+        const resetRes = await fetch(ctx.apiUrl(`/sessions/${encoded}`), {
+          method: "PATCH",
+          headers: ctx.bearerHeaders({ "Content-Type": "application/json" }),
+          body: JSON.stringify({ title: null }),
+        });
+        assert(
+          resetRes.status === 200,
+          `PATCH /sessions/:id {title:null} returned HTTP ${resetRes.status}`,
+        );
+        const reset = UpdateSessionResponseSchema.parse(await resetRes.json());
+        assert(
+          reset.session.title.trim().length > 0,
+          "PATCH {title:null} must return a non-empty restored title",
+        );
+        assert(reset.session.custom_title !== true, "PATCH {title:null} must clear custom_title");
+        assert(
+          reset.session.last_seq === beforeLastSeq,
+          `PATCH /sessions/:id {title:null} must not allocate a durable seq (before=${beforeLastSeq}, after=${reset.session.last_seq})`,
+        );
+
+        await backendStream.waitFor((f) => {
+          if (
+            backendStream.frames.indexOf(f) < resetBackendStart ||
+            f.event !== "session.updated"
+          ) {
+            return false;
+          }
+          const parsed = SessionSummarySchema.safeParse(parseFrameJson(f));
+          return (
+            parsed.success &&
+            parsed.data.id === targetSessionId &&
+            parsed.data.title === reset.session.title &&
+            parsed.data.custom_title !== true
+          );
+        }, "reset title backend session.updated");
+
+        const resetUpdateFrame = await sessionStream.waitFor((f) => {
+          if (
+            sessionStream.frames.indexOf(f) < resetSessionStart ||
+            f.event !== "session.updated"
+          ) {
+            return false;
+          }
+          const parsed = SessionSummarySchema.safeParse(parseFrameJson(f));
+          return (
+            parsed.success &&
+            parsed.data.id === targetSessionId &&
+            parsed.data.title === reset.session.title &&
+            parsed.data.custom_title !== true
+          );
+        }, "reset title session stream session.updated");
+        assert(
+          resetUpdateFrame.id === undefined,
+          "session.updated from title reset must be non-durable (no SSE id)",
+        );
+
+        // Restore original title if we renamed a pre-existing session with a custom title
+        if (createdSessionId === null && beforeSummary.custom_title === true) {
           await fetch(ctx.apiUrl(`/sessions/${encoded}`), {
             method: "PATCH",
             headers: ctx.bearerHeaders({ "Content-Type": "application/json" }),
@@ -316,7 +375,7 @@ export async function runSessionLifecycleChecks(ctx: ConformanceContext): Promis
           });
         }
 
-        return `Renamed ${targetSessionId} with non-durable session.updated on both streams`;
+        return `Renamed and reset ${targetSessionId} with non-durable session.updated on both streams`;
       } finally {
         backendStream.close();
         sessionStream.close();

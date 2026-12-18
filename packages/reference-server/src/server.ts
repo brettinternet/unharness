@@ -588,6 +588,7 @@ export async function startReferenceServer(
         const log = hub.createSession({
           id: row.id,
           title: row.title,
+          customTitle: row.custom_title === true,
           default: row.is_default,
           archived: row.archived,
           archivedAt: row.archived_at ?? undefined,
@@ -1088,7 +1089,9 @@ export async function startReferenceServer(
                 : selectedContextLabel
                   ? selectedContextLabel
                   : "New Session";
-          const title = req.title?.trim() || defaultTitle;
+          const customTitleInput = req.title?.trim() ?? "";
+          const hasCustomTitle = customTitleInput.length > 0;
+          const title = hasCustomTitle ? customTitleInput : defaultTitle;
           const profile =
             selectedAgent && selectedAgent.id in MULTI_AGENT_PROFILES
               ? MULTI_AGENT_PROFILES[selectedAgent.id as keyof typeof MULTI_AGENT_PROFILES]
@@ -1101,6 +1104,7 @@ export async function startReferenceServer(
           const log = hub.createSession({
             id: sessionId,
             title,
+            customTitle: hasCustomTitle,
             agent: selectedAgent,
             context: selectedContextEntries,
             capabilities: profile?.capabilities,
@@ -1111,6 +1115,8 @@ export async function startReferenceServer(
           store.saveSession({
             id: summary.id,
             title: summary.title,
+            custom_title: summary.custom_title === true,
+            derived_title: defaultTitle,
             status: summary.status,
             is_default: summary.default === true,
             archived: summary.archived === true,
@@ -1191,16 +1197,32 @@ export async function startReferenceServer(
           detail: parsed.error.message,
         });
       }
-      const trimmedTitle = parsed.data.title.trim();
-      if (trimmedTitle.length === 0 || trimmedTitle.length > 200) {
-        return problemResponse(400, "invalid_request", {
-          detail: "Session title must be 1–200 non-whitespace characters",
-        });
+      let nextTitle: string;
+      let nextCustomTitle: boolean;
+      if (parsed.data.title === null) {
+        const current = session.getSummary();
+        nextTitle =
+          store.getSessionDerivedTitle(sessionId) ??
+          (current.agent?.label ? current.agent.label : "New Session");
+        nextCustomTitle = false;
+      } else {
+        const trimmedTitle = parsed.data.title.trim();
+        if (trimmedTitle.length === 0 || trimmedTitle.length > 200) {
+          return problemResponse(400, "invalid_request", {
+            detail: "Session title must be 1–200 non-whitespace characters",
+          });
+        }
+        nextTitle = trimmedTitle;
+        nextCustomTitle = true;
       }
-      const summary = session.updateMetadata({ title: trimmedTitle });
+      const summary = session.updateMetadata({
+        title: nextTitle,
+        customTitle: nextCustomTitle,
+      });
       store.saveSession({
         id: summary.id,
         title: summary.title,
+        custom_title: summary.custom_title === true,
         status: summary.status,
         is_default: summary.default === true,
         archived: summary.archived === true,

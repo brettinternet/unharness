@@ -50,7 +50,7 @@ interface SessionListProps {
   canArchiveSession?: (session: SessionSummary, backendId?: string) => boolean;
   onRenameSession?: (
     sessionId: string,
-    nextTitle: string,
+    nextTitle: string | null,
     backendId?: string,
   ) => void | Promise<void>;
   onArchiveSession?: (sessionId: string, backendId?: string) => void | Promise<void>;
@@ -82,7 +82,7 @@ const SessionRow = memo(function SessionRow({
   canRestore: boolean;
   onRenameSession?: (
     sessionId: string,
-    nextTitle: string,
+    nextTitle: string | null,
     backendId?: string,
   ) => void | Promise<void>;
   onArchiveSession?: (sessionId: string, backendId?: string) => void | Promise<void>;
@@ -180,7 +180,9 @@ const SessionRow = memo(function SessionRow({
     renameDoneRef.current = true;
     const trimmed = draftTitle.trim();
     setRenaming(false);
-    if (trimmed.length > 0 && trimmed !== session.title && onRenameSession) {
+    if (trimmed.length === 0 && session.custom_title === true && onRenameSession) {
+      void onRenameSession(session.id, null, item.backendId);
+    } else if (trimmed.length > 0 && trimmed !== session.title && onRenameSession) {
       void onRenameSession(session.id, trimmed, item.backendId);
     }
     queueMicrotask(() => {
@@ -397,6 +399,20 @@ const SessionRow = memo(function SessionRow({
               className="touch-target flex w-full items-center rounded-lg px-3 text-left text-sm text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] focus-visible:bg-[var(--surface-subtle)]"
             >
               Rename
+            </button>
+          ) : null}
+          {canRename && session.custom_title === true ? (
+            <button
+              type="button"
+              role="menuitem"
+              data-testid="session-action-reset-title"
+              onClick={() => {
+                setMenuOpen(false);
+                void onRenameSession?.(session.id, null, item.backendId);
+              }}
+              className="touch-target flex w-full items-center rounded-lg px-3 text-left text-sm text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] focus-visible:bg-[var(--surface-subtle)]"
+            >
+              Reset title
             </button>
           ) : null}
           {canPin ? (

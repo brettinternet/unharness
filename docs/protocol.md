@@ -543,9 +543,12 @@ corresponding capability is absent or `false`.
   option values when declared in `create_session.options`). Returns `201` with `{"session": ...}`
   and broadcasts `session.updated` on `GET /events`. Invalid `agent_id`, `context_id`, or `options`
   return `400 invalid_request`.
-- **Rename (`PATCH /sessions/:id`):** Accepts `{"title": "..."}` (1–200 characters), returns `200`
-  with `{"session": ...}`, and broadcasts non-durable `session.updated` on both `GET /events` and
-  `GET /sessions/:id/events`. Never allocates a durable `seq`.
+- **Rename (`PATCH /sessions/:id`):** Accepts `{"title": "..."}` (1–200 non-whitespace characters)
+  to set a custom title, or `{"title": null}` to clear a custom title and restore the backend's
+  derived or default title. Returns `200` with `{"session": ...}` (with optional
+  `custom_title: true` when a user-set custom title is active) and broadcasts non-durable
+  `session.updated` on both `GET /events` and `GET /sessions/:id/events`. Never allocates a durable
+  `seq`.
 - **Archive (`POST /sessions/:id/archive`):** Idempotent. Stops any active run (closing the agent
   process in a bridge), withdraws all pending approvals (`approval.resolved` with
   `status: "withdrawn"`) and open questions (`question.resolved` with `status: "withdrawn"`), sets

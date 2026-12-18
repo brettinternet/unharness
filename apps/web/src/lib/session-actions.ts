@@ -271,7 +271,7 @@ export async function createSession(
 export async function renameSession(
   origin: string,
   sessionId: string,
-  title: string,
+  title: string | null,
   fetchFn: FetchLike = fetch,
   auth?: UspAuth,
 ): Promise<UpdateSessionResponse> {
