@@ -42,6 +42,10 @@ export type LiveProviderAction =
 
 export type LiveProviderEvent =
   | {
+      type: "user_speech_committed";
+      turnId: string;
+    }
+  | {
       type: "input_transcript";
       text: string;
       finalized: boolean;
@@ -78,9 +82,16 @@ export type LiveProviderEvent =
       reason?: string;
     };
 
+export interface LiveProviderActionResultInput {
+  callId: string;
+  output: string;
+  speak?: boolean;
+}
+
 export interface LiveProviderSession {
   onEvent(listener: (event: LiveProviderEvent) => void): () => void;
   appendContext(input: AppendLiveContextInput): Promise<void> | void;
+  sendActionResult?(input: LiveProviderActionResultInput): Promise<void> | void;
   mute?(muted: boolean): Promise<void> | void;
   flush?(): Promise<void> | void;
   close(reason?: string): Promise<void> | void;

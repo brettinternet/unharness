@@ -3,6 +3,7 @@ import { resamplePcm16Mono } from "../audio-relay";
 import type {
   AppendLiveContextInput,
   LiveAudioSink,
+  LiveProviderActionResultInput,
   LiveProviderEvent,
   LiveProviderSession,
   LiveVoiceProvider,
@@ -34,6 +35,10 @@ export interface RealtimeWebSocketProviderOptions {
   inputSampleRate?: number;
   /** Optional `input_audio_transcription` config sent in `session.update` (default `{ model: "whisper-1" }`; pass `null` to omit for self-hosted servers without Whisper). */
   inputAudioTranscription?: { model: string } | null;
+  /** Optional `audio.input.noise_reduction` config sent in `session.update` (e.g. `{ type: "near_field" }` for phones/headsets). */
+  noiseReduction?: { type: "near_field" | "far_field" } | null;
+  /** Optional `audio.input.turn_detection` config sent in `session.update` (e.g. `{ type: "semantic_vad", eagerness: "auto" }`). */
+  turnDetection?: Record<string, unknown> | null;
   /** Optional extra WebSocket handshake headers. */
   headers?: Record<string, string>;
   createWebSocket?: AdapterWebSocketFactory;
@@ -43,11 +48,15 @@ const REALTIME_ACTION_TOOLS = [
   {
     type: "function",
     name: "delegate",
-    description: "Delegate a task to the durable background agent.",
+    description:
+      "Hand off any real task, memory/preference/rule update, reminder, lookup, or tool work to the durable personal assistant. Call this whenever the user asks to remember something, update preferences, check messages/email/Slack/calendar/files, or take any durable action.",
     parameters: {
       type: "object",
       properties: {
-        task: { type: "string" },
+        task: {
+          type: "string",
+          description: "Complete, self-contained instruction for the durable assistant.",
+        },
         mode: { type: "string", enum: ["auto", "steer", "follow_up"] },
       },
       required: ["task"],
@@ -107,6 +116,8 @@ class RealtimeWsSession implements LiveProviderSession {
   private readonly listeners = new Set<(event: LiveProviderEvent) => void>();
   private readonly audioQueue: Uint8Array[] = [];
   private readonly audioWaiters: Array<(result: IteratorResult<Uint8Array>) => void> = [];
+  private readonly partialInputTranscripts = new Map<string, string>();
+  private readonly partialOutputTranscripts = new Map<string, string>();
   private closed = false;
   private muted = false;
   private turnCounter = 0;
@@ -180,6 +191,25 @@ class RealtimeWsSession implements LiveProviderSession {
             : {}),
         }),
       );
+    }
+  }
+
+  sendActionResult(input: LiveProviderActionResultInput): void {
+    if (this.closed) {
+      return;
+    }
+    this.ws.send(
+      JSON.stringify({
+        type: "conversation.item.create",
+        item: {
+          type: "function_call_output",
+          call_id: input.callId,
+          output: input.output,
+        },
+      }),
+    );
+    if (input.speak !== false) {
+      this.ws.send(JSON.stringify({ type: "response.create" }));
     }
   }
 
@@ -301,13 +331,34 @@ class RealtimeWsSession implements LiveProviderSession {
         }
         break;
       }
+      case "input_audio_buffer.committed": {
+        if (typeof payload.item_id === "string" && payload.item_id.length > 0) {
+          if (!this.partialInputTranscripts.has(payload.item_id)) {
+            this.partialInputTranscripts.set(payload.item_id, "");
+          }
+          // Signal committed user speech immediately so tool calls emitted before async
+          // transcription finishes are recognized as genuine user turns, and reserve the
+          // user's chronological transcript slot before the assistant starts replying.
+          this.emit({ type: "user_speech_committed", turnId: payload.item_id });
+          this.emit({
+            type: "input_transcript",
+            text: "",
+            finalized: false,
+            turnId: payload.item_id,
+          });
+        }
+        break;
+      }
       case "conversation.item.input_audio_transcription.delta": {
         if (typeof payload.delta === "string") {
-          this.emit({ type: "input_transcript", text: payload.delta, finalized: false, turnId });
+          const nextText = (this.partialInputTranscripts.get(turnId) ?? "") + payload.delta;
+          this.partialInputTranscripts.set(turnId, nextText);
+          this.emit({ type: "input_transcript", text: nextText, finalized: false, turnId });
         }
         break;
       }
       case "conversation.item.input_audio_transcription.completed": {
+        this.partialInputTranscripts.delete(turnId);
         if (typeof payload.transcript === "string") {
           this.emit({
             type: "input_transcript",
@@ -323,7 +374,9 @@ class RealtimeWsSession implements LiveProviderSession {
       case "response.text.delta":
       case "response.output_text.delta": {
         if (typeof payload.delta === "string") {
-          this.emit({ type: "output_transcript", text: payload.delta, finalized: false, turnId });
+          const nextText = (this.partialOutputTranscripts.get(turnId) ?? "") + payload.delta;
+          this.partialOutputTranscripts.set(turnId, nextText);
+          this.emit({ type: "output_transcript", text: nextText, finalized: false, turnId });
         }
         break;
       }
@@ -331,6 +384,7 @@ class RealtimeWsSession implements LiveProviderSession {
       case "response.output_audio_transcript.done":
       case "response.text.done":
       case "response.output_text.done": {
+        this.partialOutputTranscripts.delete(turnId);
         const text =
           typeof payload.transcript === "string"
             ? payload.transcript
@@ -366,6 +420,7 @@ class RealtimeWsSession implements LiveProviderSession {
         break;
       }
       case "response.done": {
+        this.partialOutputTranscripts.delete(turnId);
         this.emit({ type: "turn_done", turnId });
         break;
       }
@@ -418,6 +473,8 @@ export class RealtimeWebSocketProvider implements LiveVoiceProvider {
   private readonly sampleRate: number;
   private readonly inputSampleRate: number;
   private readonly inputAudioTranscription: { model: string } | null;
+  private readonly noiseReduction: { type: "near_field" | "far_field" } | null;
+  private readonly turnDetection: Record<string, unknown> | null;
   private readonly headers: Record<string, string>;
   private readonly createWebSocket: AdapterWebSocketFactory;
   private callCounter = 0;
@@ -432,6 +489,8 @@ export class RealtimeWebSocketProvider implements LiveVoiceProvider {
       options.inputAudioTranscription === undefined
         ? { model: "whisper-1" }
         : options.inputAudioTranscription;
+    this.noiseReduction = options.noiseReduction ?? null;
+    this.turnDetection = options.turnDetection ?? null;
     this.headers = { ...options.headers };
     this.createWebSocket = options.createWebSocket ?? defaultCreateWebSocket;
   }
@@ -465,6 +524,8 @@ export class RealtimeWebSocketProvider implements LiveVoiceProvider {
               ...(this.inputAudioTranscription !== null
                 ? { transcription: this.inputAudioTranscription }
                 : {}),
+              ...(this.noiseReduction !== null ? { noise_reduction: this.noiseReduction } : {}),
+              ...(this.turnDetection !== null ? { turn_detection: this.turnDetection } : {}),
             },
             output: {
               format: { type: "audio/pcm", rate: this.sampleRate },

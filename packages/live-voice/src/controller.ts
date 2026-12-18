@@ -252,6 +252,9 @@ export class LiveCallController {
 
   private readonly recentUtterances: LiveUtteranceRecord[] = [];
   private readonly fullTranscript: LiveUtteranceRecord[] = [];
+  private readonly utteranceOrder = new Map<string, number>();
+  private readonly entryOrder = new WeakMap<LiveUtteranceRecord, number>();
+  private nextUtteranceOrder = 0;
   private readonly missedUpdates: string[] = [];
   private readonly stagedContext: StagedLiveContextItem[] = [];
   private readonly artifacts = new Map<string, ArtifactMetadata>();
@@ -296,10 +299,14 @@ export class LiveCallController {
     this.lastMeteredAtMs = this.startedAtMs;
 
     if (options.initialMemory !== undefined) {
+      for (const item of options.initialMemory.fullTranscript) {
+        const order = this.reserveUtteranceOrder(item.role, item.turnId);
+        this.entryOrder.set(item, order);
+        this.fullTranscript.push(item);
+      }
       this.recentUtterances.push(
         ...options.initialMemory.recentUtterances.slice(-this.maxRecentUtterances),
       );
-      this.fullTranscript.push(...options.initialMemory.fullTranscript);
       this.missedUpdates.push(...options.initialMemory.missedUpdates);
       this.stagedContext.push(...options.initialMemory.stagedContext);
     }
@@ -581,9 +588,20 @@ export class LiveCallController {
     }
 
     switch (event.type) {
+      case "user_speech_committed": {
+        this.clearDisconnectWatchdog();
+        this.resetIdleWatchdog();
+        this.userSpeechTurnOpen = true;
+        this.lastUserTurnId = event.turnId;
+        this.lastUserTranscript = "";
+        this.reserveUtteranceOrder("user", event.turnId);
+        break;
+      }
+
       case "input_transcript": {
         this.clearDisconnectWatchdog();
         this.resetIdleWatchdog();
+        this.reserveUtteranceOrder("user", event.turnId);
         this.events.onTranscript?.({
           call_id: this.callId,
           role: "user",
@@ -605,6 +623,7 @@ export class LiveCallController {
       case "output_transcript": {
         this.clearDisconnectWatchdog();
         this.resetIdleWatchdog();
+        this.reserveUtteranceOrder("assistant", event.turnId);
         this.events.onTranscript?.({
           call_id: this.callId,
           role: "assistant",
@@ -641,7 +660,7 @@ export class LiveCallController {
       }
 
       case "action": {
-        await this.handleProviderAction(event.action, event.turnId);
+        await this.handleProviderAction(event.action, event.turnId, event.callId);
         break;
       }
 
@@ -659,7 +678,30 @@ export class LiveCallController {
     }
   }
 
-  private async handleProviderAction(action: LiveProviderAction, turnId: string): Promise<void> {
+  private async sendActionFeedback(
+    callId: string | undefined,
+    payload: Record<string, unknown>,
+    fallbackText: string,
+  ): Promise<void> {
+    if (callId !== undefined && this.providerSession.sendActionResult !== undefined) {
+      await this.providerSession.sendActionResult({
+        callId,
+        output: JSON.stringify(payload),
+        speak: true,
+      });
+      return;
+    }
+    await this.providerSession.appendContext({
+      channel: "commentary",
+      text: fallbackText,
+    });
+  }
+
+  private async handleProviderAction(
+    action: LiveProviderAction,
+    turnId: string,
+    callId?: string,
+  ): Promise<void> {
     // 1. Content-bound approvals stay strictly screen-only.
     if (action.kind === "approve") {
       this.onActionRejected?.({
@@ -667,24 +709,21 @@ export class LiveCallController {
         turnId,
         reason: "screen_only_approval",
       });
-      await this.providerSession.appendContext({
-        channel: "commentary",
-        text: "Action rejected: approvals cannot be approved by voice. Tell the user to review and confirm the approval on screen in the Needs You dock.",
-      });
+      const msg =
+        "Action rejected: approvals cannot be approved by voice. Tell the user to review and confirm the approval on screen in the Needs You dock.";
+      await this.sendActionFeedback(callId, { ok: false, error: msg }, msg);
       return;
     }
 
-    // 2. Actions are accepted ONLY in response to a finalized user speech turn.
+    // 2. Actions are accepted ONLY in response to a user speech turn.
     if (!this.userSpeechTurnOpen) {
       this.onActionRejected?.({
         action,
         turnId,
         reason: "non_user_turn",
       });
-      await this.providerSession.appendContext({
-        channel: "commentary",
-        text: `Action "${action.kind}" rejected: actions are only accepted in response to finalized user speech, never in response to backend-injected context.`,
-      });
+      const msg = `Action "${action.kind}" rejected: actions are only accepted in response to user speech, never in response to backend-injected context.`;
+      await this.sendActionFeedback(callId, { ok: false, error: msg }, msg);
       return;
     }
 
@@ -730,6 +769,18 @@ export class LiveCallController {
         this.activeRun = true;
         this.phase = "delegating";
         this.emitStatus();
+        if (callId !== undefined && this.providerSession.sendActionResult !== undefined) {
+          await this.providerSession.sendActionResult({
+            callId,
+            output: JSON.stringify({
+              ok: true,
+              disposition: result.disposition ?? "started",
+              message:
+                "Delegated to the durable assistant. Briefly confirm you handed it off and wait for the backend result.",
+            }),
+            speak: true,
+          });
+        }
         break;
       }
 
@@ -738,10 +789,8 @@ export class LiveCallController {
         this.activeRun = false;
         this.phase = this.paused ? "paused" : "listening";
         this.emitStatus();
-        await this.providerSession.appendContext({
-          channel: "commentary",
-          text: "Current durable agent run cancellation requested.",
-        });
+        const msg = "Current durable agent run cancellation requested.";
+        await this.sendActionFeedback(callId, { ok: true, message: msg }, msg);
         break;
       }
 
@@ -749,12 +798,10 @@ export class LiveCallController {
         await this.backend.cancelSubagent(action.subagentId);
         this.activeBackgroundCount = Math.max(0, this.activeBackgroundCount - 1);
         this.emitStatus();
-        await this.providerSession.appendContext({
-          channel: "commentary",
-          text: action.subagentId
-            ? `Cancellation requested for background worker ${action.subagentId}.`
-            : "Cancellation requested for active background worker.",
-        });
+        const msg = action.subagentId
+          ? `Cancellation requested for background worker ${action.subagentId}.`
+          : "Cancellation requested for active background worker.";
+        await this.sendActionFeedback(callId, { ok: true, message: msg }, msg);
         break;
       }
 
@@ -764,10 +811,27 @@ export class LiveCallController {
           backendStatus !== undefined
             ? `Status: activeRun=${backendStatus.activeRun}, queued=${backendStatus.queuedCount}, backgroundWorkers=${backendStatus.activeSubagentCount}, pendingApprovals=${backendStatus.pendingApprovals}.`
             : `Status: activeRun=${this.activeRun}, queued=${this.queuedDelegations}, backgroundWorkers=${this.activeBackgroundCount}.`;
-        await this.deliverContextInjection({
-          channel: "speakable",
-          text: frameUntrustedVoiceContext("status.report", summary),
-        });
+        if (callId !== undefined && this.providerSession.sendActionResult !== undefined) {
+          await this.providerSession.sendActionResult({
+            callId,
+            output: JSON.stringify({
+              ok: true,
+              status: backendStatus ?? {
+                activeRun: this.activeRun,
+                queuedCount: this.queuedDelegations,
+                activeSubagentCount: this.activeBackgroundCount,
+                pendingApprovals: 0,
+              },
+              summary,
+            }),
+            speak: true,
+          });
+        } else {
+          await this.deliverContextInjection({
+            channel: "speakable",
+            text: frameUntrustedVoiceContext("status.report", summary),
+          });
+        }
         break;
       }
 
@@ -778,27 +842,49 @@ export class LiveCallController {
           ...(action.optionId !== undefined ? { optionId: action.optionId } : {}),
           callId: this.callId,
         });
-        await this.providerSession.appendContext({
-          channel: "commentary",
-          text: `Recorded user answer for question ${action.questionId}.`,
-        });
+        const msg = `Recorded user answer for question ${action.questionId}.`;
+        await this.sendActionFeedback(callId, { ok: true, message: msg }, msg);
         break;
       }
     }
   }
 
+  private reserveUtteranceOrder(role: "user" | "assistant", turnId: string): number {
+    const key = `${role}:${turnId}`;
+    const existing = this.utteranceOrder.get(key);
+    if (existing !== undefined) {
+      return existing;
+    }
+    const order = ++this.nextUtteranceOrder;
+    this.utteranceOrder.set(key, order);
+    return order;
+  }
+
   private recordUtterance(role: "user" | "assistant", text: string, turnId: string): void {
+    const order = this.reserveUtteranceOrder(role, turnId);
     const entry: LiveUtteranceRecord = {
       role,
       text,
       turnId,
       ts: new Date(this.now()).toISOString(),
     };
-    this.fullTranscript.push(entry);
-    this.recentUtterances.push(entry);
-    while (this.recentUtterances.length > this.maxRecentUtterances) {
-      this.recentUtterances.shift();
+    this.entryOrder.set(entry, order);
+
+    // Insert in chronological turn order so late-arriving async input transcriptions
+    // appear before the assistant reply they triggered.
+    let insertIdx = this.fullTranscript.length;
+    while (insertIdx > 0) {
+      const prev = this.fullTranscript[insertIdx - 1];
+      const prevOrder = prev ? (this.entryOrder.get(prev) ?? 0) : 0;
+      if (prevOrder <= order) {
+        break;
+      }
+      insertIdx -= 1;
     }
+    this.fullTranscript.splice(insertIdx, 0, entry);
+
+    this.recentUtterances.length = 0;
+    this.recentUtterances.push(...this.fullTranscript.slice(-this.maxRecentUtterances));
   }
 
   private buildTranscriptMarkdown(
