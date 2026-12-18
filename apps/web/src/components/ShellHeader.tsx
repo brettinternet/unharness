@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import type { ConnectionState } from "../state/store";
-import { LayersIcon, MenuIcon, SearchIcon, SidebarIcon, WaveformIcon } from "./Icons";
+import { LayersIcon, MenuIcon, SearchIcon, SidebarIcon } from "./Icons";
 
 export interface ShellHeaderProps {
   sessionKey?: string;
@@ -15,10 +15,6 @@ export interface ShellHeaderProps {
   searchOpen: boolean;
   canRename?: boolean;
   onRename?: (nextTitle: string) => void | Promise<void>;
-  canLiveVoice?: boolean;
-  liveVoiceActive?: boolean;
-  remoteLiveCall?: boolean;
-  onStartLiveVoice?: () => void;
   onNavClick: () => void;
   onToggleArtifactIndex: () => void;
   onToggleSearch: () => void;
@@ -37,10 +33,6 @@ export const ShellHeader = memo(function ShellHeader({
   searchOpen,
   canRename = false,
   onRename,
-  canLiveVoice = false,
-  liveVoiceActive = false,
-  remoteLiveCall = false,
-  onStartLiveVoice,
   onNavClick,
   onToggleArtifactIndex,
   onToggleSearch,
@@ -186,28 +178,6 @@ export const ShellHeader = memo(function ShellHeader({
           ) : null}
         </div>
         <div className="-mr-2 ml-auto flex shrink-0 items-center">
-          {canLiveVoice && onStartLiveVoice ? (
-            <button
-              type="button"
-              data-testid="header-live-voice-button"
-              aria-label={
-                liveVoiceActive
-                  ? "Live Voice active"
-                  : remoteLiveCall
-                    ? "Take over Live Voice"
-                    : "Start Live Voice"
-              }
-              aria-pressed={liveVoiceActive}
-              onClick={onStartLiveVoice}
-              className={`touch-target state-transition flex shrink-0 items-center justify-center rounded-xl px-2 ${
-                liveVoiceActive
-                  ? "text-[var(--accent)]"
-                  : "text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
-              }`}
-            >
-              <WaveformIcon size={18} />
-            </button>
-          ) : null}
           {sessionIndexCount > 0 ? (
             <button
               type="button"
