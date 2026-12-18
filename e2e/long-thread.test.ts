@@ -49,6 +49,7 @@ describe("E2E: long-thread DOM budget & history paging", () => {
             const container = document.querySelector<HTMLElement>('[data-region="thread"]');
             const root = document.querySelector<HTMLElement>('[data-testid="thread-items"]');
             if (!container || !root) throw new Error("thread elements missing");
+            container.dispatchEvent(new WheelEvent("wheel", { deltaY: -200, bubbles: true }));
             container.scrollTop = 100;
             const containerRect = container.getBoundingClientRect();
             const rows = container.querySelectorAll<HTMLElement>("[data-row-key]");
