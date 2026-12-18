@@ -14,8 +14,18 @@ import {
   parseCardArtifact,
   parseSafeCardUrl,
 } from "@unharness/protocol";
-import { memo, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Fragment,
+  memo,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { copyTextToClipboard } from "../lib/artifacts";
+import { splitTextWithBareLinks } from "../lib/markdown";
 import type { ArtifactRef } from "../lib/timeline";
 import { ArtifactChip } from "./ArtifactChip";
 import { HighlightedCode } from "./HighlightedCode";
@@ -66,71 +76,28 @@ const ALIGN_CLASS: Record<CardTableAlign, string> = {
 };
 
 const NUMERIC_CELL_RE = /^[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?$/;
-const INLINE_CARD_URL_RE = /https?:\/\/[^\s<>"'`]+/gi;
-
-function trimCardUrlTrailingPunctuation(raw: string): string {
-  let candidate = raw;
-  while (candidate.length > 0) {
-    const last = candidate[candidate.length - 1];
-    if (last === ")" || last === "]" || last === "}") {
-      const open = last === ")" ? "(" : last === "]" ? "[" : "{";
-      const opens = candidate.split(open).length - 1;
-      const closes = candidate.split(last).length - 1;
-      if (closes > opens) {
-        candidate = candidate.slice(0, -1);
-        continue;
-      }
-      break;
-    }
-    if (last && ".,;:!?'".includes(last)) {
-      candidate = candidate.slice(0, -1);
-      continue;
-    }
-    break;
-  }
-  return candidate;
-}
 
 function renderLinkedCardText(text: string): ReactNode {
-  if (!/https?:\/\//i.test(text)) return text;
-  const parts: ReactNode[] = [];
-  let cursor = 0;
-  let matchIndex = 0;
-  INLINE_CARD_URL_RE.lastIndex = 0;
-
-  let match = INLINE_CARD_URL_RE.exec(text);
-  while (match !== null) {
-    const raw = match[0];
-    const start = match.index;
-    const candidate = trimCardUrlTrailingPunctuation(raw);
-    const safe = candidate ? parseSafeCardUrl(candidate) : null;
-    if (safe) {
-      if (start > cursor) {
-        parts.push(text.slice(cursor, start));
-      }
-      parts.push(
-        <a
-          key={`url:${matchIndex}:${safe.href}`}
-          href={safe.href}
-          target="_blank"
-          rel="noopener noreferrer"
-          data-card-inline-link="true"
-          className="break-all text-[var(--text-link)] underline decoration-current/45 underline-offset-2 hover:text-[var(--text-link-hover)]"
-        >
-          {candidate}
-        </a>,
-      );
-      cursor = start + candidate.length;
-      matchIndex += 1;
+  const segments = splitTextWithBareLinks(text, { httpOnly: true });
+  if (segments.length === 0) return text;
+  if (segments.length === 1 && segments[0]?.type === "text") return text;
+  return segments.map((segment, index) => {
+    if (segment.type === "text") {
+      return <Fragment key={`text:${index}`}>{segment.text}</Fragment>;
     }
-    match = INLINE_CARD_URL_RE.exec(text);
-  }
-
-  if (parts.length === 0) return text;
-  if (cursor < text.length) {
-    parts.push(text.slice(cursor));
-  }
-  return parts;
+    return (
+      <a
+        key={`url:${index}:${segment.href}`}
+        href={segment.href}
+        target="_blank"
+        rel="noopener noreferrer"
+        data-card-inline-link="true"
+        className="break-all text-[var(--text-link)] underline decoration-current/45 underline-offset-2 hover:text-[var(--text-link-hover)]"
+      >
+        {segment.text}
+      </a>
+    );
+  });
 }
 
 function extractCellText(cell: CardTableCell | undefined): string {

@@ -172,6 +172,102 @@ export function formatDisplayHost(host: string): string {
   return stripped.includes(".") ? stripped : host;
 }
 
+export type PlainTextSegment =
+  | { type: "text"; text: string }
+  | { type: "link"; text: string; href: string; host: string; protocol: SafeUrl["protocol"] };
+
+const BARE_HTTP_URL_RE = /https?:\/\/[^\s<>"'`]+/gi;
+const BARE_SAFE_URL_RE = /(?:https?:\/\/|mailto:|tel:|sms:)[^\s<>"'`]+/gi;
+
+/** Trim trailing sentence punctuation and unbalanced closing brackets from a bare URL token. */
+export function trimUrlTrailingPunctuation(raw: string): string {
+  let candidate = raw;
+  while (candidate.length > 0) {
+    const last = candidate[candidate.length - 1];
+    if (last === ")" || last === "]" || last === "}") {
+      const open = last === ")" ? "(" : last === "]" ? "[" : "{";
+      const opens = candidate.split(open).length - 1;
+      const closes = candidate.split(last).length - 1;
+      if (closes > opens) {
+        candidate = candidate.slice(0, -1);
+        continue;
+      }
+      break;
+    }
+    if (last && ".,;:!?'".includes(last)) {
+      candidate = candidate.slice(0, -1);
+      continue;
+    }
+    break;
+  }
+  return candidate;
+}
+
+function sanitizeBareLinkUrl(raw: string, httpOnly: boolean): SafeUrl | null {
+  const safe = sanitizeLinkUrl(raw);
+  if (!safe) return null;
+  if (httpOnly && safe.protocol !== "http:" && safe.protocol !== "https:") return null;
+  if (safe.protocol === "http:" || safe.protocol === "https:") {
+    try {
+      const parsed = new URL(safe.href);
+      if (parsed.username !== "" || parsed.password !== "") return null;
+    } catch {
+      return null;
+    }
+  }
+  return safe;
+}
+
+/**
+ * Split plain text into literal text runs and sanitized bare URL links without applying Markdown
+ * formatting. Rejects unsafe schemes (`javascript:`, `data:`, `vbscript:`) and embedded credentials.
+ */
+export function splitTextWithBareLinks(
+  text: string,
+  options?: { httpOnly?: boolean },
+): PlainTextSegment[] {
+  if (text.length === 0) return [];
+  const httpOnly = options?.httpOnly === true;
+  if (httpOnly ? !/https?:\/\//i.test(text) : !/(?:https?:\/\/|mailto:|tel:|sms:)/i.test(text)) {
+    return [{ type: "text", text }];
+  }
+
+  const pattern = httpOnly ? BARE_HTTP_URL_RE : BARE_SAFE_URL_RE;
+  pattern.lastIndex = 0;
+  const segments: PlainTextSegment[] = [];
+  let cursor = 0;
+
+  let match = pattern.exec(text);
+  while (match !== null) {
+    const start = match.index;
+    const prev = start > 0 ? (text[start - 1] ?? "") : "";
+    if (!/[a-z0-9]/i.test(prev)) {
+      const candidate = trimUrlTrailingPunctuation(match[0]);
+      const safe = candidate ? sanitizeBareLinkUrl(candidate, httpOnly) : null;
+      if (safe) {
+        if (start > cursor) {
+          segments.push({ type: "text", text: text.slice(cursor, start) });
+        }
+        segments.push({
+          type: "link",
+          text: candidate,
+          href: safe.href,
+          host: safe.host,
+          protocol: safe.protocol,
+        });
+        cursor = start + candidate.length;
+      }
+    }
+    match = pattern.exec(text);
+  }
+
+  if (segments.length === 0) return [{ type: "text", text }];
+  if (cursor < text.length) {
+    segments.push({ type: "text", text: text.slice(cursor) });
+  }
+  return segments;
+}
+
 /**
  * Strip raw HTML from non-code Markdown text while preserving safe autolinks
  * (`<https://...>`, `<http://...>`, `<mailto:...>`) and math comparisons (`a < b`).

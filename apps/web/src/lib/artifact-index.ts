@@ -5,6 +5,7 @@ import {
   type MarkdownBlock,
   parseMarkdownBlock,
   splitMarkdownBlocks,
+  splitTextWithBareLinks,
 } from "./markdown";
 import type { ArtifactRef, TimelineRow } from "./timeline";
 
@@ -50,7 +51,6 @@ interface ExtractedLink {
 
 const messageLinkCache = new Map<string, { text: string; links: readonly ExtractedLink[] }>();
 const cardLinkCache = new Map<string, { preview: string; links: readonly ExtractedLink[] }>();
-const CARD_INLINE_URL_RE = /https?:\/\/[^\s<>"'`]+/gi;
 
 function parseSafeIndexUrl(raw: string): { href: string; host: string } | null {
   const trimmed = raw.trim();
@@ -67,28 +67,15 @@ function parseSafeIndexUrl(raw: string): { href: string; host: string } | null {
 }
 
 function collectBareUrlsFromText(text: string, fallbackLabel: string, out: ExtractedLink[]): void {
-  if (!/https?:\/\//i.test(text)) return;
-  CARD_INLINE_URL_RE.lastIndex = 0;
-  let match = CARD_INLINE_URL_RE.exec(text);
-  while (match !== null) {
-    let candidate = match[0];
-    while (candidate.length > 0 && ".,;:!?'".includes(candidate[candidate.length - 1] ?? "")) {
-      candidate = candidate.slice(0, -1);
-    }
-    while (candidate.endsWith(")") && candidate.split(")").length > candidate.split("(").length) {
-      candidate = candidate.slice(0, -1);
-    }
-    const safe = parseSafeIndexUrl(candidate);
-    if (safe) {
-      const displayHost = formatDisplayHost(safe.host);
-      out.push({
-        href: safe.href,
-        host: safe.host,
-        displayHost,
-        label: fallbackLabel || displayHost,
-      });
-    }
-    match = CARD_INLINE_URL_RE.exec(text);
+  for (const segment of splitTextWithBareLinks(text, { httpOnly: true })) {
+    if (segment.type !== "link") continue;
+    const displayHost = formatDisplayHost(segment.host);
+    out.push({
+      href: segment.href,
+      host: segment.host,
+      displayHost,
+      label: fallbackLabel || displayHost,
+    });
   }
 }
 

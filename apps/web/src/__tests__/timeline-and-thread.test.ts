@@ -1834,4 +1834,63 @@ describe("message feedback (UNH-71)", () => {
 
     expect(render(false)).not.toContain("feedback-up-button");
   });
+
+  test("user bubbles linkify safe bare URLs while keeping Markdown, unsafe schemes, credentials, and handled commands literal", () => {
+    const events: DurableEventEnvelope[] = [
+      {
+        event: "message.created",
+        data: {
+          seq: 1,
+          ts: "2026-12-16T10:00:00.000Z",
+          message_id: "msg_user_links",
+          role: "user",
+          origin: "user",
+          parts: [
+            {
+              type: "text",
+              text: "Check (https://en.wikipedia.org/wiki/Foo_(bar)), mailto:pat@example.com, tel:+15550199, *keep literal*, javascript:alert(1), https://alice@evil.example.test/, hotel:+15550199",
+            },
+          ],
+        },
+      },
+      {
+        event: "message.created",
+        data: {
+          seq: 2,
+          ts: "2026-12-16T10:00:01.000Z",
+          message_id: "msg_cmd_handled",
+          role: "user",
+          origin: "user",
+          disposition: "handled",
+          parts: [{ type: "text", text: "/open https://example.test/cmd" }],
+        },
+      },
+    ];
+
+    const html = renderToStaticMarkup(
+      createElement(ThreadView, {
+        backendId: "test",
+        origin: "http://127.0.0.1:4174",
+        sessionId: "main",
+        session: undefined,
+        thread: { ...createEmptyThreadState("main"), events },
+        settledResult: buildSettledTimeline(events),
+        canSend: true,
+        scrollContainerRef: { current: null },
+      }),
+    );
+
+    expect(html).toContain(
+      'href="https://en.wikipedia.org/wiki/Foo_(bar)" target="_blank" rel="noopener noreferrer nofollow"',
+    );
+    expect(html).toContain('href="mailto:pat@example.com" rel="noopener noreferrer nofollow"');
+    expect(html).toContain('href="tel:+15550199" rel="noopener noreferrer nofollow"');
+    expect(html).toContain("*keep literal*");
+    expect(html).not.toContain("<em>keep literal</em>");
+    expect(html).not.toContain('href="javascript:alert(1)"');
+    expect(html).not.toContain('href="https://alice@evil.example.test/"');
+    expect(html).not.toContain('href="https://example.test/cmd"');
+    // hotel:+15550199 must not produce a second tel: link
+    expect(html.match(/href="tel:\+15550199"/g)?.length).toBe(1);
+  });
 });
