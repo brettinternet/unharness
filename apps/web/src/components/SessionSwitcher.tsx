@@ -89,7 +89,8 @@ const SessionRow = memo(function SessionRow({
 }) {
   const { session, pinned, needsYouCount } = item;
   const unread = session.archived ? 0 : session.unread_count;
-  const hasActions = canRename || canArchive || canRestore;
+  const canPin = !session.archived;
+  const hasActions = canPin || canRename || canArchive || canRestore;
 
   const [menuOpen, setMenuOpen] = useState(false);
   const [renaming, setRenaming] = useState(false);
@@ -258,7 +259,7 @@ const SessionRow = memo(function SessionRow({
       data-pinned={pinned ? "true" : "false"}
       data-archived={session.archived ? "true" : "false"}
       data-status={session.status}
-      className={`group relative flex items-center gap-0.5 rounded-xl pr-1 ${
+      className={`group relative flex items-center rounded-xl ${
         active
           ? "bg-[var(--surface-subtle)] text-[var(--text-primary)]"
           : "text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
@@ -367,39 +368,13 @@ const SessionRow = memo(function SessionRow({
               openMenu(menuButtonRef.current);
             }
           }}
-          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-[var(--text-muted)] opacity-60 transition-opacity hover:bg-[var(--surface-canvas)] hover:text-[var(--text-primary)] hover:opacity-100 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100 focus-visible:opacity-100"
-        >
-          <MoreHorizontalIcon size={15} />
-        </button>
-      ) : null}
-
-      {!renaming && !session.archived ? (
-        <button
-          type="button"
-          data-testid="session-pin-button"
-          aria-label={pinned ? `Unpin ${session.title}` : `Pin ${session.title}`}
-          aria-pressed={pinned}
-          onClick={(event) => {
-            event.stopPropagation();
-            onTogglePin(session.id, item.backendId);
-          }}
-          className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-xs transition-opacity ${
-            pinned
-              ? "text-[var(--accent)] opacity-100"
-              : "text-[var(--text-muted)] opacity-60 hover:opacity-100 md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100"
+          className={`mr-1 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-[var(--text-muted)] opacity-60 transition-opacity hover:bg-[var(--surface-canvas)] hover:text-[var(--text-primary)] hover:opacity-100 md:h-8 ${
+            menuOpen
+              ? "md:mr-1 md:w-8 md:opacity-100 md:pointer-events-auto"
+              : "md:mr-0 md:w-0 md:overflow-hidden md:opacity-0 md:pointer-events-none md:group-hover:mr-1 md:group-hover:w-8 md:group-hover:opacity-100 md:group-hover:pointer-events-auto md:group-focus-within:mr-1 md:group-focus-within:w-8 md:group-focus-within:opacity-100 md:group-focus-within:pointer-events-auto md:focus-visible:mr-1 md:focus-visible:w-8 md:focus-visible:opacity-100 md:focus-visible:pointer-events-auto"
           }`}
         >
-          <svg
-            width="14"
-            height="14"
-            viewBox="0 0 16 16"
-            fill={pinned ? "currentColor" : "none"}
-            stroke="currentColor"
-            strokeWidth="1.5"
-            aria-hidden="true"
-          >
-            <path d="M9.5 2.5L13.5 6.5L11 9L11.5 12L8 8.5L3.5 13L3 12.5L7.5 8L4 4.5L7 5L9.5 2.5Z" />
-          </svg>
+          <MoreHorizontalIcon size={15} />
         </button>
       ) : null}
 
@@ -421,6 +396,20 @@ const SessionRow = memo(function SessionRow({
               className="touch-target flex w-full items-center rounded-lg px-3 text-left text-sm text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] focus-visible:bg-[var(--surface-subtle)]"
             >
               Rename
+            </button>
+          ) : null}
+          {canPin ? (
+            <button
+              type="button"
+              role="menuitem"
+              data-testid="session-action-pin"
+              onClick={() => {
+                setMenuOpen(false);
+                onTogglePin(session.id, item.backendId);
+              }}
+              className="touch-target flex w-full items-center rounded-lg px-3 text-left text-sm text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] focus-visible:bg-[var(--surface-subtle)]"
+            >
+              {pinned ? "Unpin" : "Pin"}
             </button>
           ) : null}
           {canArchive ? (
@@ -803,8 +792,8 @@ export function SessionSidebar({
       data-state={effectiveVisualState}
       aria-label="Navigation"
       aria-hidden={effectiveVisualState === "closed" || undefined}
-      className={`sidebar-panel hidden md:flex md:shrink-0 md:flex-col border-r border-[var(--border-subtle)] bg-[var(--surface-canvas)]${
-        effectiveVisualState === "closed" ? " pointer-events-none" : ""
+      className={`sidebar-panel hidden md:flex md:shrink-0 md:flex-col border-r border-[var(--border-subtle)] bg-[var(--surface-canvas)] ${
+        effectiveVisualState === "closed" ? "pointer-events-none" : ""
       }`}
     >
       <NavContent {...props} />

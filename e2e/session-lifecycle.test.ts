@@ -450,7 +450,7 @@ describe("E2E: session lifecycle, multi-agent metadata/overrides, keyboard-only,
             { timeout: 5000 },
           );
 
-          // Archive using keyboard only (ArrowDown -> Archive -> Enter)
+          // Archive using keyboard only (ArrowDown -> Pin -> ArrowDown -> Archive -> Enter)
           const renamedRow = sidebar
             .locator('[data-testid="session-row"]')
             .filter({ hasText: "Keyboard Renamed" })
@@ -460,6 +460,7 @@ describe("E2E: session lifecycle, multi-agent metadata/overrides, keyboard-only,
           await renamedRow
             .locator('[data-testid="session-row-menu"]')
             .waitFor({ state: "visible", timeout: 5000 });
+          await page.keyboard.press("ArrowDown");
           await page.keyboard.press("ArrowDown");
           await page.keyboard.press("Enter");
 
@@ -510,20 +511,29 @@ describe("E2E: session lifecycle, multi-agent metadata/overrides, keyboard-only,
           await expect(sidebar.locator('[data-testid="new-session-button"]').count()).resolves.toBe(
             0,
           );
-          await expect(
-            sidebar.locator('[data-testid="session-row-menu-button"]').count(),
-          ).resolves.toBe(0);
           await expect(sidebar.locator('[data-testid="session-row-meta"]').count()).resolves.toBe(
             0,
           );
 
-          // Right-clicking a session row opens no menu
+          // Right-clicking a session row shows only Pin (no Rename, Archive, or Restore)
           await sidebar.locator('[data-testid="session-row"] button').first().click({
             button: "right",
           });
-          await expect(sidebar.locator('[data-testid="session-row-menu"]').count()).resolves.toBe(
-            0,
+          const rowMenu = sidebar.locator('[data-testid="session-row-menu"]');
+          await rowMenu.waitFor({ state: "visible", timeout: 5000 });
+          await expect(rowMenu.locator('[data-testid="session-action-pin"]').count()).resolves.toBe(
+            1,
           );
+          await expect(
+            rowMenu.locator('[data-testid="session-action-rename"]').count(),
+          ).resolves.toBe(0);
+          await expect(
+            rowMenu.locator('[data-testid="session-action-archive"]').count(),
+          ).resolves.toBe(0);
+          await expect(
+            rowMenu.locator('[data-testid="session-action-restore"]').count(),
+          ).resolves.toBe(0);
+          await page.keyboard.press("Escape");
 
           // Cmd+K also omits New session
           await page.keyboard.press("Control+k");

@@ -398,8 +398,8 @@ export function SessionPalette({
           commitSelection(selectedIndex);
         }
       }}
-      className={`fixed inset-0 z-50 flex items-start justify-center px-4 pt-[15vh]${
-        open ? "" : " pointer-events-none"
+      className={`fixed inset-0 z-50 flex items-start justify-center px-4 pt-[15vh] ${
+        open ? "" : "pointer-events-none"
       }`}
     >
       <button

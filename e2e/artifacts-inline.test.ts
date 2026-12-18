@@ -499,6 +499,10 @@ describe("E2E: inline rich artifact previews and full-screen viewer", () => {
         await indexBtn.click();
         const indexSheet = page.locator('[data-testid="artifact-index"]');
         await indexSheet.waitFor({ state: "visible" });
+        const desktopModalTop = await indexSheet
+          .locator(".detent-sheet-panel")
+          .evaluate((el) => el.getBoundingClientRect().top);
+        expect(desktopModalTop).toBeGreaterThanOrEqual(60);
         expect(await indexSheet.locator('[data-testid="artifact-index-row"]').count()).toBe(6);
         await indexSheet.locator('[data-testid="artifact-index-filter"]').fill("Status");
         expect(await indexSheet.locator('[data-testid="artifact-index-row"]').count()).toBe(1);

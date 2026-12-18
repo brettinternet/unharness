@@ -65,10 +65,11 @@ Mobile                               Desktop (>1 session + artifact open)
   backend advertises `create_session`, a **New Session** control appears in the
   drawer/sidebar header and in `Cmd+K` (disabled while unreachable): backends declaring creation
   fields open a creation sheet with only those fields, while backends needing none create the
-  session at once and focus the composer. When `rename_session` or `archive_session` is advertised,
-  session rows expose an action menu (context menu on desktop, long-press on touch, or the row's
-  keyboard-focusable `⋯` trigger) for in-place rename and archive with an Undo notice, and tapping
-  the active session title in the header also renames it in place; archived
+  session at once and focus the composer. Session rows expose an action menu (context menu on
+  desktop, long-press on touch, or the row's keyboard-focusable `⋯` trigger, which stays collapsed
+  until hover or focus on desktop so titles use the full row width) for client-local Pin/Unpin, plus
+  in-place rename and archive with an Undo notice when `rename_session` or `archive_session` is
+  advertised, and tapping the active session title in the header also renames it in place; archived
   sessions move into a folded `Archived` group at the end of the list, stay reachable via `Cmd+K`
   and deep links as read-only threads with a one-tap Restore bar, and never count toward unread or
   Needs You badges. `Cmd+K` opens the command palette in both single-session and multi-session modes

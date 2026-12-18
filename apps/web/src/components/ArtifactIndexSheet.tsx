@@ -379,8 +379,8 @@ export const ArtifactIndexSheet = memo(function ArtifactIndexSheet({
       aria-hidden={!open || undefined}
       onTouchStart={(event) => event.stopPropagation()}
       onTouchMove={(event) => event.stopPropagation()}
-      className={`detent-sheet-overlay z-50 flex items-end justify-center overflow-clip md:items-start md:px-4 md:pt-[12vh]${
-        open ? "" : " pointer-events-none"
+      className={`detent-sheet-overlay z-50 flex items-end justify-center overflow-clip md:items-start md:px-4 md:pt-[12vh] ${
+        open ? "" : "pointer-events-none"
       }`}
     >
       <button

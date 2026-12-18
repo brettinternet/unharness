@@ -202,12 +202,25 @@ describe("E2E: multi-session switcher, pins, Cmd+K, mobile drawer, and single ba
         expect(sseRequests.some((p) => p === "/usp/v1/sessions/ops/events")).toBe(false);
         expect(sseRequests.some((p) => p === "/usp/v1/sessions/research/events")).toBe(false);
 
-        // 2. Pin `research` — it moves to the top in the Pinned group.
-        await sidebar
-          .locator(
-            '[data-testid="session-row"][data-session-id="research"] [data-testid="session-pin-button"]',
-          )
-          .click();
+        // 2. Desktop sidebar rows give full width to the title until hovered, then show `⋯`
+        //    with Pin inside the overflow menu. Pin `research` — it moves to the top in Pinned.
+        const researchRow = sidebar.locator(
+          '[data-testid="session-row"][data-session-id="research"]',
+        );
+        const researchMenuBtn = researchRow.locator('[data-testid="session-row-menu-button"]');
+        const idleMenuWidth = await researchMenuBtn.evaluate(
+          (el) => el.getBoundingClientRect().width,
+        );
+        expect(idleMenuWidth).toBe(0);
+
+        await researchRow.hover();
+        const hoveredMenuWidth = await researchMenuBtn.evaluate(
+          (el) => el.getBoundingClientRect().width,
+        );
+        expect(hoveredMenuWidth).toBeGreaterThanOrEqual(28);
+
+        await researchMenuBtn.click();
+        await researchRow.locator('[data-testid="session-action-pin"]').click();
 
         await page.waitForFunction(() => {
           const first = document.querySelector(
