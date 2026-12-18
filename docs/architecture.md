@@ -89,14 +89,14 @@ scope**:
 
 Single-language TypeScript monorepo on **Bun workspaces** with zero external database dependencies:
 
-| Package / App               | Stack                                                                           | Responsibility                                                                                                                       |
-| --------------------------- | ------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `packages/protocol`         | TypeScript (strict), Zod 4 (`zod/mini` in the client), `fetch`-based SSE reader | Canonical USP schemas (including `live_voice`), client SDK, vendor-neutral server helpers, conformance                               |
-| `packages/live-voice`       | TypeScript (strict), WebRTC sideband & WebSocket relay                          | `LiveVoiceProvider`, `LiveCallController`, `LiveAudioRelay`, `GptLiveProvider`, `RealtimeWebSocketProvider`, `FakeLiveVoiceProvider` |
-| `packages/reference-server` | Bun `Bun.serve` + `bun:sqlite`                                                  | Reference USP backend on the server helpers, with named scenarios for dev, E2E, perf, and demos                                      |
-| `apps/web`                  | Vite, React 19, TypeScript, Tailwind CSS v4, Base UI, Zustand, PWA              | Snappy Desktop + Mobile PWA (installable on iOS/macOS/Linux/Android, same-origin embeddable)                                         |
-| `packages/bridge` _(Ph. 2)_ | Bun + ACP, native (Pi RPC), and `exec` adapters                                 | Optional CLI/daemon exposing coding agents (`pi`, `claude`, `codex`) over USP                                                        |
-| `apps/ios` _(Ph. 2)_        | SwiftUI (iOS / iPadOS / macOS)                                                  | Thin native Apple client over USP with APNs doorbell, Live Activities, PQ Face ID                                                    |
+| Package / App               | Stack                                                                           | Responsibility                                                                                                                                             |
+| --------------------------- | ------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `packages/protocol`         | TypeScript (strict), Zod 4 (`zod/mini` in the client), `fetch`-based SSE reader | Canonical USP schemas (including `live_voice`), client SDK, vendor-neutral server helpers, conformance                                                     |
+| `packages/live-voice`       | TypeScript (strict), WebRTC sideband & WebSocket relay                          | `LiveVoiceProvider`, `LiveCallController`, `LiveAudioRelay`, `GptLiveProvider`, `GeminiLiveProvider`, `RealtimeWebSocketProvider`, `FakeLiveVoiceProvider` |
+| `packages/reference-server` | Bun `Bun.serve` + `bun:sqlite`                                                  | Reference USP backend on the server helpers, with named scenarios for dev, E2E, perf, and demos                                                            |
+| `apps/web`                  | Vite, React 19, TypeScript, Tailwind CSS v4, Base UI, Zustand, PWA              | Snappy Desktop + Mobile PWA (installable on iOS/macOS/Linux/Android, same-origin embeddable)                                                               |
+| `packages/bridge` _(Ph. 2)_ | Bun + ACP, native (Pi RPC), and `exec` adapters                                 | Optional CLI/daemon exposing coding agents (`pi`, `claude`, `codex`) over USP                                                                              |
+| `apps/ios` _(Ph. 2)_        | SwiftUI (iOS / iPadOS / macOS)                                                  | Thin native Apple client over USP with APNs doorbell, Live Activities, PQ Face ID                                                                          |
 
 **Server helpers** (`@unharness/protocol/server`) own the parts every backend otherwise gets subtly
 wrong:

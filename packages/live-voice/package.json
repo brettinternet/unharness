@@ -9,7 +9,9 @@
     ".": "./src/index.ts"
   },
   "scripts": {
+    "smoke:gemini-live": "bun run src/smoke/gemini-live.ts",
     "smoke:gpt-live": "bun run src/smoke/gpt-live.ts",
+    "smoke:local-realtime": "bun run src/smoke/local-realtime.ts",
     "smoke:realtime-ws": "bun run src/smoke/realtime-ws.ts",
     "test": "bun test --pass-with-no-tests",
     "typecheck": "tsc --noEmit"
