@@ -92,7 +92,7 @@ export function ComposerHistorySearch({ entries, onSelect, onClose }: ComposerHi
             setSelectedIdx(0);
           }}
           onKeyDown={handleKeyDown}
-          className="min-w-0 flex-1 rounded-xl bg-[var(--surface-subtle)] px-2.5 py-1.5 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus-visible:outline-none"
+          className="min-w-0 flex-1 rounded-xl bg-[var(--surface-subtle)] px-2.5 py-1.5 text-base text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus-visible:outline-none"
         />
         <button
           type="button"

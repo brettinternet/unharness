@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import { readdirSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { focusNeedsYouDock, trapTabKey } from "../lib/a11y";
 
 describe("a11y focus trap and dock focus helpers", () => {
@@ -110,5 +112,104 @@ describe("a11y focus trap and dock focus helpers", () => {
       querySelector: () => null,
     } as unknown as Document;
     expect(focusNeedsYouDock(emptyRoot)).toBe(false);
+  });
+});
+
+describe("iOS Safari input auto-zoom invariants", () => {
+  test("coarse-pointer >=16px input floor in tokens.css is unlayered so it overrides Tailwind utilities", () => {
+    const css = readFileSync(resolve(import.meta.dirname, "../styles/tokens.css"), "utf8");
+    const baseLayerStart = css.indexOf("@layer base");
+    expect(baseLayerStart).toBeGreaterThan(-1);
+
+    // Find the matching closing brace for `@layer base { ... }`.
+    let depth = 0;
+    let baseLayerEnd = -1;
+    for (let i = css.indexOf("{", baseLayerStart); i < css.length; i += 1) {
+      if (css[i] === "{") depth += 1;
+      else if (css[i] === "}") {
+        depth -= 1;
+        if (depth === 0) {
+          baseLayerEnd = i;
+          break;
+        }
+      }
+    }
+    expect(baseLayerEnd).toBeGreaterThan(baseLayerStart);
+
+    const guardIndex = css.indexOf("@media (pointer: coarse)");
+    expect(guardIndex).toBeGreaterThan(baseLayerEnd);
+    expect(css.slice(guardIndex, guardIndex + 400)).toContain("font-size: max(1rem, 16px)");
+  });
+
+  test("every text-entry input, textarea, and select in components uses text-base (not text-sm/text-xs)", () => {
+    const componentsDir = resolve(import.meta.dirname, "../components");
+    const nonTextTypes = new Set([
+      "checkbox",
+      "radio",
+      "range",
+      "file",
+      "button",
+      "submit",
+      "reset",
+      "hidden",
+      "color",
+    ]);
+    const violations: string[] = [];
+
+    // Strip block and line comments, then scan JSX opening tags respecting `{...}` expressions.
+    const extractOpeningTags = (source: string): Array<{ tagName: string; attrs: string }> => {
+      const stripped = source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|\s)\/\/.*$/gm, "$1");
+      const tags: Array<{ tagName: string; attrs: string }> = [];
+      const startRe = /<(input|textarea|select)(?=[\s/>])/g;
+      for (const match of stripped.matchAll(startRe)) {
+        const tagName = match[1];
+        if (!tagName || match.index === undefined) continue;
+        let i = match.index + tagName.length + 1;
+        let braceDepth = 0;
+        let quote: string | null = null;
+        while (i < stripped.length) {
+          const ch = stripped[i];
+          if (quote) {
+            if (ch === "\\" && quote !== "`") {
+              i += 2;
+              continue;
+            }
+            if (ch === quote) quote = null;
+          } else if (ch === '"' || ch === "'" || ch === "`") {
+            quote = ch;
+          } else if (ch === "{") {
+            braceDepth += 1;
+          } else if (ch === "}") {
+            braceDepth = Math.max(0, braceDepth - 1);
+          } else if (ch === ">" && braceDepth === 0) {
+            tags.push({ tagName, attrs: stripped.slice(match.index + tagName.length + 1, i) });
+            break;
+          }
+          i += 1;
+        }
+      }
+      return tags;
+    };
+
+    for (const entry of readdirSync(componentsDir)) {
+      if (!entry.endsWith(".tsx")) continue;
+      const source = readFileSync(resolve(componentsDir, entry), "utf8");
+      for (const { tagName, attrs } of extractOpeningTags(source)) {
+        if (tagName === "input") {
+          const typeMatch = /\btype=["']([^"']+)["']/.exec(attrs);
+          if (typeMatch?.[1] && nonTextTypes.has(typeMatch[1])) continue;
+        }
+        const classMatch = /\bclassName=(?:"([^"]*)"|'([^']*)'|\{`([^`]*)`\})/.exec(attrs);
+        const classText = classMatch?.[1] ?? classMatch?.[2] ?? classMatch?.[3] ?? "";
+        if (
+          /(?:^|\s)text-(?:xs|sm)(?:\s|$)/.test(classText) ||
+          !/(?:^|\s)text-base(?:\s|$)/.test(classText)
+        ) {
+          violations.push(`${entry}: <${tagName}> must use text-base (got "${classText.trim()}")`);
+        }
+      }
+    }
+
+    expect(violations).toEqual([]);
   });
 });

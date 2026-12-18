@@ -288,7 +288,7 @@ const SessionRow = memo(function SessionRow({
                 cancelRename();
               }
             }}
-            className="min-h-[36px] w-full rounded-lg border border-[var(--accent)] bg-[var(--surface-canvas)] px-2 text-sm text-[var(--text-primary)] outline-none"
+            className="min-h-[36px] w-full rounded-lg border border-[var(--accent)] bg-[var(--surface-canvas)] px-2 text-base text-[var(--text-primary)] outline-none"
           />
         </form>
       ) : (

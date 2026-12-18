@@ -114,7 +114,7 @@ export function NewSessionSheet({
           onClose();
         }
       }}
-      className={`fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-4${
+      className={`fixed inset-0 z-50 flex items-end justify-center overflow-x-hidden sm:items-center sm:p-4${
         open ? "" : " pointer-events-none"
       }`}
     >
@@ -130,7 +130,7 @@ export function NewSessionSheet({
         ref={dialogRef}
         tabIndex={-1}
         data-state={effectiveVisualState}
-        className="responsive-sheet-panel relative z-10 flex max-h-[85dvh] w-full flex-col overflow-hidden rounded-t-2xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] shadow-2xl outline-none sm:max-w-md sm:rounded-2xl"
+        className="responsive-sheet-panel relative z-10 flex max-h-[85dvh] w-full max-w-full flex-col overflow-hidden overflow-x-hidden rounded-t-2xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] shadow-2xl outline-none sm:max-w-md sm:rounded-2xl"
         style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
       >
         <div className="flex h-12 shrink-0 items-center justify-between border-b border-[var(--border-subtle)] px-4">
@@ -163,7 +163,7 @@ export function NewSessionSheet({
                   value={agentId}
                   onChange={(event) => setAgentId(event.target.value)}
                   disabled={busy}
-                  className="touch-target w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-3 text-sm text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+                  className="touch-target w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-3 text-base text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
                 >
                   {agents.map((agent) => (
                     <option key={agent.id} value={agent.id}>
@@ -188,7 +188,7 @@ export function NewSessionSheet({
                   value={contextId}
                   onChange={(event) => setContextId(event.target.value)}
                   disabled={busy}
-                  className="touch-target w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-3 text-sm text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+                  className="touch-target w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-3 text-base text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
                 >
                   {contexts.map((ctx) => (
                     <option key={ctx.id} value={ctx.id}>
@@ -216,7 +216,7 @@ export function NewSessionSheet({
                   onChange={(event) => setTitle(event.target.value)}
                   disabled={busy}
                   placeholder="Optional"
-                  className="touch-target w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-3 text-sm text-[var(--text-primary)] outline-none placeholder:text-[var(--text-muted)] focus:border-[var(--accent)]"
+                  className="touch-target w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-3 text-base text-[var(--text-primary)] outline-none placeholder:text-[var(--text-muted)] focus:border-[var(--accent)]"
                 />
               </div>
             ) : null}
@@ -238,7 +238,7 @@ export function NewSessionSheet({
                       setOptionValues((prev) => ({ ...prev, [opt.id]: event.target.value }))
                     }
                     disabled={busy}
-                    className="touch-target w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-3 text-sm text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+                    className="touch-target w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-3 text-base text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
                   >
                     {opt.choices.map((choice) => (
                       <option key={choice.value} value={choice.value}>
@@ -291,7 +291,7 @@ export function NewSessionSheet({
                   }}
                   disabled={busy}
                   placeholder="Optional"
-                  className="w-full resize-none rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-3 py-2.5 text-sm text-[var(--text-primary)] outline-none placeholder:text-[var(--text-muted)] focus:border-[var(--accent)]"
+                  className="w-full resize-none rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-3 py-2.5 text-base text-[var(--text-primary)] outline-none placeholder:text-[var(--text-muted)] focus:border-[var(--accent)]"
                 />
               </div>
             ) : null}

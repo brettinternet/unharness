@@ -143,7 +143,7 @@ export function SecondaryBackendsSection({
               setLinkInput(event.target.value);
               if (addError) setAddError(null);
             }}
-            className="min-h-10 min-w-0 flex-1 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-3 text-sm text-[var(--text-primary)] outline-none placeholder:text-[var(--text-muted)] focus:border-[var(--accent)]"
+            className="min-h-10 min-w-0 flex-1 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-3 text-base text-[var(--text-primary)] outline-none placeholder:text-[var(--text-muted)] focus:border-[var(--accent)]"
           />
           <button
             type="submit"

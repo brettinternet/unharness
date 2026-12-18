@@ -260,6 +260,32 @@ describe("E2E: session lifecycle, multi-agent metadata/overrides, keyboard-only,
 
           const sheet = page.locator('[data-testid="new-session-sheet"]');
           await sheet.waitFor({ state: "visible", timeout: 5000 });
+
+          // Regression check: every text-entry control in NewSessionSheet must compute >= 16px
+          // (including under coarse pointer + Small text size) so iOS Safari never auto-zooms.
+          const cdp = await page.context().newCDPSession(page);
+          await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true });
+          const sheetFontSizes = await page.evaluate(() => {
+            const controls = Array.from(
+              document.querySelectorAll<HTMLElement>(
+                '[data-testid="new-session-sheet"] input:not([type="checkbox"]), [data-testid="new-session-sheet"] select, [data-testid="new-session-sheet"] textarea',
+              ),
+            );
+            const defaultSizes = controls.map((el) =>
+              Number.parseFloat(getComputedStyle(el).fontSize),
+            );
+            document.documentElement.dataset.textSize = "small";
+            const smallSizes = controls.map((el) =>
+              Number.parseFloat(getComputedStyle(el).fontSize),
+            );
+            delete document.documentElement.dataset.textSize;
+            return { count: controls.length, defaultSizes, smallSizes };
+          });
+          expect(sheetFontSizes.count).toBeGreaterThanOrEqual(4);
+          for (const size of [...sheetFontSizes.defaultSizes, ...sheetFontSizes.smallSizes]) {
+            expect(size).toBeGreaterThanOrEqual(16);
+          }
+
           await sheet.locator('[data-testid="new-session-title"]').fill("Mobile Session");
           await sheet.locator('[data-testid="new-session-submit"]').click();
           await sheet.waitFor({ state: "detached", timeout: 5000 });
@@ -292,6 +318,10 @@ describe("E2E: session lifecycle, multi-agent metadata/overrides, keyboard-only,
           await mobileRow.locator('[data-testid="session-action-rename"]').click();
           const renameInput = drawer.locator('[data-testid="session-rename-input"]');
           await renameInput.waitFor({ state: "visible", timeout: 5000 });
+          const renameFontSize = await renameInput.evaluate((el) =>
+            Number.parseFloat(getComputedStyle(el).fontSize),
+          );
+          expect(renameFontSize).toBeGreaterThanOrEqual(16);
           await renameInput.fill("Mobile Renamed");
           await renameInput.press("Enter");
           await page.waitForFunction(

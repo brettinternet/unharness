@@ -439,14 +439,6 @@
     text-rendering: optimizeLegibility;
   }
 
-  @media (pointer: coarse) {
-    input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]),
-    textarea,
-    select {
-      font-size: max(1rem, 16px);
-    }
-  }
-
   code,
   pre,
   kbd {
@@ -456,6 +448,22 @@
   :focus-visible {
     outline: 2px solid var(--accent);
     outline-offset: 2px;
+  }
+}
+
+/*
+ * Prevent iOS Safari focus auto-zoom on every text-entry form control.
+ * MUST remain unlayered (outside `@layer base`) so it wins over Tailwind `@layer utilities`
+ * classes (`text-sm`, `text-xs`, and `text-base` under the `Small` text-size scale).
+ */
+@media (pointer: coarse) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not(
+      [type="button"]
+    ):not([type="submit"]):not([type="reset"]):not([type="hidden"]):not([type="color"]),
+  textarea,
+  select,
+  [data-testid="composer-quote-backdrop"] {
+    font-size: max(1rem, 16px);
   }
 }
 

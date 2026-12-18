@@ -446,7 +446,10 @@ backend's sessions, dock, or sends while its own cached sessions stay readable.
 ## 10. Visual Direction
 
 - **System type:** `system-ui` and `ui-monospace` stacks give native feel on every platform with
-  zero font bytes to bundle. Sizes are `rem`-based so the user's text size setting applies.
+  zero font bytes to bundle. Sizes are `rem`-based so the user's text size setting applies. Every
+  text-entry `<input>`, `<textarea>`, and `<select>` uses `text-base` (never `text-sm` or
+  `text-xs`) and is backed by an unlayered `@media (pointer: coarse)` `font-size: max(1rem, 16px)`
+  floor in `tokens.css` so iOS Safari never auto-zooms on focus (even under the `Small` text size).
 - **Color means attention:** Neutral surfaces and one accent for interactive elements. A single
   attention hue is reserved for Needs You items and approval cards, so color always means "act".
 - **Shape follows role:** Assistant prose has no bubble; user messages are compact bubbles; activity

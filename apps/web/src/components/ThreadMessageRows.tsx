@@ -419,7 +419,7 @@ function MessageFeedbackNote({
             onClose();
           }
         }}
-        className="min-w-0 flex-1 rounded-lg border border-[var(--border-subtle)] bg-transparent px-2 py-1 text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
+        className="min-w-0 flex-1 rounded-lg border border-[var(--border-subtle)] bg-transparent px-2 py-1 text-base text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
       />
       <button
         type="submit"

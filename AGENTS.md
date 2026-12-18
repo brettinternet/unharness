@@ -57,6 +57,11 @@ Treat every tracked file and commit as public-safe:
   preview sealed under a per-device AES-256-GCM key. Never send plaintext private content through
   third-party push relays.
 - **Zero telemetry / zero third-party CDNs:** Bundle assets and fonts locally.
+- **No iOS Safari input auto-zoom:** Every text-entry `<input>`, `<textarea>`, and `<select>` in
+  `apps/web` must use `text-base` (never `text-sm` or `text-xs`), and the `@media (pointer: coarse)`
+  `font-size: max(1rem, 16px)` floor in `apps/web/src/styles/tokens.css` must stay **unlayered**
+  (outside `@layer base`) so it wins over Tailwind `@layer utilities` and the `Small` text-size
+  scale.
 - **Stay bloat-free:** The client stays a fast, responsive session/approval/artifact surface. Refuse
   feature creep (Kanban, generic shell execution, central hub DBs) unless an explicit backlog item
   and architecture decision authorize it.
