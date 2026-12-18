@@ -527,4 +527,36 @@ describe("RealtimeWebSocketProvider + LiveAudioRelay (recorded-fixture tests)", 
     expect(userIdx).toBeGreaterThan(-1);
     expect(assistantIdx).toBeGreaterThan(userIdx);
   });
+
+  test("waits for session.updated when awaitSessionUpdatedMs is configured", async () => {
+    const upstreamSocket = new RecordedRealtimeSocket();
+    const provider = new RealtimeWebSocketProvider({
+      baseUrl: "wss://api.openai.com/v1/realtime",
+      apiKey: "synthetic-key",
+      model: "gpt-realtime",
+      awaitSessionUpdatedMs: 1_000,
+      createWebSocket: () => upstreamSocket,
+    });
+
+    let resolved = false;
+    const callPromise = provider
+      .startWebSocketCall({
+        instructions: "Be terse.",
+        voice: "marin",
+        sessionId: "main",
+      })
+      .then((res) => {
+        resolved = true;
+        return res;
+      });
+
+    await Bun.sleep(15);
+    expect(resolved).toBe(false);
+    expect(upstreamSocket.sent).toHaveLength(1);
+
+    upstreamSocket.emitFixture({ type: "session.updated", session: { id: "sess_1" } });
+    const call = await callPromise;
+    expect(resolved).toBe(true);
+    await call.session.close("ended");
+  });
 });

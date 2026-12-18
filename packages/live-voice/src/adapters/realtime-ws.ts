@@ -39,6 +39,8 @@ export interface RealtimeWebSocketProviderOptions {
   noiseReduction?: { type: "near_field" | "far_field" } | null;
   /** Optional `audio.input.turn_detection` config sent in `session.update` (e.g. `{ type: "semantic_vad", eagerness: "auto" }`). */
   turnDetection?: Record<string, unknown> | null;
+  /** Optional max milliseconds to wait for `session.updated` before resolving `startWebSocketCall` (0 = do not wait). */
+  awaitSessionUpdatedMs?: number;
   /** Optional extra WebSocket handshake headers. */
   headers?: Record<string, string>;
   createWebSocket?: AdapterWebSocketFactory;
@@ -475,6 +477,7 @@ export class RealtimeWebSocketProvider implements LiveVoiceProvider {
   private readonly inputAudioTranscription: { model: string } | null;
   private readonly noiseReduction: { type: "near_field" | "far_field" } | null;
   private readonly turnDetection: Record<string, unknown> | null;
+  private readonly awaitSessionUpdatedMs: number;
   private readonly headers: Record<string, string>;
   private readonly createWebSocket: AdapterWebSocketFactory;
   private callCounter = 0;
@@ -491,6 +494,7 @@ export class RealtimeWebSocketProvider implements LiveVoiceProvider {
         : options.inputAudioTranscription;
     this.noiseReduction = options.noiseReduction ?? null;
     this.turnDetection = options.turnDetection ?? null;
+    this.awaitSessionUpdatedMs = Math.max(0, options.awaitSessionUpdatedMs ?? 0);
     this.headers = { ...options.headers };
     this.createWebSocket = options.createWebSocket ?? defaultCreateWebSocket;
   }
@@ -511,6 +515,54 @@ export class RealtimeWebSocketProvider implements LiveVoiceProvider {
 
     const ws = this.createWebSocket(url.toString(), { headers });
     await waitForSocketOpen(ws, input.signal);
+
+    let sessionUpdatedReady: Promise<void> | null = null;
+    if (this.awaitSessionUpdatedMs > 0) {
+      sessionUpdatedReady = new Promise<void>((resolve, reject) => {
+        let settled = false;
+        const finish = (err?: Error) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          if (err) reject(err);
+          else resolve();
+        };
+        const timer = setTimeout(() => finish(), this.awaitSessionUpdatedMs);
+        input.signal?.addEventListener("abort", () => finish(new Error("aborted")), { once: true });
+        ws.addEventListener("message", (event) => {
+          if (settled || typeof event.data !== "string") return;
+          try {
+            const parsed = JSON.parse(event.data) as {
+              type?: unknown;
+              error?: { message?: unknown; code?: unknown };
+            };
+            if (parsed.type === "session.updated") {
+              finish();
+            } else if (parsed.type === "error") {
+              const code = typeof parsed.error?.code === "string" ? parsed.error.code : undefined;
+              const message =
+                typeof parsed.error?.message === "string"
+                  ? parsed.error.message
+                  : "Realtime WebSocket session.update error";
+              if (
+                code === "beta_api_shape_disabled" ||
+                code === "invalid_api_key" ||
+                code === "insufficient_quota"
+              ) {
+                finish(new Error(message));
+              }
+            }
+          } catch {
+            // Ignore non-JSON frames while awaiting session.updated.
+          }
+        });
+        ws.addEventListener("close", (event) => {
+          if (settled) return;
+          const code = event.code ?? 1006;
+          finish(new Error(event.reason || `realtime_ws_closed_${String(code)}`));
+        });
+      });
+    }
 
     ws.send(
       JSON.stringify({
@@ -536,6 +588,10 @@ export class RealtimeWebSocketProvider implements LiveVoiceProvider {
         },
       }),
     );
+
+    if (sessionUpdatedReady !== null) {
+      await sessionUpdatedReady;
+    }
 
     const session = new RealtimeWsSession(ws, this.sampleRate, this.inputSampleRate);
 

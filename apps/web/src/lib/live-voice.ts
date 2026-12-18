@@ -469,6 +469,7 @@ export class LiveVoiceClient {
   private wakeLock: VoiceWakeLockHandle | null = null;
   private transportReady = false;
   private disposed = false;
+  private readonly preRollFrames: ArrayBuffer[] = [];
   private trackMuteCleanups: Array<() => void> = [];
 
   private readonly onVisibilityChange = () => {
@@ -548,6 +549,7 @@ export class LiveVoiceClient {
 
       this.status = "active";
       this.pauseReason = null;
+      this.flushPreRollFrames();
       this.emitState();
       return this.callId ?? "";
     } catch (err) {
@@ -805,7 +807,15 @@ export class LiveVoiceClient {
               this.ws &&
               this.ws.readyState === 1
             ) {
+              this.flushPreRollFrames();
               this.ws.send(msg.pcm16);
+            } else if (this.status === "connecting" && !this.muted) {
+              // Retain up to ~500ms (25 x 20ms) of leading mic audio during WS handshake
+              // so words spoken right as the call opens are not clipped.
+              this.preRollFrames.push(msg.pcm16);
+              if (this.preRollFrames.length > 25) {
+                this.preRollFrames.shift();
+              }
             }
           } else if (msg.type === "level") {
             this.options.onLevel?.(msg.level);
@@ -825,6 +835,23 @@ export class LiveVoiceClient {
 
     if (this.options.onLevel) {
       this.levelMonitor = createAudioLevelMonitor(this.localStream, this.options.onLevel);
+    }
+  }
+
+  private flushPreRollFrames(): void {
+    if (
+      this.preRollFrames.length === 0 ||
+      !this.transportReady ||
+      this.status !== "active" ||
+      this.muted ||
+      !this.ws ||
+      this.ws.readyState !== 1
+    ) {
+      return;
+    }
+    const frames = this.preRollFrames.splice(0, this.preRollFrames.length);
+    for (const frame of frames) {
+      this.ws.send(frame);
     }
   }
 
@@ -1083,6 +1110,7 @@ export class LiveVoiceClient {
     this.clearTrackMuteListeners();
 
     this.transportReady = false;
+    this.preRollFrames.length = 0;
 
     this.levelMonitor?.stop();
     this.levelMonitor = null;
