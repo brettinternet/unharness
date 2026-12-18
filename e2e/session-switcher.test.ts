@@ -336,13 +336,37 @@ describe("E2E: multi-session switcher, pins, Cmd+K, mobile drawer, and single ba
         await mobileBtn.click();
         const drawer = page.locator('[data-region="nav-drawer"]');
         await drawer.waitFor({ state: "visible", timeout: 5000 });
+
+        // Mobile drawer uses an icon button (>=44px) instead of the desktop `⌘K` shortcut label,
+        // and opening the command palette dismisses the drawer so palette actions do not leave it open.
+        const mobilePaletteBtn = drawer.locator('[data-testid="open-cmd-k"]');
+        await expect(mobilePaletteBtn.textContent()).resolves.toBe("");
+        await expect(mobilePaletteBtn.locator("svg").count()).resolves.toBe(1);
+        const paletteBtnBox = await mobilePaletteBtn.boundingBox();
+        expect(paletteBtnBox?.height ?? 0).toBeGreaterThanOrEqual(44);
+        expect(paletteBtnBox?.width ?? 0).toBeGreaterThanOrEqual(44);
+
+        await mobilePaletteBtn.click();
+        await drawer.waitFor({ state: "detached", timeout: 5000 });
+        await palette.waitFor({ state: "visible", timeout: 5000 });
+        await palette
+          .locator('[data-testid="session-palette-option"][data-session-id="research"]')
+          .click();
+        await palette.waitFor({ state: "detached", timeout: 5000 });
+        await expect(drawer.count()).resolves.toBe(0);
+        await page.waitForFunction(
+          () => document.querySelector("header h1")?.textContent?.trim() === "Research Notes",
+        );
+
+        await mobileBtn.click();
+        await drawer.waitFor({ state: "visible", timeout: 5000 });
         await drawer
-          .locator('[data-testid="session-row"][data-session-id="research"] button')
+          .locator('[data-testid="session-row"][data-session-id="ops"] button')
           .first()
           .click();
         await drawer.waitFor({ state: "detached", timeout: 5000 });
         await page.waitForFunction(
-          () => document.querySelector("header h1")?.textContent?.trim() === "Research Notes",
+          () => document.querySelector("header h1")?.textContent?.trim() === "Homelab Ops",
         );
       },
     );

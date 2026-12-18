@@ -23,6 +23,7 @@ import {
   LayersIcon,
   MoreHorizontalIcon,
   PlusIcon,
+  SearchIcon,
   SettingsIcon,
   SidebarIcon,
 } from "./Icons";
@@ -634,15 +635,27 @@ export function NavContent({
           </button>
         ) : null}
         {hasMultipleSessions ? (
-          <button
-            type="button"
-            data-testid="open-cmd-k"
-            aria-label="Switch session"
-            onClick={onOpenPalette}
-            className="rounded-lg border border-[var(--border-subtle)] px-2 py-0.5 font-mono text-xs text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
-          >
-            ⌘K
-          </button>
+          onClose ? (
+            <button
+              type="button"
+              data-testid="open-cmd-k"
+              aria-label="Search sessions and commands"
+              onClick={onOpenPalette}
+              className="touch-target state-transition flex items-center justify-center rounded-xl text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
+            >
+              <SearchIcon size={18} />
+            </button>
+          ) : (
+            <button
+              type="button"
+              data-testid="open-cmd-k"
+              aria-label="Switch session"
+              onClick={onOpenPalette}
+              className="rounded-lg border border-[var(--border-subtle)] px-2 py-0.5 font-mono text-xs text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
+            >
+              ⌘K
+            </button>
+          )
         ) : null}
         {onCollapseSidebar ? (
           <button

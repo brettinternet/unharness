@@ -566,7 +566,12 @@ export function Shell({
     artifacts.indexOpen;
 
   const handleTogglePalette = useCallback(() => {
-    setPaletteOpen((prev) => !prev);
+    setPaletteOpen((prev) => {
+      if (!prev) {
+        setDrawerOpen(false);
+      }
+      return !prev;
+    });
   }, []);
 
   const handleToggleArtifactIndex = useCallback(() => {
@@ -1154,7 +1159,10 @@ export function Shell({
     onRenameSession: handleRenameSession,
     onArchiveSession: handleArchiveSession,
     onRestoreSession: handleRestoreSession,
-    onOpenPalette: () => setPaletteOpen(true),
+    onOpenPalette: () => {
+      setDrawerOpen(false);
+      setPaletteOpen(true);
+    },
     onOpenSettings: handleOpenSettings,
   };
 

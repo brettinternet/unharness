@@ -215,7 +215,7 @@ export function SessionPalette({
           : remoteLiveCall
             ? "Take over Live Voice"
             : "Start Live Voice",
-        badge: "Cmd+Shift+L",
+        badge: isCoarsePointerDevice() ? undefined : "Cmd+Shift+L",
         testId: "palette-live-voice-button",
         run: onStartLiveVoice,
       });

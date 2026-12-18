@@ -34,6 +34,7 @@ export function SessionDrawer({
   onClose,
   onSelect,
   onCreateSession,
+  onOpenPalette,
   onOpenSettings,
   onOpenArtifactIndex,
   dragHandleRef,
@@ -208,6 +209,10 @@ export function SessionDrawer({
                 }
               : undefined
           }
+          onOpenPalette={() => {
+            onClose();
+            onOpenPalette();
+          }}
           onOpenSettings={() => {
             onOpenSettings();
             onClose();
