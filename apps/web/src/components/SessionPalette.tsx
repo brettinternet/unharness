@@ -1,6 +1,6 @@
 import type { SearchMatch, SessionOption, SessionOptionValue } from "@unharness/protocol";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
-import { useFocusTrap } from "../lib/a11y";
+import { getSettingsShortcutLabel, useFocusTrap } from "../lib/a11y";
 import { useEnterTransition } from "../lib/motion";
 import {
   filterOptionSearchEntries,
@@ -377,6 +377,7 @@ export function SessionPalette({
         kind: "action",
         id: "settings",
         label: "Settings",
+        badge: isCoarsePointerDevice() ? undefined : getSettingsShortcutLabel(),
         testId: "palette-settings-button",
         run: onOpenSettings,
       });

@@ -8,7 +8,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { useFocusTrap } from "../lib/a11y";
+import { getSettingsShortcutLabel, useFocusTrap } from "../lib/a11y";
 import {
   createInteractiveDragHandlers,
   getEdgeSwipeGuardPx,
@@ -95,20 +95,23 @@ function getTapOrigin(event: ReactMouseEvent<HTMLButtonElement>): { x: number; y
   return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
 }
 
-const SHORTCUTS: [string, string][] = [
-  ["Send", "Enter"],
-  ["New line", "Shift+Enter"],
-  ["Queue follow-up", "Opt+Enter"],
-  ["Recall sent prompts", "↑ / ↓"],
-  ["Search sent prompts", "Ctrl+R"],
-  ["Stop run", "Cmd+."],
-  ["Focus composer & commands", "/"],
-  ["Search thread", "Cmd+F"],
-  ["Command palette", "Cmd+K"],
-  ["Start or focus Live Voice", "Cmd+Shift+L"],
-  ["Mute / unmute Live Voice", "Space"],
-  ["Focus Needs You", "Cmd+Shift+Y"],
-];
+function getShortcuts(): [string, string][] {
+  return [
+    ["Send", "Enter"],
+    ["New line", "Shift+Enter"],
+    ["Queue follow-up", "Opt+Enter"],
+    ["Recall sent prompts", "↑ / ↓"],
+    ["Search sent prompts", "Ctrl+R"],
+    ["Stop run", "Cmd+."],
+    ["Focus composer & commands", "/"],
+    ["Search thread", "Cmd+F"],
+    ["Command palette", "Cmd+K"],
+    ["Settings", getSettingsShortcutLabel()],
+    ["Start or focus Live Voice", "Cmd+Shift+L"],
+    ["Mute / unmute Live Voice", "Space"],
+    ["Focus Needs You", "Cmd+Shift+Y"],
+  ];
+}
 
 const LIVE_VOICE_PREF_PREFIX = "unharness:live-voice-voice:";
 
@@ -700,7 +703,7 @@ export function SettingsView({
           </Section>
 
           <Section title="Shortcuts" className="hidden md:block">
-            {SHORTCUTS.map(([label, keys]) => (
+            {getShortcuts().map(([label, keys]) => (
               <Row key={label} label={label}>
                 <kbd className="font-mono text-xs">{keys}</kbd>
               </Row>

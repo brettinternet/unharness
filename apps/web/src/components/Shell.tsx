@@ -706,6 +706,13 @@ export function Shell({
     }
   }, [search.close, search.open]);
 
+  const handleOpenSettings = useCallback(() => {
+    settingsPushedInAppRef.current = true;
+    const nextRoute: AppRoute = { kind: "settings" };
+    navigateAppRoute(nextRoute, "push");
+    useAppStore.getState().setRoute(nextRoute);
+  }, []);
+
   useShellKeyboardShortcuts({
     backendId: backend.backendId,
     sessionId,
@@ -714,6 +721,7 @@ export function Shell({
     canLiveVoice,
     onTogglePalette: handleTogglePalette,
     onOpenSearch: search.openSearch,
+    onOpenSettings: handleOpenSettings,
     onStartLiveVoice: handleStartLiveVoice,
   });
 
@@ -956,13 +964,6 @@ export function Shell({
       onOpenArtifact: artifacts.openArtifact,
       deferFocus: true,
     });
-
-  const handleOpenSettings = useCallback(() => {
-    settingsPushedInAppRef.current = true;
-    const nextRoute: AppRoute = { kind: "settings" };
-    navigateAppRoute(nextRoute, "push");
-    useAppStore.getState().setRoute(nextRoute);
-  }, []);
 
   const handleCloseSettings = useCallback(() => {
     const nextRoute: AppRoute = isLocalDraftSessionId(sessionId)

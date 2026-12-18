@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { focusNeedsYouDock, trapTabKey } from "../lib/a11y";
+import { focusNeedsYouDock, getSettingsShortcutLabel, trapTabKey } from "../lib/a11y";
+import { isSettingsShortcut } from "../lib/useShellEnvironment";
 
 describe("a11y focus trap and dock focus helpers", () => {
   test("trapTabKey wraps Tab forward/backward and pulls external focus inside container", () => {
@@ -211,5 +212,61 @@ describe("iOS Safari input auto-zoom invariants", () => {
     }
 
     expect(violations).toEqual([]);
+  });
+});
+
+describe("Settings keyboard shortcut matching and platform label", () => {
+  const keyEvent = (
+    overrides: Partial<
+      Pick<KeyboardEvent, "metaKey" | "ctrlKey" | "shiftKey" | "altKey" | "key" | "code">
+    >,
+  ) => ({
+    metaKey: false,
+    ctrlKey: false,
+    shiftKey: false,
+    altKey: false,
+    key: "",
+    code: "",
+    ...overrides,
+  });
+
+  test("matches Cmd+Shift+, on macOS, Ctrl+, and Ctrl+Shift+, on Windows/Linux, without layout collisions", () => {
+    // macOS Cmd+Shift+, (US keyboard emits "<" with code "Comma"; ISO/German emits ";" with code "Comma")
+    expect(
+      isSettingsShortcut(keyEvent({ metaKey: true, shiftKey: true, key: "<", code: "Comma" })),
+    ).toBe(true);
+    expect(
+      isSettingsShortcut(keyEvent({ metaKey: true, shiftKey: true, key: ",", code: "Comma" })),
+    ).toBe(true);
+    expect(
+      isSettingsShortcut(keyEvent({ metaKey: true, shiftKey: true, key: ";", code: "Comma" })),
+    ).toBe(true);
+    // Dvorak Cmd+Shift+, emits "<" with code "KeyW"
+    expect(
+      isSettingsShortcut(keyEvent({ metaKey: true, shiftKey: true, key: "<", code: "KeyW" })),
+    ).toBe(true);
+
+    // Windows/Linux Ctrl+, and Ctrl+Shift+,
+    expect(isSettingsShortcut(keyEvent({ ctrlKey: true, key: ",", code: "Comma" }))).toBe(true);
+    expect(isSettingsShortcut(keyEvent({ ctrlKey: true, key: ",", code: "KeyW" }))).toBe(true);
+    expect(
+      isSettingsShortcut(keyEvent({ ctrlKey: true, shiftKey: true, key: "<", code: "Comma" })),
+    ).toBe(true);
+
+    // Must not match Cmd+, (reserved by macOS browsers), Alt-modified combos, or Dvorak Cmd+Shift+W / Ctrl+W
+    expect(isSettingsShortcut(keyEvent({ metaKey: true, key: ",", code: "Comma" }))).toBe(false);
+    expect(
+      isSettingsShortcut(keyEvent({ ctrlKey: true, altKey: true, key: ",", code: "Comma" })),
+    ).toBe(false);
+    expect(
+      isSettingsShortcut(keyEvent({ metaKey: true, shiftKey: true, key: "W", code: "Comma" })),
+    ).toBe(false);
+    expect(isSettingsShortcut(keyEvent({ ctrlKey: true, key: "w", code: "Comma" }))).toBe(false);
+  });
+
+  test("formats Settings shortcut label for Apple vs Windows/Linux platforms", () => {
+    expect(getSettingsShortcutLabel("MacIntel")).toBe("Cmd+Shift+,");
+    expect(getSettingsShortcutLabel("Win32")).toBe("Ctrl+,");
+    expect(getSettingsShortcutLabel("Linux x86_64")).toBe("Ctrl+,");
   });
 });

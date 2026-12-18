@@ -492,19 +492,20 @@ backend's sessions, dock, or sends while its own cached sessions stay readable.
 
 ## 11. Keyboard
 
-| Key             | Action                                                                   |
-| --------------- | ------------------------------------------------------------------------ |
-| `Enter`         | Send; steer while a run is active                                        |
-| `Shift+Enter`   | Newline                                                                  |
-| `Opt+Enter`     | Queue a follow-up                                                        |
-| `↑` / `↓`       | Recall sent prompts in composer; move through Needs You when focused     |
-| `Ctrl+R`        | Incremental search over recent sent prompts                              |
-| `Cmd+.`         | Stop the run                                                             |
-| `/`             | Focus composer and list commands                                         |
-| `Cmd+F`         | Search in thread                                                         |
-| `Cmd+K`         | Command palette (sessions, New Session, session options & quick actions) |
-| `Cmd+Shift+L`   | Start or focus Live Voice (when advertised)                              |
-| `Space`         | Mute or unmute microphone during an active Live Voice call (empty input) |
-| `Cmd+Shift+Y`   | Focus the Needs You dock                                                 |
-| `j` / `k` / `v` | Next/previous diff file and toggle Viewed in ArtifactViewer              |
-| `Esc`           | Close an overlay or cancel inline rename; never stops a run              |
+| Key                      | Action                                                                   |
+| ------------------------ | ------------------------------------------------------------------------ |
+| `Enter`                  | Send; steer while a run is active                                        |
+| `Shift+Enter`            | Newline                                                                  |
+| `Opt+Enter`              | Queue a follow-up                                                        |
+| `↑` / `↓`                | Recall sent prompts in composer; move through Needs You when focused     |
+| `Ctrl+R`                 | Incremental search over recent sent prompts                              |
+| `Cmd+.`                  | Stop the run                                                             |
+| `/`                      | Focus composer and list commands                                         |
+| `Cmd+F`                  | Search in thread                                                         |
+| `Cmd+K`                  | Command palette (sessions, New Session, session options & quick actions) |
+| `Cmd+Shift+,` / `Ctrl+,` | Open Settings (`Ctrl+Shift+,` also works on Windows/Linux)               |
+| `Cmd+Shift+L`            | Start or focus Live Voice (when advertised)                              |
+| `Space`                  | Mute or unmute microphone during an active Live Voice call (empty input) |
+| `Cmd+Shift+Y`            | Focus the Needs You dock                                                 |
+| `j` / `k` / `v`          | Next/previous diff file and toggle Viewed in ArtifactViewer              |
+| `Esc`                    | Close an overlay or cancel inline rename; never stops a run              |

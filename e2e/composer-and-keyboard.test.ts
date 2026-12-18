@@ -299,18 +299,30 @@ describe("E2E: modern composer, + menu, and mobile keyboard pinning", () => {
         expect(copyBox?.width ?? 0).toBeGreaterThanOrEqual(44);
         expect(copyBox?.height ?? 0).toBeGreaterThanOrEqual(44);
 
+        // 3b. Cmd+Shift+, and Ctrl+, open Settings directly and Esc closes it.
+        const settings = page.locator('[data-region="settings"]');
+        await page.keyboard.press("Meta+Shift+Comma");
+        await settings.waitFor({ state: "visible", timeout: 5000 });
+        await page.keyboard.press("Escape");
+        await settings.waitFor({ state: "detached", timeout: 5000 });
+
+        await page.keyboard.press("Control+Comma");
+        await settings.waitFor({ state: "visible", timeout: 5000 });
+        await page.keyboard.press("Escape");
+        await settings.waitFor({ state: "detached", timeout: 5000 });
+
         // 4. SettingsView shortcut copy, Tab focus trap, nested Unpair confirm dialog trap, and focus restoration.
         await page.locator('[data-testid="nav-drawer-button"]').click();
         const openSettingsBtn = page.locator('[data-testid="open-settings-button"]');
         await openSettingsBtn.waitFor({ state: "visible", timeout: 5000 });
         await openSettingsBtn.click();
 
-        const settings = page.locator('[data-region="settings"]');
         await settings.waitFor({ state: "visible", timeout: 5000 });
         const settingsText = (await settings.textContent()) ?? "";
         expect(settingsText).toContain("Queue follow-up");
         expect(settingsText).not.toContain("Send as steer");
         expect(settingsText).toContain("Cmd+Shift+Y");
+        expect(settingsText).toMatch(/Cmd\+Shift\+,|Ctrl\+,/);
 
         // Tab and Shift+Tab stay trapped inside SettingsView.
         expect(

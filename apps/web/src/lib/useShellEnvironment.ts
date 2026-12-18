@@ -281,10 +281,14 @@ export function useShellEnvironment({
       }
     };
 
+    const resetDrop = () => {
+      dragDepthRef.current = 0;
+      setDropActive(false);
+    };
+
     const onDragLeave = (event: DragEvent) => {
       if (event.relatedTarget === null) {
-        dragDepthRef.current = 0;
-        setDropActive(false);
+        resetDrop();
         return;
       }
       if (!hasFilesInDataTransfer(event.dataTransfer)) return;
@@ -295,32 +299,28 @@ export function useShellEnvironment({
     };
 
     const onDrop = (event: DragEvent) => {
-      dragDepthRef.current = 0;
-      setDropActive(false);
+      resetDrop();
       const files = extractFilesFromDataTransfer(event.dataTransfer);
       if (files.length === 0) return;
       event.preventDefault();
       void handleAttachDroppedFiles(files);
     };
 
-    const resetDrop = () => {
-      dragDepthRef.current = 0;
-      setDropActive(false);
-    };
-
-    window.addEventListener("dragenter", onDragEnter);
-    window.addEventListener("dragover", onDragOver);
-    window.addEventListener("dragleave", onDragLeave);
-    window.addEventListener("drop", onDrop);
-    window.addEventListener("dragend", resetDrop);
-    window.addEventListener("blur", resetDrop);
+    const listeners: Array<[keyof WindowEventMap, EventListener]> = [
+      ["dragenter", onDragEnter as EventListener],
+      ["dragover", onDragOver as EventListener],
+      ["dragleave", onDragLeave as EventListener],
+      ["drop", onDrop as EventListener],
+      ["dragend", resetDrop],
+      ["blur", resetDrop],
+    ];
+    for (const [type, handler] of listeners) {
+      window.addEventListener(type, handler);
+    }
     return () => {
-      window.removeEventListener("dragenter", onDragEnter);
-      window.removeEventListener("dragover", onDragOver);
-      window.removeEventListener("dragleave", onDragLeave);
-      window.removeEventListener("drop", onDrop);
-      window.removeEventListener("dragend", resetDrop);
-      window.removeEventListener("blur", resetDrop);
+      for (const [type, handler] of listeners) {
+        window.removeEventListener(type, handler);
+      }
     };
   }, [canSend, handleAttachDroppedFiles, settingsOpen]);
 
@@ -364,12 +364,32 @@ export interface UseShellKeyboardShortcutsOptions {
   canLiveVoice?: boolean;
   onTogglePalette: () => void;
   onOpenSearch: () => void;
+  onOpenSettings: () => void;
   onStartLiveVoice?: () => void;
+}
+
+/**
+ * Matches the open-Settings shortcut:
+ * - macOS: `Cmd+Shift+,` (avoids the browser/system `Cmd+,` binding)
+ * - Windows / Linux: `Ctrl+,` (standard desktop Settings shortcut) and `Ctrl+Shift+,`
+ */
+export function isSettingsShortcut(
+  event: Pick<KeyboardEvent, "metaKey" | "ctrlKey" | "shiftKey" | "altKey" | "key" | "code">,
+): boolean {
+  const { altKey, ctrlKey, metaKey, shiftKey, key, code } = event;
+  if (altKey) return false;
+  if (ctrlKey && !metaKey && !shiftKey) return key === ",";
+  return (
+    (metaKey || ctrlKey) &&
+    shiftKey &&
+    (key === "," || key === "<" || (code === "Comma" && key.toLowerCase() === key.toUpperCase()))
+  );
 }
 
 /**
  * Registers Shell-level keyboard shortcuts (`docs/design.md` §11):
  * - `Cmd/Ctrl+K`: toggle command palette
+ * - `Cmd+Shift+,` / `Ctrl+,` (and `Ctrl+Shift+,`): open Settings
  * - `Cmd/Ctrl+F`: open/focus in-thread search
  * - `Cmd/Ctrl+Shift+L`: start or focus Live Voice when advertised
  * - `Cmd/Ctrl+Shift+Y`: focus Needs You dock
@@ -383,6 +403,7 @@ export function useShellKeyboardShortcuts({
   canLiveVoice = false,
   onTogglePalette,
   onOpenSearch,
+  onOpenSettings,
   onStartLiveVoice,
 }: UseShellKeyboardShortcutsOptions): void {
   useEffect(() => {
@@ -393,40 +414,32 @@ export function useShellKeyboardShortcuts({
     };
 
     const onKeyDown = (event: KeyboardEvent) => {
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+      const mod = event.metaKey || event.ctrlKey;
+      const key = event.key.toLowerCase();
+      if (mod && key === "k") {
         event.preventDefault();
         onTogglePalette();
         return;
       }
       if (overlayOpen) return;
-      if (
-        (event.metaKey || event.ctrlKey) &&
-        !event.altKey &&
-        !event.shiftKey &&
-        event.key.toLowerCase() === "f"
-      ) {
+      if (isSettingsShortcut(event)) {
+        event.preventDefault();
+        onOpenSettings();
+        return;
+      }
+      if (mod && !event.altKey && !event.shiftKey && key === "f") {
         event.preventDefault();
         onOpenSearch();
         return;
       }
-      if (
-        (event.metaKey || event.ctrlKey) &&
-        event.shiftKey &&
-        !event.altKey &&
-        event.key.toLowerCase() === "l"
-      ) {
+      if (mod && event.shiftKey && !event.altKey && key === "l") {
         if (canLiveVoice && onStartLiveVoice) {
           event.preventDefault();
           onStartLiveVoice();
         }
         return;
       }
-      if (
-        (event.metaKey || event.ctrlKey) &&
-        event.shiftKey &&
-        !event.altKey &&
-        event.key.toLowerCase() === "y"
-      ) {
+      if (mod && event.shiftKey && !event.altKey && key === "y") {
         const target = document.querySelector<HTMLElement>(
           '[data-region="dock"] [data-dock-nav-item="true"]',
         );
@@ -438,9 +451,8 @@ export function useShellKeyboardShortcuts({
         return;
       }
       if (
-        event.key === "/" &&
-        !event.metaKey &&
-        !event.ctrlKey &&
+        key === "/" &&
+        !mod &&
         !event.altKey &&
         !searchOpen &&
         !isEditableElement(event.target) &&
@@ -465,6 +477,7 @@ export function useShellKeyboardShortcuts({
     backendId,
     canLiveVoice,
     onOpenSearch,
+    onOpenSettings,
     onStartLiveVoice,
     onTogglePalette,
     overlayOpen,

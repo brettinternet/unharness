@@ -217,3 +217,17 @@ export function usePrefersReducedMotion(): boolean {
 
   return reduced;
 }
+
+export function isApplePlatform(platformSource?: string): boolean {
+  const source =
+    platformSource ??
+    (typeof navigator !== "undefined"
+      ? `${navigator.platform ?? ""} ${navigator.userAgent ?? ""}`
+      : "");
+  if (!source.trim()) return true;
+  return /mac|iphone|ipad|ipod/i.test(source);
+}
+
+export function getSettingsShortcutLabel(platformSource?: string): string {
+  return isApplePlatform(platformSource) ? "Cmd+Shift+," : "Ctrl+,";
+}
