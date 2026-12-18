@@ -168,97 +168,99 @@ export const LiveVoiceBar = memo(function LiveVoiceBar({
       data-testid="live-voice-bar"
       data-phase={displayPhase}
       aria-label="Live Voice"
-      className="shrink-0 border-t border-[var(--border-subtle)] bg-[var(--surface-elevated)]"
+      className="shrink-0 border-t border-[var(--border-subtle)] bg-[var(--surface-elevated)] md:border-t-0 md:bg-transparent"
     >
-      <div className="mx-auto flex w-full max-w-[var(--column-max-width)] flex-col gap-1 px-3 py-1.5 sm:px-4">
-        <div className="flex items-center gap-2">
-          <LiveVoiceMeter level={level} active={meterActive} size="compact" />
-          <span
-            data-testid="live-voice-phase"
-            className="text-xs font-semibold text-[var(--text-primary)]"
-          >
-            {phaseLabel}
-          </span>
-          {workCount > 0 ? (
+      <div className="mx-auto w-full max-w-[var(--column-max-width)] px-3 py-1.5 sm:px-4 md:pb-0.5 md:pt-1">
+        <div className="flex flex-col gap-1 md:rounded-2xl md:border md:border-[var(--border-strong)] md:bg-[var(--surface-elevated)] md:px-3.5 md:py-2">
+          <div className="flex items-center gap-2">
+            <LiveVoiceMeter level={level} active={meterActive} size="compact" />
             <span
-              data-testid="live-voice-work-badge"
-              className="inline-flex shrink-0 items-center rounded-full bg-[var(--accent-subtle)] px-2 py-0.5 text-xs font-medium text-[var(--accent)]"
+              data-testid="live-voice-phase"
+              className="text-xs font-semibold text-[var(--text-primary)]"
             >
-              {workCount} active
+              {phaseLabel}
             </span>
-          ) : null}
+            {workCount > 0 ? (
+              <span
+                data-testid="live-voice-work-badge"
+                className="inline-flex shrink-0 items-center rounded-full bg-[var(--accent-subtle)] px-2 py-0.5 text-xs font-medium text-[var(--accent)]"
+              >
+                {workCount} active
+              </span>
+            ) : null}
 
-          <div className="ml-auto flex shrink-0 items-center gap-1">
-            {paused ? (
+            <div className="ml-auto flex shrink-0 items-center gap-1">
+              {paused ? (
+                <button
+                  type="button"
+                  data-testid="live-voice-resume-button"
+                  aria-label="Resume Live Voice"
+                  onClick={onTogglePause}
+                  className="touch-target state-transition inline-flex items-center gap-1.5 rounded-full bg-[var(--accent)] px-3 text-xs font-semibold text-[var(--accent-fg)] hover:opacity-90 md:pointer-fine:h-8 md:pointer-fine:min-h-8!"
+                >
+                  <LvPlayIcon size={14} />
+                  <span>Resume</span>
+                </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    data-testid="live-voice-mute-button"
+                    aria-label={muted ? "Unmute microphone" : "Mute microphone"}
+                    aria-pressed={muted}
+                    onClick={onToggleMute}
+                    className={`touch-target state-transition flex items-center justify-center rounded-full md:pointer-fine:h-8 md:pointer-fine:min-h-8! md:pointer-fine:w-8 md:pointer-fine:min-w-8! ${
+                      muted
+                        ? "bg-[var(--attention-subtle)] text-[var(--attention-fg)]"
+                        : "text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
+                    }`}
+                  >
+                    {muted ? <LvMicOffIcon size={18} /> : <LvMicIcon size={18} />}
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="live-voice-pause-button"
+                    aria-label="Pause Live Voice"
+                    onClick={onTogglePause}
+                    className="touch-target state-transition flex items-center justify-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)] md:pointer-fine:h-8 md:pointer-fine:min-h-8! md:pointer-fine:w-8 md:pointer-fine:min-w-8!"
+                  >
+                    <LvPauseIcon size={16} />
+                  </button>
+                </>
+              )}
+
               <button
                 type="button"
-                data-testid="live-voice-resume-button"
-                aria-label="Resume Live Voice"
-                onClick={onTogglePause}
-                className="touch-target state-transition inline-flex items-center gap-1.5 rounded-full bg-[var(--accent)] px-3 text-xs font-semibold text-[var(--accent-fg)] hover:opacity-90"
+                data-testid="live-voice-expand-button"
+                aria-label="Expand Live Voice"
+                onClick={onExpand}
+                className="touch-target state-transition flex items-center justify-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)] md:pointer-fine:h-8 md:pointer-fine:min-h-8! md:pointer-fine:w-8 md:pointer-fine:min-w-8!"
               >
-                <LvPlayIcon size={14} />
-                <span>Resume</span>
+                <LvExpandIcon size={16} />
               </button>
-            ) : (
-              <>
-                <button
-                  type="button"
-                  data-testid="live-voice-mute-button"
-                  aria-label={muted ? "Unmute microphone" : "Mute microphone"}
-                  aria-pressed={muted}
-                  onClick={onToggleMute}
-                  className={`touch-target state-transition flex items-center justify-center rounded-full ${
-                    muted
-                      ? "bg-[var(--attention-subtle)] text-[var(--attention-fg)]"
-                      : "text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
-                  }`}
-                >
-                  {muted ? <LvMicOffIcon size={18} /> : <LvMicIcon size={18} />}
-                </button>
-                <button
-                  type="button"
-                  data-testid="live-voice-pause-button"
-                  aria-label="Pause Live Voice"
-                  onClick={onTogglePause}
-                  className="touch-target state-transition flex items-center justify-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
-                >
-                  <LvPauseIcon size={16} />
-                </button>
-              </>
-            )}
 
-            <button
-              type="button"
-              data-testid="live-voice-expand-button"
-              aria-label="Expand Live Voice"
-              onClick={onExpand}
-              className="touch-target state-transition flex items-center justify-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
-            >
-              <LvExpandIcon size={16} />
-            </button>
-
-            <button
-              type="button"
-              data-testid="live-voice-end-button"
-              aria-label="End Live Voice"
-              onClick={onEnd}
-              className="touch-target state-transition flex items-center justify-center rounded-full border border-[var(--attention-border)] bg-[var(--attention-subtle)] text-[var(--attention-fg)] hover:opacity-90"
-            >
-              <LvCloseIcon size={16} />
-            </button>
+              <button
+                type="button"
+                data-testid="live-voice-end-button"
+                aria-label="End Live Voice"
+                onClick={onEnd}
+                className="touch-target state-transition flex items-center justify-center rounded-full border border-[var(--border-subtle)] bg-[var(--surface-subtle)] text-[var(--text-primary)] hover:border-[var(--border-strong)] hover:bg-[var(--surface-canvas)] md:pointer-fine:h-8 md:pointer-fine:min-h-8! md:pointer-fine:w-8 md:pointer-fine:min-w-8!"
+              >
+                <LvCloseIcon size={16} />
+              </button>
+            </div>
           </div>
-        </div>
 
-        {captionsVisible && latestCaption && latestCaption.text.trim().length > 0 ? (
-          <p
-            data-testid="live-voice-caption"
-            data-role={latestCaption.role}
-            className="line-clamp-2 text-xs leading-[var(--leading-ui)] text-[var(--text-secondary)]"
-          >
-            {latestCaption.text}
-          </p>
-        ) : null}
+          {captionsVisible && latestCaption && latestCaption.text.trim().length > 0 ? (
+            <p
+              data-testid="live-voice-caption"
+              data-role={latestCaption.role}
+              className="line-clamp-2 text-xs leading-[var(--leading-ui)] text-[var(--text-secondary)]"
+            >
+              {latestCaption.text}
+            </p>
+          ) : null}
+        </div>
       </div>
     </section>
   );
@@ -279,21 +281,23 @@ export const LiveVoiceRemoteBar = memo(function LiveVoiceRemoteBar({
     <section
       data-testid="live-voice-remote-bar"
       aria-label="Live Voice on another device"
-      className="shrink-0 border-t border-[var(--border-subtle)] bg-[var(--surface-elevated)]"
+      className="shrink-0 border-t border-[var(--border-subtle)] bg-[var(--surface-elevated)] md:border-t-0 md:bg-transparent"
     >
-      <div className="mx-auto flex w-full max-w-[var(--column-max-width)] items-center justify-between gap-2 px-3 py-1.5 sm:px-4">
-        <span className="min-w-0 truncate text-xs text-[var(--text-secondary)]">
-          On a call · {remoteCall.deviceId}
-        </span>
-        <button
-          type="button"
-          data-testid="live-voice-takeover"
-          disabled={busy}
-          onClick={onTakeOver}
-          className="touch-target state-transition shrink-0 rounded-full bg-[var(--accent)] px-3 text-xs font-semibold text-[var(--accent-fg)] hover:opacity-90 disabled:opacity-50"
-        >
-          Take over
-        </button>
+      <div className="mx-auto w-full max-w-[var(--column-max-width)] px-3 py-1.5 sm:px-4 md:pb-0.5 md:pt-1">
+        <div className="flex items-center justify-between gap-2 md:rounded-2xl md:border md:border-[var(--border-strong)] md:bg-[var(--surface-elevated)] md:px-3.5 md:py-2">
+          <span className="min-w-0 truncate text-xs text-[var(--text-secondary)]">
+            On a call · {remoteCall.deviceId}
+          </span>
+          <button
+            type="button"
+            data-testid="live-voice-takeover"
+            disabled={busy}
+            onClick={onTakeOver}
+            className="touch-target state-transition shrink-0 rounded-full bg-[var(--accent)] px-3 text-xs font-semibold text-[var(--accent-fg)] hover:opacity-90 disabled:opacity-50 md:pointer-fine:h-8 md:pointer-fine:min-h-8!"
+          >
+            Take over
+          </button>
+        </div>
       </div>
     </section>
   );
