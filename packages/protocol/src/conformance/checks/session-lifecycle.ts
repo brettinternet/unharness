@@ -386,7 +386,7 @@ export async function runSessionLifecycleChecks(ctx: ConformanceContext): Promis
   // 3. archive_session
   await ctx.recordCheck(
     "sessions.archive_session",
-    "POST /sessions/:id/archive & /restore enforce scopes, default-session protection, stream/history readability, message rejection, unread=0, and restore",
+    "POST /sessions/:id/archive & /restore enforce scopes, durable-session protection, stream/history readability, message rejection, unread=0, and restore",
     async () => {
       if (ctx.info?.capabilities.archive_session !== true) {
         throw new CheckSkipError("Backend does not advertise archive_session capability");
@@ -394,34 +394,34 @@ export async function runSessionLifecycleChecks(ctx: ConformanceContext): Promis
 
       const listRes = await fetch(ctx.apiUrl("/sessions"), { headers: ctx.bearerHeaders() });
       const list = ListSessionsResponseSchema.parse(await listRes.json());
-      const defaultSession = list.sessions.find((s) => s.default === true);
-      const nonDefaultSession =
+      const durableSessions = list.sessions.filter((s) => s.durable === true);
+      const nonDurableSession =
         (createdSessionId !== null
-          ? list.sessions.find((s) => s.id === createdSessionId)
-          : undefined) ?? list.sessions.find((s) => s.default !== true);
+          ? list.sessions.find((s) => s.id === createdSessionId && s.durable !== true)
+          : undefined) ?? list.sessions.find((s) => s.durable !== true);
 
-      // Default session MUST reject archiving with 409 invalid_request
-      if (defaultSession !== undefined) {
-        const archiveDefaultRes = await fetch(
-          ctx.apiUrl(`/sessions/${encodeURIComponent(defaultSession.id)}/archive`),
+      // Durable sessions MUST reject archiving with 409 invalid_request
+      for (const durableSession of durableSessions) {
+        const archiveDurableRes = await fetch(
+          ctx.apiUrl(`/sessions/${encodeURIComponent(durableSession.id)}/archive`),
           {
             method: "POST",
             headers: ctx.bearerHeaders(),
           },
         );
         await assertProblem(
-          archiveDefaultRes,
+          archiveDurableRes,
           409,
           "invalid_request",
-          "archive default session rejected",
+          `archive durable session "${durableSession.id}" rejected`,
         );
       }
 
       assert(
-        nonDefaultSession !== undefined,
-        "No non-default session available to test archive/restore",
+        nonDurableSession !== undefined,
+        "No non-durable session available to test archive/restore",
       );
-      const targetId = nonDefaultSession.id;
+      const targetId = nonDurableSession.id;
       const encoded = encodeURIComponent(targetId);
 
       // Unauthenticated -> 401
@@ -578,7 +578,7 @@ export async function runSessionLifecycleChecks(ctx: ConformanceContext): Promis
           `Repeat POST /restore returned HTTP ${repeatRestore.status}`,
         );
 
-        return `Archived and restored ${targetId} with default protection, stream readability, and message gating`;
+        return `Archived and restored ${targetId} with durable protection, stream readability, and message gating`;
       } finally {
         backendStream.close();
         sessionStream.close();
@@ -589,7 +589,7 @@ export async function runSessionLifecycleChecks(ctx: ConformanceContext): Promis
   // 4. delete_session
   await ctx.recordCheck(
     "sessions.delete_session",
-    "DELETE /sessions/:id enforces read+send scopes, protects default session, broadcasts session.deleted, and removes history",
+    "DELETE /sessions/:id enforces read+send scopes, protects durable sessions, broadcasts session.deleted, and removes history",
     async () => {
       if (ctx.info?.capabilities.delete_session !== true) {
         throw new CheckSkipError("Backend does not advertise delete_session capability");
@@ -598,22 +598,22 @@ export async function runSessionLifecycleChecks(ctx: ConformanceContext): Promis
       const listRes = await fetch(ctx.apiUrl("/sessions"), { headers: ctx.bearerHeaders() });
       assert(listRes.status === 200, `GET /sessions returned HTTP ${listRes.status}`);
       const list = ListSessionsResponseSchema.parse(await listRes.json());
-      const defaultSession = list.sessions.find((s) => s.default === true);
+      const durableSessions = list.sessions.filter((s) => s.durable === true);
 
-      // Default session MUST NOT be deleted -> 409 invalid_request
-      if (defaultSession !== undefined) {
-        const deleteDefaultRes = await fetch(
-          ctx.apiUrl(`/sessions/${encodeURIComponent(defaultSession.id)}`),
+      // Durable sessions MUST NOT be deleted -> 409 invalid_request
+      for (const durableSession of durableSessions) {
+        const deleteDurableRes = await fetch(
+          ctx.apiUrl(`/sessions/${encodeURIComponent(durableSession.id)}`),
           {
             method: "DELETE",
             headers: ctx.bearerHeaders(),
           },
         );
         await assertProblem(
-          deleteDefaultRes,
+          deleteDurableRes,
           409,
           "invalid_request",
-          "delete default session rejected",
+          `delete durable session "${durableSession.id}" rejected`,
         );
       }
 
@@ -632,7 +632,7 @@ export async function runSessionLifecycleChecks(ctx: ConformanceContext): Promis
         targetId = CreateSessionResponseSchema.parse(await createRes.json()).session.id;
       }
       if (targetId === null) {
-        throw new CheckSkipError("No disposable non-default session available to delete");
+        throw new CheckSkipError("No disposable non-durable session available to delete");
       }
       const encoded = encodeURIComponent(targetId);
 
@@ -705,7 +705,7 @@ export async function runSessionLifecycleChecks(ctx: ConformanceContext): Promis
         });
         await assertProblem(afterHistoryRes, 404, "not_found", "history of deleted session");
 
-        return `Deleted ${targetId} with default protection, session.deleted broadcast, and 404 post-delete`;
+        return `Deleted ${targetId} with durable protection, session.deleted broadcast, and 404 post-delete`;
       } finally {
         backendStream.close();
       }

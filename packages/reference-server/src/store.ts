@@ -50,6 +50,7 @@ export interface StoredSessionRow {
   derived_title?: string;
   status: SessionStatus;
   is_default: boolean;
+  is_durable?: boolean;
   archived?: boolean;
   archived_at?: string | null;
   agent?: AgentIdentity;
@@ -672,6 +673,7 @@ export class ReferenceStore {
         derived_title TEXT,
         status TEXT NOT NULL,
         is_default INTEGER NOT NULL DEFAULT 0,
+        is_durable INTEGER NOT NULL DEFAULT 0,
         archived INTEGER NOT NULL DEFAULT 0,
         archived_at TEXT,
         agent_json TEXT,
@@ -805,6 +807,7 @@ export class ReferenceStore {
       ["options_json", "ALTER TABLE sessions ADD COLUMN options_json TEXT"],
       ["custom_title", "ALTER TABLE sessions ADD COLUMN custom_title INTEGER NOT NULL DEFAULT 0"],
       ["derived_title", "ALTER TABLE sessions ADD COLUMN derived_title TEXT"],
+      ["is_durable", "ALTER TABLE sessions ADD COLUMN is_durable INTEGER NOT NULL DEFAULT 0"],
     ];
     for (const [col, sql] of migrations) {
       if (!existingCols.has(col)) {
@@ -998,6 +1001,7 @@ export class ReferenceStore {
       .get(session.id) as { created_order: number } | null;
 
     const archived = session.archived === true ? 1 : 0;
+    const isDurable = session.is_durable === true ? 1 : 0;
     const archivedAt = session.archived === true ? (session.archived_at ?? null) : null;
     const agentJson = session.agent !== undefined ? JSON.stringify(session.agent) : null;
     const contextJson = session.context !== undefined ? JSON.stringify(session.context) : null;
@@ -1015,7 +1019,7 @@ export class ReferenceStore {
           `UPDATE sessions
            SET title = ?, custom_title = COALESCE(?, custom_title),
                derived_title = COALESCE(?, derived_title),
-               status = ?, is_default = ?, archived = ?, archived_at = ?,
+               status = ?, is_default = ?, is_durable = ?, archived = ?, archived_at = ?,
                agent_json = ?, context_json = ?, capabilities_json = ?, commands_json = ?,
                options_json = COALESCE(?, options_json), epoch = ?,
                last_seq = ?, read_seq = ?, updated_at = ?
@@ -1027,6 +1031,7 @@ export class ReferenceStore {
           derivedTitleParam,
           session.status,
           session.is_default ? 1 : 0,
+          isDurable,
           archived,
           archivedAt,
           agentJson,
@@ -1050,10 +1055,10 @@ export class ReferenceStore {
     this.db
       .query(
         `INSERT INTO sessions (
-           id, title, custom_title, derived_title, status, is_default, archived, archived_at,
+           id, title, custom_title, derived_title, status, is_default, is_durable, archived, archived_at,
            agent_json, context_json, capabilities_json, commands_json, options_json,
            epoch, last_seq, read_seq, updated_at, created_order
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         session.id,
@@ -1062,6 +1067,7 @@ export class ReferenceStore {
         session.derived_title ?? session.title,
         session.status,
         session.is_default ? 1 : 0,
+        isDurable,
         archived,
         archivedAt,
         agentJson,
@@ -1093,7 +1099,7 @@ export class ReferenceStore {
   listSessions(): StoredSessionRow[] {
     const rows = this.db
       .query(
-        `SELECT id, title, custom_title, derived_title, status, is_default, archived, archived_at,
+        `SELECT id, title, custom_title, derived_title, status, is_default, is_durable, archived, archived_at,
                 agent_json, context_json, capabilities_json, commands_json, options_json,
                 epoch, last_seq, read_seq, updated_at
          FROM sessions
@@ -1106,6 +1112,7 @@ export class ReferenceStore {
       derived_title: string | null;
       status: SessionStatus;
       is_default: number;
+      is_durable: number;
       archived: number;
       archived_at: string | null;
       agent_json: string | null;
@@ -1126,6 +1133,7 @@ export class ReferenceStore {
       derived_title: row.derived_title ?? undefined,
       status: row.status,
       is_default: row.is_default === 1,
+      is_durable: row.is_durable === 1,
       archived: row.archived === 1,
       archived_at: row.archived_at,
       agent: row.agent_json !== null ? (JSON.parse(row.agent_json) as AgentIdentity) : undefined,

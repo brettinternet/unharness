@@ -1,6 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { DeclarativePushMessageSchema, type PushDoorbell } from "../index";
 import {
+  ATTENTION_WEBHOOK_EVENT_HEADER,
+  ATTENTION_WEBHOOK_SIGNATURE_HEADER,
+  attentionWebhookToDoorbellInput,
   base64UrlToBytes,
   buildDeclarativePushMessage,
   bytesToBase64Url,
@@ -10,10 +13,14 @@ import {
   PushDispatcher,
   type PushSendInput,
   PushSubscriptionRegistry,
+  postAttentionWebhook,
   randomBase64Url,
   sealPreview,
+  signAttentionWebhookPayload,
   truncateSealedPreviewPlaintext,
   validateVapidSubject,
+  verifyAttentionWebhookRequest,
+  verifyAttentionWebhookSignature,
 } from "../server";
 
 const BASE_DOORBELL: PushDoorbell = {
@@ -502,5 +509,122 @@ describe("PushSubscriptionRegistry and PushDispatcher", () => {
     expect(delivered).toEqual({ attempted: 1, delivered: 1, failed: 0, removedGone: 0 });
     expect(sent).toHaveLength(1);
     expect(sent[0]?.message.notification.data.target_id).toBe("msg_grace_unread");
+  });
+});
+
+describe("content-free attention webhook helpers (@unharness/protocol/server)", () => {
+  test("signs and verifies HMAC-SHA256 webhook payloads and rejects tampered body or wrong secret", () => {
+    const body = JSON.stringify({
+      kind: "run.finished",
+      backend_id: "finance-agent",
+      session_id: "main",
+      target_id: "msg_01945c",
+      urgency: "normal",
+      badge: 1,
+    });
+    const secret = "webhook-hmac-secret-256-bit-test-key";
+    const sig = signAttentionWebhookPayload(secret, body);
+    expect(sig.startsWith("sha256=")).toBe(true);
+
+    expect(verifyAttentionWebhookSignature(secret, body, sig)).toBe(true);
+    expect(verifyAttentionWebhookSignature(secret, `${body} `, sig)).toBe(false);
+    expect(verifyAttentionWebhookSignature("wrong-secret", body, sig)).toBe(false);
+    expect(verifyAttentionWebhookSignature(secret, body, "sha256=not-hex")).toBe(false);
+    expect(verifyAttentionWebhookSignature(secret, body, null)).toBe(false);
+  });
+
+  test("postAttentionWebhook enforces HTTPS, verifies via verifyAttentionWebhookRequest, rejects extra fields, and relays to /b/<backend_id>/s/...", async () => {
+    const payload = {
+      kind: "approval.requested" as const,
+      backend_id: "finance-agent",
+      session_id: "advisor",
+      target_id: "appr_01945c",
+      urgency: "high" as const,
+      badge: 1,
+    };
+
+    const rejected = await postAttentionWebhook(
+      { url: "http://remote.example.test/webhook", auth: { type: "hmac", secret: "secret" } },
+      payload,
+    );
+    expect(rejected.ok).toBe(false);
+    expect(rejected.error).toMatch(/https/i);
+
+    let capturedRequest: Request | null = null;
+    const okResult = await postAttentionWebhook(
+      {
+        url: "http://127.0.0.1:9999/webhook",
+        auth: { type: "hmac", secret: "relay-secret" },
+      },
+      payload,
+      async (url, init) => {
+        capturedRequest = new Request(String(url), init);
+        return new Response(null, { status: 204 });
+      },
+    );
+    expect(okResult).toEqual({ ok: true, status: 204 });
+    if (capturedRequest === null) {
+      throw new Error("Expected attention webhook request to be captured");
+    }
+
+    const verified = await verifyAttentionWebhookRequest(capturedRequest, {
+      type: "hmac",
+      secret: "relay-secret",
+    });
+    expect(verified.ok).toBe(true);
+    if (!verified.ok) return;
+    expect(verified.payload).toEqual(payload);
+
+    // Extra plaintext content fields MUST be refused fail-closed by z.strictObject
+    const leakyBody = JSON.stringify({ ...payload, prompt: "secret content" });
+    const leakyReq = new Request("http://127.0.0.1:9999/webhook", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        [ATTENTION_WEBHOOK_EVENT_HEADER]: payload.kind,
+        [ATTENTION_WEBHOOK_SIGNATURE_HEADER]: signAttentionWebhookPayload(
+          "relay-secret",
+          leakyBody,
+        ),
+      },
+      body: leakyBody,
+    });
+    const leakyVerified = await verifyAttentionWebhookRequest(leakyReq, {
+      type: "hmac",
+      secret: "relay-secret",
+    });
+    expect(leakyVerified.ok).toBe(false);
+    if (!leakyVerified.ok) {
+      expect(leakyVerified.status).toBe(400);
+    }
+
+    // Relaying through home PushDispatcher deep-links to /b/<backend_id>/s/<session_id>/...
+    const registry = new PushSubscriptionRegistry();
+    registry.register("dev_phone", {
+      endpoint: "https://push.example.com/phone",
+      keys: { p256dh: "p256dh-test-key", auth: "auth-test-key" },
+      preview_key: null,
+    });
+    const sent: PushSendInput[] = [];
+    const dispatcher = new PushDispatcher({
+      registry,
+      backendId: "acme-personal",
+      displayName: "Personal Assistant",
+      homeOrigin: "https://agent.example.com",
+      vapidPublicKey: "BExampleVapidPublicKey",
+      vapidSubject: "https://agent.example.com",
+      transport: async (input) => {
+        sent.push(input);
+        return { ok: true, status: 201 };
+      },
+    });
+    await dispatcher.sendDoorbell(
+      attentionWebhookToDoorbellInput(verified.payload, { displayName: "Finance Agent" }),
+    );
+    expect(sent).toHaveLength(1);
+    expect(sent[0]?.message.notification.navigate).toBe(
+      "https://agent.example.com/b/finance-agent/s/advisor/appr_01945c",
+    );
+    expect(sent[0]?.message.notification.data.backend_id).toBe("finance-agent");
   });
 });

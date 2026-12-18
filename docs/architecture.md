@@ -421,10 +421,13 @@ agent binaries, allowed roots, and TLS setup.
   `completed` or `failed`, configurable per operator policy). Short retry backoffs
   (`RunWait.kind === "retry_backoff"`), live deltas, plan updates, and archived sessions never ring.
   Server-side presence suppression (`POST /presence`) applies identically to home backends.
-- **Content-free attention webhook (topology 3):** When the bridge runs as a secondary backend
-  beside a personal assistant home backend, it cannot send Web Push directly (§1). An operator may
-  configure an HTTPS `attention_webhook` URL (authenticated with a bearer token or HMAC secret).
-  When a doorbell-worthy event fires and no device is focused on the session, the bridge POSTs a
-  **content-free** payload (`kind`, `backend_id`, `session_id`, `target_id`, `urgency`,
-  `expires_at`, `badge`)—zero prompt text, tool arguments, or secrets—so the home backend's agent
-  can relay a wake notification to a closed phone.
+- **Content-free attention webhook (topology 3 & secondary durable agents):** When a bridge or
+  secondary durable agent container runs beside a personal assistant home backend, it cannot send
+  Web Push directly (§1). An operator may configure an HTTPS `attention_webhook` URL (authenticated
+  with a bearer token or HMAC-SHA256 secret, implemented via reusable `postAttentionWebhook` /
+  `signAttentionWebhookPayload` / `verifyAttentionWebhookSignature` helpers in
+  `@unharness/protocol/server`). When a doorbell-worthy event fires and no device is focused on the
+  session, the secondary backend POSTs a **content-free** payload (`kind`, `backend_id`,
+  `session_id`, `target_id`, `urgency`, `expires_at`, `badge`)—zero prompt text, tool arguments, or
+  secrets—so the home backend can verify the signature and relay a wake notification to a closed
+  phone.

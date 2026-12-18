@@ -51,8 +51,9 @@ Mobile                               Desktop (>1 session + artifact open)
   collapse button sits inside the sidebar header beside the `Unharness` brand mark rather than
   repeating in the main header. Sessions appear in the drawer/sidebar when the backend lists
   more than one session or advertises `create_session` (so the default thread stays visible beside
-  `+`), client-local pinned sessions first, then `default: true` sessions anchored above recency,
-  with a compact colorblind-safe
+  `+`), ordered **Durable** (`durable: true`, home backend's `default` first, separated from
+  ephemeral threads by a quiet hairline divider with no pill or badge chrome) → client-local
+  **Pinned** → **Recent** → folded **Archived**, with a compact colorblind-safe
   shape-coded state mark (stepping 4-quadrant square for working, clock ring for waiting, pause
   bars for Needs You, cross for error, solid for unread, hollow for idle; still under
   `prefers-reduced-motion`) without reordering rows. Each session row shows its agent and working
@@ -61,11 +62,14 @@ Mobile                               Desktop (>1 session + artifact open)
   Connection via `#pair=` links, authenticated with bearer tokens stored only in IndexedDB and never
   registering push), their sessions and Needs You items merge into the switcher, `Cmd+K`, and the
   dock: a backend label appears on session rows and Needs You items only when more than one backend
-  is connected, and a compact backend filter bar sits at the top of the session list. When the
-  backend advertises `create_session`, a **New Session** control appears in the
-  drawer/sidebar header and in `Cmd+K` (disabled while unreachable): backends declaring creation
-  fields open a creation sheet with only those fields, while backends needing none open a local
-  draft session immediately and focus the composer. New sessions without an initial message stay
+  is connected, and a compact backend filter bar sits at the top of the session list. When any
+  connected backend with `send` scope advertises `create_session`, a **New Session** control
+  appears in the drawer/sidebar header and in `Cmd+K` (disabled while every creatable backend is
+  unreachable): when a single creatable backend declares no creation fields it opens a local draft
+  session immediately and focuses the composer; when multiple creatable backends are connected (or
+  the backend declares creation fields), the creation sheet opens with a `Backend` selector (only
+  shown when more than one creatable backend exists) alongside only that backend's declared fields.
+  New sessions without an initial message stay
   client-local until the first message is sent: navigating away, closing, or archiving an empty
   new session discards it cleanly, while a new session with a composer draft persists locally until
   sent or discarded. Session rows expose an action menu (context menu on
@@ -73,12 +77,13 @@ Mobile                               Desktop (>1 session + artifact open)
   until hover or focus on desktop so titles use the full row width) for client-local Pin/Unpin, plus
   in-place rename, archive with an Undo notice, and destructive delete (immediate for empty
   sessions, confirmed for non-empty sessions) when `rename_session`, `archive_session`, or
-  `delete_session` is advertised, and tapping the active session title in the header also renames it
+  `delete_session` is advertised (`durable: true` rows omit Pin, Archive, and Delete), and tapping the active session title in the header also renames it
   in place (clearing a custom title or choosing **Reset title** in the session menu restores the
   backend's derived title); archived sessions move into a folded `Archived` group at the end of the
   list, stay reachable via `Cmd+K` and deep links as read-only threads with a one-tap Restore (and
   optional Delete) bar, and never count toward unread or Needs You badges. `Cmd+K` opens the command palette in both single-session and multi-session modes
-  (switching sessions, including archived ones, starting a New Session when supported, and jumping
+  (switching sessions—including archived ones, fanning out `POST /search` across all connected
+  backends advertising `search` with `read` scope—starting a New Session when supported, and jumping
   to Session artifacts & links, Search thread, or Settings); on touch devices it opens without
   auto-focusing the search input so recent sessions and quick actions remain visible above the fold
   until Search is tapped, while desktop keyboards autofocus immediately.

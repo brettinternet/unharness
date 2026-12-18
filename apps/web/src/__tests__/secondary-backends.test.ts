@@ -20,6 +20,7 @@ import {
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { Dock } from "../components/Dock";
+import { searchAcrossBackends } from "../components/SessionPalette";
 import { SettingsView } from "../components/SettingsView";
 import { type FetchLike, fetchBackendInfo, sendSessionMessage } from "../lib/api";
 import {
@@ -628,5 +629,63 @@ describe("secondary cross-origin backends with bearer credentials (UNH-25)", () 
     } finally {
       (globalThis as unknown as { document: unknown }).document = prevDoc;
     }
+  });
+
+  test("searchAcrossBackends fans out POST /search across connected backends, merges newest-first, and tolerates individual backend failures", async () => {
+    const queriedOrigins: string[] = [];
+    const results = await searchAcrossBackends(
+      [
+        { backendId: "home", displayName: "Home", origin: "https://home.example.test" },
+        { backendId: "offline", displayName: "Offline", origin: "https://offline.example.test" },
+        { backendId: "finance", displayName: "Finance", origin: "https://finance.example.test" },
+      ],
+      "quarterly",
+      {
+        searchFn: async (origin) => {
+          queriedOrigins.push(origin);
+          if (origin === "https://offline.example.test") {
+            throw new TypeError("Failed to fetch");
+          }
+          if (origin === "https://home.example.test") {
+            return {
+              matches: [
+                {
+                  session_id: "main",
+                  session_title: "Personal Assistant",
+                  seq: 12,
+                  kind: "message",
+                  ts: "2026-12-15T10:00:00.000Z",
+                  snippet: "Home quarterly note",
+                },
+              ],
+            };
+          }
+          return {
+            matches: [
+              {
+                session_id: "advisor",
+                session_title: "Financial Advisor",
+                seq: 4,
+                kind: "message",
+                ts: "2026-12-15T12:00:00.000Z",
+                snippet: "Finance quarterly report",
+              },
+            ],
+          };
+        },
+      },
+    );
+
+    expect(queriedOrigins).toEqual([
+      "https://home.example.test",
+      "https://offline.example.test",
+      "https://finance.example.test",
+    ]);
+    expect(results.map((r) => `${r.backendId}:${r.match.session_id}:${r.match.seq}`)).toEqual([
+      "finance:advisor:4",
+      "home:main:12",
+    ]);
+    expect(results[0]?.backendName).toBe("Finance");
+    expect(results[1]?.backendName).toBe("Home");
   });
 });

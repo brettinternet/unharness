@@ -31,6 +31,9 @@
           "default": {
             "type": "boolean"
           },
+          "durable": {
+            "type": "boolean"
+          },
           "archived": {
             "type": "boolean"
           },

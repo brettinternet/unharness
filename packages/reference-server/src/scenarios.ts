@@ -157,6 +157,7 @@ function createPersistedSession(
     title: string;
     epoch: string;
     default?: boolean;
+    durable?: boolean;
     archived?: boolean;
     archivedAt?: string;
     agent?: AgentIdentity;
@@ -171,6 +172,7 @@ function createPersistedSession(
     title: options.title,
     epoch: options.epoch,
     default: options.default,
+    durable: options.durable,
     archived: options.archived,
     archivedAt: options.archivedAt,
     agent: options.agent,
@@ -185,6 +187,7 @@ function createPersistedSession(
     title: summary.title,
     status: summary.status,
     is_default: summary.default === true,
+    is_durable: summary.durable === true,
     archived: summary.archived === true,
     archived_at: summary.archived_at ?? null,
     agent: summary.agent,
@@ -215,6 +218,7 @@ export async function seedDefaultSession(ctx: ScenarioSeedContext): Promise<void
     title: "Personal Assistant",
     epoch: "ep_default_main",
     default: true,
+    durable: true,
   });
 
   ctx.simulator.appendDurable(
@@ -535,6 +539,7 @@ async function seedApprovalRace(ctx: ScenarioSeedContext): Promise<void> {
     title: "Approval Race",
     epoch: "ep_approval_race",
     default: true,
+    durable: true,
   });
 
   ctx.simulator.appendDurable(
@@ -653,12 +658,14 @@ async function seedProactiveBriefing(ctx: ScenarioSeedContext): Promise<void> {
     title: "Morning Briefing",
     epoch: "ep_proactive_briefing",
     default: true,
+    durable: true,
   });
 
   const alerts = createPersistedSession(ctx, {
     id: "alerts",
     title: "Proactive Alerts",
     epoch: "ep_proactive_alerts",
+    durable: true,
   });
 
   // Scheduled briefing run on `main`
@@ -916,6 +923,7 @@ async function seedWaitAndErrors(ctx: ScenarioSeedContext): Promise<void> {
     title: "Personal Assistant",
     epoch: "ep_wait_errors_main",
     default: true,
+    durable: true,
   });
 
   ctx.simulator.appendDurable(

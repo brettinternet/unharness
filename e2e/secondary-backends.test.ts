@@ -245,4 +245,180 @@ describe("E2E: secondary cross-origin backends with bearer credentials (UNH-25)"
       home.stop();
     }
   }, 30_000);
+
+  test("durable sessions across Topology A & B: hairline divider, omitted Pin/Archive/Delete, global + New Session, and Cmd+K cross-backend search fan-out (UNH-89)", async () => {
+    const homePort = await reservePort();
+    const secondaryPort = await reservePort();
+    const homeOrigin = `http://127.0.0.1:${homePort}`;
+    const secondaryOrigin = `http://localhost:${secondaryPort}`;
+
+    // Topology B secondary durable agent: single durable session, create_session: false, search enabled
+    const secondary = await startReferenceServer({
+      hostname: "127.0.0.1",
+      port: secondaryPort,
+      dbPath: ":memory:",
+      backendId: "finance-durable",
+      displayName: "Finance Agent",
+      webDistDir: false,
+      allowedOrigins: [homeOrigin, secondaryOrigin],
+      capabilities: { create_session: false },
+      cookie: { secure: false },
+    });
+
+    // Topology A home backend: 2 durable sessions (main default+durable, alerts durable) + ephemeral creation + search
+    const home = await startReferenceServer({
+      hostname: "127.0.0.1",
+      port: homePort,
+      dbPath: ":memory:",
+      scenario: "proactive-briefing",
+      backendId: "home-durable",
+      displayName: "Home Assistant",
+      webDistDir: WEB_DIST_DIR,
+      allowedConnectOrigins: [secondaryOrigin],
+      capabilities: {
+        create_session: true,
+        rename_session: true,
+        archive_session: true,
+        delete_session: true,
+      },
+      cookie: { secure: false },
+    });
+
+    // Seed distinctive searchable messages on both backends
+    const secondaryMain = secondary.hub.getSession("main");
+    if (secondaryMain) {
+      secondary.simulator.appendDurable(secondaryMain, "message.created", {
+        message_id: "msg_fin_quartz",
+        role: "assistant",
+        origin: "proactive",
+        parts: [{ type: "text", text: "Quarterly quartz-dividend ledger reconciled cleanly." }],
+      });
+    }
+    const homeAlerts = home.hub.getSession("alerts");
+    if (homeAlerts) {
+      home.simulator.appendDurable(homeAlerts, "message.created", {
+        message_id: "msg_home_quartz",
+        role: "assistant",
+        origin: "proactive",
+        parts: [{ type: "text", text: "Home quartz-sensor alert cleared." }],
+      });
+    }
+
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    const page = await context.newPage();
+
+    try {
+      const homePair = await home.mintPairingCode({ baseUrl: home.url });
+      await page.goto(homePair.url, { waitUntil: "domcontentloaded" });
+      await page
+        .locator('[data-testid="thread-items"]')
+        .waitFor({ state: "visible", timeout: 15000 });
+
+      const sidebar = page.locator('[data-region="session-sidebar"]');
+      await sidebar.waitFor({ state: "visible", timeout: 10000 });
+
+      // Pair secondary durable backend via Settings
+      await page.goto(`${home.url}/settings`, { waitUntil: "domcontentloaded" });
+      const secPair = await secondary.mintPairingCode({ baseUrl: secondaryOrigin });
+      await page.locator('[data-testid="secondary-backend-link-input"]').fill(secPair.url);
+      await page.locator('[data-testid="add-secondary-backend-submit"]').click();
+      await page
+        .locator('[data-testid="secondary-backend-row"][data-backend-id="finance-durable"]')
+        .waitFor({ state: "visible", timeout: 10000 });
+      await page.locator('[data-testid="settings-back-button"]').click();
+      await sidebar.waitFor({ state: "visible", timeout: 10000 });
+
+      // All 3 durable sessions (Home main, Home alerts, Finance main) live in the durable group,
+      // with home default first.
+      await page.waitForFunction(
+        () =>
+          document.querySelectorAll(
+            '[data-region="session-sidebar"] [data-session-group="durable"] [data-testid="session-row"]',
+          ).length === 3,
+        { timeout: 10000 },
+      );
+      const durableRowIds = await sidebar
+        .locator('[data-session-group="durable"] [data-testid="session-row"]')
+        .evaluateAll((els) =>
+          els.map(
+            (el) => `${el.getAttribute("data-backend-id")}:${el.getAttribute("data-session-id")}`,
+          ),
+        );
+      expect(durableRowIds[0]).toBe("home-durable:main");
+      expect(durableRowIds).toContain("home-durable:alerts");
+      expect(durableRowIds).toContain("finance-durable:main");
+
+      // Durable row menu hides Pin, Archive, and Delete while keeping Rename
+      const alertsRow = sidebar.locator(
+        '[data-testid="session-row"][data-backend-id="home-durable"][data-session-id="alerts"]',
+      );
+      await alertsRow.locator("button").first().click({ button: "right" });
+      const menu = alertsRow.locator('[data-testid="session-row-menu"]');
+      await menu.waitFor({ state: "visible", timeout: 5000 });
+      await expect(menu.locator('[data-testid="session-action-rename"]').count()).resolves.toBe(1);
+      await expect(menu.locator('[data-testid="session-action-pin"]').count()).resolves.toBe(0);
+      await expect(menu.locator('[data-testid="session-action-archive"]').count()).resolves.toBe(0);
+      await expect(menu.locator('[data-testid="session-action-delete"]').count()).resolves.toBe(0);
+      await page.keyboard.press("Escape");
+
+      // Switch to secondary durable session (which has create_session: false):
+      // global `+` New Session stays visible & enabled and starts a new draft on home-durable!
+      const financeRow = sidebar.locator(
+        '[data-testid="session-row"][data-backend-id="finance-durable"][data-session-id="main"]',
+      );
+      await financeRow.locator("button").first().click();
+      await page.waitForFunction(
+        () =>
+          document
+            .querySelector('[data-testid="thread-items"]')
+            ?.textContent?.includes("quartz-dividend"),
+        { timeout: 10000 },
+      );
+
+      const newSessionBtn = sidebar.locator('[data-testid="new-session-button"]');
+      await expect(newSessionBtn.isVisible()).resolves.toBe(true);
+      await expect(newSessionBtn.isDisabled()).resolves.toBe(false);
+      await newSessionBtn.click();
+
+      // Creating an ephemeral session reveals the quiet hairline divider between Durable and Recent
+      await sidebar
+        .locator('[data-testid="durable-sessions-divider"]')
+        .waitFor({ state: "visible", timeout: 5000 });
+
+      // Cmd+K fans out POST /search across BOTH connected backends and jumps across backends on click
+      await page.keyboard.press("Control+k");
+      const palette = page.locator('[data-testid="session-palette"]');
+      await palette.waitFor({ state: "visible", timeout: 5000 });
+      await palette.locator('[data-testid="session-palette-input"]').fill("quartz");
+
+      await page.waitForFunction(
+        () => {
+          const matches = Array.from(
+            document.querySelectorAll('[data-testid="palette-search-match"]'),
+          );
+          const backends = new Set(matches.map((el) => el.getAttribute("data-backend-id")));
+          return backends.has("home-durable") && backends.has("finance-durable");
+        },
+        { timeout: 10000 },
+      );
+
+      // Click the match on home-durable:alerts -> switches backend + session and shows the matched message
+      await palette
+        .locator('[data-testid="palette-search-match"][data-backend-id="home-durable"]')
+        .first()
+        .click();
+      await palette.waitFor({ state: "detached", timeout: 5000 });
+      await page.waitForFunction(
+        () =>
+          document
+            .querySelector('[data-testid="thread-items"]')
+            ?.textContent?.includes("quartz-sensor alert cleared"),
+        { timeout: 10000 },
+      );
+    } finally {
+      await context.close();
+      secondary.stop();
+      home.stop();
+    }
+  }, 45_000);
 });

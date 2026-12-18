@@ -592,6 +592,7 @@ export async function startReferenceServer(
           title: row.title,
           customTitle: row.custom_title === true,
           default: row.is_default,
+          durable: row.is_durable === true,
           archived: row.archived,
           archivedAt: row.archived_at ?? undefined,
           agent: row.agent,
@@ -1122,6 +1123,7 @@ export async function startReferenceServer(
             derived_title: defaultTitle,
             status: summary.status,
             is_default: summary.default === true,
+            is_durable: summary.durable === true,
             archived: summary.archived === true,
             archived_at: summary.archived_at ?? null,
             agent: summary.agent,
@@ -1228,6 +1230,7 @@ export async function startReferenceServer(
         custom_title: summary.custom_title === true,
         status: summary.status,
         is_default: summary.default === true,
+        is_durable: summary.durable === true,
         archived: summary.archived === true,
         archived_at: summary.archived_at ?? null,
         agent: summary.agent,
@@ -1271,10 +1274,10 @@ export async function startReferenceServer(
           detail: `Session "${sessionId}" does not support deletion`,
         });
       }
-      if (session.isDefaultSession()) {
+      if (session.isDurableSession()) {
         return problemResponse(409, "invalid_request", {
-          title: "Cannot Delete Default Session",
-          detail: "The default session cannot be deleted",
+          title: "Cannot Delete Durable Session",
+          detail: "Durable sessions cannot be deleted",
         });
       }
       await simulator.archiveSession(session);
@@ -2118,10 +2121,10 @@ export async function startReferenceServer(
             detail: `Session "${sessionId}" does not support archiving`,
           });
         }
-        if (session.isDefaultSession()) {
+        if (session.isDurableSession()) {
           return problemResponse(409, "invalid_request", {
-            title: "Cannot Archive Default Session",
-            detail: "The default session cannot be archived",
+            title: "Cannot Archive Durable Session",
+            detail: "Durable sessions cannot be archived",
           });
         }
         if (session.isArchived()) {
@@ -2137,6 +2140,7 @@ export async function startReferenceServer(
           title: summary.title,
           status: summary.status,
           is_default: summary.default === true,
+          is_durable: summary.durable === true,
           archived: summary.archived === true,
           archived_at: summary.archived_at ?? null,
           agent: summary.agent,
@@ -2189,6 +2193,7 @@ export async function startReferenceServer(
           title: summary.title,
           status: summary.status,
           is_default: summary.default === true,
+          is_durable: summary.durable === true,
           archived: summary.archived === true,
           archived_at: summary.archived_at ?? null,
           agent: summary.agent,

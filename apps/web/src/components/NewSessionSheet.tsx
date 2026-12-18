@@ -9,14 +9,22 @@ import { useFocusTrap } from "../lib/a11y";
 import { useEnterTransition } from "../lib/motion";
 import { CloseIcon } from "./Icons";
 
+export interface NewSessionBackendOption {
+  readonly backendId: string;
+  readonly displayName: string;
+  readonly spec: CreateSessionCapability;
+  readonly disabled?: boolean;
+}
+
 export interface NewSessionSheetProps {
   open: boolean;
   visualState?: "open" | "closed";
-  spec: CreateSessionCapability;
+  backends: readonly NewSessionBackendOption[];
+  initialBackendId?: string;
   disabled?: boolean;
   busy?: boolean;
   error?: string | null;
-  onSubmit: (request: CreateSessionRequest) => void | Promise<void>;
+  onSubmit: (request: CreateSessionRequest, backendId: string) => void | Promise<void>;
   onClose: () => void;
 }
 
@@ -31,7 +39,8 @@ function buildInitialOptions(spec: CreateSessionCapability): Record<string, Sess
 export function NewSessionSheet({
   open,
   visualState,
-  spec,
+  backends,
+  initialBackendId,
   disabled = false,
   busy = false,
   error = null,
@@ -40,6 +49,18 @@ export function NewSessionSheet({
 }: NewSessionSheetProps) {
   const titleId = useId();
   const dialogRef = useRef<HTMLDivElement | null>(null);
+
+  const resolveInitialBackend = () =>
+    backends.find((b) => b.backendId === initialBackendId) ??
+    backends.find((b) => !b.disabled) ??
+    backends[0];
+
+  const [selectedBackendId, setSelectedBackendId] = useState<string>(
+    () => resolveInitialBackend()?.backendId ?? "",
+  );
+  const selectedBackend =
+    backends.find((b) => b.backendId === selectedBackendId) ?? resolveInitialBackend();
+  const spec = selectedBackend?.spec ?? {};
   const agents = spec.agents ?? [];
   const contexts = spec.contexts ?? [];
   const options = spec.options ?? [];
@@ -57,22 +78,42 @@ export function NewSessionSheet({
     initialFocus: "first",
   });
 
+  const wasOpenRef = useRef(false);
+
   useEffect(() => {
-    if (!open) return;
-    setAgentId(agents[0]?.id ?? "");
-    setContextId(contexts[0]?.id ?? "");
+    const justOpened = open && !wasOpenRef.current;
+    wasOpenRef.current = open;
+    if (!justOpened) return;
+    const nextBackend =
+      backends.find((b) => b.backendId === initialBackendId) ??
+      backends.find((b) => !b.disabled) ??
+      backends[0];
+    const nextSpec = nextBackend?.spec ?? {};
+    setSelectedBackendId(nextBackend?.backendId ?? "");
+    setAgentId(nextSpec.agents?.[0]?.id ?? "");
+    setContextId(nextSpec.contexts?.[0]?.id ?? "");
     setTitle("");
     setInitialMessage("");
-    setOptionValues(buildInitialOptions(spec));
-  }, [open, spec]);
+    setOptionValues(buildInitialOptions(nextSpec));
+  }, [open, initialBackendId, backends]);
+
+  const handleBackendChange = (nextBackendId: string) => {
+    setSelectedBackendId(nextBackendId);
+    const nextSpec = backends.find((b) => b.backendId === nextBackendId)?.spec ?? {};
+    setAgentId(nextSpec.agents?.[0]?.id ?? "");
+    setContextId(nextSpec.contexts?.[0]?.id ?? "");
+    setOptionValues(buildInitialOptions(nextSpec));
+  };
 
   const targetVisualState = visualState ?? (open ? "open" : "closed");
   const effectiveVisualState = useEnterTransition(targetVisualState);
 
   if (visualState === undefined && !open) return null;
 
+  const effectiveDisabled = disabled || selectedBackend?.disabled === true || !selectedBackend;
+
   const submitForm = () => {
-    if (disabled || busy) return;
+    if (effectiveDisabled || busy || !selectedBackend) return;
     const req: CreateSessionRequest = {
       idempotency_key: generateUuidV7(),
     };
@@ -91,7 +132,7 @@ export function NewSessionSheet({
     if (options.length > 0) {
       req.options = { ...optionValues };
     }
-    void onSubmit(req);
+    void onSubmit(req, selectedBackend.backendId);
   };
 
   const handleSubmit = (event: FormEvent) => {
@@ -149,6 +190,31 @@ export function NewSessionSheet({
 
         <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col overflow-y-auto">
           <div className="flex flex-col gap-4 p-4">
+            {backends.length > 1 ? (
+              <div className="flex flex-col gap-1.5">
+                <label
+                  htmlFor="new-session-backend"
+                  className="text-xs font-medium text-[var(--text-secondary)]"
+                >
+                  Backend
+                </label>
+                <select
+                  id="new-session-backend"
+                  data-testid="new-session-backend"
+                  value={selectedBackend?.backendId ?? ""}
+                  onChange={(event) => handleBackendChange(event.target.value)}
+                  disabled={busy}
+                  className="touch-target w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-3 text-base text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+                >
+                  {backends.map((b) => (
+                    <option key={b.backendId} value={b.backendId} disabled={b.disabled}>
+                      {b.displayName}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ) : null}
+
             {agents.length > 0 ? (
               <div className="flex flex-col gap-1.5">
                 <label
@@ -318,7 +384,7 @@ export function NewSessionSheet({
             <button
               type="submit"
               data-testid="new-session-submit"
-              disabled={disabled || busy}
+              disabled={effectiveDisabled || busy}
               className="touch-target state-transition rounded-xl bg-[var(--accent)] px-4 text-sm font-semibold text-white hover:opacity-90 disabled:opacity-40"
             >
               {busy ? "Creating…" : "Create"}

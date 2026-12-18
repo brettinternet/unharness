@@ -2056,4 +2056,88 @@ describe("Session options on multi-agent scenario (UNH-78)", () => {
     expect(persisted.options.find((o) => o.id === "model")?.value).toBe("sonnet");
     expect(persisted.options.find((o) => o.id === "fast")?.value).toBe(true);
   });
+
+  test("durable sessions are decoupled from default, reject archive/delete with 409, and persist across SQLite restarts (UNH-89)", async () => {
+    // 1. proactive-briefing exposes two durable sessions (main: default+durable, alerts: durable only)
+    const dir = mkdtempSync(join(tmpdir(), "unh-durable-sqlite-"));
+    tempDirs.push(dir);
+    const dbPath = join(dir, "durable.sqlite");
+
+    const proactive = trackServer(
+      await startReferenceServer({
+        port: 0,
+        dbPath,
+        scenario: "proactive-briefing",
+        stepDelayMs: 5,
+        webDistDir: false,
+      }),
+    );
+    const { token } = await pairBearer(proactive, "Durable Test");
+    const headers = { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
+
+    const listRes = await fetch(`${proactive.url}${USP_BASE_PATH}/sessions`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    expect(listRes.status).toBe(200);
+    const list = (await listRes.json()) as {
+      sessions: Array<{ id: string; default?: boolean; durable?: boolean }>;
+    };
+    expect(list.sessions.find((s) => s.id === "main")?.durable).toBe(true);
+    expect(list.sessions.find((s) => s.id === "alerts")?.durable).toBe(true);
+    expect(list.sessions.find((s) => s.id === "alerts")?.default).toBeUndefined();
+
+    // Archiving and deleting a non-default durable session both fail with 409 invalid_request
+    const archiveAlerts = await fetch(`${proactive.url}${USP_BASE_PATH}/sessions/alerts/archive`, {
+      method: "POST",
+      headers,
+    });
+    expect(archiveAlerts.status).toBe(409);
+    const deleteAlerts = await fetch(`${proactive.url}${USP_BASE_PATH}/sessions/alerts`, {
+      method: "DELETE",
+      headers,
+    });
+    expect(deleteAlerts.status).toBe(409);
+
+    // Durable flag persists across SQLite restart
+    proactive.stop();
+    const restarted = trackServer(
+      await startReferenceServer({
+        port: 0,
+        dbPath,
+        scenario: "proactive-briefing",
+        stepDelayMs: 5,
+        webDistDir: false,
+      }),
+    );
+    const afterRestart = await fetch(`${restarted.url}${USP_BASE_PATH}/sessions`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const persisted = (await afterRestart.json()) as {
+      sessions: Array<{ id: string; durable?: boolean }>;
+    };
+    expect(persisted.sessions.find((s) => s.id === "main")?.durable).toBe(true);
+    expect(persisted.sessions.find((s) => s.id === "alerts")?.durable).toBe(true);
+
+    // 2. multi-agent default:true session is NOT durable and CAN be archived & restored
+    const multiAgent = trackServer(
+      await startReferenceServer({
+        port: 0,
+        scenario: "multi-agent",
+        stepDelayMs: 5,
+        webDistDir: false,
+      }),
+    );
+    const { token: maToken } = await pairBearer(multiAgent, "Multi-Agent Test");
+    const maHeaders = { Authorization: `Bearer ${maToken}`, "Content-Type": "application/json" };
+    const maArchive = await fetch(`${multiAgent.url}${USP_BASE_PATH}/sessions/main/archive`, {
+      method: "POST",
+      headers: maHeaders,
+    });
+    expect(maArchive.status).toBe(200);
+    const maRestore = await fetch(`${multiAgent.url}${USP_BASE_PATH}/sessions/main/restore`, {
+      method: "POST",
+      headers: maHeaders,
+    });
+    expect(maRestore.status).toBe(200);
+  });
 });

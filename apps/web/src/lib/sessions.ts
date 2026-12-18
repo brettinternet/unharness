@@ -45,6 +45,7 @@ export function resolveSessionStateMark(input: {
 export interface SessionListItem {
   backendId?: string;
   backendName?: string;
+  isHome?: boolean;
   session: SessionSummary;
   pinned: boolean;
   needsYouCount: number;
@@ -52,6 +53,7 @@ export interface SessionListItem {
 }
 
 export interface OrderedSessions {
+  durable: SessionListItem[];
   pinned: SessionListItem[];
   recent: SessionListItem[];
   all: SessionListItem[];
@@ -137,7 +139,17 @@ function compareRecencyDesc(a: SessionListItem, b: SessionListItem): number {
   return a.session.id.localeCompare(b.session.id);
 }
 
-function compareRecentSessions(a: SessionListItem, b: SessionListItem): number {
+function compareDurableSessions(a: SessionListItem, b: SessionListItem): number {
+  const aHomeDefault = a.isHome !== false && a.session.default === true ? 1 : 0;
+  const bHomeDefault = b.isHome !== false && b.session.default === true ? 1 : 0;
+  if (aHomeDefault !== bHomeDefault) {
+    return bHomeDefault - aHomeDefault;
+  }
+  const aHome = a.isHome !== false ? 1 : 0;
+  const bHome = b.isHome !== false ? 1 : 0;
+  if (aHome !== bHome) {
+    return bHome - aHome;
+  }
   const aDefault = a.session.default === true ? 1 : 0;
   const bDefault = b.session.default === true ? 1 : 0;
   if (aDefault !== bDefault) {
@@ -147,10 +159,10 @@ function compareRecentSessions(a: SessionListItem, b: SessionListItem): number {
 }
 
 /**
- * Order sessions with client-local pins first (in pin order), then unpinned with `default: true`
- * sessions anchored at the top followed by stable recency descending. Because `sessionRecency` is
- * frozen on first observation, rows never change group or position when runs start or stop
- * (`docs/design.md` §2).
+ * Order sessions into Durable (`durable: true`, anchored at top above ephemeral threads),
+ * client-local Pinned (in pin order), Recent (stable recency descending), and Archived.
+ * Because `sessionRecency` is frozen on first observation, rows never change group or position
+ * when runs start or stop (`docs/design.md` §2).
  */
 export function orderSessions(
   sessions: Readonly<Record<string, SessionSummary>>,
@@ -163,12 +175,14 @@ export function orderSessions(
     if (!pinnedIndex.has(id)) pinnedIndex.set(id, index);
   });
 
+  const durable: SessionListItem[] = [];
   const pinned: SessionListItem[] = [];
   const recent: SessionListItem[] = [];
   const archived: SessionListItem[] = [];
 
   for (const session of Object.values(sessions)) {
-    const isPinned = pinnedIndex.has(session.id);
+    const isDurable = session.durable === true;
+    const isPinned = !isDurable && pinnedIndex.has(session.id);
     const liveNeedsYou = needsYouBySession[session.id] ?? 0;
     const summaryNeedsYou = (session.pending_approvals ?? 0) + (session.open_questions ?? 0);
     const item: SessionListItem = {
@@ -181,6 +195,8 @@ export function orderSessions(
     };
     if (session.archived) {
       archived.push(item);
+    } else if (isDurable) {
+      durable.push(item);
     } else if (isPinned) {
       pinned.push(item);
     } else {
@@ -188,17 +204,19 @@ export function orderSessions(
     }
   }
 
+  durable.sort(compareDurableSessions);
   pinned.sort((a, b) => {
     const ai = pinnedIndex.get(a.session.id) ?? 0;
     const bi = pinnedIndex.get(b.session.id) ?? 0;
     return ai - bi;
   });
-  recent.sort(compareRecentSessions);
+  recent.sort(compareRecencyDesc);
   archived.sort(compareRecencyDesc);
 
-  const active = [...pinned, ...recent];
+  const active = [...durable, ...pinned, ...recent];
 
   return {
+    durable,
     pinned,
     recent,
     all: active,
@@ -210,6 +228,7 @@ export function orderSessions(
 export interface MultiBackendSessionsInput {
   backendId: string;
   displayName: string;
+  isHome?: boolean;
   sessions: Readonly<Record<string, SessionSummary>>;
   pinnedSessionIds: readonly string[];
   sessionRecency: Readonly<Record<string, string>>;
@@ -218,13 +237,14 @@ export interface MultiBackendSessionsInput {
 }
 
 /**
- * Merge and order sessions across multiple connected backends (pinned first, then recency),
- * optionally filtering to a single `filterBackendId`.
+ * Merge and order sessions across multiple connected backends (durable first, then pinned,
+ * then recency), optionally filtering to a single `filterBackendId`.
  */
 export function orderMultiBackendSessions(
   backends: readonly MultiBackendSessionsInput[],
   filterBackendId: string | null = null,
 ): OrderedSessions {
+  const durable: SessionListItem[] = [];
   const pinned: SessionListItem[] = [];
   const recent: SessionListItem[] = [];
   const archived: SessionListItem[] = [];
@@ -245,17 +265,21 @@ export function orderMultiBackendSessions(
       ...item,
       backendId: backend.backendId,
       backendName: backend.displayName,
+      isHome: backend.isHome,
     });
+    for (const item of ordered.durable) durable.push(tag(item));
     for (const item of ordered.pinned) pinned.push(tag(item));
     for (const item of ordered.recent) recent.push(tag(item));
     for (const item of ordered.archived) archived.push(tag(item));
   }
 
-  recent.sort(compareRecentSessions);
+  durable.sort(compareDurableSessions);
+  recent.sort(compareRecencyDesc);
   archived.sort(compareRecencyDesc);
 
-  const active = [...pinned, ...recent];
+  const active = [...durable, ...pinned, ...recent];
   return {
+    durable,
     pinned,
     recent,
     all: active,

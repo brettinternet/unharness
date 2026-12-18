@@ -28,6 +28,7 @@ export const SessionSummarySchema = z.looseObject({
   custom_title: z.optional(z.boolean()),
   status: SessionStatusSchema,
   default: z.optional(z.boolean()),
+  durable: z.optional(z.boolean()),
   archived: z.optional(z.boolean()),
   archived_at: z.optional(TimestampSchema),
   agent: z.optional(AgentIdentitySchema),

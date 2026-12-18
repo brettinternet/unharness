@@ -38,11 +38,6 @@ import {
 } from "../lib/router";
 import { resolveCreateSessionSpec, resolveSessionCapabilities } from "../lib/session-capabilities";
 import { applyOptimisticOptionValue } from "../lib/session-options";
-import {
-  computeSessionMetadataVisibility,
-  countNeedsYouBySession,
-  orderMultiBackendSessions,
-} from "../lib/sessions";
 import { savePersistedBackend, savePersistedDraft } from "../lib/storage";
 import { formatFullTimestamp, insertQuoteIntoDraft } from "../lib/thread-ergonomics";
 import { buildSettledTimeline } from "../lib/timeline";
@@ -59,6 +54,7 @@ import { Composer } from "./Composer";
 import { ArrowDownIcon } from "./Icons";
 import type { LiveVoiceControllerHandle } from "./LiveVoiceController";
 import type { DrawerDragHandle } from "./SessionDrawer";
+import type { PaletteSearchBackend } from "./SessionPalette";
 import { ShellHeader } from "./ShellHeader";
 import { ThreadView } from "./ThreadView";
 
@@ -259,22 +255,6 @@ export function Shell({
     [allBackendsList],
   );
 
-  const orderedSessions = useMemo(
-    () => orderMultiBackendSessions(backendsForOrdering, backendFilter),
-    [backendsForOrdering, backendFilter],
-  );
-
-  const unfilteredOrderedSessions = useMemo(
-    () =>
-      backendFilter === null ? orderedSessions : orderMultiBackendSessions(backendsForOrdering),
-    [backendsForOrdering, backendFilter, orderedSessions],
-  );
-
-  const metadataVisibility = useMemo(() => {
-    const allSessions = backendsForOrdering.flatMap((b) => Object.values(b.sessions));
-    return computeSessionMetadataVisibility(allSessions);
-  }, [backendsForOrdering]);
-
   const backendFilterOptions = useMemo(
     () =>
       allBackendsList.map((b) => ({
@@ -289,7 +269,13 @@ export function Shell({
     let attention = 0;
     let unread = 0;
     for (const b of allBackendsList) {
-      const counts = countNeedsYouBySession(b.pendingApprovals, b.openQuestions);
+      const counts: Record<string, number> = {};
+      for (const a of Object.values(b.pendingApprovals)) {
+        counts[a.session_id] = (counts[a.session_id] ?? 0) + 1;
+      }
+      for (const q of Object.values(b.openQuestions)) {
+        counts[q.session_id] = (counts[q.session_id] ?? 0) + 1;
+      }
       for (const s of Object.values(b.sessions)) {
         if ((b.backendId === backend.backendId && s.id === sessionId) || s.archived) continue;
         attention += counts[s.id] ?? 0;
@@ -420,11 +406,37 @@ export function Shell({
     () => resolveSessionCapabilities(backend.capabilities, backend.defaultBusyMode, activeSession),
     [activeSession, backend.capabilities, backend.defaultBusyMode],
   );
-  const createSessionSpec = useMemo(
-    () => resolveCreateSessionSpec(backend.capabilities.create_session),
-    [backend.capabilities.create_session],
+  const creatableBackends = useMemo(
+    () =>
+      allBackendsList.flatMap((candidate) => {
+        if (!candidate.scopes.includes("send")) return [];
+        const resolved = resolveCreateSessionSpec(candidate.capabilities.create_session);
+        return resolved.supported
+          ? [
+              {
+                backendId: candidate.backendId,
+                displayName: candidate.displayName,
+                spec: resolved.spec ?? {},
+                disabled: candidate.connectionState === "unreachable",
+                hasFormFields: resolved.hasFormFields,
+              },
+            ]
+          : [];
+      }),
+    [allBackendsList],
   );
-  const canCreateSession = canSend && createSessionSpec.supported;
+  const canCreateSession = creatableBackends.length > 0;
+  const createSessionDisabled = creatingSession || creatableBackends.every((b) => b.disabled);
+  const defaultCreateBackendId = useMemo(
+    () =>
+      (
+        creatableBackends.find((b) => b.backendId === backend.backendId && !b.disabled) ??
+        creatableBackends.find((b) => b.backendId === backendFilter && !b.disabled) ??
+        creatableBackends.find((b) => !b.disabled) ??
+        creatableBackends[0]
+      )?.backendId,
+    [backend.backendId, backendFilter, creatableBackends],
+  );
   const canRenameSessionFor = useCallback(
     (target: SessionSummary, targetBackendId?: string) => {
       const owner =
@@ -472,6 +484,20 @@ export function Shell({
   const canDeleteMessage = activeSessionCaps.deleteMessage && canRead && canSend;
   const canFeedbackMessage = activeSessionCaps.messageFeedback && canRead && canSend;
   const canSearchBackend = backend.capabilities.search === true && canRead;
+  const searchBackends = useMemo<readonly PaletteSearchBackend[]>(
+    () =>
+      allBackendsList
+        .filter(
+          (candidate) =>
+            candidate.capabilities.search === true && candidate.scopes.includes("read"),
+        )
+        .map((candidate) => ({
+          backendId: candidate.backendId,
+          displayName: candidate.displayName,
+          origin: candidate.origin,
+        })),
+    [allBackendsList],
+  );
   const canSearchSession =
     (activeSession?.capabilities?.search ?? backend.capabilities.search) === true && canRead;
   const liveVoiceCap = activeSessionCaps.liveVoice;
@@ -609,29 +635,35 @@ export function Shell({
     }
   }, [search.exitHistoryWindow, search.historyWindow, sendScrollSeq]);
 
-  const [pendingCrossSessionMatch, setPendingCrossSessionMatch] = useState<SearchMatch | null>(
-    null,
-  );
+  const [pendingCrossSessionMatch, setPendingCrossSessionMatch] = useState<{
+    backendId: string;
+    match: SearchMatch;
+  } | null>(null);
 
   const handleSelectPaletteSearchMatch = useCallback(
-    (match: SearchMatch) => {
-      if (match.session_id !== sessionId) {
-        setPendingCrossSessionMatch(match);
-        handleSelectSession(match.session_id);
+    (match: SearchMatch, targetBackendId?: string) => {
+      const resolvedBackendId = targetBackendId ?? backend.backendId;
+      if (resolvedBackendId !== backend.backendId || match.session_id !== sessionId) {
+        setPendingCrossSessionMatch({ backendId: resolvedBackendId, match });
+        handleSelectSession(match.session_id, resolvedBackendId);
       } else {
         void search.jumpToMatch(match);
       }
     },
-    [handleSelectSession, search.jumpToMatch, sessionId],
+    [backend.backendId, handleSelectSession, search.jumpToMatch, sessionId],
   );
 
   useEffect(() => {
-    if (pendingCrossSessionMatch !== null && pendingCrossSessionMatch.session_id === sessionId) {
-      const match = pendingCrossSessionMatch;
+    if (
+      pendingCrossSessionMatch !== null &&
+      pendingCrossSessionMatch.backendId === backend.backendId &&
+      pendingCrossSessionMatch.match.session_id === sessionId
+    ) {
+      const { match } = pendingCrossSessionMatch;
       setPendingCrossSessionMatch(null);
       void search.jumpToMatch(match);
     }
-  }, [pendingCrossSessionMatch, search.jumpToMatch, sessionId]);
+  }, [backend.backendId, pendingCrossSessionMatch, search.jumpToMatch, sessionId]);
 
   const effectiveThreadJumpTarget = search.activeTarget ?? artifacts.jumpTarget;
   const anyOverlayOpen =
@@ -900,7 +932,7 @@ export function Shell({
   );
 
   const settingsPresence = useAnimatedPresence(settingsOpen);
-  const newSessionPresence = useAnimatedPresence(newSessionOpen && Boolean(createSessionSpec.spec));
+  const newSessionPresence = useAnimatedPresence(newSessionOpen && canCreateSession);
 
   const { handleReviseDraft: handleReviseDraftFromViewer, cardActions: viewerCardActions } =
     useArtifactCardActions({
@@ -945,8 +977,12 @@ export function Shell({
   );
 
   const openLocalDraftSession = useCallback(
-    (request?: Omit<CreateSessionRequest, "idempotency_key" | "initial_message">) => {
-      const spec = createSessionSpec.spec;
+    (
+      request?: Omit<CreateSessionRequest, "idempotency_key" | "initial_message">,
+      targetBackendId: string = defaultCreateBackendId ?? backend.backendId,
+    ) => {
+      const entry = creatableBackends.find((c) => c.backendId === targetBackendId);
+      const spec = entry?.spec;
       const agent =
         request?.agent_id && spec?.agents
           ? spec.agents.find((a) => a.id === request.agent_id)
@@ -967,38 +1003,42 @@ export function Shell({
         ...(agent ? { agent } : {}),
         ...(contextOption?.entries ? { context: contextOption.entries } : {}),
       };
-      useAppStore.getState().addLocalDraftSession(backend.backendId, draft);
+      useAppStore.getState().addLocalDraftSession(targetBackendId, draft);
       setNewSessionOpen(false);
-      handleSelectSession(draft.id, backend.backendId);
+      handleSelectSession(draft.id, targetBackendId);
       useAppStore.getState().announce(`Started new session ${draft.title}`);
       requestAnimationFrame(() => focusComposerAtEnd());
     },
-    [backend.backendId, createSessionSpec.spec, handleSelectSession],
+    [backend.backendId, creatableBackends, defaultCreateBackendId, handleSelectSession],
   );
 
   const handleSubmitNewSession = useCallback(
-    async (request: CreateSessionRequest) => {
-      if (creatingSession || backend.connectionState === "unreachable") return;
+    async (
+      request: CreateSessionRequest,
+      targetBackendId: string = defaultCreateBackendId ?? backend.backendId,
+    ) => {
+      const targetBackend = useAppStore.getState().backends[targetBackendId] ?? backend;
+      if (creatingSession || targetBackend.connectionState === "unreachable") return;
       // When there is no initial message, keep the session client-local until the first send
       // so closing or navigating away without a composer draft leaves no empty server session.
       if (!request.initial_message || request.initial_message.trim().length === 0) {
         const { idempotency_key: _key, initial_message: _msg, ...rest } = request;
-        openLocalDraftSession(rest);
+        openLocalDraftSession(rest, targetBackend.backendId);
         return;
       }
       setCreatingSession(true);
       setCreateSessionError(null);
       try {
         const { createSession } = await import("../lib/session-actions");
-        const res = await createSession(backend.origin, request);
-        applySessionSummary(res.session);
+        const res = await createSession(targetBackend.origin, request);
+        applySessionSummary(res.session, targetBackend.backendId);
         setNewSessionOpen(false);
-        handleSelectSession(res.session.id);
+        handleSelectSession(res.session.id, targetBackend.backendId);
         useAppStore.getState().announce(`Created session ${res.session.title}`);
         requestAnimationFrame(() => focusComposerAtEnd());
       } catch (err) {
         if (err instanceof UspApiError && err.status === 401) {
-          onUnauthorized?.();
+          onUnauthorized?.(targetBackend.backendId);
           return;
         }
         const message = err instanceof Error ? err.message : "Could not create session";
@@ -1016,9 +1056,9 @@ export function Shell({
     },
     [
       applySessionSummary,
-      backend.connectionState,
-      backend.origin,
+      backend,
       creatingSession,
+      defaultCreateBackendId,
       handleSelectSession,
       newSessionOpen,
       noticeManager,
@@ -1058,10 +1098,16 @@ export function Shell({
   }, [applySessionSummary, backend.backendId, handleSelectSession, onUnauthorized, sessionId]);
 
   const handleStartNewSession = useCallback(() => {
-    if (!canCreateSession || creatingSession || backend.connectionState === "unreachable") return;
-    if (!createSessionSpec.hasFormFields) {
-      // Reuse the current empty local draft instead of stacking multiple empty drafts.
-      if (isLocalDraftSessionId(sessionId) && sessionId in backend.localDraftSessions) {
+    if (!canCreateSession || createSessionDisabled) return;
+    const singleTarget = creatableBackends.length === 1 ? creatableBackends[0] : undefined;
+    if (singleTarget && !singleTarget.hasFormFields) {
+      const onlyTargetId = singleTarget.backendId;
+      // Reuse the current empty local draft on that backend instead of stacking multiple empty drafts.
+      if (
+        onlyTargetId === backend.backendId &&
+        isLocalDraftSessionId(sessionId) &&
+        sessionId in backend.localDraftSessions
+      ) {
         const hasText = (backend.composerDrafts[sessionId]?.trim().length ?? 0) > 0;
         const hasAttachments = (backend.composerAttachments[sessionId]?.length ?? 0) > 0;
         if (!hasText && !hasAttachments) {
@@ -1069,19 +1115,19 @@ export function Shell({
           return;
         }
       }
-      openLocalDraftSession();
+      openLocalDraftSession(undefined, onlyTargetId);
       return;
     }
     setCreateSessionError(null);
     setNewSessionOpen(true);
   }, [
+    backend.backendId,
     backend.composerAttachments,
     backend.composerDrafts,
-    backend.connectionState,
     backend.localDraftSessions,
     canCreateSession,
-    createSessionSpec.hasFormFields,
-    creatingSession,
+    creatableBackends,
+    createSessionDisabled,
     openLocalDraftSession,
     sessionId,
   ]);
@@ -1254,7 +1300,7 @@ export function Shell({
       if (
         target &&
         target.last_seq === 0 &&
-        !target.default &&
+        !target.durable &&
         !hasDraft &&
         canDeleteSessionFor(target, owner.backendId)
       ) {
@@ -1421,16 +1467,16 @@ export function Shell({
     selectedBackendFilter: backendFilter,
     onSelectBackendFilter: hasMultipleBackends ? setBackendFilter : undefined,
     canCreateSession,
+    createDisabled: createSessionDisabled,
     creatingSession,
     onCreateSession: handleStartNewSession,
     artifactCount: artifacts.entries.length,
     linkCount: artifacts.links.length,
     onOpenArtifactIndex: () => artifacts.setIndexOpen(true),
-    ordered: orderedSessions,
+    backends: backendsForOrdering,
     activeSessionId: sessionId,
     activeBackendId: backend.backendId,
     showBackendLabel: hasMultipleBackends,
-    metadataVisibility,
     onSelect: handleSelectSession,
     onTogglePin: handleTogglePin,
     canRenameSession: canRenameSessionFor,
@@ -1732,7 +1778,7 @@ export function Shell({
                 Archived session
               </span>
               <div className="flex shrink-0 items-center gap-2">
-                {canDeleteSessionFor(activeSession) && !activeSession.default ? (
+                {canDeleteSessionFor(activeSession) && !activeSession.durable ? (
                   <button
                     type="button"
                     data-testid="archived-session-delete-button"
@@ -1852,12 +1898,12 @@ export function Shell({
             open={paletteOpen}
             visualState={paletteOpen && palettePresence.visible ? "open" : "closed"}
             hasMultipleSessions={hasMultipleSessions}
-            ordered={unfilteredOrderedSessions}
+            backends={backendsForOrdering}
             activeSessionId={sessionId}
+            activeBackendId={backend.backendId}
             showBackendLabel={hasMultipleBackends}
-            metadataVisibility={metadataVisibility}
             canCreateSession={canCreateSession}
-            createDisabled={backend.connectionState === "unreachable" || creatingSession}
+            createDisabled={createSessionDisabled}
             onCreateSession={handleStartNewSession}
             sessionOptions={activeSessionOptions}
             isRunActive={isRunActive}
@@ -1868,6 +1914,7 @@ export function Shell({
             linkCount={artifacts.links.length}
             canSearchBackend={canSearchBackend}
             origin={backend.origin}
+            searchBackends={searchBackends}
             onOpenArtifactIndex={() => artifacts.setIndexOpen(true)}
             onOpenSearch={search.openSearch}
             onOpenSettings={handleOpenSettings}
@@ -1881,13 +1928,14 @@ export function Shell({
           />
         </Suspense>
       ) : null}
-      {newSessionPresence.mounted && createSessionSpec.spec ? (
+      {newSessionPresence.mounted && canCreateSession ? (
         <Suspense fallback={null}>
           <NewSessionSheet
             open={newSessionOpen}
             visualState={newSessionOpen && newSessionPresence.visible ? "open" : "closed"}
-            spec={createSessionSpec.spec}
-            disabled={backend.connectionState === "unreachable"}
+            backends={creatableBackends}
+            initialBackendId={defaultCreateBackendId}
+            disabled={createSessionDisabled}
             busy={creatingSession}
             error={createSessionError}
             onSubmit={handleSubmitNewSession}

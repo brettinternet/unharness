@@ -5,14 +5,18 @@ import {
   type PointerEvent,
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
 import { isLocalDraftSessionId } from "../lib/draft-sessions";
 import { useEnterTransition } from "../lib/motion";
 import {
+  computeSessionMetadataVisibility,
   formatSessionContext,
+  type MultiBackendSessionsInput,
   type OrderedSessions,
+  orderMultiBackendSessions,
   type SessionListItem,
   type SessionMetadataVisibility,
 } from "../lib/sessions";
@@ -99,7 +103,8 @@ const SessionRow = memo(function SessionRow({
 }) {
   const { session, pinned, needsYouCount } = item;
   const unread = session.archived ? 0 : session.unread_count;
-  const canPin = !session.archived && !isLocalDraft;
+  const isDurable = session.durable === true;
+  const canPin = !session.archived && !isLocalDraft && !isDurable;
   const hasActions = canPin || canRename || canArchive || canRestore || canDelete;
 
   const [menuOpen, setMenuOpen] = useState(false);
@@ -268,6 +273,7 @@ const SessionRow = memo(function SessionRow({
       data-testid="session-row"
       data-backend-id={item.backendId}
       data-session-id={session.id}
+      data-durable={isDurable ? "true" : "false"}
       data-pinned={pinned ? "true" : "false"}
       data-archived={session.archived ? "true" : "false"}
       data-status={session.status}
@@ -504,20 +510,22 @@ function SessionGroups({
 }: SessionListProps) {
   const [archivedOpen, setArchivedOpen] = useState(false);
   const showGroupLabels = ordered.pinned.length > 0 && ordered.recent.length > 0;
+  const hasEphemeralActive = ordered.pinned.length > 0 || ordered.recent.length > 0;
 
   const renderRow = (item: SessionListItem) => {
     const s = item.session;
     const isLocalDraft = isLocalDraftSessionId(s.id);
+    const isDurable = s.durable === true;
     const canRename = Boolean(onRenameSession && canRenameSession?.(s, item.backendId));
     const allowArchiveCap = Boolean(canArchiveSession?.(s, item.backendId));
     const canArchive = Boolean(
-      !isLocalDraft && onArchiveSession && allowArchiveCap && !s.archived && !s.default,
+      !isLocalDraft && onArchiveSession && allowArchiveCap && !s.archived && !isDurable,
     );
     const canRestore = Boolean(
       !isLocalDraft && onRestoreSession && allowArchiveCap && s.archived === true,
     );
     const canDelete = Boolean(
-      onDeleteSession && (isLocalDraft || (canDeleteSession?.(s, item.backendId) && !s.default)),
+      onDeleteSession && (isLocalDraft || (canDeleteSession?.(s, item.backendId) && !isDurable)),
     );
     const isActive =
       s.id === activeSessionId &&
@@ -546,6 +554,23 @@ function SessionGroups({
 
   return (
     <div className="flex flex-col gap-3">
+      {ordered.durable.length > 0 ? (
+        <section
+          aria-label="Durable sessions"
+          data-session-group="durable"
+          className="flex flex-col gap-0.5"
+        >
+          {ordered.durable.map(renderRow)}
+        </section>
+      ) : null}
+
+      {ordered.durable.length > 0 && hasEphemeralActive ? (
+        <hr
+          data-testid="durable-sessions-divider"
+          className="my-0.5 border-0 border-t border-[var(--border-subtle)]"
+        />
+      ) : null}
+
       {ordered.pinned.length > 0 ? (
         <section
           aria-label="Pinned sessions"
@@ -597,13 +622,17 @@ function SessionGroups({
   );
 }
 
-export interface NavContentProps extends SessionListProps {
+export interface NavContentProps extends Omit<SessionListProps, "ordered" | "metadataVisibility"> {
+  ordered?: OrderedSessions;
+  metadataVisibility?: SessionMetadataVisibility;
+  backends?: readonly MultiBackendSessionsInput[];
   hasMultipleSessions: boolean;
   status: ConnectionState;
   backendFilterOptions?: readonly BackendFilterOption[];
   selectedBackendFilter?: string | null;
   onSelectBackendFilter?: (backendId: string | null) => void;
   canCreateSession?: boolean;
+  createDisabled?: boolean;
   creatingSession?: boolean;
   onCreateSession?: () => void;
   artifactCount?: number;
@@ -630,16 +659,18 @@ export function NavContent({
   selectedBackendFilter = null,
   onSelectBackendFilter,
   canCreateSession = false,
+  createDisabled: createDisabledProp,
   creatingSession = false,
   onCreateSession,
   artifactCount = 0,
   linkCount = 0,
   onOpenArtifactIndex,
-  ordered,
+  ordered: orderedProp,
+  backends,
   activeSessionId,
   activeBackendId,
   showBackendLabel = false,
-  metadataVisibility,
+  metadataVisibility: metadataVisibilityProp,
   onSelect,
   onTogglePin,
   canRenameSession,
@@ -654,6 +685,16 @@ export function NavContent({
   onCollapseSidebar,
   onClose,
 }: NavContentProps) {
+  const ordered = useMemo(
+    () => orderedProp ?? orderMultiBackendSessions(backends ?? [], selectedBackendFilter),
+    [backends, orderedProp, selectedBackendFilter],
+  );
+  const metadataVisibility = useMemo(
+    () =>
+      metadataVisibilityProp ??
+      computeSessionMetadataVisibility((backends ?? []).flatMap((b) => Object.values(b.sessions))),
+    [backends, metadataVisibilityProp],
+  );
   const indexCount = artifactCount + linkCount;
   const indexLabel =
     artifactCount > 0 && linkCount > 0
@@ -667,7 +708,7 @@ export function NavContent({
       : linkCount > 0
         ? "Session links"
         : "Session artifacts";
-  const createDisabled = status === "unreachable" || creatingSession;
+  const createDisabled = createDisabledProp ?? (status === "unreachable" || creatingSession);
 
   return (
     <>

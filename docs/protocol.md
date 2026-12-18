@@ -87,9 +87,9 @@ Design lineage:
 | `POST /sessions/:id/read`                         | Yes                | Advance the read cursor (syncs badges, acknowledges escalations)       |
 | `POST /sessions`                                  | `create_session`   | Create a session (with optional backend-declared options)              |
 | `PATCH /sessions/:id`                             | `rename_session`   | Rename a session                                                       |
-| `POST /sessions/:id/archive`                      | `archive_session`  | Archive a session (stops active work, withdraws attention)             |
+| `POST /sessions/:id/archive`                      | `archive_session`  | Archive a non-durable session (stops active work, withdraws attention) |
 | `POST /sessions/:id/restore`                      | `archive_session`  | Restore an archived session                                            |
-| `DELETE /sessions/:id`                            | `delete_session`   | Permanently delete a non-default session and its history               |
+| `DELETE /sessions/:id`                            | `delete_session`   | Permanently delete a non-durable session and its history               |
 | `GET /sessions/:id/options`                       | `session_options`  | Fetch backend-declared options and current values for a session        |
 | `PUT /sessions/:id/options/:option_id`            | `session_options`  | Set a session option and receive the full updated options list         |
 | `POST /sessions/:id/retry`                        | `wait_status`      | Retry an active retryable provider wait immediately                    |
@@ -268,6 +268,7 @@ credential.
             "title": "Personal Assistant",
             "status": "working",
             "default": true,
+            "durable": true,
             "unread_count": 2,
             "pending_approvals": 1,
             "open_questions": 0,
@@ -282,7 +283,13 @@ credential.
 
 - `status`: `idle | working | waiting | error`. Attention is derived, never stored: a session needs
   you when `pending_approvals + open_questions > 0`.
-- `default: true` marks the session the client opens on launch. Pins are client-local.
+- `default: true` marks the session the client opens on launch (at most one per backend). Pins are
+  client-local.
+- `durable: true` marks a long-lived session (for example, a personal assistant or proactive
+  specialist) that cannot be archived or deleted by the client (`POST /sessions/:id/archive` and
+  `DELETE /sessions/:id` MUST return `409 invalid_request`). Durable sessions are decoupled from
+  `default`: a backend may expose multiple `durable: true` sessions (or a coding-agent bridge may
+  mark a `default: true` session without `durable: true`).
 - **Optional multi-agent metadata and per-session overrides** (omitted by single-assistant backends):
     - `agent`: `{"id": "...", "label": "..."}` identifying the agent backing the session.
     - `context[]`: short context entries `{"kind": "cwd" | "repo" | "branch" | "host" | "other", "value": "...", "label"?: "..."}`.
@@ -561,7 +568,7 @@ and `send` scopes.
       `GET /sessions/:id/history`, so history stays auditable and restores work cleanly;
     - do not contribute to active unread badges or push doorbells;
     - reject `POST /sessions/:id/messages` with `409 invalid_request` until restored.
-    - Backends MUST reject archiving the `default: true` session with `409 invalid_request`.
+    - Backends MUST reject archiving any `durable: true` session with `409 invalid_request`.
 - **Restore (`POST /sessions/:id/restore`):** Idempotent. Clears `archived` and `archived_at`,
   returns `200` with `{"session": ...}`, and broadcasts `session.updated`.
 - **Delete (`DELETE /sessions/:id`):** Capability-gated by `delete_session` and requires both
@@ -569,7 +576,7 @@ and `send` scopes.
   withdraws pending approvals and open questions, permanently removes the session and its durable
   history/search entries, broadcasts non-durable `session.deleted` (`{"session_id": "..."}`) on
   both `GET /events` and `GET /sessions/:id/events` before closing session streams, and returns
-  `204 No Content`. Backends MUST reject deleting the `default: true` session with
+  `204 No Content`. Backends MUST reject deleting any `durable: true` session with
   `409 invalid_request` and return `404 not_found` for unknown sessions.
 
 ### 4.2 Session Options (`session_options`)

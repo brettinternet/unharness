@@ -60,6 +60,7 @@ export interface SessionEventLogOptions {
   customTitle?: boolean;
   status?: SessionStatus;
   default?: boolean;
+  durable?: boolean;
   archived?: boolean;
   archivedAt?: string;
   agent?: AgentIdentity;
@@ -127,6 +128,7 @@ export class SessionEventLog {
   private customTitle: boolean;
   private status: SessionStatus;
   private readonly isDefault: boolean;
+  private readonly isDurable: boolean;
   private archived: boolean;
   private archivedAt: string | null;
   private agent: AgentIdentity | undefined;
@@ -166,6 +168,7 @@ export class SessionEventLog {
     this.customTitle = options.customTitle === true;
     this.status = options.status ?? "idle";
     this.isDefault = options.default ?? false;
+    this.isDurable = options.durable ?? false;
     this.archived = options.archived === true;
     this.archivedAt = this.archived ? (options.archivedAt ?? null) : null;
     this.agent = options.agent ? { ...options.agent } : undefined;
@@ -244,6 +247,10 @@ export class SessionEventLog {
     return this.isDefault;
   }
 
+  isDurableSession(): boolean {
+    return this.isDurable;
+  }
+
   isArchived(): boolean {
     return this.archived;
   }
@@ -287,6 +294,9 @@ export class SessionEventLog {
     }
     if (this.isDefault) {
       summary.default = true;
+    }
+    if (this.isDurable) {
+      summary.durable = true;
     }
     if (activeWait !== null) {
       summary.wait = activeWait;
@@ -1019,6 +1029,7 @@ export interface CreateSessionOptions {
   customTitle?: boolean;
   status?: SessionStatus;
   default?: boolean;
+  durable?: boolean;
   archived?: boolean;
   archivedAt?: string;
   agent?: AgentIdentity;
@@ -1082,6 +1093,7 @@ export class UspSessionHub {
       customTitle: options.customTitle,
       status: options.status,
       default: options.default,
+      durable: options.durable,
       archived: options.archived,
       archivedAt: options.archivedAt,
       agent: options.agent,

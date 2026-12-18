@@ -4,7 +4,9 @@ import { resolve } from "node:path";
 import { parseBackendStreamEvent, type SessionSummary } from "@unharness/protocol";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { NewSessionSheet } from "../components/NewSessionSheet";
 import { SessionStateMark } from "../components/SessionStateMark";
+import { SessionSidebar } from "../components/SessionSwitcher";
 import {
   resolveCreateSessionSpec,
   resolveSessionCapabilities,
@@ -15,6 +17,7 @@ import {
   countNeedsYouBySession,
   filterSessions,
   formatSessionContext,
+  orderMultiBackendSessions,
   orderSessions,
   resolveSessionStateMark,
 } from "../lib/sessions";
@@ -67,13 +70,20 @@ describe("session switcher ordering, pinning, and stable recency", () => {
     expect(ordered.all.find((i) => i.session.id === "design")?.needsYouCount).toBe(2);
   });
 
-  test("anchors default:true session at the top of recent above newer secondary threads", () => {
+  test("orders durable:true sessions above pinned and recent (decoupled from default:true)", () => {
     const sessions: Record<string, SessionSummary> = {
       main: makeSession({
         id: "main",
         title: "Personal Assistant",
         default: true,
+        durable: true,
         updated_at: "2026-12-15T09:00:00.000Z",
+      }),
+      ops: makeSession({
+        id: "ops",
+        title: "Ops Monitor",
+        durable: true,
+        updated_at: "2026-12-15T15:00:00.000Z",
       }),
       trip: makeSession({
         id: "trip",
@@ -88,16 +98,118 @@ describe("session switcher ordering, pinning, and stable recency", () => {
     };
     const recency = {
       main: "2026-12-15T09:00:00.000Z",
+      ops: "2026-12-15T15:00:00.000Z",
       trip: "2026-12-15T14:00:00.000Z",
       taxes: "2026-12-15T13:00:00.000Z",
     };
 
     const unpinned = orderSessions(sessions, [], recency);
-    expect(unpinned.recent.map((i) => i.session.id)).toEqual(["main", "trip", "taxes"]);
+    expect(unpinned.durable.map((i) => i.session.id)).toEqual(["main", "ops"]);
+    expect(unpinned.recent.map((i) => i.session.id)).toEqual(["trip", "taxes"]);
+    expect(unpinned.all.map((i) => i.session.id)).toEqual(["main", "ops", "trip", "taxes"]);
 
-    const withPin = orderSessions(sessions, ["taxes"], recency);
+    // Durable rows stay in durable[] ahead of pinned[] even if their ID was previously pinned.
+    const withPin = orderSessions(sessions, ["main", "taxes"], recency);
+    expect(withPin.durable.map((i) => i.session.id)).toEqual(["main", "ops"]);
     expect(withPin.pinned.map((i) => i.session.id)).toEqual(["taxes"]);
-    expect(withPin.recent.map((i) => i.session.id)).toEqual(["main", "trip"]);
+    expect(withPin.recent.map((i) => i.session.id)).toEqual(["trip"]);
+    expect(withPin.all.map((i) => i.session.id)).toEqual(["main", "ops", "taxes", "trip"]);
+
+    // A non-durable default:true session (e.g. a coding-agent bridge) sorts in recent by recency.
+    const bridgeOnly = orderSessions(
+      {
+        main: makeSession({ id: "main", default: true, updated_at: "2026-12-15T09:00:00.000Z" }),
+        newer: makeSession({ id: "newer", updated_at: "2026-12-15T14:00:00.000Z" }),
+      },
+      [],
+      { main: "2026-12-15T09:00:00.000Z", newer: "2026-12-15T14:00:00.000Z" },
+    );
+    expect(bridgeOnly.durable).toEqual([]);
+    expect(bridgeOnly.recent.map((i) => i.session.id)).toEqual(["newer", "main"]);
+  });
+
+  test("orders multi-backend durable sessions with home default first and renders hairline divider without Pin/Archive/Delete on durable rows", () => {
+    const ordered = orderMultiBackendSessions([
+      {
+        backendId: "sec-finance",
+        displayName: "Finance Agent",
+        isHome: false,
+        sessions: {
+          advisor: makeSession({
+            id: "advisor",
+            title: "Financial Advisor",
+            default: true,
+            durable: true,
+            updated_at: "2026-12-15T16:00:00.000Z",
+          }),
+        },
+        pinnedSessionIds: [],
+        sessionRecency: { advisor: "2026-12-15T16:00:00.000Z" },
+        pendingApprovals: {},
+        openQuestions: {},
+      },
+      {
+        backendId: "home",
+        displayName: "Home",
+        isHome: true,
+        sessions: {
+          main: makeSession({
+            id: "main",
+            title: "Personal Assistant",
+            default: true,
+            durable: true,
+            updated_at: "2026-12-15T09:00:00.000Z",
+          }),
+          scratch: makeSession({
+            id: "scratch",
+            title: "Scratchpad",
+            updated_at: "2026-12-15T12:00:00.000Z",
+          }),
+        },
+        pinnedSessionIds: [],
+        sessionRecency: {
+          main: "2026-12-15T09:00:00.000Z",
+          scratch: "2026-12-15T12:00:00.000Z",
+        },
+        pendingApprovals: {},
+        openQuestions: {},
+      },
+    ]);
+
+    expect(ordered.durable.map((i) => `${i.backendId}:${i.session.id}`)).toEqual([
+      "home:main",
+      "sec-finance:advisor",
+    ]);
+    expect(ordered.recent.map((i) => `${i.backendId}:${i.session.id}`)).toEqual(["home:scratch"]);
+
+    const html = renderToStaticMarkup(
+      createElement(SessionSidebar, {
+        hasMultipleSessions: true,
+        status: "live",
+        ordered,
+        activeSessionId: "main",
+        activeBackendId: "home",
+        showBackendLabel: true,
+        metadataVisibility: { showAgent: false, showContext: false },
+        onSelect: () => {},
+        onTogglePin: () => {},
+        canRenameSession: () => true,
+        canArchiveSession: () => true,
+        canDeleteSession: () => true,
+        onRenameSession: () => {},
+        onArchiveSession: () => {},
+        onDeleteSession: () => {},
+        onOpenPalette: () => {},
+        onOpenSettings: () => {},
+        onCollapseSidebar: () => {},
+      }),
+    );
+
+    expect(html).toContain('data-session-group="durable"');
+    expect(html).toContain('data-testid="durable-sessions-divider"');
+    expect(html).toContain('data-session-id="main" data-durable="true"');
+    expect(html).toContain('data-session-id="scratch" data-durable="false"');
+    expect(html).not.toContain(">Durable<");
   });
 
   test("rows never change group or position when runs start or stop", () => {
@@ -418,5 +530,37 @@ describe("session lifecycle, metadata visibility, and per-session capability ove
       spec: {},
     });
     expect(resolveCreateSessionSpec({ allow_title: true }).hasFormFields).toBe(true);
+  });
+
+  test("NewSessionSheet renders Backend picker only when multiple creatable backends are connected (UNH-89)", () => {
+    const singleHtml = renderToStaticMarkup(
+      createElement(NewSessionSheet, {
+        open: true,
+        backends: [{ backendId: "home", displayName: "Home", spec: { allow_title: true } }],
+        initialBackendId: "home",
+        onSubmit: () => {},
+        onClose: () => {},
+      }),
+    );
+    expect(singleHtml).not.toContain('data-testid="new-session-backend"');
+
+    const multiHtml = renderToStaticMarkup(
+      createElement(NewSessionSheet, {
+        open: true,
+        backends: [
+          { backendId: "home", displayName: "Home", spec: { allow_title: true } },
+          { backendId: "bridge", displayName: "Workstation", spec: { allow_title: true } },
+        ],
+        initialBackendId: "bridge",
+        onSubmit: () => {},
+        onClose: () => {},
+      }),
+    );
+    expect(multiHtml).toContain('data-testid="new-session-backend"');
+    expect(multiHtml).toContain("Home");
+    expect(multiHtml).toContain("Workstation");
+    // iOS Safari anti-auto-zoom invariant: select uses text-base
+    expect(multiHtml).toContain('id="new-session-backend" data-testid="new-session-backend"');
+    expect(multiHtml).toContain("text-base");
   });
 });

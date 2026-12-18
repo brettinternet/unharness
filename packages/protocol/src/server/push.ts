@@ -264,30 +264,47 @@ export function formatGenericNotification(
 }
 
 /**
- * Build a full absolute URL `<home origin>/s/<session_id>/<target_id>`.
+ * Build a full absolute URL `<home origin>/s/<session_id>/<target_id>` (or
+ * `<home origin>/b/<backend_id>/s/<session_id>/<target_id>` when `secondaryBackendId` is set).
  * WebKit's declarative push parser rejects origin-relative `/s/...` URLs.
  */
-export function buildNavigateUrl(homeOrigin: string, sessionId: string, targetId: string): string {
+export function buildNavigateUrl(
+  homeOrigin: string,
+  sessionId: string,
+  targetId: string,
+  secondaryBackendId?: string,
+): string {
   const parsed = new URL(homeOrigin);
   if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
     throw new TypeError(`homeOrigin must be http:// or https://, got ${parsed.protocol}`);
   }
-  return `${parsed.origin}/s/${encodeURIComponent(sessionId)}/${encodeURIComponent(targetId)}`;
+  const backendPrefix =
+    secondaryBackendId !== undefined && secondaryBackendId.length > 0
+      ? `/b/${encodeURIComponent(secondaryBackendId)}`
+      : "";
+  return `${parsed.origin}${backendPrefix}/s/${encodeURIComponent(sessionId)}/${encodeURIComponent(targetId)}`;
 }
 
 /**
  * Build a W3C Declarative Push message (`web_push: 8030`) matching iOS WebKit requirements:
  * - top-level `web_push: 8030`, `mutable: true`, and integer `app_badge` from `doorbell.badge`
  * - `notification` with `mutable: true`, generic content-free `title`/`body`, full absolute
- *   `navigate: "<home origin>/s/<session_id>/<target_id>"`, `tag: doorbell.tag ?? doorbell.session_id`,
+ *   `navigate: "<home origin>/s/<session_id>/<target_id>"` (or `/b/<backend_id>/s/...` for
+ *   relayed secondary backends), `tag: doorbell.tag ?? doorbell.session_id`,
  *   and `data` holding the doorbell (+ optional `sealed` preview).
  */
 export function buildDeclarativePushMessage(input: {
   homeOrigin: string;
   displayName: string;
   doorbell: PushDoorbell;
+  isSecondaryBackend?: boolean;
 }): DeclarativePushMessage {
   const generic = formatGenericNotification(input.doorbell.kind, input.displayName);
+  const secondaryBackendId = input.isSecondaryBackend ? input.doorbell.backend_id : undefined;
+  const defaultTag =
+    secondaryBackendId !== undefined
+      ? `${secondaryBackendId}:${input.doorbell.session_id}`
+      : input.doorbell.session_id;
   const message: DeclarativePushMessage = {
     web_push: 8030,
     mutable: true,
@@ -300,8 +317,9 @@ export function buildDeclarativePushMessage(input: {
         input.homeOrigin,
         input.doorbell.session_id,
         input.doorbell.target_id,
+        secondaryBackendId,
       ),
-      tag: input.doorbell.tag ?? input.doorbell.session_id,
+      tag: input.doorbell.tag ?? defaultTag,
       data: input.doorbell,
     },
   };
@@ -577,6 +595,10 @@ export interface PushDispatcherOptions {
 
 export interface DispatchDoorbellInput {
   kind: PushDoorbellKind;
+  /** Optional originating backend ID when relaying a secondary backend doorbell through the home backend. */
+  backend_id?: string;
+  /** Optional display name override for the generic notification title (e.g. secondary backend label). */
+  display_name?: string;
   session_id: string;
   target_id: string;
   urgency: PushUrgency;
@@ -721,9 +743,14 @@ export class PushDispatcher {
       return summary;
     }
 
+    const effectiveBackendId = input.backend_id ?? this.backendId;
+    const isSecondaryBackend = effectiveBackendId !== this.backendId;
+    const effectiveDisplayName =
+      input.display_name ?? (isSecondaryBackend ? effectiveBackendId : this.displayName);
+
     const baseDoorbell: PushDoorbell = PushDoorbellSchema.parse({
       kind: input.kind,
-      backend_id: this.backendId,
+      backend_id: effectiveBackendId,
       session_id: input.session_id,
       target_id: input.target_id,
       urgency: input.urgency,
@@ -749,8 +776,9 @@ export class PushDispatcher {
 
         const message = buildDeclarativePushMessage({
           homeOrigin: this.homeOrigin,
-          displayName: this.displayName,
+          displayName: effectiveDisplayName,
           doorbell,
+          isSecondaryBackend,
         });
 
         try {
