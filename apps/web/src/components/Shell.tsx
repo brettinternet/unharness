@@ -1118,6 +1118,17 @@ export function Shell({
     [backend.backendId, backend.origin, noticeManager, onUnauthorized, sessionId],
   );
 
+  const canRenameActiveSession = Boolean(
+    activeSession &&
+      !activeSession.archived &&
+      backend.connectionState !== "unreachable" &&
+      canRenameSessionFor(activeSession, backend.backendId),
+  );
+  const handleRenameActiveSession = useCallback(
+    (nextTitle: string) => handleRenameSession(sessionId, nextTitle, backend.backendId),
+    [backend.backendId, handleRenameSession, sessionId],
+  );
+
   const navProps = {
     hasMultipleSessions,
     status: backend.connectionState,
@@ -1193,6 +1204,7 @@ export function Shell({
         className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
       >
         <ShellHeader
+          sessionKey={`${backend.backendId}:${sessionId}`}
           headerTitle={headerTitle}
           unreadCount={unreadCount}
           connectionState={backend.connectionState}
@@ -1202,6 +1214,8 @@ export function Shell({
           sessionIndexLabel={artifacts.indexLabel}
           artifactIndexOpen={artifacts.indexOpen}
           searchOpen={search.open}
+          canRename={canRenameActiveSession}
+          onRename={canRenameActiveSession ? handleRenameActiveSession : undefined}
           canLiveVoice={canLiveVoice}
           liveVoiceActive={liveVoiceActive}
           remoteLiveCall={remoteLiveCall}

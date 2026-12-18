@@ -16,109 +16,116 @@ describe("E2E: multi-session switcher, pins, Cmd+K, mobile drawer, and single ba
   test(
     "hides switcher completely when backend lists only one session",
     async () => {
-      await withScenario(browser, { scenario: "offline-resume" }, async ({ page }) => {
-        await expect(page.locator('[data-region="session-sidebar"]').count()).resolves.toBe(0);
-        // Cmd+K opens the command palette with quick actions (and zero session rows) in single-session mode.
-        await page.keyboard.press("Control+k");
-        const singlePalette = page.locator('[data-testid="session-palette"]');
-        await singlePalette.waitFor({ state: "visible", timeout: 5000 });
-        await expect(
-          singlePalette.locator('[data-testid="session-palette-option"]').count(),
-        ).resolves.toBe(0);
-        await expect(
-          singlePalette.locator('[data-testid="palette-settings-button"]').isVisible(),
-        ).resolves.toBe(true);
-        await page.keyboard.press("Escape");
-        await singlePalette.waitFor({ state: "detached", timeout: 5000 });
+      await withScenario(
+        browser,
+        {
+          scenario: "offline-resume",
+          serverOptions: { capabilities: { create_session: false } },
+        },
+        async ({ page }) => {
+          await expect(page.locator('[data-region="session-sidebar"]').count()).resolves.toBe(0);
+          // Cmd+K opens the command palette with quick actions (and zero session rows) in single-session mode.
+          await page.keyboard.press("Control+k");
+          const singlePalette = page.locator('[data-testid="session-palette"]');
+          await singlePalette.waitFor({ state: "visible", timeout: 5000 });
+          await expect(
+            singlePalette.locator('[data-testid="session-palette-option"]').count(),
+          ).resolves.toBe(0);
+          await expect(
+            singlePalette.locator('[data-testid="palette-settings-button"]').isVisible(),
+          ).resolves.toBe(true);
+          await page.keyboard.press("Escape");
+          await singlePalette.waitFor({ state: "detached", timeout: 5000 });
 
-        // Menu opens the sidebar: zero session rows, no ⌘K, working Settings, and header toggle hides while open.
-        await page.locator('[data-testid="nav-drawer-button"]').click();
-        const sidebar = page.locator('[data-region="session-sidebar"]');
-        await sidebar.waitFor({ state: "visible", timeout: 5000 });
-        await page.waitForFunction(() => {
-          const el = document.querySelector<HTMLElement>('[data-region="session-sidebar"]');
-          return (
-            el?.getAttribute("data-state") === "open" &&
-            Number.parseFloat(getComputedStyle(el).marginLeft) === 0
+          // Menu opens the sidebar: zero session rows, no ⌘K, working Settings, and header toggle hides while open.
+          await page.locator('[data-testid="nav-drawer-button"]').click();
+          const sidebar = page.locator('[data-region="session-sidebar"]');
+          await sidebar.waitFor({ state: "visible", timeout: 5000 });
+          await page.waitForFunction(() => {
+            const el = document.querySelector<HTMLElement>('[data-region="session-sidebar"]');
+            return (
+              el?.getAttribute("data-state") === "open" &&
+              Number.parseFloat(getComputedStyle(el).marginLeft) === 0
+            );
+          });
+          const sidebarMotion = await page.evaluate(() => {
+            const el = document.querySelector<HTMLElement>('[data-region="session-sidebar"]');
+            if (!el) return null;
+            const style = getComputedStyle(el);
+            return {
+              transitionProperty: style.transitionProperty,
+              transitionDuration: style.transitionDuration,
+              marginLeft: style.marginLeft,
+            };
+          });
+          expect(sidebarMotion?.transitionProperty).toContain("margin-left");
+          expect(sidebarMotion?.transitionDuration).not.toBe("0s");
+          expect(sidebarMotion?.marginLeft).toBe("0px");
+
+          // Sidebar header and main chat header share the exact 3rem (48px) border-box height with 0px bottom-border offset.
+          const headerAlignment = await page.evaluate(() => {
+            const sidebarHeader = document.querySelector<HTMLElement>(
+              '[data-region="session-sidebar"] > div',
+            );
+            const mainHeader = document.querySelector<HTMLElement>("header");
+            if (!sidebarHeader || !mainHeader) return null;
+            const sRect = sidebarHeader.getBoundingClientRect();
+            const mRect = mainHeader.getBoundingClientRect();
+            return {
+              sidebarHeight: sRect.height,
+              mainHeight: mRect.height,
+              bottomDiff: Math.abs(sRect.bottom - mRect.bottom),
+            };
+          });
+          expect(headerAlignment).not.toBeNull();
+          expect(headerAlignment?.sidebarHeight).toBe(48);
+          expect(headerAlignment?.mainHeight).toBe(48);
+          expect(headerAlignment?.bottomDiff).toBe(0);
+          await expect(page.locator('[data-testid="nav-drawer-button"]').isVisible()).resolves.toBe(
+            false,
           );
-        });
-        const sidebarMotion = await page.evaluate(() => {
-          const el = document.querySelector<HTMLElement>('[data-region="session-sidebar"]');
-          if (!el) return null;
-          const style = getComputedStyle(el);
-          return {
-            transitionProperty: style.transitionProperty,
-            transitionDuration: style.transitionDuration,
-            marginLeft: style.marginLeft,
-          };
-        });
-        expect(sidebarMotion?.transitionProperty).toContain("margin-left");
-        expect(sidebarMotion?.transitionDuration).not.toBe("0s");
-        expect(sidebarMotion?.marginLeft).toBe("0px");
+          await expect(sidebar.locator('[data-testid="session-row"]').count()).resolves.toBe(0);
+          await expect(sidebar.locator('[data-testid="open-cmd-k"]').count()).resolves.toBe(0);
+          await sidebar.locator('[data-testid="open-settings-button"]').click();
+          const settings = page.locator('[data-region="settings"]');
+          await settings.waitFor({ state: "visible", timeout: 5000 });
 
-        // Sidebar header and main chat header share the exact 3rem (48px) border-box height with 0px bottom-border offset.
-        const headerAlignment = await page.evaluate(() => {
-          const sidebarHeader = document.querySelector<HTMLElement>(
-            '[data-region="session-sidebar"] > div',
+          // Settings → About renders the built client version (short git SHA).
+          const versionText = (
+            await settings.locator('[data-testid="settings-client-version"]').textContent()
+          )?.trim();
+          expect(versionText).toMatch(/^[0-9a-f]{7,12}$/);
+
+          // Theme override and desktop sidebar open state persist across reload.
+          await settings.locator('[data-theme-option="dark"]').click();
+          await page.waitForFunction(() => document.documentElement.dataset.theme === "dark");
+          await page.reload({ waitUntil: "domcontentloaded" });
+          await page.waitForFunction(() => document.documentElement.dataset.theme === "dark");
+          expect(await page.evaluate(() => localStorage.getItem("unharness:theme"))).toBe("dark");
+          await sidebar.waitFor({ state: "visible", timeout: 5000 });
+
+          // Reloading on /settings keeps Settings open; Unpair requires confirmation; Cancel stays paired; Esc closes Settings.
+          await settings.waitFor({ state: "visible", timeout: 5000 });
+          await page.locator('[data-testid="unpair-device-button"]').click();
+          const confirm = page.locator('[data-testid="unpair-confirm-dialog"]');
+          await confirm.waitFor({ state: "visible", timeout: 5000 });
+          await confirm.getByRole("button", { name: "Cancel" }).click();
+          await confirm.waitFor({ state: "detached", timeout: 5000 });
+          await expect(page.locator('[data-region="settings"]').count()).resolves.toBe(1);
+          await page.keyboard.press("Escape");
+          await page
+            .locator('[data-region="settings"]')
+            .waitFor({ state: "detached", timeout: 5000 });
+          await expect(page.locator("header h1").count()).resolves.toBe(1);
+
+          // Collapsing via the inside-sidebar toggle hides the sidebar and restores the header button.
+          await sidebar.locator('[data-testid="sidebar-collapse-button"]').click();
+          await sidebar.waitFor({ state: "detached", timeout: 5000 });
+          await expect(page.locator('[data-testid="nav-drawer-button"]').isVisible()).resolves.toBe(
+            true,
           );
-          const mainHeader = document.querySelector<HTMLElement>("header");
-          if (!sidebarHeader || !mainHeader) return null;
-          const sRect = sidebarHeader.getBoundingClientRect();
-          const mRect = mainHeader.getBoundingClientRect();
-          return {
-            sidebarHeight: sRect.height,
-            mainHeight: mRect.height,
-            bottomDiff: Math.abs(sRect.bottom - mRect.bottom),
-          };
-        });
-        expect(headerAlignment).not.toBeNull();
-        expect(headerAlignment?.sidebarHeight).toBe(48);
-        expect(headerAlignment?.mainHeight).toBe(48);
-        expect(headerAlignment?.bottomDiff).toBe(0);
-        await expect(page.locator('[data-testid="nav-drawer-button"]').isVisible()).resolves.toBe(
-          false,
-        );
-        await expect(sidebar.locator('[data-testid="session-row"]').count()).resolves.toBe(0);
-        await expect(sidebar.locator('[data-testid="open-cmd-k"]').count()).resolves.toBe(0);
-        await sidebar.locator('[data-testid="open-settings-button"]').click();
-        const settings = page.locator('[data-region="settings"]');
-        await settings.waitFor({ state: "visible", timeout: 5000 });
-
-        // Settings → About renders the built client version (short git SHA).
-        const versionText = (
-          await settings.locator('[data-testid="settings-client-version"]').textContent()
-        )?.trim();
-        expect(versionText).toMatch(/^[0-9a-f]{7,12}$/);
-
-        // Theme override and desktop sidebar open state persist across reload.
-        await settings.locator('[data-theme-option="dark"]').click();
-        await page.waitForFunction(() => document.documentElement.dataset.theme === "dark");
-        await page.reload({ waitUntil: "domcontentloaded" });
-        await page.waitForFunction(() => document.documentElement.dataset.theme === "dark");
-        expect(await page.evaluate(() => localStorage.getItem("unharness:theme"))).toBe("dark");
-        await sidebar.waitFor({ state: "visible", timeout: 5000 });
-
-        // Reloading on /settings keeps Settings open; Unpair requires confirmation; Cancel stays paired; Esc closes Settings.
-        await settings.waitFor({ state: "visible", timeout: 5000 });
-        await page.locator('[data-testid="unpair-device-button"]').click();
-        const confirm = page.locator('[data-testid="unpair-confirm-dialog"]');
-        await confirm.waitFor({ state: "visible", timeout: 5000 });
-        await confirm.getByRole("button", { name: "Cancel" }).click();
-        await confirm.waitFor({ state: "detached", timeout: 5000 });
-        await expect(page.locator('[data-region="settings"]').count()).resolves.toBe(1);
-        await page.keyboard.press("Escape");
-        await page
-          .locator('[data-region="settings"]')
-          .waitFor({ state: "detached", timeout: 5000 });
-        await expect(page.locator("header h1").count()).resolves.toBe(1);
-
-        // Collapsing via the inside-sidebar toggle hides the sidebar and restores the header button.
-        await sidebar.locator('[data-testid="sidebar-collapse-button"]').click();
-        await sidebar.waitFor({ state: "detached", timeout: 5000 });
-        await expect(page.locator('[data-testid="nav-drawer-button"]').isVisible()).resolves.toBe(
-          true,
-        );
-      });
+        },
+      );
     },
     { timeout: 15000 },
   );

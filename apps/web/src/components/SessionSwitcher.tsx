@@ -732,7 +732,7 @@ export function NavContent({
             })}
           </fieldset>
         ) : null}
-        {hasMultipleSessions || ordered.archived.length > 0 ? (
+        {hasMultipleSessions || ordered.archived.length > 0 || canCreateSession ? (
           <SessionGroups
             ordered={ordered}
             activeSessionId={activeSessionId}

@@ -224,9 +224,15 @@ describe("E2E: session lifecycle, multi-agent metadata/overrides, keyboard-only,
           const sidebar = page.locator('[data-region="session-sidebar"]');
           await sidebar.waitFor({ state: "visible", timeout: 5000 });
 
+          // Even with only one session, a create_session backend shows the default thread in the sidebar.
+          await expect(sidebar.locator('[data-testid="session-row"]').count()).resolves.toBe(1);
+          await expect(
+            sidebar.locator('[data-testid="session-row"]').first().getAttribute("data-session-id"),
+          ).resolves.toBe("main");
+
           await sidebar.locator('[data-testid="new-session-button"]').click();
 
-          // No form sheet opens; composer is focused immediately
+          // No form sheet opens; composer is focused immediately; default session stays anchored at top.
           await expect(page.locator('[data-testid="new-session-sheet"]').count()).resolves.toBe(0);
           await page.waitForFunction(
             () => document.querySelector("header h1")?.textContent === "New Session",
@@ -235,6 +241,40 @@ describe("E2E: session lifecycle, multi-agent metadata/overrides, keyboard-only,
           await page.waitForFunction(() => document.activeElement?.id === "composer-input", {
             timeout: 5000,
           });
+          const orderedIds = await sidebar
+            .locator('[data-testid="session-row"]')
+            .evaluateAll((els) => els.map((el) => el.getAttribute("data-session-id") ?? ""));
+          expect(orderedIds[0]).toBe("main");
+          expect(orderedIds).toHaveLength(2);
+
+          // Inline header title rename: Esc cancels, Enter saves (>= 16px input to avoid iOS zoom).
+          await page.locator('[data-testid="header-title-button"]').click();
+          const headerInput = page.locator('[data-testid="header-title-input"]');
+          await headerInput.waitFor({ state: "visible", timeout: 5000 });
+          const headerFontSize = await headerInput.evaluate((el) =>
+            Number.parseFloat(getComputedStyle(el).fontSize),
+          );
+          expect(headerFontSize).toBeGreaterThanOrEqual(16);
+          await headerInput.fill("Abandoned Rename");
+          await headerInput.press("Escape");
+          await headerInput.waitFor({ state: "detached", timeout: 5000 });
+          expect(await page.locator("header h1").textContent()).toBe("New Session");
+
+          await page.locator('[data-testid="header-title-button"]').click();
+          await headerInput.waitFor({ state: "visible", timeout: 5000 });
+          await headerInput.fill("Kyoto Planning");
+          await headerInput.press("Enter");
+          await headerInput.waitFor({ state: "detached", timeout: 5000 });
+          await page.waitForFunction(
+            () => document.querySelector("header h1")?.textContent === "Kyoto Planning",
+            { timeout: 5000 },
+          );
+          await expect(
+            sidebar
+              .locator('[data-testid="session-row"]')
+              .filter({ hasText: "Kyoto Planning" })
+              .count(),
+          ).resolves.toBe(1);
         },
       );
     },

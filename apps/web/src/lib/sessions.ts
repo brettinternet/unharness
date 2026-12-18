@@ -137,10 +137,20 @@ function compareRecencyDesc(a: SessionListItem, b: SessionListItem): number {
   return a.session.id.localeCompare(b.session.id);
 }
 
+function compareRecentSessions(a: SessionListItem, b: SessionListItem): number {
+  const aDefault = a.session.default === true ? 1 : 0;
+  const bDefault = b.session.default === true ? 1 : 0;
+  if (aDefault !== bDefault) {
+    return bDefault - aDefault;
+  }
+  return compareRecencyDesc(a, b);
+}
+
 /**
- * Order sessions with client-local pins first (in pin order), then unpinned by stable
- * recency descending. Because `sessionRecency` is frozen on first observation, rows never
- * change group or position when runs start or stop (`docs/design.md` §2).
+ * Order sessions with client-local pins first (in pin order), then unpinned with `default: true`
+ * sessions anchored at the top followed by stable recency descending. Because `sessionRecency` is
+ * frozen on first observation, rows never change group or position when runs start or stop
+ * (`docs/design.md` §2).
  */
 export function orderSessions(
   sessions: Readonly<Record<string, SessionSummary>>,
@@ -183,7 +193,7 @@ export function orderSessions(
     const bi = pinnedIndex.get(b.session.id) ?? 0;
     return ai - bi;
   });
-  recent.sort(compareRecencyDesc);
+  recent.sort(compareRecentSessions);
   archived.sort(compareRecencyDesc);
 
   const active = [...pinned, ...recent];
@@ -241,7 +251,7 @@ export function orderMultiBackendSessions(
     for (const item of ordered.archived) archived.push(tag(item));
   }
 
-  recent.sort(compareRecencyDesc);
+  recent.sort(compareRecentSessions);
   archived.sort(compareRecencyDesc);
 
   const active = [...pinned, ...recent];

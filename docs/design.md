@@ -49,8 +49,10 @@ Mobile                               Desktop (>1 session + artifact open)
   combined count). On mobile the toggle opens a slide-over left drawer; on desktop it expands the
   left sidebar (persisted locally across refreshes), and while the sidebar is open the desktop
   collapse button sits inside the sidebar header beside the `Unharness` brand mark rather than
-  repeating in the main header. Sessions appear in the drawer/sidebar only when the backend lists
-  more than one, pinned sessions first (client-local), then recency, with a compact colorblind-safe
+  repeating in the main header. Sessions appear in the drawer/sidebar when the backend lists
+  more than one session or advertises `create_session` (so the default thread stays visible beside
+  `+`), client-local pinned sessions first, then `default: true` sessions anchored above recency,
+  with a compact colorblind-safe
   shape-coded state mark (stepping 4-quadrant square for working, clock ring for waiting, pause
   bars for Needs You, cross for error, solid for unread, hollow for idle; still under
   `prefers-reduced-motion`) without reordering rows. Each session row shows its agent and working
@@ -65,7 +67,8 @@ Mobile                               Desktop (>1 session + artifact open)
   fields open a creation sheet with only those fields, while backends needing none create the
   session at once and focus the composer. When `rename_session` or `archive_session` is advertised,
   session rows expose an action menu (context menu on desktop, long-press on touch, or the row's
-  keyboard-focusable `⋯` trigger) for in-place rename and archive with an Undo notice; archived
+  keyboard-focusable `⋯` trigger) for in-place rename and archive with an Undo notice, and tapping
+  the active session title in the header also renames it in place; archived
   sessions move into a folded `Archived` group at the end of the list, stay reachable via `Cmd+K`
   and deep links as read-only threads with a one-tap Restore bar, and never count toward unread or
   Needs You badges. `Cmd+K` opens the command palette in both single-session and multi-session modes

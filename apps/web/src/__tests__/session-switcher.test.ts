@@ -67,6 +67,39 @@ describe("session switcher ordering, pinning, and stable recency", () => {
     expect(ordered.all.find((i) => i.session.id === "design")?.needsYouCount).toBe(2);
   });
 
+  test("anchors default:true session at the top of recent above newer secondary threads", () => {
+    const sessions: Record<string, SessionSummary> = {
+      main: makeSession({
+        id: "main",
+        title: "Personal Assistant",
+        default: true,
+        updated_at: "2026-12-15T09:00:00.000Z",
+      }),
+      trip: makeSession({
+        id: "trip",
+        title: "Kyoto Trip",
+        updated_at: "2026-12-15T14:00:00.000Z",
+      }),
+      taxes: makeSession({
+        id: "taxes",
+        title: "Tax Prep",
+        updated_at: "2026-12-15T13:00:00.000Z",
+      }),
+    };
+    const recency = {
+      main: "2026-12-15T09:00:00.000Z",
+      trip: "2026-12-15T14:00:00.000Z",
+      taxes: "2026-12-15T13:00:00.000Z",
+    };
+
+    const unpinned = orderSessions(sessions, [], recency);
+    expect(unpinned.recent.map((i) => i.session.id)).toEqual(["main", "trip", "taxes"]);
+
+    const withPin = orderSessions(sessions, ["taxes"], recency);
+    expect(withPin.pinned.map((i) => i.session.id)).toEqual(["taxes"]);
+    expect(withPin.recent.map((i) => i.session.id)).toEqual(["main", "trip"]);
+  });
+
   test("rows never change group or position when runs start or stop", () => {
     let state: ReducibleBackendState = {
       activeSessionId: "main",
