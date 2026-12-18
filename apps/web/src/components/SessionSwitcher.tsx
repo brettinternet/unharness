@@ -672,10 +672,7 @@ export function NavContent({
   return (
     <>
       <div className="flex h-12 shrink-0 items-center gap-1 border-b border-[var(--border-subtle)] px-3">
-        <img src="/icons/icon.svg" alt="" className="mr-1 h-6 w-6 rounded-md" />
-        <span className="min-w-0 flex-1 truncate text-sm font-semibold text-[var(--text-primary)]">
-          Unharness
-        </span>
+        <img src="/icons/icon.svg" alt="Unharness" className="mr-auto h-6 w-6 rounded-md" />
         {canCreateSession && onCreateSession ? (
           <button
             type="button"
