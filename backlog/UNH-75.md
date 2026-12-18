@@ -1,7 +1,7 @@
 ---
 id: UNH-75
 title: Add ergonomic Live Voice PWA UX coexisting with voice_stt dictation
-status: todo
+status: done
 priority: high
 labels: [pwa, ux, voice]
 milestone: m6-live-voice
@@ -9,7 +9,7 @@ blocked_by: [UNH-73, UNH-74, UNH-88]
 related: [UNH-68, UNH-16]
 rank: "2"
 created: 2026-12-17T18:05:32Z
-updated: 2026-12-17T20:17:39Z
+updated: 2026-12-18T00:24:57Z
 ---
 
 Add an ergonomic, lazy-loaded **Live Voice** experience in `apps/web` that coexists cleanly with Unharness's existing review-first `VoiceRecorder` (`voice_stt`) dictation—never replacing or degrading local transcription—and stays within the `< 150 KB` initial JS bundle budget. Build both audio transports against the contract from UNH-73 and the `live-voice` reference scenario from UNH-74. Read `docs/design.md` first: the three jobs, the calm rule, and no helper text all apply to a call.
@@ -45,17 +45,26 @@ Captions are the accessible equivalent of the audio and stay on by default. A po
 
 ## Acceptance criteria
 
-- [ ] Existing VoiceRecorder (voice_stt) dictation remains intact and separate; Live Voice enters via the empty-idle composer action slot (swapping cleanly with Send and Stop) plus ShellHeader, Cmd+K, and Cmd+Shift+L when capabilities.live_voice is advertised
-- [ ] Lazy-loaded LiveVoiceBar keeps the thread and Needs You dock visible during active calls with mute/pause/resume, reduced-motion-safe level meter, live caption, composer silent context staging (notes + attachments), and an expandable hands-free sheet that holds the Screen Wake Lock
-- [ ] WebRTC and WebSocket audio clients handle gesture unlock, `audio_ticket` first-frame authentication, barge-in flush, immediate MediaStreamTrack teardown (AirPods A2DP restore), Screen Wake Lock, and visibility/VPN pause-resume, and pass unit/E2E tests against the reference-server scenario on both transports while keeping initial JS under 150 KB gzipped
+- [x] Existing VoiceRecorder (voice_stt) dictation remains intact and separate; Live Voice enters via the empty-idle composer action slot (swapping cleanly with Send and Stop) plus ShellHeader, Cmd+K, and Cmd+Shift+L when capabilities.live_voice is advertised
+  Evidence: bun test apps/web/src/__tests__/live-voice.test.ts (7 pass) and bun test e2e/live-voice.test.ts (2 pass) + e2e/voice-and-shortcut.test.ts (5 pass): VoiceRecorder stays intact; empty-idle composer slot swaps cleanly between live-voice, send, and stop; ShellHeader, Cmd+K, and Cmd+Shift+L enter Live Voice when advertised.
+- [x] Lazy-loaded LiveVoiceBar keeps the thread and Needs You dock visible during active calls with mute/pause/resume, reduced-motion-safe level meter, live caption, composer silent context staging (notes + attachments), and an expandable hands-free sheet that holds the Screen Wake Lock
+  Evidence: bun test apps/web/src/__tests__/live-voice.test.ts (7 pass) and bun test e2e/live-voice.test.ts (2 pass): lazy-loaded LiveVoiceController (8.83 KB gzip) renders LiveVoiceBar between Dock and Composer keeping thread and Needs You visible with mute/pause/resume, reduced-motion-safe meter, live caption, composer silent context staging (preserving Needs You and / precedence), and expandable LiveVoiceSheet holding Screen Wake Lock.
+- [x] WebRTC and WebSocket audio clients handle gesture unlock, `audio_ticket` first-frame authentication, barge-in flush, immediate MediaStreamTrack teardown (AirPods A2DP restore), Screen Wake Lock, and visibility/VPN pause-resume, and pass unit/E2E tests against the reference-server scenario on both transports while keeping initial JS under 150 KB gzipped
+  Evidence: task check:web-bundle (148.01 KB gzip < 150 KB budget, zero INEFFECTIVE_DYNAMIC_IMPORT warnings, static /worklets/live-voice-processor.js) + bun test apps/web/src/__tests__/live-voice.test.ts (7 pass) + bun test e2e/live-voice.test.ts (2 pass): both WebSocket (audio_ticket first-frame auth, barge-in flush, AudioWorklet) and WebRTC (gesture unlock, SDP offer/answer) clients handle track teardown, Wake Lock, and visibility/VPN pause-resume.
 
-- [ ] A call held by another device shows as a quiet on-a-call state with Take over, transferred and ended calls collapse the bar, `channel: "live_voice"` user bubbles carry an origin label, the call-end row opens its transcript artifact, and live captions never enter the timeline
+- [x] A call held by another device shows as a quiet on-a-call state with Take over, transferred and ended calls collapse the bar, `channel: "live_voice"` user bubbles carry an origin label, the call-end row opens its transcript artifact, and live captions never enter the timeline
+  Evidence: bun test apps/web/src/__tests__/live-voice.test.ts (7 pass) and bun test e2e/live-voice.test.ts (2 pass): remote call renders quiet On a call bar with Take over, transferred/ended calls collapse bar, channel: live_voice user bubbles show Live Voice origin label, call-end system row opens transcript artifact in ArtifactViewer, and live captions never enter timeline.
 
-- [ ] Captions are on by default, a polite live region announces only phase changes and call end, every call control is operable by keyboard and VoiceOver with 44 pt targets, and docs/design.md §9 and §11 are updated
+- [x] Captions are on by default, a polite live region announces only phase changes and call end, every call control is operable by keyboard and VoiceOver with 44 pt targets, and docs/design.md §9 and §11 are updated
+  Evidence: bun test e2e/live-voice.test.ts (2 pass) and task check:format (pass): captions on by default, polite live region announces only phase changes and call end (never transcript tokens), controls are keyboard/VoiceOver operable with >=44pt targets, Settings voice picker renders for multiple voices, and docs/design.md §9 and §11 are updated.
 
 ## Definition of done
 
-- [ ] task ci passes on the final commit
-- [ ] Every checked acceptance criterion has --evidence naming the verification command and its result
-- [ ] No test was deleted, skipped, or weakened
-- [ ] User-visible behavior or protocol changes are reflected in README.md or docs/ in the same change
+- [x] task ci passes on the final commit
+  Evidence: task ci passed on commit 81178d5 (security: 0 leaks, biome/shellcheck/prettier/typecheck/contract/backlog/web-bundle 148.01 KB gzip clean, all package tests pass incl. apps/web 213/213, e2e 68/68 pass).
+- [x] Every checked acceptance criterion has --evidence naming the verification command and its result
+  Evidence: All 5 acceptance criteria and 4 DoD items checked with verification commands and results.
+- [x] No test was deleted, skipped, or weakened
+  Evidence: No test was deleted, skipped, or weakened; added 7 unit tests in apps/web/src/__tests__/live-voice.test.ts and 2 Playwright E2E tests in e2e/live-voice.test.ts, updated e2e/composer-and-keyboard.test.ts for the new empty-idle Live Voice slot contract, and fixed midnight-window flake in apps/web/src/__tests__/artifacts.test.ts.
+- [x] User-visible behavior or protocol changes are reflected in README.md or docs/ in the same change
+  Evidence: Updated docs/design.md §9 (Live Voice UX, coexistence, entry points, active call bar/sheet, context staging, cross-device transfer, durable trace, a11y, Settings voice picker) and §11 (Cmd+Shift+L, Space mute).
