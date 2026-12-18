@@ -199,4 +199,129 @@ describe("RealtimeWebSocketProvider + LiveAudioRelay (recorded-fixture tests)", 
     relay.close();
     await call.session.close("ended");
   });
+
+  test("verifies self-hosted /v1/realtime (SGLang-Omni framing, loopback without API key, and asymmetric 48kHz <-> 16kHz/24kHz PCM16 resampling)", async () => {
+    const wsCalls: Array<{ url: string; headers: Record<string, string> }> = [];
+    const upstreamSocket = new RecordedRealtimeSocket();
+
+    // SGLang-Omni style local server: loopback ws://127.0.0.1, no API key, no Whisper transcription,
+    // 16kHz PCM16 input / 24kHz PCM16 output, with a 48kHz browser client behind LiveAudioRelay.
+    const provider = new RealtimeWebSocketProvider({
+      baseUrl: "ws://127.0.0.1:8000/v1/realtime",
+      model: "Qwen2.5-Omni-7B",
+      sampleRate: 24_000,
+      inputSampleRate: 16_000,
+      inputAudioTranscription: null,
+      createWebSocket: (url, opts) => {
+        wsCalls.push({ url, headers: opts.headers });
+        return upstreamSocket;
+      },
+    });
+
+    const call = await provider.startWebSocketCall({
+      instructions: "Be concise.",
+      sessionId: "local-main",
+    });
+
+    expect(wsCalls[0]?.url).toBe("ws://127.0.0.1:8000/v1/realtime?model=Qwen2.5-Omni-7B");
+    expect(wsCalls[0]?.headers.Authorization).toBeUndefined();
+
+    const sessionUpdate = JSON.parse(upstreamSocket.sent[0] ?? "{}") as {
+      type: string;
+      session: Record<string, unknown>;
+    };
+    expect(sessionUpdate.type).toBe("session.update");
+    expect("input_audio_transcription" in sessionUpdate.session).toBe(false);
+
+    const ticketManager = new LiveAudioTicketManager();
+    const issued = await ticketManager.issue({
+      sessionId: "local-main",
+      callId: call.providerCallId,
+      deviceId: "dev_local",
+    });
+
+    const browserTexts: string[] = [];
+    const browserBinaries: Uint8Array[] = [];
+    const relay = new LiveAudioRelay({
+      socket: {
+        sendText: (t) => browserTexts.push(t),
+        sendBinary: (b) => browserBinaries.push(new Uint8Array(b)),
+        close: () => {},
+      },
+      ticketManager,
+      sessionId: "local-main",
+      callId: call.providerCallId,
+      clientSampleRate: 48_000,
+      providerSampleRate: call.sampleRate,
+      providerSession: call.session,
+      audioSink: call.audioSink,
+      audioStream: call.audioStream,
+    });
+    relay.start();
+    await relay.handleMessage(JSON.stringify({ type: "auth", ticket: issued.ticket }));
+    expect(JSON.parse(browserTexts[0] ?? "{}")).toEqual({
+      type: "ready",
+      call_id: call.providerCallId,
+      sample_rate: 48_000,
+      encoding: "pcm16",
+    });
+
+    // Browser sends 48 samples @ 48kHz (96 bytes) -> relay resamples to 24 samples @ 24kHz ->
+    // adapter resamples to 16 samples @ 16kHz (32 bytes) for SGLang-Omni input_audio_buffer.append.
+    await relay.handleMessage(new Uint8Array(96));
+    const audioAppend = JSON.parse(upstreamSocket.sent.at(-1) ?? "{}") as {
+      type: string;
+      audio: string;
+    };
+    expect(audioAppend.type).toBe("input_audio_buffer.append");
+    expect(atob(audioAppend.audio).length).toBe(32);
+
+    // SGLang-Omni recorded framing sequence: session.created, response.created, response.audio.delta (24kHz),
+    // response.text.delta / response.text.done, response.done.
+    const events: LiveProviderEvent[] = [];
+    call.session.onEvent((ev) => events.push(ev));
+
+    upstreamSocket.emitFixture({ type: "session.created", session: { id: "sgl_1" } });
+    upstreamSocket.emitFixture({ type: "response.created", response: { id: "resp_sgl_1" } });
+    // 24 samples @ 24kHz (48 bytes) -> relay upsamples to 48 samples @ 48kHz (96 bytes) for browser
+    const pcm24k = new Uint8Array(48);
+    let pcm24kBinary = "";
+    for (const byte of pcm24k) pcm24kBinary += String.fromCharCode(byte);
+    upstreamSocket.emitFixture({
+      type: "response.audio.delta",
+      response_id: "resp_sgl_1",
+      delta: btoa(pcm24kBinary),
+    });
+    upstreamSocket.emitFixture({
+      type: "response.text.delta",
+      response_id: "resp_sgl_1",
+      delta: "Local ",
+    });
+    upstreamSocket.emitFixture({
+      type: "response.text.done",
+      response_id: "resp_sgl_1",
+      text: "Local smoke ok.",
+    });
+    upstreamSocket.emitFixture({
+      type: "response.done",
+      response_id: "resp_sgl_1",
+    });
+
+    await Bun.sleep(10);
+    expect(browserBinaries).toHaveLength(1);
+    expect(browserBinaries[0]?.byteLength).toBe(96);
+    expect(events).toEqual([
+      { type: "output_transcript", text: "Local ", finalized: false, turnId: "resp_sgl_1" },
+      {
+        type: "output_transcript",
+        text: "Local smoke ok.",
+        finalized: true,
+        turnId: "resp_sgl_1",
+      },
+      { type: "turn_done", turnId: "resp_sgl_1" },
+    ]);
+
+    relay.close();
+    await call.session.close("ended");
+  });
 });

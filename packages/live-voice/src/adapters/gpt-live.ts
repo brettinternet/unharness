@@ -1,37 +1,27 @@
 import type { LiveVoiceTransport } from "@unharness/protocol";
 import type {
   AppendLiveContextInput,
-  LiveProviderAction,
   LiveProviderEvent,
   LiveProviderSession,
   LiveVoiceProvider,
   StartWebRtcCallInput,
   StartWebRtcCallResult,
 } from "../provider";
+import {
+  type AdapterWebSocketFactory,
+  type AdapterWebSocketLike,
+  defaultCreateWebSocket,
+  parseProviderAction,
+  waitForSocketOpen,
+} from "./shared";
+
+export type { AdapterWebSocketFactory, AdapterWebSocketLike };
 
 /** Default GPT-Live model for `POST /v1/live/sessions`. */
 export const DEFAULT_GPT_LIVE_MODEL = "gpt-live-1.1";
 
 /** Default 3-second replay deduplication window for GPT-Live sideband attach. */
 export const DEFAULT_GPT_LIVE_REPLAY_DEDUPE_MS = 3_000;
-
-export interface AdapterWebSocketLike {
-  readyState: number;
-  send(data: string): void;
-  close(code?: number, reason?: string): void;
-  addEventListener(type: "open", listener: () => void): void;
-  addEventListener(type: "message", listener: (event: { data: unknown }) => void): void;
-  addEventListener(
-    type: "close",
-    listener: (event: { code?: number; reason?: string }) => void,
-  ): void;
-  addEventListener(type: "error", listener: (event: unknown) => void): void;
-}
-
-export type AdapterWebSocketFactory = (
-  url: string,
-  options: { headers: Record<string, string> },
-) => AdapterWebSocketLike;
 
 export interface GptLiveProviderOptions {
   apiKey: string;
@@ -48,18 +38,6 @@ export interface GptLiveProviderOptions {
   now?: () => number;
 }
 
-function defaultCreateWebSocket(
-  url: string,
-  options: { headers: Record<string, string> },
-): AdapterWebSocketLike {
-  // Bun's WebSocket constructor accepts `{ headers }` as its second argument.
-  const WS = WebSocket as unknown as new (
-    url: string,
-    opts?: { headers?: Record<string, string> },
-  ) => AdapterWebSocketLike;
-  return new WS(url, { headers: options.headers });
-}
-
 function toWebSocketBaseUrl(httpBaseUrl: string): string {
   const trimmed = httpBaseUrl.replace(/\/+$/, "");
   if (trimmed.startsWith("https://")) {
@@ -69,85 +47,6 @@ function toWebSocketBaseUrl(httpBaseUrl: string): string {
     return `ws://${trimmed.slice("http://".length)}`;
   }
   return trimmed;
-}
-
-function parseProviderAction(name: string, rawArgs: unknown): LiveProviderAction | null {
-  let args: Record<string, unknown> = {};
-  if (typeof rawArgs === "string" && rawArgs.trim().length > 0) {
-    try {
-      const parsed = JSON.parse(rawArgs) as unknown;
-      if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) {
-        args = parsed as Record<string, unknown>;
-      }
-    } catch {
-      return null;
-    }
-  } else if (rawArgs !== null && typeof rawArgs === "object" && !Array.isArray(rawArgs)) {
-    args = rawArgs as Record<string, unknown>;
-  }
-
-  switch (name) {
-    case "delegate": {
-      const task = typeof args.task === "string" ? args.task.trim() : "";
-      if (task.length === 0) return null;
-      const mode =
-        args.mode === "steer" || args.mode === "follow_up" || args.mode === "auto"
-          ? args.mode
-          : undefined;
-      return { kind: "delegate", task, ...(mode !== undefined ? { mode } : {}) };
-    }
-    case "steer": {
-      const task = typeof args.task === "string" ? args.task.trim() : "";
-      if (task.length === 0) return null;
-      return { kind: "steer", task };
-    }
-    case "status":
-      return { kind: "status" };
-    case "cancel_current":
-      return { kind: "cancel_current" };
-    case "cancel_subagent":
-      return {
-        kind: "cancel_subagent",
-        ...(typeof args.subagent_id === "string"
-          ? { subagentId: args.subagent_id }
-          : typeof args.subagentId === "string"
-            ? { subagentId: args.subagentId }
-            : {}),
-      };
-    case "answer_question": {
-      const questionId =
-        typeof args.question_id === "string"
-          ? args.question_id
-          : typeof args.questionId === "string"
-            ? args.questionId
-            : "";
-      const answer = typeof args.answer === "string" ? args.answer : "";
-      if (questionId.length === 0 || answer.length === 0) return null;
-      const optionId =
-        typeof args.option_id === "string"
-          ? args.option_id
-          : typeof args.optionId === "string"
-            ? args.optionId
-            : undefined;
-      return {
-        kind: "answer_question",
-        questionId,
-        answer,
-        ...(optionId !== undefined ? { optionId } : {}),
-      };
-    }
-    case "approve":
-      return {
-        kind: "approve",
-        ...(typeof args.approval_id === "string"
-          ? { approvalId: args.approval_id }
-          : typeof args.approvalId === "string"
-            ? { approvalId: args.approvalId }
-            : {}),
-      };
-    default:
-      return null;
-  }
 }
 
 class GptLiveSidebandSession implements LiveProviderSession {
@@ -498,38 +397,4 @@ export class GptLiveProvider implements LiveVoiceProvider {
       session,
     };
   }
-}
-
-function waitForSocketOpen(ws: AdapterWebSocketLike, signal?: AbortSignal): Promise<void> {
-  if (ws.readyState === 1) {
-    return Promise.resolve();
-  }
-  return new Promise<void>((resolve, reject) => {
-    let settled = false;
-    const finish = (err?: Error) => {
-      if (settled) return;
-      settled = true;
-      signal?.removeEventListener("abort", onAbort);
-      if (err) reject(err);
-      else resolve();
-    };
-    const onAbort = () => {
-      try {
-        ws.close(1000, "aborted");
-      } catch {
-        // Ignore
-      }
-      finish(new Error("WebSocket connection aborted"));
-    };
-    if (signal?.aborted) {
-      onAbort();
-      return;
-    }
-    signal?.addEventListener("abort", onAbort, { once: true });
-    ws.addEventListener("open", () => finish());
-    ws.addEventListener("error", () => finish(new Error("WebSocket connection failed")));
-    ws.addEventListener("close", (ev) =>
-      finish(new Error(`WebSocket closed before open (code ${String(ev.code ?? 1006)})`)),
-    );
-  });
 }

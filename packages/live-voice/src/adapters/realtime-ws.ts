@@ -1,15 +1,23 @@
 import type { LiveVoiceTransport } from "@unharness/protocol";
+import { resamplePcm16Mono } from "../audio-relay";
 import type {
   AppendLiveContextInput,
   LiveAudioSink,
-  LiveProviderAction,
   LiveProviderEvent,
   LiveProviderSession,
   LiveVoiceProvider,
   StartWebSocketCallInput,
   StartWebSocketCallResult,
 } from "../provider";
-import type { AdapterWebSocketFactory, AdapterWebSocketLike } from "./gpt-live";
+import {
+  type AdapterWebSocketFactory,
+  type AdapterWebSocketLike,
+  base64ToBytes,
+  bytesToBase64,
+  defaultCreateWebSocket,
+  parseProviderAction,
+  waitForSocketOpen,
+} from "./shared";
 
 export const DEFAULT_REALTIME_SAMPLE_RATE = 24_000;
 
@@ -20,118 +28,15 @@ export interface RealtimeWebSocketProviderOptions {
   apiKey?: string;
   /** Optional model query parameter (e.g. `gpt-realtime` or `grok-2-voice`). */
   model?: string;
-  /** Audio sample rate negotiated with the provider (default: `24000` Hz mono PCM16). */
+  /** Audio sample rate negotiated with the provider for output/relay (default: `24000` Hz mono PCM16). */
   sampleRate?: number;
+  /** Optional distinct input PCM16 sample rate for asymmetric self-hosted servers (e.g. SGLang-Omni `16000` Hz in / `24000` Hz out). Defaults to `sampleRate`. */
+  inputSampleRate?: number;
+  /** Optional `input_audio_transcription` config sent in `session.update` (default `{ model: "whisper-1" }`; pass `null` to omit for self-hosted servers without Whisper). */
+  inputAudioTranscription?: { model: string } | null;
   /** Optional extra WebSocket handshake headers (e.g. `OpenAI-Beta: realtime=v1`). */
   headers?: Record<string, string>;
   createWebSocket?: AdapterWebSocketFactory;
-}
-
-function defaultCreateWebSocket(
-  url: string,
-  options: { headers: Record<string, string> },
-): AdapterWebSocketLike {
-  const WS = WebSocket as unknown as new (
-    url: string,
-    opts?: { headers?: Record<string, string> },
-  ) => AdapterWebSocketLike;
-  return new WS(url, { headers: options.headers });
-}
-
-function bytesToBase64(bytes: Uint8Array): string {
-  let binary = "";
-  for (let i = 0; i < bytes.byteLength; i += 1) {
-    binary += String.fromCharCode(bytes[i] ?? 0);
-  }
-  return btoa(binary);
-}
-
-function base64ToBytes(b64: string): Uint8Array {
-  const binary = atob(b64);
-  const out = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i += 1) {
-    out[i] = binary.charCodeAt(i);
-  }
-  return out;
-}
-
-function parseRealtimeAction(name: string, rawArgs: unknown): LiveProviderAction | null {
-  let args: Record<string, unknown> = {};
-  if (typeof rawArgs === "string" && rawArgs.trim().length > 0) {
-    try {
-      const parsed = JSON.parse(rawArgs) as unknown;
-      if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) {
-        args = parsed as Record<string, unknown>;
-      }
-    } catch {
-      return null;
-    }
-  } else if (rawArgs !== null && typeof rawArgs === "object" && !Array.isArray(rawArgs)) {
-    args = rawArgs as Record<string, unknown>;
-  }
-
-  switch (name) {
-    case "delegate": {
-      const task = typeof args.task === "string" ? args.task.trim() : "";
-      if (task.length === 0) return null;
-      const mode =
-        args.mode === "steer" || args.mode === "follow_up" || args.mode === "auto"
-          ? args.mode
-          : undefined;
-      return { kind: "delegate", task, ...(mode !== undefined ? { mode } : {}) };
-    }
-    case "steer": {
-      const task = typeof args.task === "string" ? args.task.trim() : "";
-      if (task.length === 0) return null;
-      return { kind: "steer", task };
-    }
-    case "status":
-      return { kind: "status" };
-    case "cancel_current":
-      return { kind: "cancel_current" };
-    case "cancel_subagent":
-      return {
-        kind: "cancel_subagent",
-        ...(typeof args.subagent_id === "string"
-          ? { subagentId: args.subagent_id }
-          : typeof args.subagentId === "string"
-            ? { subagentId: args.subagentId }
-            : {}),
-      };
-    case "answer_question": {
-      const questionId =
-        typeof args.question_id === "string"
-          ? args.question_id
-          : typeof args.questionId === "string"
-            ? args.questionId
-            : "";
-      const answer = typeof args.answer === "string" ? args.answer : "";
-      if (questionId.length === 0 || answer.length === 0) return null;
-      const optionId =
-        typeof args.option_id === "string"
-          ? args.option_id
-          : typeof args.optionId === "string"
-            ? args.optionId
-            : undefined;
-      return {
-        kind: "answer_question",
-        questionId,
-        answer,
-        ...(optionId !== undefined ? { optionId } : {}),
-      };
-    }
-    case "approve":
-      return {
-        kind: "approve",
-        ...(typeof args.approval_id === "string"
-          ? { approvalId: args.approval_id }
-          : typeof args.approvalId === "string"
-            ? { approvalId: args.approvalId }
-            : {}),
-      };
-    default:
-      return null;
-  }
 }
 
 const REALTIME_ACTION_TOOLS = [
@@ -197,6 +102,8 @@ const REALTIME_ACTION_TOOLS = [
 
 class RealtimeWsSession implements LiveProviderSession {
   private readonly ws: AdapterWebSocketLike;
+  private readonly outputSampleRate: number;
+  private readonly inputSampleRate: number;
   private readonly listeners = new Set<(event: LiveProviderEvent) => void>();
   private readonly audioQueue: Uint8Array[] = [];
   private readonly audioWaiters: Array<(result: IteratorResult<Uint8Array>) => void> = [];
@@ -204,8 +111,10 @@ class RealtimeWsSession implements LiveProviderSession {
   private muted = false;
   private turnCounter = 0;
 
-  constructor(ws: AdapterWebSocketLike) {
+  constructor(ws: AdapterWebSocketLike, outputSampleRate: number, inputSampleRate: number) {
     this.ws = ws;
+    this.outputSampleRate = outputSampleRate;
+    this.inputSampleRate = inputSampleRate;
 
     this.ws.addEventListener("message", (event) => {
       this.handleRawMessage(event.data);
@@ -271,6 +180,7 @@ class RealtimeWsSession implements LiveProviderSession {
     if (this.closed) {
       return;
     }
+    this.audioQueue.length = 0;
     this.ws.send(JSON.stringify({ type: "response.cancel" }));
     this.ws.send(JSON.stringify({ type: "output_audio_buffer.clear" }));
   }
@@ -281,10 +191,11 @@ class RealtimeWsSession implements LiveProviderSession {
         if (this.closed || this.muted || pcm16.byteLength === 0) {
           return;
         }
+        const payload = resamplePcm16Mono(pcm16, this.outputSampleRate, this.inputSampleRate);
         this.ws.send(
           JSON.stringify({
             type: "input_audio_buffer.append",
-            audio: bytesToBase64(pcm16),
+            audio: bytesToBase64(payload),
           }),
         );
       },
@@ -398,18 +309,28 @@ class RealtimeWsSession implements LiveProviderSession {
         break;
       }
       case "response.audio_transcript.delta":
-      case "response.output_audio_transcript.delta": {
+      case "response.output_audio_transcript.delta":
+      case "response.text.delta":
+      case "response.output_text.delta": {
         if (typeof payload.delta === "string") {
           this.emit({ type: "output_transcript", text: payload.delta, finalized: false, turnId });
         }
         break;
       }
       case "response.audio_transcript.done":
-      case "response.output_audio_transcript.done": {
-        if (typeof payload.transcript === "string") {
+      case "response.output_audio_transcript.done":
+      case "response.text.done":
+      case "response.output_text.done": {
+        const text =
+          typeof payload.transcript === "string"
+            ? payload.transcript
+            : typeof payload.text === "string"
+              ? payload.text
+              : null;
+        if (text !== null) {
           this.emit({
             type: "output_transcript",
-            text: payload.transcript,
+            text,
             finalized: true,
             turnId,
           });
@@ -418,7 +339,7 @@ class RealtimeWsSession implements LiveProviderSession {
       }
       case "response.function_call_arguments.done": {
         const name = typeof payload.name === "string" ? payload.name : "";
-        const action = parseRealtimeAction(name, payload.arguments);
+        const action = parseProviderAction(name, payload.arguments);
         if (action !== null) {
           this.emit({
             type: "action",
@@ -430,6 +351,7 @@ class RealtimeWsSession implements LiveProviderSession {
         break;
       }
       case "input_audio_buffer.speech_started": {
+        this.audioQueue.length = 0;
         this.emit({ type: "interrupted", turnId });
         break;
       }
@@ -479,6 +401,8 @@ export class RealtimeWebSocketProvider implements LiveVoiceProvider {
   private readonly apiKey?: string;
   private readonly model?: string;
   private readonly sampleRate: number;
+  private readonly inputSampleRate: number;
+  private readonly inputAudioTranscription: { model: string } | null;
   private readonly headers: Record<string, string>;
   private readonly createWebSocket: AdapterWebSocketFactory;
   private callCounter = 0;
@@ -488,6 +412,11 @@ export class RealtimeWebSocketProvider implements LiveVoiceProvider {
     this.apiKey = options.apiKey;
     this.model = options.model;
     this.sampleRate = options.sampleRate ?? DEFAULT_REALTIME_SAMPLE_RATE;
+    this.inputSampleRate = options.inputSampleRate ?? this.sampleRate;
+    this.inputAudioTranscription =
+      options.inputAudioTranscription === undefined
+        ? { model: "whisper-1" }
+        : options.inputAudioTranscription;
     this.headers = { ...options.headers };
     this.createWebSocket = options.createWebSocket ?? defaultCreateWebSocket;
   }
@@ -517,13 +446,15 @@ export class RealtimeWebSocketProvider implements LiveVoiceProvider {
           ...(input.voice !== undefined ? { voice: input.voice } : {}),
           input_audio_format: "pcm16",
           output_audio_format: "pcm16",
-          input_audio_transcription: { model: "whisper-1" },
+          ...(this.inputAudioTranscription !== null
+            ? { input_audio_transcription: this.inputAudioTranscription }
+            : {}),
           tools: REALTIME_ACTION_TOOLS,
         },
       }),
     );
 
-    const session = new RealtimeWsSession(ws);
+    const session = new RealtimeWsSession(ws, this.sampleRate, this.inputSampleRate);
 
     return {
       providerCallId,
@@ -534,38 +465,4 @@ export class RealtimeWebSocketProvider implements LiveVoiceProvider {
       audioStream: session.createAudioStream(),
     };
   }
-}
-
-function waitForSocketOpen(ws: AdapterWebSocketLike, signal?: AbortSignal): Promise<void> {
-  if (ws.readyState === 1) {
-    return Promise.resolve();
-  }
-  return new Promise<void>((resolve, reject) => {
-    let settled = false;
-    const finish = (err?: Error) => {
-      if (settled) return;
-      settled = true;
-      signal?.removeEventListener("abort", onAbort);
-      if (err) reject(err);
-      else resolve();
-    };
-    const onAbort = () => {
-      try {
-        ws.close(1000, "aborted");
-      } catch {
-        // Ignore
-      }
-      finish(new Error("WebSocket connection aborted"));
-    };
-    if (signal?.aborted) {
-      onAbort();
-      return;
-    }
-    signal?.addEventListener("abort", onAbort, { once: true });
-    ws.addEventListener("open", () => finish());
-    ws.addEventListener("error", () => finish(new Error("WebSocket connection failed")));
-    ws.addEventListener("close", (ev) =>
-      finish(new Error(`WebSocket closed before open (code ${String(ev.code ?? 1006)})`)),
-    );
-  });
 }

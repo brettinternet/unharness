@@ -1,4 +1,13 @@
 export {
+  DEFAULT_GEMINI_LIVE_BASE_URL,
+  DEFAULT_GEMINI_LIVE_INPUT_SAMPLE_RATE,
+  DEFAULT_GEMINI_LIVE_MODEL,
+  DEFAULT_GEMINI_LIVE_OUTPUT_SAMPLE_RATE,
+  GeminiLiveProvider,
+  type GeminiLiveProviderOptions,
+  GeminiLiveSession,
+} from "./adapters/gemini-live";
+export {
   type AdapterWebSocketFactory,
   type AdapterWebSocketLike,
   DEFAULT_GPT_LIVE_MODEL,
