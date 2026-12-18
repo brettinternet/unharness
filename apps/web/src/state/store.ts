@@ -45,9 +45,12 @@ import {
 export type {
   ConnectionState,
   DockItem,
+  LiveCallEndInfo,
+  LiveCallState,
   LiveDeltaItem,
   LiveDraft,
   LiveToolProgress,
+  LiveTranscriptLine,
   OptimisticMessage,
   OptimisticMessageStatus,
   StreamReducerAction,

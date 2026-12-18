@@ -1,4 +1,5 @@
 import {
+  type Attachment,
   type BusyMode,
   type ClientContext,
   type CommandInfo,
@@ -82,6 +83,12 @@ export interface ComposerProps {
   optionsOpen?: boolean;
   onOptionsOpenChange?: (open: boolean) => void;
   onChangeSessionOption?: (optionId: string, value: SessionOptionValue) => void;
+  canLiveVoice?: boolean;
+  liveVoiceActive?: boolean;
+  remoteLiveCall?: boolean;
+  liveContextStagingEnabled?: boolean;
+  onStartLiveVoice?: () => void;
+  onStageLiveContext?: (input: { text?: string; attachments?: Attachment[] }) => Promise<boolean>;
   onFocus?: () => void;
   onClearScreen?: () => void;
   onDismissReplyTarget?: () => void;
@@ -100,6 +107,12 @@ export function Composer({
   optionsOpen: controlledOptionsOpen,
   onOptionsOpenChange,
   onChangeSessionOption,
+  canLiveVoice = false,
+  liveVoiceActive = false,
+  remoteLiveCall = false,
+  liveContextStagingEnabled = false,
+  onStartLiveVoice,
+  onStageLiveContext,
   onFocus,
   onClearScreen,
   onDismissReplyTarget,
@@ -398,6 +411,21 @@ export function Composer({
         return;
       }
 
+      // During an active Live Voice call, notes and attachments stage silently as reference
+      // context unless replying to a Needs You question or invoking a `/` command.
+      if (
+        liveVoiceActive &&
+        liveContextStagingEnabled &&
+        onStageLiveContext &&
+        !text.startsWith("/")
+      ) {
+        void onStageLiveContext({
+          ...(text.length > 0 ? { text } : {}),
+          ...(protocolAttachments ? { attachments: protocolAttachments } : {}),
+        });
+        return;
+      }
+
       void import("../lib/outbox").then(({ sendOrQueueMessage }) => {
         sendOrQueueMessage({
           backendId: backend.backendId,
@@ -426,9 +454,12 @@ export function Composer({
       draftInput,
       features.expandForSend,
       features.handleAfterSend,
+      liveContextStagingEnabled,
+      liveVoiceActive,
       onClearScreen,
       onMessageSent,
       onReplySent,
+      onStageLiveContext,
       onUnauthorized,
       replyTarget,
       sessionId,
@@ -628,7 +659,9 @@ export function Composer({
   );
 
   const showStop = !hasContent && isRunActive && canStop;
-  const showAction = hasContent || showStop;
+  const showLiveVoice =
+    !hasContent && !showStop && canLiveVoice && !liveVoiceActive && !remoteLiveCall;
+  const showAction = hasContent || showStop || showLiveVoice;
   const expanded =
     focused || hasContent || isRunActive || voiceActive || features.historySearchOpen || showStop;
 
@@ -925,6 +958,7 @@ export function Composer({
               {voiceActive || !showAction ? null : (
                 <ComposerActionButton
                   showStop={showStop}
+                  showLiveVoice={showLiveVoice}
                   stopBusy={stopBusy}
                   canSend={canSend}
                   canFollowUp={canFollowUp}
@@ -933,6 +967,7 @@ export function Composer({
                   textareaRef={textareaRef}
                   onSend={(mode) => sendText(draft, mode)}
                   onStop={handleStop}
+                  onStartLiveVoice={onStartLiveVoice}
                 />
               )}
             </div>

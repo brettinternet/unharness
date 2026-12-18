@@ -410,6 +410,27 @@ backend's sessions, dock, or sends while its own cached sessions stay readable.
   `POST /transcribe` fails or returns empty speech, the recorded audio blob is retained locally in
   IndexedDB with one-tap Retry, transient local Play/Save fallback, and Discard, then discarded once
   transcribed or dismissed. Sent messages stay text-only in the timeline.
+- **Live Voice (coexisting with `voice_stt`):** When `capabilities.live_voice` is advertised (with
+  `read` + `send` scopes), the existing `🎤` review-first dictation control stays untouched and Live
+  Voice enters through the empty-idle composer's rightmost circular action slot (swapping cleanly
+  with `↑` Send when typing/attaching and `■` Stop during an active run), plus the header, `Cmd+K`,
+  and `Cmd+Shift+L` anytime. Active calls dock a calm `LiveVoiceBar` between the Needs You dock and
+  composer so the thread and Needs You approvals remain visible and operable without hanging up,
+  showing phase (`Connecting`, `Listening`, `Thinking`, `Speaking`, `Delegating`, `Muted`,
+  `Paused`), a reduced-motion-safe idle-halting audio meter, 1–2 line live captions (on by default),
+  active work count, Mute (`Space` when input is empty), Pause/Resume, Expand, and End. While a call
+  is active and `context_staging` is enabled, typing/pasting or attaching files in the composer
+  stages silent reference context without interrupting the call (Needs You question replies and `/`
+  commands keep their normal send path). Expanding opens a hands-free `LiveVoiceSheet` with large
+  controls, scrolling live transcript, Needs You banner, swipe-down collapse, and a Screen Wake Lock
+  held for the active call; visibility loss or VPN drops transition cleanly to a one-tap Resume bar,
+  and hang-up tears down all `MediaStreamTrack`s and resets `audioSession` immediately so Bluetooth
+  headsets return to stereo A2DP. When another device holds a call, a quiet `On a call · <device>`
+  bar offers one-tap `Take over`; transferred or ended calls collapse the bar. Delegated user turns
+  (`channel: "live_voice"`) carry a quiet `Live Voice` origin label, the call-end system row opens
+  its transcript artifact in `ArtifactViewer`, live captions never enter the timeline, a polite live
+  region announces only phase changes and call end, and Settings exposes a voice picker when
+  multiple `voices[]` are advertised.
 - **Hardware buttons & PWA (Phase 1):** Installable Home Screen app. `manifest.webmanifest`
   declares a `share_target` for Android and desktop PWAs so shared text, URLs, and files route
   directly into the active session composer for review (never auto-sending). Browsers do not expose
@@ -458,6 +479,8 @@ backend's sessions, dock, or sends while its own cached sessions stay readable.
 | `/`             | Focus composer and list commands                                         |
 | `Cmd+F`         | Search in thread                                                         |
 | `Cmd+K`         | Command palette (sessions, New Session, session options & quick actions) |
+| `Cmd+Shift+L`   | Start or focus Live Voice (when advertised)                              |
+| `Space`         | Mute or unmute microphone during an active Live Voice call (empty input) |
 | `Cmd+Shift+Y`   | Focus the Needs You dock                                                 |
 | `j` / `k` / `v` | Next/previous diff file and toggle Viewed in ArtifactViewer              |
 | `Esc`           | Close an overlay or cancel inline rename; never stops a run              |

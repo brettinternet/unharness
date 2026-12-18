@@ -352,14 +352,17 @@ export interface UseShellKeyboardShortcutsOptions {
   sessionId: string;
   overlayOpen: boolean;
   searchOpen: boolean;
+  canLiveVoice?: boolean;
   onTogglePalette: () => void;
   onOpenSearch: () => void;
+  onStartLiveVoice?: () => void;
 }
 
 /**
  * Registers Shell-level keyboard shortcuts (`docs/design.md` §11):
  * - `Cmd/Ctrl+K`: toggle command palette
  * - `Cmd/Ctrl+F`: open/focus in-thread search
+ * - `Cmd/Ctrl+Shift+L`: start or focus Live Voice when advertised
  * - `Cmd/Ctrl+Shift+Y`: focus Needs You dock
  * - `/`: focus composer and seed `/` when empty
  */
@@ -368,8 +371,10 @@ export function useShellKeyboardShortcuts({
   sessionId,
   overlayOpen,
   searchOpen,
+  canLiveVoice = false,
   onTogglePalette,
   onOpenSearch,
+  onStartLiveVoice,
 }: UseShellKeyboardShortcutsOptions): void {
   useEffect(() => {
     const isEditableElement = (el: EventTarget | null): boolean => {
@@ -393,6 +398,18 @@ export function useShellKeyboardShortcuts({
       ) {
         event.preventDefault();
         onOpenSearch();
+        return;
+      }
+      if (
+        (event.metaKey || event.ctrlKey) &&
+        event.shiftKey &&
+        !event.altKey &&
+        event.key.toLowerCase() === "l"
+      ) {
+        if (canLiveVoice && onStartLiveVoice) {
+          event.preventDefault();
+          onStartLiveVoice();
+        }
         return;
       }
       if (
@@ -435,7 +452,16 @@ export function useShellKeyboardShortcuts({
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [backendId, onOpenSearch, onTogglePalette, overlayOpen, searchOpen, sessionId]);
+  }, [
+    backendId,
+    canLiveVoice,
+    onOpenSearch,
+    onStartLiveVoice,
+    onTogglePalette,
+    overlayOpen,
+    searchOpen,
+    sessionId,
+  ]);
 }
 
 export function useShellGestures(

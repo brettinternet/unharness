@@ -40,15 +40,20 @@ const CompactMobileActionBar = lazy(() =>
 
 const COPIED_FEEDBACK_MS = 1600;
 
+function formatChannelLabel(channel: string): string {
+  return channel === "live_voice" ? "Live Voice" : channel;
+}
+
 function formatOriginLabel(row: MessageRow): string | null {
+  const channelLabel = row.channel ? formatChannelLabel(row.channel) : null;
   if (row.origin === "schedule") {
-    return row.channel ? `Scheduled · ${row.channel}` : "Scheduled";
+    return channelLabel ? `Scheduled · ${channelLabel}` : "Scheduled";
   }
   if (row.origin === "proactive") {
-    return row.channel ? `Proactive · ${row.channel}` : "Proactive";
+    return channelLabel ? `Proactive · ${channelLabel}` : "Proactive";
   }
-  if (row.channel) {
-    return row.channel;
+  if (channelLabel) {
+    return channelLabel;
   }
   return null;
 }
@@ -715,7 +720,9 @@ function CompactMessageRow({
       }
     >
       {isUserBubble && row.channel ? (
-        <span className="text-xs text-[var(--text-muted)]">{row.channel}</span>
+        <span data-testid="message-origin-label" className="text-xs text-[var(--text-muted)]">
+          {formatChannelLabel(row.channel)}
+        </span>
       ) : null}
       <div
         className={
@@ -748,10 +755,26 @@ function CompactMessageRow({
             className={bodyClassName}
           >
             {variant === "system" ? (
-              <MarkdownContent
-                text={row.text}
-                className="text-xs leading-[var(--leading-ui)] text-[var(--text-secondary)]"
-              />
+              <div className="flex flex-wrap items-center gap-2">
+                {row.text.length > 0 ? (
+                  <MarkdownContent
+                    text={row.text}
+                    className="text-xs leading-[var(--leading-ui)] text-[var(--text-secondary)]"
+                  />
+                ) : null}
+                {row.artifactRefs.map((ref) => (
+                  <button
+                    key={ref.artifactId}
+                    type="button"
+                    data-testid="system-artifact-link"
+                    data-artifact-id={ref.artifactId}
+                    onClick={() => onOpenArtifact?.(ref)}
+                    className="touch-target state-transition inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-2.5 py-1 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] hover:bg-[var(--surface-subtle)]"
+                  >
+                    <span className="truncate">{ref.title || "Call transcript"}</span>
+                  </button>
+                ))}
+              </div>
             ) : (
               row.text
             )}
@@ -880,7 +903,7 @@ export const MessageRowView = memo(function MessageRowView({
         onDelete={handleDelete}
         backendId={variant === "user" ? backendId : undefined}
         origin={variant === "user" ? origin : undefined}
-        onOpenArtifact={variant === "user" ? onOpenArtifact : undefined}
+        onOpenArtifact={variant === "user" || variant === "system" ? onOpenArtifact : undefined}
       />
     );
   }

@@ -104,8 +104,77 @@ const SHORTCUTS: [string, string][] = [
   ["Focus composer & commands", "/"],
   ["Search thread", "Cmd+F"],
   ["Command palette", "Cmd+K"],
+  ["Start or focus Live Voice", "Cmd+Shift+L"],
+  ["Mute / unmute Live Voice", "Space"],
   ["Focus Needs You", "Cmd+Shift+Y"],
 ];
+
+const LIVE_VOICE_PREF_PREFIX = "unharness:live-voice-voice:";
+
+function LiveVoiceSettingsSection({ backend }: { backend: BackendState }) {
+  const cap =
+    backend.capabilities.live_voice && typeof backend.capabilities.live_voice === "object"
+      ? backend.capabilities.live_voice
+      : null;
+  const voices = cap?.voices ?? [];
+  const defaultVoice = cap?.default_voice ?? voices[0]?.id ?? "";
+
+  const [selectedVoice, setSelectedVoice] = useState<string>(() => {
+    try {
+      const stored = localStorage.getItem(`${LIVE_VOICE_PREF_PREFIX}${backend.backendId}`);
+      if (stored && voices.some((v) => v.id === stored)) {
+        return stored;
+      }
+    } catch {
+      // Ignore storage errors.
+    }
+    return defaultVoice;
+  });
+
+  if (voices.length <= 1) {
+    return null;
+  }
+
+  return (
+    <Section title="Live Voice">
+      <div className="flex items-center justify-between gap-4 px-4 py-3 text-sm">
+        <span className="shrink-0 text-[var(--text-secondary)]">Voice</span>
+        <fieldset
+          aria-label="Live Voice voice"
+          data-testid="live-voice-voice-picker"
+          className="m-0 inline-flex flex-wrap justify-end gap-0.5 rounded-xl border-0 bg-[var(--surface-subtle)] p-0.5"
+        >
+          {voices.map((voice) => {
+            const selected = selectedVoice === voice.id;
+            return (
+              <button
+                key={voice.id}
+                type="button"
+                aria-pressed={selected}
+                data-testid={`live-voice-option-${voice.id}`}
+                onClick={() => {
+                  setSelectedVoice(voice.id);
+                  try {
+                    localStorage.setItem(`${LIVE_VOICE_PREF_PREFIX}${backend.backendId}`, voice.id);
+                  } catch {
+                    // Ignore storage errors.
+                  }
+                }}
+                className={`state-transition min-h-9 rounded-lg px-2.5 text-xs font-medium ${
+                  selected
+                    ? "bg-[var(--surface-canvas)] text-[var(--text-primary)] shadow-sm"
+                    : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                }`}
+              >
+                {voice.label}
+              </button>
+            );
+          })}
+        </fieldset>
+      </div>
+    </Section>
+  );
+}
 
 const rowButton =
   "touch-target state-transition rounded-xl border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-3 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] disabled:opacity-50";
@@ -583,6 +652,8 @@ export function SettingsView({
               </div>
             </div>
           </Section>
+
+          <LiveVoiceSettingsSection backend={backend} />
 
           <NotificationsSection backend={backend} />
 
