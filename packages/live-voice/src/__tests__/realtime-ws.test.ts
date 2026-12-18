@@ -411,6 +411,7 @@ describe("RealtimeWebSocketProvider + LiveAudioRelay (recorded-fixture tests)", 
     expect(sessionUpdate.session.audio.output.voice).toBe("cedar");
 
     const emittedTranscripts: Array<{
+      call_id: string;
       role: string;
       text: string;
       finalized: boolean;

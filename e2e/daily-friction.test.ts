@@ -317,7 +317,10 @@ describe("E2E: failed-send recovery, DraftCard persistence, and desktop attentio
           parts: [{ type: "text", text: "First hidden unread update." }],
         });
 
-        await page.locator('[data-testid="unread-divider"]').waitFor({ state: "visible" });
+        await page
+          .locator('[data-testid="unread-divider"]')
+          .getByText("Unread")
+          .waitFor({ state: "visible" });
         expect(await page.locator('[data-testid="unread-divider"]').count()).toBe(1);
 
         // Return visibility: read_seq advances to last_seq, yet divider stays as a reading bookmark.
@@ -359,7 +362,10 @@ describe("E2E: failed-send recovery, DraftCard persistence, and desktop attentio
           origin: "proactive",
           parts: [{ type: "text", text: "Second hidden unread update." }],
         });
-        await page.locator('[data-testid="unread-divider"]').waitFor({ state: "visible" });
+        await page
+          .locator('[data-testid="unread-divider"]')
+          .getByText("Unread")
+          .waitFor({ state: "visible" });
 
         await page.evaluate(() => {
           (

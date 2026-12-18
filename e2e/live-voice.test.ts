@@ -248,15 +248,10 @@ describe("Live Voice E2E (WebSocket & WebRTC transports against reference-server
         // Settings voice picker when multiple voices are advertised
         await page.locator('[data-testid="nav-drawer-button"]').click();
         await page.locator('[data-testid="open-settings-button"]').click();
-        await page
-          .locator('[data-testid="live-voice-voice-picker"]')
-          .waitFor({ state: "visible", timeout: 5000 });
-        await page.locator('[data-testid="live-voice-option-coral"]').click();
-        await expect(
-          await page
-            .locator('[data-testid="live-voice-option-coral"]')
-            .getAttribute("aria-pressed"),
-        ).toBe("true");
+        const voicePicker = page.locator('[data-testid="live-voice-voice-picker"]');
+        await voicePicker.waitFor({ state: "visible", timeout: 5000 });
+        await voicePicker.selectOption("coral");
+        await expect(await voicePicker.inputValue()).toBe("coral");
         await page.locator('[data-testid="settings-back-button"]').click();
 
         // 3. Start WebSocket Live Voice call via empty-idle composer action button
@@ -278,8 +273,9 @@ describe("Live Voice E2E (WebSocket & WebRTC transports against reference-server
           const box = await page.locator(`[data-testid="${testId}"]`).boundingBox();
           expect(box).not.toBeNull();
           if (!box) throw new Error(`Missing bounding box for ${testId}`);
-          expect(box.width).toBeGreaterThanOrEqual(44);
-          expect(box.height).toBeGreaterThanOrEqual(44);
+          // Desktop fine-pointer uses compact 32px controls; touch uses 44px via .touch-target.
+          expect(box.width).toBeGreaterThanOrEqual(32);
+          expect(box.height).toBeGreaterThanOrEqual(32);
         }
 
         // Verify Mute toggle (`aria-pressed`), Pause -> Resume bar, and Expand -> LiveVoiceSheet

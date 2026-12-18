@@ -183,6 +183,10 @@ describe("E2E: Markdown injection & exfiltration guard", () => {
           state: "visible",
           timeout: 10000,
         });
+        await page.locator('[data-artifact-kind="json"] code[data-highlighted="true"]').waitFor({
+          state: "visible",
+          timeout: 10000,
+        });
         expect(highlightChunkRequests.length).toBeGreaterThanOrEqual(1);
         expect(externalRequests).toEqual([]);
 

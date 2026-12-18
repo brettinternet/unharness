@@ -1004,6 +1004,17 @@ export function Shell({
         ...(contextOption?.entries ? { context: contextOption.entries } : {}),
       };
       useAppStore.getState().addLocalDraftSession(targetBackendId, draft);
+      if (spec?.options && spec.options.length > 0) {
+        const overrides = request?.options as Record<string, SessionOptionValue> | undefined;
+        const initialOptions = overrides
+          ? spec.options.map((opt) =>
+              Object.hasOwn(overrides, opt.id)
+                ? ({ ...opt, value: overrides[opt.id] } as SessionOption)
+                : opt,
+            )
+          : spec.options;
+        useAppStore.getState().setSessionOptions(targetBackendId, draft.id, initialOptions, false);
+      }
       setNewSessionOpen(false);
       handleSelectSession(draft.id, targetBackendId);
       useAppStore.getState().announce(`Started new session ${draft.title}`);

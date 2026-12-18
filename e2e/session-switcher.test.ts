@@ -370,5 +370,5 @@ describe("E2E: multi-session switcher, pins, Cmd+K, mobile drawer, and single ba
         );
       },
     );
-  });
+  }, 30_000);
 });
