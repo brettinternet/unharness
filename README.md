@@ -17,9 +17,9 @@ Serve the static PWA same-origin from your own agent container, pair your phone 
 steer, approve, or check in from anywhere.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshot-dark.png">
-  <source media="(prefers-color-scheme: light)" srcset="docs/assets/screenshot-light.png">
-  <img alt="Unharness PWA showing a user prompt, collapsed tool activity, assistant reply, content-bound approval card, and Needs You dock" src="docs/assets/screenshot-light.png">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/demo-dark.gif">
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/demo-light.gif">
+  <img alt="Interactive demo of the Unharness PWA: typing a prompt, streaming tool activity and assistant reply, approving a content-bound calendar update from the Needs You flow, and inspecting the expanded tool trace" src="docs/assets/demo-light.gif">
 </picture>
 
 ## Try it in 60 seconds
