@@ -193,10 +193,15 @@ export function useShellEnvironment({
       } else {
         maxHeight = Math.max(maxHeight, window.innerHeight, vv.height);
       }
+      const isZoomed = vv.scale > 1.01;
+      if (!isZoomed && (window.scrollX !== 0 || window.scrollY !== 0)) {
+        window.scrollTo(0, 0);
+      }
       const activeTag = document.activeElement?.tagName;
       const inputFocused = activeTag === "TEXTAREA" || activeTag === "INPUT";
       const coarsePointer = window.matchMedia("(pointer: coarse)").matches;
-      const viewportShrank = window.innerHeight - vv.height > 120 || maxHeight - vv.height > 120;
+      const viewportShrank =
+        !isZoomed && (window.innerHeight - vv.height > 120 || maxHeight - vv.height > 120);
       const isKeyboardOpen = viewportShrank || (coarsePointer && inputFocused);
       const layoutHeight = isKeyboardOpen
         ? Math.max(window.innerHeight, maxHeight)
@@ -205,18 +210,20 @@ export function useShellEnvironment({
       document.documentElement.style.setProperty("--app-layout-height", `${layoutHeight}px`);
       document.documentElement.style.setProperty(
         "--app-viewport-offset-top",
-        `${Math.max(0, vv.offsetTop)}px`,
+        `${isZoomed ? 0 : Math.max(0, vv.offsetTop)}px`,
       );
       document.documentElement.dataset.keyboardOpen = isKeyboardOpen ? "true" : "false";
     };
     syncViewport();
     vv.addEventListener("resize", syncViewport);
     vv.addEventListener("scroll", syncViewport);
+    window.addEventListener("scroll", syncViewport, { passive: true });
     document.addEventListener("focusin", syncViewport);
     document.addEventListener("focusout", syncViewport);
     return () => {
       vv.removeEventListener("resize", syncViewport);
       vv.removeEventListener("scroll", syncViewport);
+      window.removeEventListener("scroll", syncViewport);
       document.removeEventListener("focusin", syncViewport);
       document.removeEventListener("focusout", syncViewport);
       document.documentElement.style.removeProperty("--app-viewport-height");
@@ -343,7 +350,7 @@ export function useShellEnvironment({
       requestAnimationFrame(() => {
         const input = document.getElementById("composer-input");
         if (input instanceof HTMLTextAreaElement) {
-          input.focus();
+          input.focus({ preventScroll: true });
         }
       });
     });

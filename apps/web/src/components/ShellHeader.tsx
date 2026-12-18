@@ -94,7 +94,7 @@ export const ShellHeader = memo(function ShellHeader({
   }, [draftTitle, headerTitle, onRename]);
 
   return (
-    <header className="sticky top-0 z-10 h-12 shrink-0 border-b border-[var(--border-subtle)] bg-[var(--surface-canvas)]">
+    <header className="sticky top-0 z-10 h-12 shrink-0 touch-none border-b border-[var(--border-subtle)] bg-[var(--surface-canvas)]">
       <div className="mx-auto flex h-full w-full max-w-[var(--column-max-width)] items-center gap-1 px-3 sm:gap-2 sm:px-4">
         <button
           type="button"

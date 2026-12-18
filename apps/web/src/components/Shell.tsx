@@ -636,13 +636,13 @@ export function Shell({
       setExplicitReplyQuestionId(question.question_id);
       const input = document.getElementById("composer-input");
       if (input instanceof HTMLTextAreaElement) {
-        input.focus();
+        input.focus({ preventScroll: true });
       }
       if (search.open) {
         requestAnimationFrame(() => {
           const currentInput = document.getElementById("composer-input");
           if (currentInput instanceof HTMLTextAreaElement) {
-            currentInput.focus();
+            currentInput.focus({ preventScroll: true });
           }
         });
       }
@@ -1172,7 +1172,7 @@ export function Shell({
           event.preventDefault();
           const input = document.getElementById("composer-input");
           if (input instanceof HTMLElement) {
-            input.focus();
+            input.focus({ preventScroll: true });
           }
         }}
         className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-50 focus:inline-flex focus:min-h-[var(--touch-target-min)] focus:items-center focus:rounded-xl focus:border focus:border-[var(--border-strong)] focus:bg-[var(--surface-canvas)] focus:px-4 focus:text-sm focus:font-medium focus:text-[var(--text-primary)] focus:shadow-lg"

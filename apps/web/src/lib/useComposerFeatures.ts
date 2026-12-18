@@ -193,7 +193,7 @@ export function useComposerFeatures({
       requestAnimationFrame(() => {
         const el = textareaRef.current;
         if (!el) return;
-        el.focus();
+        el.focus({ preventScroll: true });
         el.setSelectionRange(entry.length, entry.length);
       });
     },
@@ -202,7 +202,7 @@ export function useComposerFeatures({
 
   const handleCloseHistorySearch = useCallback(() => {
     setHistorySearchOpen(false);
-    requestAnimationFrame(() => textareaRef.current?.focus());
+    requestAnimationFrame(() => textareaRef.current?.focus({ preventScroll: true }));
   }, [textareaRef]);
 
   /**

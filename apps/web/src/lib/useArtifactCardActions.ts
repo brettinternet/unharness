@@ -11,7 +11,7 @@ export function focusComposerAtEnd(deferFocus = false): void {
     if (input instanceof HTMLTextAreaElement) {
       const alreadyFocused = document.activeElement === input;
       if (!alreadyFocused) {
-        input.focus();
+        input.focus({ preventScroll: true });
       }
       // Preserve an active range selection (e.g. select-all before typing or deleting).
       if (!alreadyFocused || input.selectionStart === input.selectionEnd) {
@@ -24,7 +24,7 @@ export function focusComposerAtEnd(deferFocus = false): void {
   if (!deferFocus) {
     const input = document.getElementById("composer-input");
     if (input instanceof HTMLTextAreaElement) {
-      input.focus();
+      input.focus({ preventScroll: true });
     }
   }
   requestAnimationFrame(focusAndPlaceCaret);
