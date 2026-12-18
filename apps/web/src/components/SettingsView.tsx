@@ -3,6 +3,7 @@ import {
   type ReactNode,
   useCallback,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -112,6 +113,7 @@ const SHORTCUTS: [string, string][] = [
 const LIVE_VOICE_PREF_PREFIX = "unharness:live-voice-voice:";
 
 function LiveVoiceSettingsSection({ backend }: { backend: BackendState }) {
+  const selectId = useId();
   const cap =
     backend.capabilities.live_voice && typeof backend.capabilities.live_voice === "object"
       ? backend.capabilities.live_voice
@@ -135,42 +137,52 @@ function LiveVoiceSettingsSection({ backend }: { backend: BackendState }) {
     return null;
   }
 
+  const effectiveVoice = voices.some((v) => v.id === selectedVoice) ? selectedVoice : defaultVoice;
+
   return (
     <Section title="Live Voice">
       <div className="flex items-center justify-between gap-4 px-4 py-3 text-sm">
-        <span className="shrink-0 text-[var(--text-secondary)]">Voice</span>
-        <fieldset
-          aria-label="Live Voice voice"
-          data-testid="live-voice-voice-picker"
-          className="m-0 inline-flex flex-wrap justify-end gap-0.5 rounded-xl border-0 bg-[var(--surface-subtle)] p-0.5"
-        >
-          {voices.map((voice) => {
-            const selected = selectedVoice === voice.id;
-            return (
-              <button
-                key={voice.id}
-                type="button"
-                aria-pressed={selected}
-                data-testid={`live-voice-option-${voice.id}`}
-                onClick={() => {
-                  setSelectedVoice(voice.id);
-                  try {
-                    localStorage.setItem(`${LIVE_VOICE_PREF_PREFIX}${backend.backendId}`, voice.id);
-                  } catch {
-                    // Ignore storage errors.
-                  }
-                }}
-                className={`state-transition min-h-9 rounded-lg px-2.5 text-xs font-medium ${
-                  selected
-                    ? "bg-[var(--surface-canvas)] text-[var(--text-primary)] shadow-sm"
-                    : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                }`}
-              >
+        <label htmlFor={selectId} className="shrink-0 text-[var(--text-secondary)]">
+          Voice
+        </label>
+        <div className="relative inline-flex items-center">
+          <select
+            id={selectId}
+            aria-label="Live Voice voice"
+            data-testid="live-voice-voice-picker"
+            value={effectiveVoice}
+            onChange={(event) => {
+              const nextVoice = event.target.value;
+              setSelectedVoice(nextVoice);
+              try {
+                localStorage.setItem(`${LIVE_VOICE_PREF_PREFIX}${backend.backendId}`, nextVoice);
+              } catch {
+                // Ignore storage errors.
+              }
+            }}
+            className="touch-target state-transition min-h-10 appearance-none rounded-xl border border-[var(--border-strong)] bg-[var(--surface-elevated)] py-1.5 pr-8 pl-3 text-base font-medium text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
+          >
+            {voices.map((voice) => (
+              <option key={voice.id} value={voice.id} data-testid={`live-voice-option-${voice.id}`}>
                 {voice.label}
-              </button>
-            );
-          })}
-        </fieldset>
+              </option>
+            ))}
+          </select>
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 16 16"
+            fill="none"
+            className="pointer-events-none absolute right-2.5 h-4 w-4 text-[var(--text-secondary)]"
+          >
+            <path
+              d="M4.5 6.5 8 10l3.5-3.5"
+              stroke="currentColor"
+              strokeWidth="1.5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </svg>
+        </div>
       </div>
     </Section>
   );
