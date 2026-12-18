@@ -269,6 +269,13 @@ describe("E2E: session lifecycle, multi-agent metadata/overrides, keyboard-only,
             () => document.querySelector("header h1")?.textContent === "Kyoto Planning",
             { timeout: 5000 },
           );
+          const desktopTitleBox = await page
+            .locator('[data-testid="header-title-button"]')
+            .evaluate((el) => ({
+              scrollWidth: el.scrollWidth,
+              clientWidth: el.clientWidth,
+            }));
+          expect(desktopTitleBox.scrollWidth).toBeLessThanOrEqual(desktopTitleBox.clientWidth);
           await expect(
             sidebar
               .locator('[data-testid="session-row"]')
@@ -334,6 +341,35 @@ describe("E2E: session lifecycle, multi-agent metadata/overrides, keyboard-only,
             () => document.querySelector("header h1")?.textContent === "Mobile Session",
             { timeout: 5000 },
           );
+          const mobileTitleMetrics = await page.evaluate(() => {
+            const titleBtn = document.querySelector<HTMLElement>(
+              '[data-testid="header-title-button"]',
+            );
+            const navBtn = document.querySelector<HTMLElement>('[data-testid="nav-drawer-button"]');
+            const searchBtn = document.querySelector<HTMLElement>(
+              '[data-testid="thread-search-button"]',
+            );
+            if (!titleBtn || !navBtn || !searchBtn) return null;
+            const titleRect = titleBtn.getBoundingClientRect();
+            const navRect = navBtn.getBoundingClientRect();
+            const searchRect = searchBtn.getBoundingClientRect();
+            return {
+              scrollWidth: titleBtn.scrollWidth,
+              clientWidth: titleBtn.clientWidth,
+              titleLeft: titleRect.left,
+              titleRight: titleRect.right,
+              navRight: navRect.right,
+              searchLeft: searchRect.left,
+            };
+          });
+          if (!mobileTitleMetrics) {
+            throw new Error("Expected header title, nav, and search buttons on mobile");
+          }
+          expect(mobileTitleMetrics.scrollWidth).toBeLessThanOrEqual(
+            mobileTitleMetrics.clientWidth,
+          );
+          expect(mobileTitleMetrics.titleLeft).toBeGreaterThanOrEqual(mobileTitleMetrics.navRight);
+          expect(mobileTitleMetrics.titleRight).toBeLessThanOrEqual(mobileTitleMetrics.searchLeft);
 
           // Send a message on mobile
           const composer = page.locator("#composer-input");

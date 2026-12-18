@@ -95,7 +95,7 @@ export const ShellHeader = memo(function ShellHeader({
 
   return (
     <header className="sticky top-0 z-10 h-12 shrink-0 border-b border-[var(--border-subtle)] bg-[var(--surface-canvas)]">
-      <div className="mx-auto flex h-full w-full max-w-[var(--column-max-width)] items-center gap-2 px-3 sm:px-4">
+      <div className="mx-auto flex h-full w-full max-w-[var(--column-max-width)] items-center gap-1 px-3 sm:gap-2 sm:px-4">
         <button
           type="button"
           data-testid="nav-drawer-button"
@@ -142,14 +142,14 @@ export const ShellHeader = memo(function ShellHeader({
               />
             </form>
           ) : canRename && onRename ? (
-            <h1 className="min-w-0 truncate text-base font-semibold leading-[var(--leading-ui)]">
+            <h1 className="-mx-1 min-w-0 text-base font-semibold leading-[var(--leading-ui)] sm:-mx-1.5">
               <button
                 ref={buttonRef}
                 type="button"
                 data-testid="header-title-button"
                 aria-label={`Rename session: ${headerTitle}`}
                 onClick={startEditing}
-                className="state-transition -mx-1.5 block max-w-full truncate rounded-lg px-1.5 py-1 text-left hover:bg-[var(--surface-subtle)]"
+                className="state-transition block max-w-full truncate rounded-lg px-1 py-1 text-left hover:bg-[var(--surface-subtle)] sm:px-1.5"
               >
                 {headerTitle}
               </button>
