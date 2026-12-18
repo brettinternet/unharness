@@ -483,6 +483,159 @@ describe("LiveVoiceClient WebRTC transport", () => {
     expect(res).toEqual({ staged_id: "stg_1", call_id: "call_1" });
     expect(JSON.parse(capturedBody)).toMatchObject({ text: "Q4 launch checklist" });
   });
+
+  it("cancels and deletes the server call when ended while POST /live/calls is in flight", async () => {
+    const doc = createMockDocument();
+    const { stream, track } = createMockStream();
+    const deletedUrls: string[] = [];
+    const serverEndedCallIds: string[] = [];
+    const errors: string[] = [];
+
+    const createGate: {
+      resolve?: (res: Response) => void;
+      markStarted?: () => void;
+    } = {};
+    const waitForCreateStart = new Promise<void>((resolve) => {
+      createGate.markStarted = resolve;
+    });
+
+    const nav: LiveVoiceNavigatorLike = {
+      mediaDevices: {
+        getUserMedia: async () => stream,
+      },
+    };
+
+    const fetchFn: FetchLike = async (input, init) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (init?.method === "POST" && url.endsWith("/live/calls")) {
+        createGate.markStarted?.();
+        return await new Promise<Response>((resolve) => {
+          createGate.resolve = resolve;
+        });
+      }
+      if (init?.method === "DELETE" && url.includes("/live/calls/")) {
+        deletedUrls.push(url);
+        return new Response(null, { status: 204 });
+      }
+      throw new Error(`Unexpected fetch: ${init?.method} ${url}`);
+    };
+
+    const client = new LiveVoiceClient({
+      origin: "http://127.0.0.1:8787",
+      sessionId: "main",
+      transport: "websocket",
+      deps: {
+        fetchFn,
+        nav,
+        doc,
+        acquireWakeLock: () => ({ release: () => {} }),
+        createWebSocket: () => createMockWebSocket(),
+      },
+      onServerCallEnded: (id) => {
+        serverEndedCallIds.push(id);
+      },
+      onError: (msg) => {
+        errors.push(msg);
+      },
+    });
+
+    const startPromise = client.start().catch(() => {});
+    await waitForCreateStart;
+
+    const endPromise = client.end();
+    expect(track.stopped).toBe(true);
+
+    createGate.resolve?.(
+      jsonResponse(
+        {
+          call_id: "call_inflight_1",
+          transport: "websocket",
+          audio_path: "/usp/v1/sessions/main/live/calls/call_inflight_1/audio",
+          audio_ticket: FAKE_TICKET,
+          sample_rate: 24000,
+          encoding: "pcm16",
+        },
+        201,
+      ),
+    );
+
+    await Promise.all([endPromise, startPromise]);
+    expect(deletedUrls).toEqual([
+      "http://127.0.0.1:8787/usp/v1/sessions/main/live/calls/call_inflight_1",
+    ]);
+    expect(serverEndedCallIds).toEqual(["call_inflight_1"]);
+    expect(errors).toEqual([]);
+  });
+
+  it("deletes the server call when WebSocket audio handshake fails after POST /live/calls", async () => {
+    const doc = createMockDocument();
+    const { stream } = createMockStream();
+    const deletedUrls: string[] = [];
+    const serverEndedCallIds: string[] = [];
+    const errors: string[] = [];
+    const mockSockets: Array<ReturnType<typeof createMockWebSocket>> = [];
+
+    const nav: LiveVoiceNavigatorLike = {
+      mediaDevices: {
+        getUserMedia: async () => stream,
+      },
+    };
+
+    const fetchFn: FetchLike = async (input, init) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (init?.method === "POST" && url.endsWith("/live/calls")) {
+        return jsonResponse(
+          {
+            call_id: "call_ws_fail_1",
+            transport: "websocket",
+            audio_path: "/usp/v1/sessions/main/live/calls/call_ws_fail_1/audio",
+            audio_ticket: FAKE_TICKET,
+            sample_rate: 24000,
+            encoding: "pcm16",
+          },
+          201,
+        );
+      }
+      if (init?.method === "DELETE" && url.includes("/live/calls/")) {
+        deletedUrls.push(url);
+        return new Response(null, { status: 204 });
+      }
+      throw new Error(`Unexpected fetch: ${init?.method} ${url}`);
+    };
+
+    const client = new LiveVoiceClient({
+      origin: "http://127.0.0.1:8787",
+      sessionId: "main",
+      transport: "websocket",
+      deps: {
+        fetchFn,
+        nav,
+        doc,
+        acquireWakeLock: () => ({ release: () => {} }),
+        createWebSocket: () => {
+          const ws = createMockWebSocket();
+          mockSockets.push(ws);
+          queueMicrotask(() => {
+            ws.triggerClose(4401);
+          });
+          return ws;
+        },
+      },
+      onServerCallEnded: (id) => {
+        serverEndedCallIds.push(id);
+      },
+      onError: (msg) => {
+        errors.push(msg);
+      },
+    });
+
+    await expect(client.start()).rejects.toThrow("Live Voice audio authentication rejected");
+    expect(deletedUrls).toEqual([
+      "http://127.0.0.1:8787/usp/v1/sessions/main/live/calls/call_ws_fail_1",
+    ]);
+    expect(serverEndedCallIds).toEqual(["call_ws_fail_1"]);
+    expect(errors).toEqual(["Live Voice audio authentication rejected"]);
+  });
 });
 
 describe("Live Voice reducer and UI invariants", () => {
@@ -655,10 +808,12 @@ describe("Live Voice reducer and UI invariants", () => {
           transcript: [],
         },
         onTakeOver: () => {},
+        onEnd: () => {},
       }),
     );
     expect(remoteHtml).toContain("On a call · dev_phone");
     expect(remoteHtml).toContain("Take over");
+    expect(remoteHtml).toContain('data-testid="live-voice-remote-end"');
 
     const sheetHtml = renderToStaticMarkup(
       createElement(LiveVoiceSheet, {

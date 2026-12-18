@@ -270,12 +270,14 @@ export interface LiveVoiceRemoteBarProps {
   remoteCall: LiveCallState;
   busy?: boolean;
   onTakeOver: () => void;
+  onEnd?: () => void;
 }
 
 export const LiveVoiceRemoteBar = memo(function LiveVoiceRemoteBar({
   remoteCall,
   busy = false,
   onTakeOver,
+  onEnd,
 }: LiveVoiceRemoteBarProps) {
   return (
     <section
@@ -288,15 +290,29 @@ export const LiveVoiceRemoteBar = memo(function LiveVoiceRemoteBar({
           <span className="min-w-0 truncate text-xs text-[var(--text-secondary)]">
             On a call · {remoteCall.deviceId}
           </span>
-          <button
-            type="button"
-            data-testid="live-voice-takeover"
-            disabled={busy}
-            onClick={onTakeOver}
-            className="touch-target state-transition shrink-0 rounded-full bg-[var(--accent)] px-3 text-xs font-semibold text-[var(--accent-fg)] hover:opacity-90 disabled:opacity-50 md:pointer-fine:h-8 md:pointer-fine:min-h-8!"
-          >
-            Take over
-          </button>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              data-testid="live-voice-takeover"
+              disabled={busy}
+              onClick={onTakeOver}
+              className="touch-target state-transition shrink-0 rounded-full bg-[var(--accent)] px-3 text-xs font-semibold text-[var(--accent-fg)] hover:opacity-90 disabled:opacity-50 md:pointer-fine:h-8 md:pointer-fine:min-h-8!"
+            >
+              Take over
+            </button>
+            {onEnd ? (
+              <button
+                type="button"
+                data-testid="live-voice-remote-end"
+                aria-label="End Live Voice"
+                disabled={busy}
+                onClick={onEnd}
+                className="touch-target state-transition flex items-center justify-center rounded-full border border-[var(--border-subtle)] bg-[var(--surface-subtle)] text-[var(--text-primary)] hover:border-[var(--border-strong)] hover:bg-[var(--surface-canvas)] disabled:opacity-50 md:pointer-fine:h-8 md:pointer-fine:min-h-8! md:pointer-fine:w-8 md:pointer-fine:min-w-8!"
+              >
+                <LvCloseIcon size={16} />
+              </button>
+            ) : null}
+          </div>
         </div>
       </div>
     </section>

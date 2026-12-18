@@ -1,6 +1,8 @@
 import type { Attachment, LiveVoiceCapability } from "@unharness/protocol";
 import { useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
+import { UspApiError } from "../lib/api";
 import {
+  endLiveCall,
   LiveVoiceClient,
   type LiveVoiceClientSnapshot,
   readPreferredLiveVoice,
@@ -55,6 +57,7 @@ export function LiveVoiceController({
   onUnauthorized,
 }: LiveVoiceControllerProps) {
   const announce = useAppStore((state) => state.announce);
+  const clearLiveCall = useAppStore((state) => state.clearLiveCall);
   const clientRef = useRef<LiveVoiceClient | null>(null);
   const handledStartSeqRef = useRef(0);
   const handledEndSeqRef = useRef<number>(lastEndedLiveCall?.seq ?? 0);
@@ -64,6 +67,7 @@ export function LiveVoiceController({
   const [level, setLevel] = useState(0);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [takeOverBusy, setTakeOverBusy] = useState(false);
+  const [endingLocalCount, setEndingLocalCount] = useState(0);
   // Captions are the accessible equivalent of the audio and stay on by default.
   const [captionsVisible] = useState(true);
 
@@ -102,6 +106,7 @@ export function LiveVoiceController({
       setLevel(0);
       setSheetOpen(false);
       setTakeOverBusy(false);
+      setEndingLocalCount(0);
       lastAnnouncedPhaseRef.current = null;
     }
   }, [backendId, sessionId]);
@@ -151,6 +156,9 @@ export function LiveVoiceController({
       onLevel: (nextLevel) => {
         setLevel(nextLevel);
       },
+      onServerCallEnded: (endedCallId) => {
+        clearLiveCall(backendId, sessionId, endedCallId);
+      },
       onError: (message) => {
         onNotice(message);
       },
@@ -167,7 +175,7 @@ export function LiveVoiceController({
       .finally(() => {
         setTakeOverBusy(false);
       });
-  }, [backendId, capability, onNotice, onUnauthorized, origin, sessionId, snapshot]);
+  }, [backendId, capability, clearLiveCall, onNotice, onUnauthorized, origin, sessionId, snapshot]);
 
   // Respond to external start requests from Shell (composer button, header, Cmd+K, Cmd+Shift+L).
   useEffect(() => {
@@ -208,9 +216,44 @@ export function LiveVoiceController({
     lastAnnouncedPhaseRef.current = null;
     announce("Live Voice call ended");
     if (client) {
-      void client.end();
+      setEndingLocalCount((count) => count + 1);
+      void client.end().finally(() => {
+        setEndingLocalCount((count) => Math.max(0, count - 1));
+      });
     }
   }, [announce]);
+
+  const handleEndRemote = useCallback(() => {
+    if (!liveCall || takeOverBusy) return;
+    const callId = liveCall.callId;
+    setTakeOverBusy(true);
+    void endLiveCall(origin, sessionId, callId)
+      .then(() => {
+        clearLiveCall(backendId, sessionId, callId);
+        announce("Live Voice call ended");
+      })
+      .catch((err: unknown) => {
+        if (err instanceof UspApiError && err.status === 401) {
+          onUnauthorized?.();
+          return;
+        }
+        const message = err instanceof Error ? err.message : "Failed to end Live Voice call";
+        onNotice(message);
+      })
+      .finally(() => {
+        setTakeOverBusy(false);
+      });
+  }, [
+    announce,
+    backendId,
+    clearLiveCall,
+    liveCall,
+    onNotice,
+    onUnauthorized,
+    origin,
+    sessionId,
+    takeOverBusy,
+  ]);
 
   const handleToggleMute = useCallback(() => {
     const client = clientRef.current;
@@ -352,8 +395,15 @@ export function LiveVoiceController({
     );
   }
 
-  if (isRemoteCall && liveCall) {
-    return <LiveVoiceRemoteBar remoteCall={liveCall} busy={takeOverBusy} onTakeOver={startCall} />;
+  if (endingLocalCount === 0 && isRemoteCall && liveCall) {
+    return (
+      <LiveVoiceRemoteBar
+        remoteCall={liveCall}
+        busy={takeOverBusy}
+        onTakeOver={startCall}
+        onEnd={handleEndRemote}
+      />
+    );
   }
 
   return null;

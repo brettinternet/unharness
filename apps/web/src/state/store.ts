@@ -167,6 +167,7 @@ export interface AppStoreState {
     hasMore: boolean,
   ) => void;
   trimThreadToTail: (backendId: string, sessionId: string, maxEvents?: number) => void;
+  clearLiveCall: (backendId: string, sessionId: string, callId: string) => void;
   setActiveSession: (backendId: string, sessionId: string) => void;
   addLocalDraftSession: (backendId: string, draft: LocalDraftSession) => void;
   renameLocalDraftSession: (backendId: string, sessionId: string, title: string) => void;
@@ -643,6 +644,31 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
             threads: {
               ...existing.threads,
               [sessionId]: nextThread,
+            },
+          },
+        },
+      };
+    }),
+
+  clearLiveCall: (backendId, sessionId, callId) =>
+    set((state) => {
+      const existing = state.backends[backendId];
+      if (!existing) return state;
+      const currentThread = existing.threads[sessionId];
+      if (!currentThread?.liveCall || currentThread.liveCall.callId !== callId) {
+        return state;
+      }
+      return {
+        backends: {
+          ...state.backends,
+          [backendId]: {
+            ...existing,
+            threads: {
+              ...existing.threads,
+              [sessionId]: {
+                ...currentThread,
+                liveCall: null,
+              },
             },
           },
         },

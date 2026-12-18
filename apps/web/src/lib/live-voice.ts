@@ -443,6 +443,7 @@ export interface LiveVoiceClientOptions {
   onStateChange?: (snapshot: LiveVoiceClientSnapshot) => void;
   onLevel?: (level: number) => void;
   onFlush?: () => void;
+  onServerCallEnded?: (callId: string) => void;
   onError?: (message: string) => void;
   onUnauthorized?: () => void;
 }
@@ -469,6 +470,8 @@ export class LiveVoiceClient {
   private wakeLock: VoiceWakeLockHandle | null = null;
   private transportReady = false;
   private disposed = false;
+  private createCallPromise: Promise<string | null> | null = null;
+  private readonly endPromises = new Map<string, Promise<void>>();
   private readonly preRollFrames: ArrayBuffer[] = [];
   private trackMuteCleanups: Array<() => void> = [];
 
@@ -543,7 +546,11 @@ export class LiveVoiceClient {
       }
 
       if (this.disposed) {
+        const createdCallId = this.callId;
         this.teardownMedia();
+        if (createdCallId) {
+          await this.endServerCall(createdCallId);
+        }
         throw new Error("Live Voice call canceled");
       }
 
@@ -553,15 +560,22 @@ export class LiveVoiceClient {
       this.emitState();
       return this.callId ?? "";
     } catch (err) {
+      const wasDisposed = this.disposed;
+      const createdCallId = this.callId;
       if (err instanceof UspApiError && err.status === 401) {
         this.options.onUnauthorized?.();
       }
       const message = err instanceof Error ? err.message : "Live Voice failed to start";
-      this.error = message;
+      this.error = wasDisposed ? null : message;
       this.teardownMedia();
       this.status = "ended";
       this.emitState();
-      this.options.onError?.(message);
+      if (createdCallId) {
+        await this.endServerCall(createdCallId);
+      }
+      if (!wasDisposed) {
+        this.options.onError?.(message);
+      }
       throw err;
     }
   }
@@ -615,23 +629,47 @@ export class LiveVoiceClient {
     }
   }
 
-  private async startWebSocketTransport(): Promise<void> {
-    const response = await createLiveCall(
-      this.options.origin,
-      this.options.sessionId,
-      {
-        idempotency_key: generateUuidV7(),
-        transport: "websocket",
-        ...(this.options.voice ? { voice: this.options.voice } : {}),
+  private async requestCreateLiveCall(
+    request: CreateLiveCallRequest,
+  ): Promise<CreateLiveCallResponse> {
+    const reqPromise = createLiveCall(this.options.origin, this.options.sessionId, request, {
+      fetchFn: this.deps.fetchFn,
+      auth: this.deps.auth,
+    });
+    const idPromise = reqPromise.then(
+      (res) => {
+        this.callId = res.call_id;
+        if (!this.disposed) {
+          this.emitState();
+        }
+        return res.call_id;
       },
-      { fetchFn: this.deps.fetchFn, auth: this.deps.auth },
+      () => null,
     );
+    this.createCallPromise = idPromise;
+    try {
+      return await reqPromise;
+    } finally {
+      if (this.createCallPromise === idPromise) {
+        this.createCallPromise = null;
+      }
+    }
+  }
+
+  private async startWebSocketTransport(): Promise<void> {
+    const response = await this.requestCreateLiveCall({
+      idempotency_key: generateUuidV7(),
+      transport: "websocket",
+      ...(this.options.voice ? { voice: this.options.voice } : {}),
+    });
+    if (this.disposed) {
+      await this.endServerCall(response.call_id);
+      return;
+    }
     if (response.transport !== "websocket") {
       throw new Error(`Expected websocket transport response, got ${response.transport}`);
     }
-    if (this.disposed) return;
 
-    this.callId = response.call_id;
     const sampleRate = response.sample_rate;
 
     // Set up AudioContext + static same-origin AudioWorklet module (never data:/blob:).
@@ -927,23 +965,20 @@ export class LiveVoiceClient {
       throw new Error("Failed to generate WebRTC SDP offer");
     }
 
-    const response = await createLiveCall(
-      this.options.origin,
-      this.options.sessionId,
-      {
-        idempotency_key: generateUuidV7(),
-        transport: "webrtc",
-        ...(this.options.voice ? { voice: this.options.voice } : {}),
-        sdp_offer: sdpOffer,
-      },
-      { fetchFn: this.deps.fetchFn, auth: this.deps.auth },
-    );
+    const response = await this.requestCreateLiveCall({
+      idempotency_key: generateUuidV7(),
+      transport: "webrtc",
+      ...(this.options.voice ? { voice: this.options.voice } : {}),
+      sdp_offer: sdpOffer,
+    });
+    if (this.disposed) {
+      await this.endServerCall(response.call_id);
+      return;
+    }
     if (response.transport !== "webrtc") {
       throw new Error(`Expected webrtc transport response, got ${response.transport}`);
     }
-    if (this.disposed) return;
 
-    this.callId = response.call_id;
     await pc.setRemoteDescription({ type: "answer", sdp: response.sdp_answer });
     this.transportReady = true;
   }
@@ -1084,24 +1119,38 @@ export class LiveVoiceClient {
 
   /**
    * User-initiated hang-up: immediately tears down local media tracks & Wake Lock, then
-   * requests `DELETE /sessions/:id/live/calls/:call_id`.
+   * requests `DELETE /sessions/:id/live/calls/:call_id` (awaiting any in-flight call creation
+   * so cancelling while connecting cannot orphan a call on the server).
    */
   async end(): Promise<void> {
     const activeCallId = this.callId;
+    const pendingCreate = this.createCallPromise;
     this.teardown();
-    if (activeCallId) {
+    const callIdToEnd = activeCallId ?? (pendingCreate ? await pendingCreate : null);
+    if (callIdToEnd) {
+      await this.endServerCall(callIdToEnd);
+    }
+  }
+
+  private endServerCall(callId: string): Promise<void> {
+    const existing = this.endPromises.get(callId);
+    if (existing) return existing;
+    const promise = (async () => {
       try {
-        await endLiveCall(this.options.origin, this.options.sessionId, activeCallId, {
+        await endLiveCall(this.options.origin, this.options.sessionId, callId, {
           fetchFn: this.deps.fetchFn,
           auth: this.deps.auth,
         });
+        this.options.onServerCallEnded?.(callId);
       } catch (err) {
         if (err instanceof UspApiError && err.status === 401) {
           this.options.onUnauthorized?.();
         }
         // Best-effort: local media is already torn down.
       }
-    }
+    })();
+    this.endPromises.set(callId, promise);
+    return promise;
   }
 
   private teardownMedia(): void {
