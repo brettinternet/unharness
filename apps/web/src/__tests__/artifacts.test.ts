@@ -58,7 +58,7 @@ import {
   shouldRenderDraftAsMarkdown,
 } from "../lib/artifacts";
 import { formatByteSize } from "../lib/format";
-import { type ArtifactRef, buildSettledTimeline } from "../lib/timeline";
+import { type ArtifactRef, buildSettledTimeline, type TimelineRow } from "../lib/timeline";
 
 afterEach(() => {
   purgeArtifactCache();
@@ -997,7 +997,7 @@ describe("ArtifactViewer rich renderers (JSON tree, CSV/TSV table, enhanced diff
     expect(linksOnlyHtml).toContain('aria-label="Jump to User Guide in thread"');
 
     // Recency splitting and grouping: links >30 days old fold behind "Show N older", artifacts group only when spanning buckets.
-    const nowMs = Date.now();
+    const nowMs = new Date(2026, 11, 17, 15, 0, 0).getTime();
     const recentTs = new Date(nowMs - 2 * 60 * 60 * 1000).toISOString();
     const weekTs = new Date(nowMs - 4 * 24 * 60 * 60 * 1000).toISOString();
     const oldTs = new Date(nowMs - 45 * 24 * 60 * 60 * 1000).toISOString();
@@ -1393,5 +1393,77 @@ describe("Declarative card artifacts (CardArtifactView, InlineArtifactPreview, A
     expect(fallbackHtml).toContain('data-card-fallback="json"');
     expect(fallbackHtml).toContain('data-artifact-json="true"');
     expect(fallbackHtml).not.toContain('data-artifact-card="true"');
+  });
+
+  test("CardArtifactView safely autolinks bare http(s) URLs in callouts/fields/lists and buildSessionLinkIndex extracts card links", () => {
+    const card: CardArtifact = {
+      version: 1,
+      title: "Road closure on Main St",
+      subtitle: "watch:home",
+      badge: "High",
+      tone: "error",
+      blocks: [
+        {
+          type: "fields",
+          items: [
+            { label: "Source", value: "Traffic (https://511.example.gov/Event/Incidents/42)" },
+          ],
+        },
+        {
+          type: "callout",
+          tone: "neutral",
+          text: "Full closure near Main St. (https://511.example.gov/map) Ignore javascript:alert(1) and https://alice@evil.example.test/",
+        },
+        {
+          type: "actions",
+          items: [
+            {
+              action: "open_url",
+              label: "Open",
+              url: "https://511.example.gov/Event/Incidents/42",
+            },
+          ],
+        },
+      ],
+    };
+
+    const html = renderToStaticMarkup(createElement(CardArtifactView, { card }));
+    expect(html).toContain('href="https://511.example.gov/Event/Incidents/42"');
+    expect(html).toContain('href="https://511.example.gov/map"');
+    expect(html).toContain('data-card-inline-link="true"');
+    expect(html).not.toContain('href="javascript:alert(1)"');
+    expect(html).not.toContain('href="https://alice@evil.example.test/"');
+
+    const cardJson = JSON.stringify(card);
+    const linkRows: TimelineRow[] = [
+      {
+        kind: "message",
+        key: "msg:card_1:10",
+        messageId: "card_1",
+        role: "assistant",
+        origin: "proactive",
+        text: "",
+        live: false,
+        artifactRefs: [
+          {
+            artifactId: "art_card_link",
+            kind: "card",
+            title: "Road closure on Main St",
+            mimeType: CARD_ARTIFACT_MIME_TYPE,
+            byteSize: cardJson.length,
+            inlinePreview: cardJson,
+          },
+        ],
+        startSeq: 10,
+        endSeq: 10,
+        timestamp: "2026-12-17T16:47:00.000Z",
+      },
+    ];
+    const links = buildSessionLinkIndex(linkRows);
+    expect(links.map((l) => l.href)).toContain("https://511.example.gov/Event/Incidents/42");
+    expect(links.map((l) => l.href)).toContain("https://511.example.gov/map");
+    expect(links.find((l) => l.href === "https://511.example.gov/Event/Incidents/42")?.label).toBe(
+      "Road closure on Main St",
+    );
   });
 });

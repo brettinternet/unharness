@@ -66,6 +66,72 @@ const ALIGN_CLASS: Record<CardTableAlign, string> = {
 };
 
 const NUMERIC_CELL_RE = /^[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?$/;
+const INLINE_CARD_URL_RE = /https?:\/\/[^\s<>"'`]+/gi;
+
+function trimCardUrlTrailingPunctuation(raw: string): string {
+  let candidate = raw;
+  while (candidate.length > 0) {
+    const last = candidate[candidate.length - 1];
+    if (last === ")" || last === "]" || last === "}") {
+      const open = last === ")" ? "(" : last === "]" ? "[" : "{";
+      const opens = candidate.split(open).length - 1;
+      const closes = candidate.split(last).length - 1;
+      if (closes > opens) {
+        candidate = candidate.slice(0, -1);
+        continue;
+      }
+      break;
+    }
+    if (last && ".,;:!?'".includes(last)) {
+      candidate = candidate.slice(0, -1);
+      continue;
+    }
+    break;
+  }
+  return candidate;
+}
+
+function renderLinkedCardText(text: string): ReactNode {
+  if (!/https?:\/\//i.test(text)) return text;
+  const parts: ReactNode[] = [];
+  let cursor = 0;
+  let matchIndex = 0;
+  INLINE_CARD_URL_RE.lastIndex = 0;
+
+  let match = INLINE_CARD_URL_RE.exec(text);
+  while (match !== null) {
+    const raw = match[0];
+    const start = match.index;
+    const candidate = trimCardUrlTrailingPunctuation(raw);
+    const safe = candidate ? parseSafeCardUrl(candidate) : null;
+    if (safe) {
+      if (start > cursor) {
+        parts.push(text.slice(cursor, start));
+      }
+      parts.push(
+        <a
+          key={`url:${matchIndex}:${safe.href}`}
+          href={safe.href}
+          target="_blank"
+          rel="noopener noreferrer"
+          data-card-inline-link="true"
+          className="break-all text-[var(--text-link)] underline decoration-current/45 underline-offset-2 hover:text-[var(--text-link-hover)]"
+        >
+          {candidate}
+        </a>,
+      );
+      cursor = start + candidate.length;
+      matchIndex += 1;
+    }
+    match = INLINE_CARD_URL_RE.exec(text);
+  }
+
+  if (parts.length === 0) return text;
+  if (cursor < text.length) {
+    parts.push(text.slice(cursor));
+  }
+  return parts;
+}
 
 function extractCellText(cell: CardTableCell | undefined): string {
   if (cell === undefined) return "";
@@ -174,7 +240,7 @@ function CardFieldsView({ block }: { block: CardFieldsBlock }) {
                 item.mono ? "font-mono text-xs" : ""
               }`}
             >
-              {item.value}
+              {renderLinkedCardText(item.value)}
             </dd>
           </div>
           {item.copyable ? (
@@ -598,11 +664,11 @@ function CardBlockRenderer({
                     item.mono ? "font-mono text-xs" : ""
                   }`}
                 >
-                  {item.title}
+                  {renderLinkedCardText(item.title)}
                 </div>
                 {item.subtitle ? (
                   <div className="mt-0.5 break-words text-xs text-[var(--text-secondary)]">
-                    {item.subtitle}
+                    {renderLinkedCardText(item.subtitle)}
                   </div>
                 ) : null}
               </div>
@@ -620,7 +686,7 @@ function CardBlockRenderer({
           role={block.tone === "warn" || block.tone === "error" ? "status" : "note"}
           className={`whitespace-pre-line rounded-xl border border-[var(--border-subtle)] border-l-4 px-3 py-2.5 text-sm leading-[var(--leading-prose)] ${TONE_CALLOUT_CLASS[block.tone]}`}
         >
-          {block.text}
+          {renderLinkedCardText(block.text)}
         </div>
       );
 

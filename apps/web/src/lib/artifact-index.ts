@@ -49,6 +49,148 @@ interface ExtractedLink {
 }
 
 const messageLinkCache = new Map<string, { text: string; links: readonly ExtractedLink[] }>();
+const cardLinkCache = new Map<string, { preview: string; links: readonly ExtractedLink[] }>();
+const CARD_INLINE_URL_RE = /https?:\/\/[^\s<>"'`]+/gi;
+
+function parseSafeIndexUrl(raw: string): { href: string; host: string } | null {
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+  if (!parsed.hostname || parsed.username !== "" || parsed.password !== "") return null;
+  return { href: parsed.href, host: parsed.host };
+}
+
+function collectBareUrlsFromText(text: string, fallbackLabel: string, out: ExtractedLink[]): void {
+  if (!/https?:\/\//i.test(text)) return;
+  CARD_INLINE_URL_RE.lastIndex = 0;
+  let match = CARD_INLINE_URL_RE.exec(text);
+  while (match !== null) {
+    let candidate = match[0];
+    while (candidate.length > 0 && ".,;:!?'".includes(candidate[candidate.length - 1] ?? "")) {
+      candidate = candidate.slice(0, -1);
+    }
+    while (candidate.endsWith(")") && candidate.split(")").length > candidate.split("(").length) {
+      candidate = candidate.slice(0, -1);
+    }
+    const safe = parseSafeIndexUrl(candidate);
+    if (safe) {
+      const displayHost = formatDisplayHost(safe.host);
+      out.push({
+        href: safe.href,
+        host: safe.host,
+        displayHost,
+        label: fallbackLabel || displayHost,
+      });
+    }
+    match = CARD_INLINE_URL_RE.exec(text);
+  }
+}
+
+function collectLinksFromCardBlocks(
+  blocks: unknown,
+  cardTitle: string,
+  depth: number,
+  out: ExtractedLink[],
+): void {
+  if (!Array.isArray(blocks) || depth > 4) return;
+  for (const raw of blocks) {
+    if (!raw || typeof raw !== "object") continue;
+    const block = raw as Record<string, unknown>;
+    switch (block.type) {
+      case "actions": {
+        if (!Array.isArray(block.items)) break;
+        for (const item of block.items) {
+          if (!item || typeof item !== "object") continue;
+          const act = item as Record<string, unknown>;
+          if (act.action !== "open_url" || typeof act.url !== "string") continue;
+          const safe = parseSafeIndexUrl(act.url);
+          if (!safe) continue;
+          const displayHost = formatDisplayHost(safe.host);
+          const actionLabel = typeof act.label === "string" ? act.label.trim() : "";
+          const label =
+            actionLabel && actionLabel.toLowerCase() !== "open"
+              ? actionLabel
+              : cardTitle || displayHost;
+          out.push({ href: safe.href, host: safe.host, displayHost, label });
+        }
+        break;
+      }
+      case "callout":
+        if (typeof block.text === "string") {
+          collectBareUrlsFromText(block.text, cardTitle, out);
+        }
+        break;
+      case "fields":
+        if (Array.isArray(block.items)) {
+          for (const item of block.items) {
+            if (
+              item &&
+              typeof item === "object" &&
+              typeof (item as { value?: unknown }).value === "string"
+            ) {
+              collectBareUrlsFromText((item as { value: string }).value, cardTitle, out);
+            }
+          }
+        }
+        break;
+      case "list":
+        if (Array.isArray(block.items)) {
+          for (const item of block.items) {
+            if (!item || typeof item !== "object") continue;
+            const entry = item as { title?: unknown; subtitle?: unknown };
+            if (typeof entry.title === "string")
+              collectBareUrlsFromText(entry.title, cardTitle, out);
+            if (typeof entry.subtitle === "string") {
+              collectBareUrlsFromText(entry.subtitle, cardTitle, out);
+            }
+          }
+        }
+        break;
+      case "section":
+        collectLinksFromCardBlocks(block.blocks, cardTitle, depth + 1, out);
+        break;
+    }
+  }
+}
+
+function extractLinksFromCardArtifact(ref: ArtifactRef): readonly ExtractedLink[] {
+  if (ref.kind !== "card" || !ref.inlinePreview || !/https?:/i.test(ref.inlinePreview)) {
+    return [];
+  }
+  const cached = cardLinkCache.get(ref.artifactId);
+  if (cached && cached.preview === ref.inlinePreview) {
+    return cached.links;
+  }
+
+  const extracted: ExtractedLink[] = [];
+  try {
+    const parsed = JSON.parse(ref.inlinePreview) as Record<string, unknown>;
+    if (parsed && typeof parsed === "object" && parsed.version === 1) {
+      const cardTitle =
+        typeof parsed.title === "string" && parsed.title.trim().length > 0
+          ? parsed.title.trim()
+          : ref.title;
+      collectLinksFromCardBlocks(parsed.blocks, cardTitle, 0, extracted);
+    }
+  } catch {
+    // Ignore truncated or malformed previews.
+  }
+
+  if (cardLinkCache.size >= MAX_LINK_CACHE_ENTRIES) {
+    const oldestKey = cardLinkCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      cardLinkCache.delete(oldestKey);
+    }
+  }
+  cardLinkCache.set(ref.artifactId, { preview: ref.inlinePreview, links: extracted });
+  return extracted;
+}
 
 function extractLinksFromMessage(rowKey: string, text: string): readonly ExtractedLink[] {
   const cached = messageLinkCache.get(rowKey);
@@ -234,9 +376,19 @@ export function buildSessionLinkIndex(rows: readonly TimelineRow[]): SessionLink
   let order = 0;
 
   for (const row of rows) {
-    if (row.kind !== "message" || row.live || row.text.length === 0) continue;
+    if (row.kind !== "message" || row.live) continue;
 
-    const links = extractLinksFromMessage(row.key, row.text);
+    const links: ExtractedLink[] = [];
+    if (row.text.length > 0) {
+      links.push(...extractLinksFromMessage(row.key, row.text));
+    }
+    for (const ref of row.artifactRefs) {
+      if (ref.kind === "card" && ref.inlinePreview) {
+        links.push(...extractLinksFromCardArtifact(ref));
+      }
+    }
+    if (links.length === 0) continue;
+
     for (const link of links) {
       order += 1;
       const existing = byHref.get(link.href);
