@@ -382,8 +382,11 @@ backend's sessions, dock, or sends while its own cached sessions stay readable.
 - **Live:** No indicator.
 - **Reconnecting:** A quiet dot by the session title (and on the backend's filter pill when
   multiple backends are connected). Nothing blocks.
-- **Unreachable:** One line above the dock, `Can't reach <backend>`, with Retry. The cached thread
-  stays readable, the composer stays usable, and sends wait in the outbox marked as waiting.
+- **Unreachable:** A compact floating pill anchored beneath the header (`Can't reach <backend>`,
+  with in-place `Retry` / `Retrying…`) positioned over the thread so connection transitions never
+  shift layout or scroll position, promoted only after brief disconnect hysteresis so transient
+  wake/VPN blips stay quiet. The cached thread stays readable, the composer stays usable, and sends
+  wait in the outbox marked as waiting.
 - **Provider waits & session errors:** Backend-reported provider waits (`status: "waiting"`) and
   actionable session/agent-health errors (`status: "error"` with `SessionSummary.error`) are
   rendered inline in the thread and reflected in the session list's state mark rather than as

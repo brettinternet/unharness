@@ -917,6 +917,20 @@
   animation: unharness-pill-in 120ms var(--ease-state) both;
 }
 
+.top-pill {
+  opacity: 0;
+  transform: translate3d(0, -8px, 0) scale(0.97);
+  transition:
+    opacity var(--duration-state) var(--ease-state),
+    transform var(--duration-state) var(--ease-state);
+  will-change: opacity, transform;
+}
+
+.top-pill[data-state="open"] {
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+}
+
 @keyframes unharness-resolved-settle {
   from {
     opacity: 0.65;

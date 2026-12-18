@@ -637,6 +637,7 @@ describe("BackendStreamManager resume and connection state transitions", () => {
       reconnectBaseDelayMs: 25,
       reconnectMaxDelayMs: 50,
       unreachableThreshold: 2,
+      unreachableGraceMs: 0,
     });
     manager.start();
 
@@ -674,6 +675,120 @@ describe("BackendStreamManager resume and connection state transitions", () => {
     expect(
       useAppStore.getState().backends["home-unreach"]?.threads.main?.events.map((e) => e.data.seq),
     ).toEqual([1, 2]);
+  });
+
+  test("connection state hysteresis prevents flapping on transient drops and manual retry while unreachable", async () => {
+    const hub = new UspSessionHub();
+    hub.createSession({
+      id: "main",
+      title: "Personal Assistant",
+      epoch: "ep_hyst",
+      default: true,
+    });
+
+    let failCount = 0;
+    let alwaysFail = false;
+    server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch(request) {
+        if (alwaysFail) {
+          return new Response("Backend unavailable", { status: 502 });
+        }
+        if (failCount > 0) {
+          failCount -= 1;
+          return new Response("Transient blip", { status: 502 });
+        }
+        const url = new URL(request.url);
+        if (url.pathname === `${USP_BASE_PATH}/events`) {
+          return hub.openBackendStream(request);
+        }
+        if (url.pathname === `${USP_BASE_PATH}/sessions/main/events`) {
+          return (
+            hub.openSessionStream("main", request) ?? new Response("Not Found", { status: 404 })
+          );
+        }
+        return new Response("Not Found", { status: 404 });
+      },
+    });
+
+    const origin = `http://127.0.0.1:${server.port}`;
+    useAppStore.getState().upsertHomeBackendFromInfo(
+      origin,
+      {
+        protocol: "usp/1",
+        backend_id: "home-hyst",
+        display_name: "Personal Assistant",
+        scopes: ["read", "send", "approve"],
+        capabilities: {},
+      },
+      { connectionState: "reconnecting" },
+    );
+
+    const observedStates: string[] = [];
+    const unsubscribe = useAppStore.subscribe((state) => {
+      const next = state.backends["home-hyst"]?.connectionState;
+      if (next && observedStates.at(-1) !== next) {
+        observedStates.push(next);
+      }
+    });
+
+    try {
+      manager = new BackendStreamManager({
+        backendId: "home-hyst",
+        origin,
+        auth: { mode: "cookie" },
+        attachBrowserEvents: false,
+        persistDelayMs: 0,
+        reconnectBaseDelayMs: 25,
+        reconnectMaxDelayMs: 40,
+        unreachableThreshold: 2,
+        unreachableGraceMs: 160,
+      });
+      manager.start();
+
+      await waitFor(() => useAppStore.getState().backends["home-hyst"]?.connectionState === "live");
+
+      // 1. Both streams failing once simultaneously (2 total errors, 1 per stream) must stay
+      //    in quiet `reconnecting` and recover to `live` without ever promoting to `unreachable`.
+      observedStates.length = 0;
+      failCount = 2;
+      manager.reconnectNow();
+
+      await waitFor(() => useAppStore.getState().backends["home-hyst"]?.connectionState === "live");
+      expect(observedStates).not.toContain("unreachable");
+
+      // 2. Sustained outage stays `reconnecting` until unreachableGraceMs elapses, then promotes.
+      alwaysFail = true;
+      manager.reconnectNow();
+      await Bun.sleep(60);
+      expect(useAppStore.getState().backends["home-hyst"]?.connectionState).toBe("reconnecting");
+
+      await waitFor(
+        () => useAppStore.getState().backends["home-hyst"]?.connectionState === "unreachable",
+      );
+
+      // 3. Manual retry while `unreachable` keeps state `unreachable` (no banner unmount/remount)
+      //    and tracks in-flight retry via `connectionRetrying`, clearing back to false on failure.
+      observedStates.length = 0;
+      manager.reconnectNow();
+      expect(useAppStore.getState().backends["home-hyst"]?.connectionState).toBe("unreachable");
+      expect(useAppStore.getState().backends["home-hyst"]?.connectionRetrying).toBe(true);
+
+      await waitFor(
+        () => useAppStore.getState().backends["home-hyst"]?.connectionRetrying === false,
+      );
+      expect(useAppStore.getState().backends["home-hyst"]?.connectionState).toBe("unreachable");
+      expect(observedStates).not.toContain("reconnecting");
+
+      // 4. Recovery returns cleanly to `live` with `connectionRetrying: false`.
+      alwaysFail = false;
+      manager.reconnectNow();
+      await waitFor(() => useAppStore.getState().backends["home-hyst"]?.connectionState === "live");
+      expect(useAppStore.getState().backends["home-hyst"]?.connectionRetrying).toBe(false);
+    } finally {
+      unsubscribe();
+    }
   });
 
   test("reduces run.wait.updated, snapshot wait restore, and actionable session error surface/clear", () => {

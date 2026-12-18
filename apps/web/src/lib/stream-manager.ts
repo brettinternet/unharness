@@ -33,13 +33,18 @@ export interface StreamManagerOptions {
   reconnectBaseDelayMs?: number;
   reconnectMaxDelayMs?: number;
   persistDelayMs?: number;
-  /** Number of consecutive stream errors before transitioning from `reconnecting` to `unreachable`. */
+  /** Number of consecutive errors on a single stream before transitioning from `reconnecting` to `unreachable`. */
   unreachableThreshold?: number;
+  /** Minimum disconnect duration in ms before promoting `reconnecting` to `unreachable` (default: 2000). */
+  unreachableGraceMs?: number;
   /** Attach `visibilitychange`, `online`, `offline`, and `pagehide` listeners (default: true). */
   attachBrowserEvents?: boolean;
   /** Invoked if either stream receives HTTP 401 (credential revoked). */
   onUnauthorized?: () => void;
 }
+
+const DEFAULT_UNREACHABLE_GRACE_MS = 2_000;
+const OFFLINE_GRACE_CAP_MS = 600;
 
 export class BackendStreamManager {
   private readonly backendId: string;
@@ -51,6 +56,7 @@ export class BackendStreamManager {
   private readonly reconnectMaxDelayMs?: number;
   private readonly persistDelayMs: number;
   private readonly unreachableThreshold: number;
+  private readonly unreachableGraceMs: number;
   private readonly attachBrowserEvents: boolean;
   private readonly onUnauthorized?: () => void;
 
@@ -59,7 +65,9 @@ export class BackendStreamManager {
   private activeSessionId: string | null = null;
   private closed = false;
   private started = false;
-  private consecutiveErrors = 0;
+  private streamErrors: { backend: number; session: number } = { backend: 0, session: 0 };
+  private disconnectedSinceMs: number | null = null;
+  private unreachableTimer: ReturnType<typeof setTimeout> | null = null;
 
   private unsubscribeStore: (() => void) | null = null;
   private detachListeners: (() => void) | null = null;
@@ -87,6 +95,10 @@ export class BackendStreamManager {
     this.reconnectMaxDelayMs = options.reconnectMaxDelayMs;
     this.persistDelayMs = options.persistDelayMs ?? 50;
     this.unreachableThreshold = options.unreachableThreshold ?? 2;
+    this.unreachableGraceMs = Math.max(
+      0,
+      options.unreachableGraceMs ?? DEFAULT_UNREACHABLE_GRACE_MS,
+    );
     this.attachBrowserEvents = options.attachBrowserEvents ?? true;
     this.onUnauthorized = options.onUnauthorized;
   }
@@ -106,7 +118,7 @@ export class BackendStreamManager {
       reconnectBaseDelayMs: this.reconnectBaseDelayMs,
       reconnectMaxDelayMs: this.reconnectMaxDelayMs,
       onOpen: () => this.handleStreamOpen(),
-      onError: (err) => this.handleStreamError(err),
+      onError: (err) => this.handleStreamError("backend", err),
       onKeepaliveTimeout: () => this.handleKeepaliveTimeout(),
       onEvent: (event) => {
         if (this.closed) return;
@@ -162,16 +174,35 @@ export class BackendStreamManager {
       this.start();
       return;
     }
-    // Keep one attempt of grace so a single failed manual retry falls back to `unreachable` promptly.
-    this.consecutiveErrors = Math.max(0, this.unreachableThreshold - 1);
-    useAppStore.getState().setConnectionState(this.backendId, "reconnecting");
+    this.clearUnreachableTimer();
+    const store = useAppStore.getState();
+    const currentState = store.backends[this.backendId]?.connectionState;
+    if (currentState === "unreachable") {
+      // Keep the unreachable pill stably mounted in place while retrying so failed manual retries
+      // never unmount and snap back into view.
+      const prior = Math.max(0, this.unreachableThreshold - 1);
+      this.streamErrors = { backend: prior, session: prior };
+      store.setConnectionRetrying(this.backendId, true);
+    } else {
+      this.streamErrors = { backend: 0, session: 0 };
+      this.disconnectedSinceMs ??= Date.now();
+      store.setConnectionState(this.backendId, "reconnecting");
+    }
     this.backendStream?.reconnectNow();
     this.sessionStream?.reconnectNow();
   }
 
   markOffline(): void {
     if (this.closed) return;
-    useAppStore.getState().setConnectionState(this.backendId, "unreachable");
+    this.disconnectedSinceMs ??= Date.now();
+    const graceMs = Math.min(this.unreachableGraceMs, OFFLINE_GRACE_CAP_MS);
+    const remainingMs = Math.max(0, graceMs - (Date.now() - this.disconnectedSinceMs));
+    if (remainingMs <= 0) {
+      this.clearUnreachableTimer();
+      useAppStore.getState().setConnectionState(this.backendId, "unreachable");
+      return;
+    }
+    this.scheduleUnreachablePromotion(remainingMs);
   }
 
   flushPersistence(): void {
@@ -211,6 +242,7 @@ export class BackendStreamManager {
 
   close(): void {
     if (this.closed) return;
+    this.clearUnreachableTimer();
     this.flushPendingDeltas();
     this.flushPersistence();
     this.closed = true;
@@ -264,6 +296,7 @@ export class BackendStreamManager {
 
     this.sessionStream?.close();
     this.sessionStream = null;
+    this.streamErrors.session = 0;
     this.activeSessionId = targetSessionId;
 
     const backend = useAppStore.getState().backends[this.backendId];
@@ -303,7 +336,7 @@ export class BackendStreamManager {
       reconnectMaxDelayMs: this.reconnectMaxDelayMs,
       initialLastEventId,
       onOpen: () => this.handleStreamOpen(),
-      onError: (err) => this.handleStreamError(err),
+      onError: (err) => this.handleStreamError("session", err),
       onKeepaliveTimeout: () => this.handleKeepaliveTimeout(),
       onEvent: (event) => {
         if (this.closed) return;
@@ -411,19 +444,44 @@ export class BackendStreamManager {
     );
   }
 
+  private clearUnreachableTimer(): void {
+    if (this.unreachableTimer !== null) {
+      clearTimeout(this.unreachableTimer);
+      this.unreachableTimer = null;
+    }
+  }
+
+  private scheduleUnreachablePromotion(delayMs: number): void {
+    if (this.unreachableTimer !== null || this.closed) return;
+    this.unreachableTimer = setTimeout(() => {
+      this.unreachableTimer = null;
+      if (this.closed) return;
+      const store = useAppStore.getState();
+      if (store.backends[this.backendId]?.connectionState !== "live") {
+        store.setConnectionState(this.backendId, "unreachable");
+      }
+    }, delayMs);
+  }
+
   private handleStreamOpen(): void {
     if (this.closed) return;
-    this.consecutiveErrors = 0;
+    this.clearUnreachableTimer();
+    this.streamErrors = { backend: 0, session: 0 };
+    this.disconnectedSinceMs = null;
     useAppStore.getState().setConnectionState(this.backendId, "live");
     this.flushOutbox();
   }
 
   private handleKeepaliveTimeout(): void {
     if (this.closed) return;
-    useAppStore.getState().setConnectionState(this.backendId, "reconnecting");
+    this.disconnectedSinceMs ??= Date.now();
+    const store = useAppStore.getState();
+    if (store.backends[this.backendId]?.connectionState !== "unreachable") {
+      store.setConnectionState(this.backendId, "reconnecting");
+    }
   }
 
-  private handleStreamError(error: Error): void {
+  private handleStreamError(stream: "backend" | "session", error: Error): void {
     if (this.closed) return;
 
     if (error instanceof SseHttpError && error.status === 401) {
@@ -432,13 +490,34 @@ export class BackendStreamManager {
       return;
     }
 
-    this.consecutiveErrors += 1;
+    this.streamErrors[stream] += 1;
+    this.disconnectedSinceMs ??= Date.now();
+
+    const store = useAppStore.getState();
+    store.setConnectionRetrying(this.backendId, false);
+    if (store.backends[this.backendId]?.connectionState === "unreachable") {
+      return;
+    }
+
     const isOffline = typeof navigator !== "undefined" && navigator.onLine === false;
-    const nextState =
-      isOffline || this.consecutiveErrors >= this.unreachableThreshold
-        ? "unreachable"
-        : "reconnecting";
-    useAppStore.getState().setConnectionState(this.backendId, nextState);
+    const maxStreamErrors = Math.max(this.streamErrors.backend, this.streamErrors.session);
+    if (!isOffline && maxStreamErrors < this.unreachableThreshold) {
+      store.setConnectionState(this.backendId, "reconnecting");
+      return;
+    }
+
+    const graceMs = isOffline
+      ? Math.min(this.unreachableGraceMs, OFFLINE_GRACE_CAP_MS)
+      : this.unreachableGraceMs;
+    const remainingMs = Math.max(0, graceMs - (Date.now() - this.disconnectedSinceMs));
+    if (remainingMs <= 0) {
+      this.clearUnreachableTimer();
+      store.setConnectionState(this.backendId, "unreachable");
+      return;
+    }
+
+    store.setConnectionState(this.backendId, "reconnecting");
+    this.scheduleUnreachablePromotion(remainingMs);
   }
 
   private enqueueLiveDelta(sessionId: string, item: LiveDeltaItem): void {

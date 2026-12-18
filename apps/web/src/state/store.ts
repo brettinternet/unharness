@@ -77,6 +77,7 @@ export interface BackendState {
   maxAttachmentBytes: number | null;
   acceptedAttachmentTypes: string[] | null;
   connectionState: ConnectionState;
+  connectionRetrying?: boolean;
   activeSessionId: string;
   sessionsLoaded?: boolean;
   pinnedSessionIds: string[];
@@ -161,6 +162,7 @@ export interface AppStoreState {
   setActiveSession: (backendId: string, sessionId: string) => void;
   togglePinnedSession: (backendId: string, sessionId: string) => void;
   setConnectionState: (backendId: string, connectionState: ConnectionState) => void;
+  setConnectionRetrying: (backendId: string, retrying: boolean) => void;
   setComposerDraft: (backendId: string, sessionId: string, text: string) => void;
   addComposerAttachments: (
     backendId: string,
@@ -343,6 +345,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
             ? record.acceptedAttachmentTypes
             : (existing?.acceptedAttachmentTypes ?? null),
         connectionState,
+        connectionRetrying: false,
         activeSessionId,
         sessionsLoaded: existing?.sessionsLoaded ?? false,
         pinnedSessionIds,
@@ -421,6 +424,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       acceptedAttachmentTypes:
         info.accepted_attachment_types !== undefined ? [...info.accepted_attachment_types] : null,
       connectionState: options?.connectionState ?? existing?.connectionState ?? "live",
+      connectionRetrying: false,
       activeSessionId: routeSessionId ?? existing?.activeSessionId ?? DEFAULT_SESSION_ID,
       sessionsLoaded: existing?.sessionsLoaded ?? false,
       pinnedSessionIds: existing?.pinnedSessionIds ?? [],
@@ -467,6 +471,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       acceptedAttachmentTypes:
         info.accepted_attachment_types !== undefined ? [...info.accepted_attachment_types] : null,
       connectionState: options.connectionState ?? existing?.connectionState ?? "live",
+      connectionRetrying: false,
       activeSessionId: routeSessionId ?? existing?.activeSessionId ?? DEFAULT_SESSION_ID,
       sessionsLoaded: existing?.sessionsLoaded ?? false,
       pinnedSessionIds: existing?.pinnedSessionIds ?? [],
@@ -664,11 +669,31 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   setConnectionState: (backendId, connectionState) =>
     set((state) => {
       const existing = state.backends[backendId];
-      if (!existing || existing.connectionState === connectionState) return state;
+      if (!existing) return state;
+      const nextRetrying =
+        connectionState === "live" ? false : (existing.connectionRetrying ?? false);
+      if (
+        existing.connectionState === connectionState &&
+        (existing.connectionRetrying ?? false) === nextRetrying
+      ) {
+        return state;
+      }
       return {
         backends: {
           ...state.backends,
-          [backendId]: { ...existing, connectionState },
+          [backendId]: { ...existing, connectionState, connectionRetrying: nextRetrying },
+        },
+      };
+    }),
+
+  setConnectionRetrying: (backendId, retrying) =>
+    set((state) => {
+      const existing = state.backends[backendId];
+      if (!existing || (existing.connectionRetrying ?? false) === retrying) return state;
+      return {
+        backends: {
+          ...state.backends,
+          [backendId]: { ...existing, connectionRetrying: retrying },
         },
       };
     }),

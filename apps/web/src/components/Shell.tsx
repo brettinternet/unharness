@@ -49,6 +49,7 @@ import {
 import { useThreadSearch } from "../lib/useThreadSearch";
 import { type BackendState, toPersistedBackendRecord, useAppStore } from "../state/store";
 import { Composer } from "./Composer";
+import { ConnectionBanner } from "./ConnectionBanner";
 import { EdgeNoticeToast } from "./EdgeNoticeToast";
 import { ArrowDownIcon } from "./Icons";
 import type { LiveVoiceControllerHandle } from "./LiveVoiceController";
@@ -1312,6 +1313,14 @@ export function Shell({
 
         {/* Region 1: Thread (fills viewport above dock & composer; empty thread carries no copy) */}
         <div className="relative flex min-h-0 flex-1 flex-col">
+          {/* Floating connection pill anchored beneath header (`docs/design.md` §7) */}
+          <ConnectionBanner
+            key={backend.backendId}
+            open={backend.connectionState === "unreachable"}
+            displayName={backend.displayName}
+            retrying={backend.connectionRetrying === true}
+            onRetry={() => onRetryConnection(backend.backendId)}
+          />
           <EdgeNoticeToast
             notices={notices}
             offsetForJumpPill={jumpToLatest !== null}
@@ -1380,28 +1389,6 @@ export function Shell({
             </button>
           ) : null}
         </div>
-
-        {/* Connection unreachable bar: one line above the dock (`docs/design.md` §7) */}
-        {backend.connectionState === "unreachable" ? (
-          <div
-            role="status"
-            data-region="connection-banner"
-            className="shrink-0 border-t border-[var(--border-subtle)] bg-[var(--surface-elevated)]"
-          >
-            <div className="mx-auto flex w-full max-w-[var(--column-max-width)] items-center justify-between gap-3 px-3 py-1 sm:px-4">
-              <span className="truncate text-sm text-[var(--text-secondary)]">
-                Can&apos;t reach {backend.displayName}
-              </span>
-              <button
-                type="button"
-                onClick={() => onRetryConnection(backend.backendId)}
-                className="touch-target state-transition shrink-0 rounded-xl px-3 text-sm font-medium text-[var(--accent)] hover:bg-[var(--accent-subtle)]"
-              >
-                Retry
-              </button>
-            </div>
-          </div>
-        ) : null}
 
         {/* Region 2: Dock (directly above composer; disappears when empty, max 1/3 viewport) */}
         {dockMounted ? (

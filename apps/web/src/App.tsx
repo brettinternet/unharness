@@ -120,7 +120,7 @@ export function App() {
       if (store.homeBackendId) {
         const current = store.backends[store.homeBackendId];
         if (current && current.connectionState === "unreachable") {
-          store.setConnectionState(store.homeBackendId, "reconnecting");
+          store.setConnectionRetrying(store.homeBackendId, true);
         }
       }
 
@@ -170,8 +170,10 @@ export function App() {
       // Unreachable / offline: keep cached thread readable and composer unlocked.
       const currentHomeId = useAppStore.getState().homeBackendId;
       if (currentHomeId) {
-        useAppStore.getState().setConnectionState(currentHomeId, "unreachable");
-        useAppStore.getState().setPhase("ready");
+        const nextStore = useAppStore.getState();
+        nextStore.setConnectionRetrying(currentHomeId, false);
+        nextStore.setConnectionState(currentHomeId, "unreachable");
+        nextStore.setPhase("ready");
       } else {
         useAppStore.getState().setPhase("unpaired");
         useAppStore.getState().setPairError(infoRes.message);
@@ -184,7 +186,7 @@ export function App() {
     const target = useAppStore.getState().backends[backendId];
     if (!target || target.isHome || !target.bearerToken) return;
     if (target.connectionState === "unreachable") {
-      useAppStore.getState().setConnectionState(backendId, "reconnecting");
+      useAppStore.getState().setConnectionRetrying(backendId, true);
     }
     const { fetchBackendInfo } = await import("./lib/api");
     const infoRes = await fetchBackendInfo(target.origin, fetch, {
@@ -218,7 +220,9 @@ export function App() {
       return;
     }
     // Unreachable secondary backend: mark only this backend unreachable; never degrade home backend.
-    useAppStore.getState().setConnectionState(backendId, "unreachable");
+    const nextStore = useAppStore.getState();
+    nextStore.setConnectionRetrying(backendId, false);
+    nextStore.setConnectionState(backendId, "unreachable");
   }, []);
 
   // Initial bootstrap: transport check, immediate #pair= strip, IndexedDB cold-start hydration, /info probe.

@@ -388,6 +388,7 @@ describe("secondary cross-origin backends with bearer credentials (UNH-25)", () 
       reconnectBaseDelayMs: 25,
       reconnectMaxDelayMs: 50,
       unreachableThreshold: 1,
+      unreachableGraceMs: 0,
     });
     activeManagers.push(homeManager, secManager);
     homeManager.start();

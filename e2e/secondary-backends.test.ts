@@ -122,17 +122,58 @@ describe("E2E: secondary cross-origin backends with bearer credentials (UNH-25)"
       await bridgeSessionRow.locator("button").first().click();
       await page.waitForURL(/\/b\/dev-bridge\/s\//, { timeout: 10000 });
 
-      // 6. Stop secondary backend -> Dev Bridge shows unreachable banner while cached thread stays readable,
-      //    and switching back to home backend leaves home sessions and sends working!
+      // 6. Stop secondary backend -> Dev Bridge shows floating unreachable pill beneath header with
+      //    zero layout shift while cached thread stays readable, and switching back to home backend
+      //    leaves home sessions and sends working!
+      const geometryBefore = await page.evaluate(() => {
+        const header = document.querySelector("header")?.getBoundingClientRect();
+        const thread = document.querySelector('[data-region="thread"]')?.getBoundingClientRect();
+        const composer = document
+          .querySelector('[data-region="composer"]')
+          ?.getBoundingClientRect();
+        return {
+          headerBottom: header?.bottom ?? 0,
+          threadTop: thread?.top ?? 0,
+          threadHeight: thread?.height ?? 0,
+          composerTop: composer?.top ?? 0,
+        };
+      });
+
       secondary.stop();
       secondary = null;
 
       await page
-        .locator('[data-region="connection-banner"]')
+        .locator('[data-region="connection-banner"][data-state="open"]')
         .waitFor({ state: "visible", timeout: 15000 });
       await expect(
         page.locator('[data-region="connection-banner"]').textContent(),
       ).resolves.toContain("Can't reach Dev Bridge");
+
+      const geometryAfter = await page.evaluate(() => {
+        const banner = document
+          .querySelector('[data-region="connection-banner"]')
+          ?.getBoundingClientRect();
+        const thread = document.querySelector('[data-region="thread"]')?.getBoundingClientRect();
+        const composer = document
+          .querySelector('[data-region="composer"]')
+          ?.getBoundingClientRect();
+        return {
+          bannerTop: banner?.top ?? 0,
+          bannerBottom: banner?.bottom ?? 0,
+          threadTop: thread?.top ?? 0,
+          threadHeight: thread?.height ?? 0,
+          composerTop: composer?.top ?? 0,
+        };
+      });
+      expect(geometryAfter.threadTop).toBe(geometryBefore.threadTop);
+      expect(geometryAfter.threadHeight).toBe(geometryBefore.threadHeight);
+      expect(geometryAfter.composerTop).toBe(geometryBefore.composerTop);
+      expect(geometryAfter.bannerTop).toBeGreaterThanOrEqual(geometryBefore.headerBottom);
+      expect(geometryAfter.bannerBottom).toBeLessThan(geometryBefore.headerBottom + 96);
+
+      // Clicking Retry while still offline keeps the pill mounted without shifting layout.
+      await page.locator('[data-region="connection-banner"] button').click();
+      expect(await page.locator('[data-region="connection-banner"]').count()).toBe(1);
 
       // Switch back to home backend session -> no unreachable banner, composer sends work
       const homeSessionRow = page
