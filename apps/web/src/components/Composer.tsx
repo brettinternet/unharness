@@ -47,9 +47,7 @@ import { ComposerActionButton } from "./ComposerActionButton";
 import { ComposerPlusMenu } from "./ComposerPlusMenu";
 import { ChevronDownIcon, CloseIcon, MicIcon, SlidersIcon } from "./Icons";
 
-const ComposerCommandPalette = lazy(() =>
-  import("./ComposerCommandPalette").then((m) => ({ default: m.ComposerCommandPalette })),
-);
+type SlashAutocompleteModule = typeof import("./ComposerCommandPalette");
 
 const AttachmentChips = lazy(() =>
   import("./AttachmentChips").then((m) => ({ default: m.AttachmentChips })),
@@ -147,6 +145,7 @@ export function Composer({
   const [stopBusy, setStopBusy] = useState(false);
   const [paletteDismissed, setPaletteDismissed] = useState(false);
   const [selectedCommandIdx, setSelectedCommandIdx] = useState(0);
+  const [slashMod, setSlashMod] = useState<SlashAutocompleteModule | null>(null);
   const [voiceActive, setVoiceActive] = useState(false);
   const [draftInput, setDraftInput] = useState<ClientContext["input"]>("text");
   const [focused, setFocused] = useState(false);
@@ -226,19 +225,27 @@ export function Composer({
     return [...sessionCommands, CLEAR_COMMAND];
   }, [onClearScreen, sessionCommands]);
 
-  const matchingCommands = useMemo<CommandInfo[]>(() => {
-    if (allCommands.length === 0 || paletteDismissed) return [];
-    if (!/^\/[^\s]*$/.test(draft)) return [];
-    const prefix = draft.slice(1).toLowerCase();
-    return prefix.length === 0
-      ? allCommands
-      : allCommands.filter((cmd) => cmd.name.toLowerCase().startsWith(prefix));
-  }, [allCommands, draft, paletteDismissed]);
+  useEffect(() => {
+    if (slashMod || allCommands.length === 0 || !draft.startsWith("/")) return;
+    let active = true;
+    void import("./ComposerCommandPalette").then((mod) => {
+      if (active) setSlashMod(mod);
+    });
+    return () => {
+      active = false;
+    };
+  }, [allCommands.length, draft, slashMod]);
 
-  const paletteOpen = matchingCommands.length > 0;
-  const activeCommandIdx = paletteOpen
-    ? Math.min(selectedCommandIdx, matchingCommands.length - 1)
-    : 0;
+  const autocompleteState = useMemo(() => {
+    if (!slashMod || allCommands.length === 0 || paletteDismissed) return null;
+    return slashMod.resolveSlashAutocomplete(draft, allCommands);
+  }, [allCommands, draft, paletteDismissed, slashMod]);
+
+  const paletteOpen = Boolean(autocompleteState?.items.length);
+  const activeCommandIdx =
+    paletteOpen && autocompleteState
+      ? Math.min(selectedCommandIdx, autocompleteState.items.length - 1)
+      : 0;
 
   const features = useComposerFeatures({
     backendId: backend.backendId,
@@ -646,75 +653,33 @@ export function Composer({
     return () => window.removeEventListener("keydown", onWindowKeyDown);
   }, [handleStop]);
 
-  const selectCommand = useCallback(
-    (cmd: CommandInfo, mode: "activate" | "complete" = "activate") => {
-      if (mode === "complete" || cmd.args_hint) {
-        updateDraft(`/${cmd.name}${cmd.args_hint ? " " : ""}`);
-        setPaletteDismissed(true);
-        textareaRef.current?.focus({ preventScroll: true });
-        return;
-      }
-      sendText(`/${cmd.name}`, undefined, false);
-      textareaRef.current?.focus({ preventScroll: true });
-    },
-    [sendText, updateDraft],
-  );
+  const applyCompletedDraft = (nextDraft: string, keepPaletteOpen: boolean) => {
+    updateDraft(nextDraft);
+    if (!keepPaletteOpen) setPaletteDismissed(true);
+    textareaRef.current?.focus({ preventScroll: true });
+  };
+
+  const sendCommandText = (text: string) => {
+    sendText(text, undefined, false);
+    textareaRef.current?.focus({ preventScroll: true });
+  };
 
   function handleComposerKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
     if (event.nativeEvent.isComposing) return;
 
     if (features.handleFeatureKeyDown(event)) return;
 
-    if (event.key === "Escape") {
-      if (paletteOpen) {
-        event.preventDefault();
-        event.stopPropagation();
-        setPaletteDismissed(true);
-      }
+    if (
+      paletteOpen &&
+      autocompleteState &&
+      slashMod?.handleSlashPaletteKeyDown(event, draft, autocompleteState, activeCommandIdx, {
+        dismiss: () => setPaletteDismissed(true),
+        setActiveIndex: setSelectedCommandIdx,
+        send: sendCommandText,
+        updateDraft: applyCompletedDraft,
+      })
+    ) {
       return;
-    }
-
-    if (paletteOpen) {
-      if (event.key === "ArrowDown") {
-        event.preventDefault();
-        setSelectedCommandIdx((idx) => (idx + 1) % matchingCommands.length);
-        return;
-      }
-      if (event.key === "ArrowUp") {
-        event.preventDefault();
-        setSelectedCommandIdx(
-          (idx) => (idx - 1 + matchingCommands.length) % matchingCommands.length,
-        );
-        return;
-      }
-      if (event.key === "Tab") {
-        const selected = matchingCommands[activeCommandIdx];
-        if (selected) {
-          event.preventDefault();
-          selectCommand(selected, "complete");
-        }
-        return;
-      }
-      if (
-        event.key === "Enter" &&
-        !event.shiftKey &&
-        !event.altKey &&
-        !event.metaKey &&
-        !event.ctrlKey
-      ) {
-        event.preventDefault();
-        const trimmed = draft.trim();
-        const exactMatch = matchingCommands.find(
-          (cmd) => `/${cmd.name.toLowerCase()}` === trimmed.toLowerCase(),
-        );
-        if (exactMatch) {
-          sendText(trimmed);
-          return;
-        }
-        const selected = matchingCommands[activeCommandIdx];
-        if (selected) selectCommand(selected, "activate");
-        return;
-      }
     }
 
     if (event.key === "Enter" && !event.shiftKey && !event.metaKey && !event.ctrlKey) {
@@ -884,14 +849,13 @@ export function Composer({
           </Suspense>
         ) : null}
 
-        {paletteOpen && !features.historySearchOpen ? (
-          <Suspense fallback={null}>
-            <ComposerCommandPalette
-              commands={matchingCommands}
-              activeIndex={activeCommandIdx}
-              onSelect={(cmd) => selectCommand(cmd, "activate")}
-            />
-          </Suspense>
+        {paletteOpen && autocompleteState && slashMod && !features.historySearchOpen ? (
+          <slashMod.ComposerCommandPalette
+            state={autocompleteState}
+            activeIndex={activeCommandIdx}
+            onSend={sendCommandText}
+            onUpdateDraft={applyCompletedDraft}
+          />
         ) : null}
 
         {recoveredQueued.length > 0 ? (
@@ -1004,7 +968,13 @@ export function Composer({
                     onCamera={() => cameraInputRef.current?.click()}
                     onAttachFile={() => fileInputRef.current?.click()}
                     onCommands={() => {
-                      updateDraft(`${draft}/`);
+                      const trimmed = draft.trimStart();
+                      if (trimmed.startsWith("/")) {
+                        setPaletteDismissed(false);
+                        setSelectedCommandIdx(0);
+                      } else {
+                        updateDraft(`/${trimmed}`);
+                      }
                       textareaRef.current?.focus({ preventScroll: true });
                     }}
                     onOptions={() => setOptionsOpen(true)}
@@ -1049,6 +1019,10 @@ export function Composer({
                 rows={1}
                 aria-label={isStagingForLiveVoice ? "Stage note for Live Voice" : "Message"}
                 aria-autocomplete={allCommands.length > 0 ? "list" : undefined}
+                aria-controls={paletteOpen ? "composer-command-palette" : undefined}
+                aria-activedescendant={
+                  paletteOpen ? `composer-command-palette-option-${activeCommandIdx}` : undefined
+                }
                 placeholder={isStagingForLiveVoice ? "Stage note for Live Voice..." : "Message"}
                 value={draft}
                 onChange={(event) => updateDraft(event.target.value)}

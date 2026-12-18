@@ -10,10 +10,27 @@ import {
 import { LiveVoiceCapabilitySchema } from "./live-voice";
 import { CreateSessionCapabilitySchema } from "./session-model";
 
+const commandArgFields = {
+  value: NonEmptyStringSchema,
+  label: z.optional(NonEmptyStringSchema),
+  description: z.optional(z.string()),
+  args_hint: z.optional(z.string()),
+};
+
+export const CommandArgChoiceSchema = z.looseObject(commandArgFields);
+export type CommandArgChoice = z.infer<typeof CommandArgChoiceSchema>;
+
+export const CommandArgOptionSchema = z.looseObject({
+  ...commandArgFields,
+  args: z.optional(z.array(CommandArgChoiceSchema)),
+});
+export type CommandArgOption = z.infer<typeof CommandArgOptionSchema>;
+
 export const CommandInfoSchema = z.looseObject({
   name: NonEmptyStringSchema,
   description: z.string(),
   args_hint: z.optional(z.string()),
+  args: z.optional(z.array(CommandArgOptionSchema)),
 });
 export type CommandInfo = z.infer<typeof CommandInfoSchema>;
 

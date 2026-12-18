@@ -489,9 +489,12 @@ another way (for example `telegram` during a cutover).
 
 ### Commands
 
-A backend may list `commands[]` in `info` (`name`, `description`, `args_hint?`) for operations it
-handles itself without a model turn, such as status, usage, or starting a fresh context. The client
-offers them when the composer text starts with `/`. Invoking one is an ordinary message whose text
+A backend may list `commands[]` in `info` (`name`, `description`, `args_hint?`, `args?`) for operations it
+handles itself without a model turn, such as status, usage, or starting a fresh context. Each
+command may optionally declare structured `args[]` entries (`value`, `label?`, `description?`,
+`args_hint?`, and optional nested `args[]` for subcommand arguments) so clients can offer
+argument and subcommand autocomplete after `/name `. The client offers commands and argument
+completions when the composer text starts with `/`. Invoking one is an ordinary message whose text
 is `/name args`: the backend intercepts it whatever the run state, answers with
 `disposition: "handled"`, and replies with a `message.created` of `role: "system"`. Text that
 matches no listed command is a normal message. Commands MUST NOT resolve approvals; that always goes

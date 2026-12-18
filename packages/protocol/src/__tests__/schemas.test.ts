@@ -96,6 +96,20 @@ describe("USP request, response, and error schemas", () => {
       commands: [
         { name: "status", description: "Show status", future_flag: true },
         { name: "new", description: "Fresh context", args_hint: "[note]" },
+        {
+          name: "schedules",
+          description: "Manage schedules",
+          args_hint: "[all | pause <id>]",
+          args: [
+            { value: "all", description: "Include inactive" },
+            {
+              value: "pause",
+              description: "Pause schedule",
+              args_hint: "<id>",
+              args: [{ value: "sched_1", label: "Daily brief", description: "Active" }],
+            },
+          ],
+        },
       ],
       capabilities: {
         create_session: false,

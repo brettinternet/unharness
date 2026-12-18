@@ -298,9 +298,7 @@ export function mapAcpCommands(rawCommands: unknown): CommandInfo[] {
     commands.push({
       name: name.startsWith("/") ? name.slice(1) : name,
       description,
-      ...(argumentHint !== undefined && argumentHint.length > 0
-        ? { argument_hint: argumentHint }
-        : {}),
+      ...(argumentHint !== undefined && argumentHint.length > 0 ? { args_hint: argumentHint } : {}),
     });
   }
   return commands;
