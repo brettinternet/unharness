@@ -45,7 +45,9 @@ function isMobileSheetViewport(): boolean {
 
 function readSheetMetrics(panel: HTMLDivElement | null): SheetDetentMetrics {
   const vh =
-    typeof window !== "undefined" ? (window.visualViewport?.height ?? window.innerHeight) : 844;
+    typeof window !== "undefined"
+      ? Math.max(window.innerHeight, window.visualViewport?.height ?? 0)
+      : 844;
   let expandedPx = Math.round((vh * EXPANDED_DETENT_DVH) / 100);
   if (panel && panel.offsetHeight > 0) {
     const marginBottom = Number.parseFloat(getComputedStyle(panel).marginBottom);
