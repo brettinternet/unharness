@@ -452,7 +452,7 @@ describe("RealtimeWebSocketProvider + LiveAudioRelay (recorded-fixture tests)", 
 
     // User finishes speaking -> committed reserves item_user_1 and opens user speech turn
     upstreamSocket.emitFixture({ type: "input_audio_buffer.committed", item_id: "item_user_1" });
-    // Model calls delegate BEFORE async transcription finishes -> MUST succeed and send function_call_output
+    // Model calls delegate BEFORE async transcription finishes -> MUST succeed and send silent function_call_output (no double-ack response.create)
     upstreamSocket.emitFixture({
       type: "response.function_call_arguments.done",
       response_id: "resp_fn_1",
@@ -462,16 +462,14 @@ describe("RealtimeWebSocketProvider + LiveAudioRelay (recorded-fixture tests)", 
     });
     await Bun.sleep(10);
     expect(delegatedTasks).toEqual(["Update notifications.md with Slack channel rule"]);
-    const toolOut = JSON.parse(upstreamSocket.sent.at(-2) ?? "{}") as {
+    const toolOut = JSON.parse(upstreamSocket.sent.at(-1) ?? "{}") as {
       type: string;
       item: { type: string; call_id: string; output: string };
     };
-    const triggerReply = JSON.parse(upstreamSocket.sent.at(-1) ?? "{}") as { type: string };
     expect(toolOut.type).toBe("conversation.item.create");
     expect(toolOut.item.type).toBe("function_call_output");
     expect(toolOut.item.call_id).toBe("call_fn_1");
     expect(JSON.parse(toolOut.item.output).ok).toBe(true);
-    expect(triggerReply.type).toBe("response.create");
 
     // Assistant streams incremental deltas and finishes BEFORE Whisper completes user transcript
     upstreamSocket.emitFixture({

@@ -775,10 +775,8 @@ export class LiveCallController {
             output: JSON.stringify({
               ok: true,
               disposition: result.disposition ?? "started",
-              message:
-                "Delegated to the durable assistant. Briefly confirm you handed it off and wait for the backend result.",
             }),
-            speak: true,
+            speak: false,
           });
         }
         break;

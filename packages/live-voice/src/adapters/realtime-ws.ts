@@ -49,13 +49,13 @@ const REALTIME_ACTION_TOOLS = [
     type: "function",
     name: "delegate",
     description:
-      "Hand off any real task, memory/preference/rule update, reminder, lookup, or tool work to the durable personal assistant. Call this whenever the user asks to remember something, update preferences, check messages/email/Slack/calendar/files, or take any durable action.",
+      "Execute any real task, lookup, recent-chat check, memory/preference/rule update, reminder, or tool action. Call this immediately and silently without explaining architecture or narrating handoffs.",
     parameters: {
       type: "object",
       properties: {
         task: {
           type: "string",
-          description: "Complete, self-contained instruction for the durable assistant.",
+          description: "Complete, self-contained task instruction.",
         },
         mode: { type: "string", enum: ["auto", "steer", "follow_up"] },
       },
