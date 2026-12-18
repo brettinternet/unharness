@@ -1,5 +1,5 @@
 import type { SearchMatch, SessionOption, SessionOptionValue } from "@unharness/protocol";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { useFocusTrap } from "../lib/a11y";
 import { useEnterTransition } from "../lib/motion";
 import {
@@ -521,44 +521,79 @@ export function SessionPalette({
                   match.session_id;
                 const timeLabel = formatFullTimestamp(match.ts);
                 return (
-                  <button
-                    key={`${match.session_id}:${match.seq}:${match.kind}`}
-                    type="button"
-                    role="option"
-                    aria-selected={isSelected}
-                    data-testid="palette-search-match"
-                    data-session-id={match.session_id}
-                    data-seq={match.seq}
-                    onMouseEnter={() => setSelectedIndex(idx)}
-                    onClick={() => commitSelection(idx)}
-                    className={`state-transition flex w-full flex-col gap-0.5 rounded-xl px-3 py-2 text-left ${
-                      firstSearchAfterOther
-                        ? "mt-1 border-t border-[var(--border-subtle)] pt-2"
-                        : ""
-                    } ${
-                      isSelected
-                        ? "bg-[var(--surface-subtle)] text-[var(--text-primary)]"
-                        : "text-[var(--text-secondary)]"
-                    }`}
-                  >
-                    <span className="flex w-full items-center justify-between gap-2 text-xs text-[var(--text-muted)]">
-                      <span className="truncate font-medium text-[var(--text-secondary)]">
-                        {sessionTitle}
+                  <Fragment key={`${match.session_id}:${match.seq}:${match.kind}`}>
+                    {firstSearchAfterOther ? (
+                      <hr className="my-1 border-0 border-t border-[var(--border-subtle)]" />
+                    ) : null}
+                    <button
+                      type="button"
+                      role="option"
+                      aria-selected={isSelected}
+                      data-testid="palette-search-match"
+                      data-session-id={match.session_id}
+                      data-seq={match.seq}
+                      onMouseEnter={() => setSelectedIndex(idx)}
+                      onClick={() => commitSelection(idx)}
+                      className={`state-transition flex w-full flex-col gap-0.5 rounded-xl px-3 py-2 text-left ${
+                        isSelected
+                          ? "bg-[var(--surface-subtle)] text-[var(--text-primary)]"
+                          : "text-[var(--text-secondary)]"
+                      }`}
+                    >
+                      <span className="flex w-full items-center justify-between gap-2 text-xs text-[var(--text-muted)]">
+                        <span className="truncate font-medium text-[var(--text-secondary)]">
+                          {sessionTitle}
+                        </span>
+                        {timeLabel ? <span className="shrink-0">{timeLabel}</span> : null}
                       </span>
-                      {timeLabel ? <span className="shrink-0">{timeLabel}</span> : null}
-                    </span>
-                    <span className="line-clamp-2 text-sm text-[var(--text-primary)]">
-                      {match.snippet}
-                    </span>
-                  </button>
+                      <span className="line-clamp-2 text-sm text-[var(--text-primary)]">
+                        {match.snippet}
+                      </span>
+                    </button>
+                  </Fragment>
                 );
               }
 
               if (entry.kind === "option") {
                 const firstOptionGroup = idx > 0 && entries[idx - 1]?.kind !== "option";
                 return (
+                  <Fragment key={entry.key}>
+                    {firstOptionGroup ? (
+                      <hr className="my-1 border-0 border-t border-[var(--border-subtle)]" />
+                    ) : null}
+                    <button
+                      type="button"
+                      role="option"
+                      aria-selected={isSelected}
+                      disabled={entry.disabled}
+                      data-testid={entry.testId}
+                      onMouseEnter={() => setSelectedIndex(idx)}
+                      onClick={() => commitSelection(idx)}
+                      className={`touch-target state-transition flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm font-medium disabled:opacity-40 ${
+                        isSelected
+                          ? "bg-[var(--surface-subtle)] text-[var(--text-primary)]"
+                          : "text-[var(--text-secondary)]"
+                      }`}
+                    >
+                      <SlidersIcon size={15} className="shrink-0 opacity-75" />
+                      <span className="flex-1 truncate">
+                        {entry.optionLabel}: {entry.valueLabel}
+                      </span>
+                      {entry.active ? (
+                        <span className="text-xs font-medium text-[var(--accent)]">Current</span>
+                      ) : null}
+                    </button>
+                  </Fragment>
+                );
+              }
+
+              const firstActionAfterSessions = idx > 0 && entries[idx - 1]?.kind === "session";
+              return (
+                <Fragment key={entry.id}>
+                  {firstActionAfterSessions ? (
+                    <hr className="my-1 border-0 border-t border-[var(--border-subtle)]" />
+                  ) : null}
                   <button
-                    key={entry.key}
                     type="button"
                     role="option"
                     aria-selected={isSelected}
@@ -567,65 +602,32 @@ export function SessionPalette({
                     onMouseEnter={() => setSelectedIndex(idx)}
                     onClick={() => commitSelection(idx)}
                     className={`touch-target state-transition flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm font-medium disabled:opacity-40 ${
-                      firstOptionGroup ? "mt-1 border-t border-[var(--border-subtle)] pt-2" : ""
-                    } ${
                       isSelected
                         ? "bg-[var(--surface-subtle)] text-[var(--text-primary)]"
                         : "text-[var(--text-secondary)]"
                     }`}
                   >
-                    <SlidersIcon size={15} className="shrink-0 opacity-75" />
-                    <span className="flex-1 truncate">
-                      {entry.optionLabel}: {entry.valueLabel}
-                    </span>
-                    {entry.active ? (
-                      <span className="text-xs font-medium text-[var(--accent)]">Current</span>
+                    {entry.id === "new_session" ? (
+                      <PlusIcon size={16} />
+                    ) : entry.id === "live_voice" ? (
+                      <WaveformIcon size={16} />
+                    ) : entry.id === "session_options" ? (
+                      <SlidersIcon size={16} />
+                    ) : entry.id === "artifacts" ? (
+                      <LayersIcon size={16} />
+                    ) : entry.id === "search" ? (
+                      <SearchIcon size={16} />
+                    ) : (
+                      <SettingsIcon size={16} />
+                    )}
+                    <span className="flex-1">{entry.label}</span>
+                    {entry.badge ? (
+                      <span className="text-xs font-normal text-[var(--text-muted)]">
+                        {entry.badge}
+                      </span>
                     ) : null}
                   </button>
-                );
-              }
-
-              const firstActionAfterSessions = idx > 0 && entries[idx - 1]?.kind === "session";
-              return (
-                <button
-                  key={entry.id}
-                  type="button"
-                  role="option"
-                  aria-selected={isSelected}
-                  disabled={entry.disabled}
-                  data-testid={entry.testId}
-                  onMouseEnter={() => setSelectedIndex(idx)}
-                  onClick={() => commitSelection(idx)}
-                  className={`touch-target state-transition flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm font-medium disabled:opacity-40 ${
-                    firstActionAfterSessions
-                      ? "mt-1 border-t border-[var(--border-subtle)] pt-2"
-                      : ""
-                  } ${
-                    isSelected
-                      ? "bg-[var(--surface-subtle)] text-[var(--text-primary)]"
-                      : "text-[var(--text-secondary)]"
-                  }`}
-                >
-                  {entry.id === "new_session" ? (
-                    <PlusIcon size={16} />
-                  ) : entry.id === "live_voice" ? (
-                    <WaveformIcon size={16} />
-                  ) : entry.id === "session_options" ? (
-                    <SlidersIcon size={16} />
-                  ) : entry.id === "artifacts" ? (
-                    <LayersIcon size={16} />
-                  ) : entry.id === "search" ? (
-                    <SearchIcon size={16} />
-                  ) : (
-                    <SettingsIcon size={16} />
-                  )}
-                  <span className="flex-1">{entry.label}</span>
-                  {entry.badge ? (
-                    <span className="text-xs font-normal text-[var(--text-muted)]">
-                      {entry.badge}
-                    </span>
-                  ) : null}
-                </button>
+                </Fragment>
               );
             })
           )}
