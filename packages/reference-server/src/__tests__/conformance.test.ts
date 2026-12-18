@@ -156,7 +156,8 @@ describe("USP conformance suite against reference-server", () => {
       expect(
         report.checks.find((c) => c.id === "live_voice.transfer_reconnect_and_trace")?.status,
       ).toBe("pass");
-      expect(report.summary.passed).toBe(37);
+      expect(report.checks.find((c) => c.id === "sessions.delete_session")?.status).toBe("pass");
+      expect(report.summary.passed).toBe(38);
     } finally {
       handle.stop();
     }
@@ -228,6 +229,7 @@ describe("USP conformance suite against reference-server", () => {
       expect(parsed.checks.find((c) => c.id === "sessions.create_session")?.status).toBe("pass");
       expect(parsed.checks.find((c) => c.id === "sessions.rename_session")?.status).toBe("pass");
       expect(parsed.checks.find((c) => c.id === "sessions.archive_session")?.status).toBe("pass");
+      expect(parsed.checks.find((c) => c.id === "sessions.delete_session")?.status).toBe("pass");
       expect(parsed.checks.find((c) => c.id === "device_admin.scope_enforcement")?.status).toBe(
         "pass",
       );
@@ -244,7 +246,7 @@ describe("USP conformance suite against reference-server", () => {
         "pass",
       );
       expect(parsed.checks.find((c) => c.id === "live_voice.lifecycle_auth")?.status).toBe("pass");
-      expect(parsed.summary.passed).toBe(36);
+      expect(parsed.summary.passed).toBe(37);
     } finally {
       handle.stop();
     }

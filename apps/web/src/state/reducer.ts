@@ -160,6 +160,8 @@ export interface ReducibleBackendState {
   backendId?: string;
   activeSessionId: string;
   sessionsLoaded?: boolean;
+  pinnedSessionIds?: string[];
+  localDraftSessions?: Record<string, unknown>;
   sessions: Record<string, SessionSummary>;
   sessionRecency?: Record<string, string>;
   threads: Record<string, ThreadState>;
@@ -725,19 +727,75 @@ export function deriveDockItems(state: ReducibleBackendState): DockItem[] {
   return items;
 }
 
+function omitBySessionId<T extends { session_id: string }>(
+  record: Record<string, T>,
+  sessionId: string,
+): Record<string, T> {
+  let changed = false;
+  const next: Record<string, T> = {};
+  for (const [k, v] of Object.entries(record)) {
+    if (v.session_id === sessionId) {
+      changed = true;
+    } else {
+      next[k] = v;
+    }
+  }
+  return changed ? next : record;
+}
+
 function selectActiveSessionId(
   currentActiveId: string,
   sessions: Record<string, SessionSummary>,
+  localDraftSessions?: Record<string, unknown>,
 ): string {
   if (currentActiveId in sessions) {
     return currentActiveId;
   }
+  if (localDraftSessions && currentActiveId in localDraftSessions) {
+    return currentActiveId;
+  }
   const all = Object.values(sessions);
-  const defaultSession = all.find((s) => s.default === true);
+  const defaultSession = all.find((s) => s.default === true && !s.archived);
   if (defaultSession) {
     return defaultSession.id;
   }
+  const firstActive = all.find((s) => !s.archived);
+  if (firstActive) {
+    return firstActive.id;
+  }
   return all[0]?.id ?? currentActiveId;
+}
+
+function applySessionDeleted<T extends ReducibleBackendState>(backend: T, deletedId: string): T {
+  if (!(deletedId in backend.sessions) && !(deletedId in backend.threads)) {
+    return backend;
+  }
+  const sessions = omitKey(backend.sessions, deletedId);
+  const threads = omitKey(backend.threads, deletedId);
+  const sessionRecency = omitKey(backend.sessionRecency ?? {}, deletedId);
+  const pendingApprovals = omitBySessionId(backend.pendingApprovals, deletedId);
+  const openQuestions = omitBySessionId(backend.openQuestions, deletedId);
+  const activeSessionId = selectActiveSessionId(
+    backend.activeSessionId === deletedId ? "" : backend.activeSessionId,
+    sessions,
+    backend.localDraftSessions,
+  );
+  const nextState: T = {
+    ...backend,
+    activeSessionId,
+    sessions,
+    threads,
+    sessionRecency,
+    pendingApprovals,
+    openQuestions,
+    ...(backend.pinnedSessionIds
+      ? { pinnedSessionIds: backend.pinnedSessionIds.filter((id) => id !== deletedId) }
+      : {}),
+  };
+  return {
+    ...nextState,
+    dockItems: deriveDockItems(nextState),
+  };
 }
 
 function applySessionSnapshot<T extends ReducibleBackendState>(
@@ -918,6 +976,9 @@ function applySessionStreamEvent<T extends ReducibleBackendState>(
         dockItems: deriveDockItems(nextState),
       };
     }
+
+    case "session.deleted":
+      return applySessionDeleted(backend, event.data.session_id);
 
     case "replay.complete": {
       const existing = backend.threads[sessionId] ?? createEmptyThreadState(sessionId);
@@ -1280,7 +1341,11 @@ function applyBackendStreamEvent<T extends ReducibleBackendState>(
       for (const q of event.data.open_questions) {
         openQuestions[q.question_id] = q;
       }
-      const activeSessionId = selectActiveSessionId(backend.activeSessionId, sessions);
+      const activeSessionId = selectActiveSessionId(
+        backend.activeSessionId,
+        sessions,
+        backend.localDraftSessions,
+      );
       const nextState: T = {
         ...backend,
         activeSessionId,
@@ -1306,7 +1371,11 @@ function applyBackendStreamEvent<T extends ReducibleBackendState>(
         event.data.id in prevRecency
           ? prevRecency
           : { ...prevRecency, [event.data.id]: event.data.updated_at };
-      const activeSessionId = selectActiveSessionId(backend.activeSessionId, sessions);
+      const activeSessionId = selectActiveSessionId(
+        backend.activeSessionId,
+        sessions,
+        backend.localDraftSessions,
+      );
       const nextState: T = {
         ...backend,
         activeSessionId,
@@ -1318,6 +1387,9 @@ function applyBackendStreamEvent<T extends ReducibleBackendState>(
         dockItems: deriveDockItems(nextState),
       };
     }
+
+    case "session.deleted":
+      return applySessionDeleted(backend, event.data.session_id);
 
     case "approval.requested": {
       const nextState: T = {

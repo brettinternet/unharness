@@ -21,6 +21,13 @@ import {
 } from "react";
 import { UspApiError } from "../lib/api-error";
 import { clearClearedThroughSeq, getClearedThroughSeq, setClearedThroughSeq } from "../lib/clear";
+import {
+  DEFAULT_LOCAL_DRAFT_TITLE,
+  isLocalDraftSessionId,
+  type LocalDraftSession,
+  localDraftToSessionSummary,
+  mergeSessionsWithLocalDrafts,
+} from "../lib/draft-sessions";
 import { useAnimatedPresence } from "../lib/motion";
 import { NoticeManager } from "../lib/notices";
 import {
@@ -49,8 +56,6 @@ import {
 import { useThreadSearch } from "../lib/useThreadSearch";
 import { type BackendState, toPersistedBackendRecord, useAppStore } from "../state/store";
 import { Composer } from "./Composer";
-import { ConnectionBanner } from "./ConnectionBanner";
-import { EdgeNoticeToast } from "./EdgeNoticeToast";
 import { ArrowDownIcon } from "./Icons";
 import type { LiveVoiceControllerHandle } from "./LiveVoiceController";
 import type { DrawerDragHandle } from "./SessionDrawer";
@@ -82,6 +87,15 @@ const SettingsView = lazy(() =>
 );
 const NewSessionSheet = lazy(() =>
   import("./NewSessionSheet").then((m) => ({ default: m.NewSessionSheet })),
+);
+const DeleteSessionDialog = lazy(() =>
+  import("./Dialogs").then((m) => ({ default: m.DeleteSessionDialog })),
+);
+const ConnectionBanner = lazy(() =>
+  import("./ConnectionBanner").then((m) => ({ default: m.ConnectionBanner })),
+);
+const EdgeNoticeToast = lazy(() =>
+  import("./EdgeNoticeToast").then((m) => ({ default: m.EdgeNoticeToast })),
 );
 const LiveVoiceController = lazy(() =>
   import("./LiveVoiceController").then((m) => ({ default: m.LiveVoiceController })),
@@ -160,6 +174,12 @@ export function Shell({
   const [newSessionOpen, setNewSessionOpen] = useState(false);
   const [creatingSession, setCreatingSession] = useState(false);
   const [createSessionError, setCreateSessionError] = useState<string | null>(null);
+  const [pendingDeleteSession, setPendingDeleteSession] = useState<{
+    backendId: string;
+    sessionId: string;
+    title: string;
+  } | null>(null);
+  const [deletingSession, setDeletingSession] = useState(false);
   const [explicitReplyQuestionId, setExplicitReplyQuestionId] = useState<string | null>(null);
   const [dismissedQuestionIds, setDismissedQuestionIds] = useState<ReadonlySet<string>>(
     () => new Set(),
@@ -179,7 +199,11 @@ export function Shell({
 
   const sessionId = backend.activeSessionId;
   const totalSessionCount = useMemo(
-    () => allBackendsList.reduce((sum, b) => sum + Object.keys(b.sessions).length, 0),
+    () =>
+      allBackendsList.reduce(
+        (sum, b) => sum + Object.keys(b.sessions).length + Object.keys(b.localDraftSessions).length,
+        0,
+      ),
     [allBackendsList],
   );
   const hasMultipleSessions = totalSessionCount > 1 || hasMultipleBackends;
@@ -226,20 +250,30 @@ export function Shell({
     }
   }, [allBackendsList, backendFilter]);
 
+  const backendsForOrdering = useMemo(
+    () =>
+      allBackendsList.map((b) => ({
+        ...b,
+        sessions: mergeSessionsWithLocalDrafts(b.sessions, b.localDraftSessions),
+      })),
+    [allBackendsList],
+  );
+
   const orderedSessions = useMemo(
-    () => orderMultiBackendSessions(allBackendsList, backendFilter),
-    [allBackendsList, backendFilter],
+    () => orderMultiBackendSessions(backendsForOrdering, backendFilter),
+    [backendsForOrdering, backendFilter],
   );
 
   const unfilteredOrderedSessions = useMemo(
-    () => (backendFilter === null ? orderedSessions : orderMultiBackendSessions(allBackendsList)),
-    [allBackendsList, backendFilter, orderedSessions],
+    () =>
+      backendFilter === null ? orderedSessions : orderMultiBackendSessions(backendsForOrdering),
+    [backendsForOrdering, backendFilter, orderedSessions],
   );
 
   const metadataVisibility = useMemo(() => {
-    const allSessions = allBackendsList.flatMap((b) => Object.values(b.sessions));
+    const allSessions = backendsForOrdering.flatMap((b) => Object.values(b.sessions));
     return computeSessionMetadataVisibility(allSessions);
-  }, [allBackendsList]);
+  }, [backendsForOrdering]);
 
   const backendFilterOptions = useMemo(
     () =>
@@ -265,14 +299,35 @@ export function Shell({
     return { attention, unread };
   }, [allBackendsList, backend.backendId, sessionId]);
 
+  const cleanupEmptyLocalDraft = useCallback((targetBackendId: string, targetSessionId: string) => {
+    if (!isLocalDraftSessionId(targetSessionId)) return;
+    const store = useAppStore.getState();
+    const targetBackend = store.backends[targetBackendId];
+    if (!targetBackend || !(targetSessionId in targetBackend.localDraftSessions)) return;
+    const hasText = (targetBackend.composerDrafts[targetSessionId]?.trim().length ?? 0) > 0;
+    const hasAttachments = (targetBackend.composerAttachments[targetSessionId]?.length ?? 0) > 0;
+    if (!hasText && !hasAttachments) {
+      store.removeLocalDraftSession(targetBackendId, targetSessionId);
+    }
+  }, []);
+
   const handleSelectSession = useCallback(
     (nextSessionId: string, targetBackendId?: string) => {
       const resolvedBackendId = targetBackendId ?? backend.backendId;
       const store = useAppStore.getState();
+      if (resolvedBackendId !== backend.backendId || nextSessionId !== sessionId) {
+        cleanupEmptyLocalDraft(backend.backendId, sessionId);
+      }
       store.setActiveBackend(resolvedBackendId, nextSessionId);
       const updated = useAppStore.getState().backends[resolvedBackendId];
       if (updated) {
         void savePersistedBackend(toPersistedBackendRecord(updated));
+      }
+      if (isLocalDraftSessionId(nextSessionId)) {
+        const rootRoute: AppRoute = { kind: "root" };
+        navigateAppRoute(rootRoute, "replace");
+        useAppStore.getState().setRoute(rootRoute);
+        return;
       }
       const nextRoute: AppRoute =
         updated && !updated.isHome
@@ -281,7 +336,7 @@ export function Shell({
       navigateAppRoute(nextRoute, "push");
       useAppStore.getState().setRoute(nextRoute);
     },
-    [backend.backendId],
+    [backend.backendId, cleanupEmptyLocalDraft, sessionId],
   );
 
   const handleTogglePin = useCallback(
@@ -348,7 +403,11 @@ export function Shell({
     sessionId,
   ]);
 
-  const activeSession = backend.sessions[sessionId];
+  const activeLocalDraft = backend.localDraftSessions[sessionId];
+  const isLocalDraftActive = Boolean(activeLocalDraft);
+  const activeSession =
+    backend.sessions[sessionId] ??
+    (activeLocalDraft ? localDraftToSessionSummary(activeLocalDraft) : undefined);
   const activeThread = backend.threads[sessionId];
   const headerTitle = activeSession?.title || backend.displayName;
   const unreadCount = activeSession?.archived ? 0 : (activeSession?.unread_count ?? 0);
@@ -370,6 +429,9 @@ export function Shell({
     (target: SessionSummary, targetBackendId?: string) => {
       const owner =
         (targetBackendId ? useAppStore.getState().backends[targetBackendId] : undefined) ?? backend;
+      if (isLocalDraftSessionId(target.id)) {
+        return owner.scopes.includes("send");
+      }
       return (
         owner.scopes.includes("send") &&
         resolveSessionCapabilities(owner.capabilities, owner.defaultBusyMode, target).renameSession
@@ -384,6 +446,21 @@ export function Shell({
       return (
         owner.scopes.includes("send") &&
         resolveSessionCapabilities(owner.capabilities, owner.defaultBusyMode, target).archiveSession
+      );
+    },
+    [backend],
+  );
+  const canDeleteSessionFor = useCallback(
+    (target: SessionSummary, targetBackendId?: string) => {
+      const owner =
+        (targetBackendId ? useAppStore.getState().backends[targetBackendId] : undefined) ?? backend;
+      if (isLocalDraftSessionId(target.id)) {
+        return true;
+      }
+      return (
+        owner.scopes.includes("read") &&
+        owner.scopes.includes("send") &&
+        resolveSessionCapabilities(owner.capabilities, owner.defaultBusyMode, target).deleteSession
       );
     },
     [backend],
@@ -843,9 +920,11 @@ export function Shell({
   }, []);
 
   const handleCloseSettings = useCallback(() => {
-    const nextRoute: AppRoute = backend.isHome
-      ? { kind: "session", sessionId }
-      : { kind: "session", backendId: backend.backendId, sessionId };
+    const nextRoute: AppRoute = isLocalDraftSessionId(sessionId)
+      ? { kind: "root" }
+      : backend.isHome
+        ? { kind: "session", sessionId }
+        : { kind: "session", backendId: backend.backendId, sessionId };
     navigateAppRoute(nextRoute, settingsPushedInAppRef.current ? "push" : "replace");
     settingsPushedInAppRef.current = false;
     useAppStore.getState().setRoute(nextRoute);
@@ -865,9 +944,48 @@ export function Shell({
     [backend.backendId],
   );
 
+  const openLocalDraftSession = useCallback(
+    (request?: Omit<CreateSessionRequest, "idempotency_key" | "initial_message">) => {
+      const spec = createSessionSpec.spec;
+      const agent =
+        request?.agent_id && spec?.agents
+          ? spec.agents.find((a) => a.id === request.agent_id)
+          : undefined;
+      const contextOption =
+        request?.context_id && spec?.contexts
+          ? spec.contexts.find((c) => c.id === request.context_id)
+          : undefined;
+      const title =
+        typeof request?.title === "string" && request.title.trim().length > 0
+          ? request.title.trim()
+          : DEFAULT_LOCAL_DRAFT_TITLE;
+      const draft: LocalDraftSession = {
+        id: `draft:${generateUuidV7()}`,
+        title,
+        createdAt: new Date().toISOString(),
+        createRequest: { ...(request ?? {}) },
+        ...(agent ? { agent } : {}),
+        ...(contextOption?.entries ? { context: contextOption.entries } : {}),
+      };
+      useAppStore.getState().addLocalDraftSession(backend.backendId, draft);
+      setNewSessionOpen(false);
+      handleSelectSession(draft.id, backend.backendId);
+      useAppStore.getState().announce(`Started new session ${draft.title}`);
+      requestAnimationFrame(() => focusComposerAtEnd());
+    },
+    [backend.backendId, createSessionSpec.spec, handleSelectSession],
+  );
+
   const handleSubmitNewSession = useCallback(
     async (request: CreateSessionRequest) => {
       if (creatingSession || backend.connectionState === "unreachable") return;
+      // When there is no initial message, keep the session client-local until the first send
+      // so closing or navigating away without a composer draft leaves no empty server session.
+      if (!request.initial_message || request.initial_message.trim().length === 0) {
+        const { idempotency_key: _key, initial_message: _msg, ...rest } = request;
+        openLocalDraftSession(rest);
+        return;
+      }
       setCreatingSession(true);
       setCreateSessionError(null);
       try {
@@ -905,29 +1023,81 @@ export function Shell({
       newSessionOpen,
       noticeManager,
       onUnauthorized,
+      openLocalDraftSession,
     ],
   );
+
+  const handleEnsureSession = useCallback(async (): Promise<string | null> => {
+    const store = useAppStore.getState();
+    const currentBackend = store.backends[backend.backendId];
+    const draft = currentBackend?.localDraftSessions[sessionId];
+    if (!currentBackend || !draft) return null;
+    if (currentBackend.connectionState === "unreachable") {
+      store.setComposerError(backend.backendId, sessionId, "Offline — reconnect to start session");
+      return null;
+    }
+    try {
+      const { createSession } = await import("../lib/session-actions");
+      const res = await createSession(currentBackend.origin, {
+        idempotency_key: generateUuidV7(),
+        ...draft.createRequest,
+      });
+      applySessionSummary(res.session, backend.backendId);
+      useAppStore.getState().removeLocalDraftSession(backend.backendId, draft.id);
+      handleSelectSession(res.session.id, backend.backendId);
+      return res.session.id;
+    } catch (err) {
+      if (err instanceof UspApiError && err.status === 401) {
+        onUnauthorized?.(backend.backendId);
+        return null;
+      }
+      const message = err instanceof Error ? err.message : "Could not create session";
+      useAppStore.getState().setComposerError(backend.backendId, sessionId, message);
+      return null;
+    }
+  }, [applySessionSummary, backend.backendId, handleSelectSession, onUnauthorized, sessionId]);
 
   const handleStartNewSession = useCallback(() => {
     if (!canCreateSession || creatingSession || backend.connectionState === "unreachable") return;
     if (!createSessionSpec.hasFormFields) {
-      void handleSubmitNewSession({ idempotency_key: generateUuidV7() });
+      // Reuse the current empty local draft instead of stacking multiple empty drafts.
+      if (isLocalDraftSessionId(sessionId) && sessionId in backend.localDraftSessions) {
+        const hasText = (backend.composerDrafts[sessionId]?.trim().length ?? 0) > 0;
+        const hasAttachments = (backend.composerAttachments[sessionId]?.length ?? 0) > 0;
+        if (!hasText && !hasAttachments) {
+          requestAnimationFrame(() => focusComposerAtEnd());
+          return;
+        }
+      }
+      openLocalDraftSession();
       return;
     }
     setCreateSessionError(null);
     setNewSessionOpen(true);
   }, [
+    backend.composerAttachments,
+    backend.composerDrafts,
     backend.connectionState,
+    backend.localDraftSessions,
     canCreateSession,
     createSessionSpec.hasFormFields,
     creatingSession,
-    handleSubmitNewSession,
+    openLocalDraftSession,
+    sessionId,
   ]);
 
   const handleRenameSession = useCallback(
     async (targetSessionId: string, nextTitle: string | null, targetBackendId?: string) => {
       const owner =
         (targetBackendId ? useAppStore.getState().backends[targetBackendId] : undefined) ?? backend;
+      if (isLocalDraftSessionId(targetSessionId)) {
+        const resolvedTitle = nextTitle ?? DEFAULT_LOCAL_DRAFT_TITLE;
+        useAppStore
+          .getState()
+          .renameLocalDraftSession(owner.backendId, targetSessionId, resolvedTitle);
+        useAppStore.getState().announce(`Renamed session to ${resolvedTitle}`);
+        return;
+      }
       try {
         const { renameSession } = await import("../lib/session-actions");
         const res = await renameSession(owner.origin, targetSessionId, nextTitle);
@@ -976,10 +1146,121 @@ export function Shell({
     [applySessionSummary, backend, noticeManager, onUnauthorized],
   );
 
+  const selectFallbackSessionAfterRemoval = useCallback(
+    (ownerBackendId: string, removedSessionId: string) => {
+      if (ownerBackendId !== backend.backendId || removedSessionId !== sessionId) return;
+      const latest = useAppStore.getState().backends[ownerBackendId];
+      const allSessions = Object.values(latest?.sessions ?? {});
+      const next =
+        allSessions.find((s) => s.default && !s.archived && s.id !== removedSessionId) ??
+        allSessions.find((s) => !s.archived && s.id !== removedSessionId) ??
+        allSessions.find((s) => s.id !== removedSessionId);
+      if (next) {
+        handleSelectSession(next.id, ownerBackendId);
+      }
+    },
+    [backend.backendId, handleSelectSession, sessionId],
+  );
+
+  const performDeleteSession = useCallback(
+    async (targetSessionId: string, targetBackendId?: string) => {
+      const owner =
+        (targetBackendId ? useAppStore.getState().backends[targetBackendId] : undefined) ?? backend;
+      if (isLocalDraftSessionId(targetSessionId)) {
+        useAppStore.getState().removeLocalDraftSession(owner.backendId, targetSessionId);
+        useAppStore.getState().announce("Discarded draft session");
+        selectFallbackSessionAfterRemoval(owner.backendId, targetSessionId);
+        return;
+      }
+      const title = owner.sessions[targetSessionId]?.title || targetSessionId;
+      try {
+        const { deleteSession } = await import("../lib/session-actions");
+        await deleteSession(owner.origin, targetSessionId);
+        useAppStore.getState().applyStreamEvent(owner.backendId, {
+          stream: "backend",
+          event: {
+            known: true,
+            event: "session.deleted",
+            data: { session_id: targetSessionId },
+          },
+        });
+        const updated = useAppStore.getState().backends[owner.backendId];
+        if (updated) {
+          void savePersistedBackend(toPersistedBackendRecord(updated));
+        }
+        useAppStore.getState().announce(`Deleted session ${title}`);
+        selectFallbackSessionAfterRemoval(owner.backendId, targetSessionId);
+      } catch (err) {
+        if (err instanceof UspApiError && err.status === 401) {
+          onUnauthorized?.(owner.backendId);
+          return;
+        }
+        noticeManager.push({
+          id: `delete-error:${targetSessionId}`,
+          message: err instanceof Error ? err.message : "Could not delete session",
+        });
+      }
+    },
+    [backend, noticeManager, onUnauthorized, selectFallbackSessionAfterRemoval],
+  );
+
+  const handleDeleteSession = useCallback(
+    async (targetSessionId: string, targetBackendId?: string) => {
+      const owner =
+        (targetBackendId ? useAppStore.getState().backends[targetBackendId] : undefined) ?? backend;
+      if (isLocalDraftSessionId(targetSessionId)) {
+        await performDeleteSession(targetSessionId, owner.backendId);
+        return;
+      }
+      const target = owner.sessions[targetSessionId];
+      // Empty sessions (0 durable events) delete immediately with no confirmation friction.
+      if (!target || target.last_seq === 0) {
+        await performDeleteSession(targetSessionId, owner.backendId);
+        return;
+      }
+      setPendingDeleteSession({
+        backendId: owner.backendId,
+        sessionId: targetSessionId,
+        title: target.title || targetSessionId,
+      });
+    },
+    [backend, performDeleteSession],
+  );
+
+  const handleConfirmDeleteSession = useCallback(async () => {
+    if (!pendingDeleteSession || deletingSession) return;
+    setDeletingSession(true);
+    try {
+      await performDeleteSession(pendingDeleteSession.sessionId, pendingDeleteSession.backendId);
+      setPendingDeleteSession(null);
+    } finally {
+      setDeletingSession(false);
+    }
+  }, [deletingSession, pendingDeleteSession, performDeleteSession]);
+
   const handleArchiveSession = useCallback(
     async (targetSessionId: string, targetBackendId?: string) => {
       const owner =
         (targetBackendId ? useAppStore.getState().backends[targetBackendId] : undefined) ?? backend;
+      if (isLocalDraftSessionId(targetSessionId)) {
+        await performDeleteSession(targetSessionId, owner.backendId);
+        return;
+      }
+      // An empty session with no composer draft isn't worth archiving — delete it if supported.
+      const target = owner.sessions[targetSessionId];
+      const hasDraft =
+        (owner.composerDrafts[targetSessionId]?.trim().length ?? 0) > 0 ||
+        (owner.composerAttachments[targetSessionId]?.length ?? 0) > 0;
+      if (
+        target &&
+        target.last_seq === 0 &&
+        !target.default &&
+        !hasDraft &&
+        canDeleteSessionFor(target, owner.backendId)
+      ) {
+        await performDeleteSession(targetSessionId, owner.backendId);
+        return;
+      }
       try {
         const { archiveSession } = await import("../lib/session-actions");
         const res = await archiveSession(owner.origin, targetSessionId);
@@ -995,17 +1276,7 @@ export function Shell({
             },
           },
         });
-        if (owner.backendId === backend.backendId && targetSessionId === sessionId) {
-          const allSessions = Object.values(
-            useAppStore.getState().backends[owner.backendId]?.sessions ?? {},
-          );
-          const next =
-            allSessions.find((s) => s.default && !s.archived) ??
-            allSessions.find((s) => !s.archived && s.id !== targetSessionId);
-          if (next) {
-            handleSelectSession(next.id, owner.backendId);
-          }
-        }
+        selectFallbackSessionAfterRemoval(owner.backendId, targetSessionId);
       } catch (err) {
         if (err instanceof UspApiError && err.status === 401) {
           onUnauthorized?.(owner.backendId);
@@ -1020,11 +1291,12 @@ export function Shell({
     [
       applySessionSummary,
       backend,
+      canDeleteSessionFor,
       handleRestoreSession,
-      handleSelectSession,
       noticeManager,
       onUnauthorized,
-      sessionId,
+      performDeleteSession,
+      selectFallbackSessionAfterRemoval,
     ],
   );
 
@@ -1036,6 +1308,7 @@ export function Shell({
   useEffect(() => {
     if (
       !activeSessionCaps.sessionOptions ||
+      isLocalDraftSessionId(sessionId) ||
       activeThread?.options !== undefined ||
       backend.connectionState === "unreachable"
     ) {
@@ -1162,9 +1435,11 @@ export function Shell({
     onTogglePin: handleTogglePin,
     canRenameSession: canRenameSessionFor,
     canArchiveSession: canArchiveSessionFor,
+    canDeleteSession: canDeleteSessionFor,
     onRenameSession: handleRenameSession,
     onArchiveSession: handleArchiveSession,
     onRestoreSession: handleRestoreSession,
+    onDeleteSession: handleDeleteSession,
     onOpenPalette: () => {
       setDrawerOpen(false);
       setPaletteOpen(true);
@@ -1325,23 +1600,31 @@ export function Shell({
         {/* Region 1: Thread (fills viewport above dock & composer; empty thread carries no copy) */}
         <div className="relative flex min-h-0 flex-1 flex-col">
           {/* Floating connection pill anchored beneath header (`docs/design.md` §7) */}
-          <ConnectionBanner
-            key={backend.backendId}
-            open={backend.connectionState === "unreachable"}
-            displayName={backend.displayName}
-            retrying={backend.connectionRetrying === true}
-            onRetry={() => onRetryConnection(backend.backendId)}
-          />
-          <EdgeNoticeToast
-            notices={notices}
-            offsetForJumpPill={jumpToLatest !== null}
-            onHoverChange={(id, hovered) => noticeManager.setHovered(id, hovered)}
-            onFocusChange={(id, focused) => noticeManager.setFocused(id, focused)}
-            onTriggerAction={(id) => {
-              noticeManager.triggerAction(id);
-            }}
-            onDismiss={(id) => noticeManager.dismiss(id)}
-          />
+          {backend.connectionState === "unreachable" ? (
+            <Suspense fallback={null}>
+              <ConnectionBanner
+                key={backend.backendId}
+                open
+                displayName={backend.displayName}
+                retrying={backend.connectionRetrying === true}
+                onRetry={() => onRetryConnection(backend.backendId)}
+              />
+            </Suspense>
+          ) : null}
+          {notices.length > 0 ? (
+            <Suspense fallback={null}>
+              <EdgeNoticeToast
+                notices={notices}
+                offsetForJumpPill={jumpToLatest !== null}
+                onHoverChange={(id, hovered) => noticeManager.setHovered(id, hovered)}
+                onFocusChange={(id, focused) => noticeManager.setFocused(id, focused)}
+                onTriggerAction={(id) => {
+                  noticeManager.triggerAction(id);
+                }}
+                onDismiss={(id) => noticeManager.dismiss(id)}
+              />
+            </Suspense>
+          ) : null}
           <main
             ref={scrollContainerRef}
             data-region="thread"
@@ -1448,16 +1731,28 @@ export function Shell({
               <span className="truncate text-sm text-[var(--text-secondary)]">
                 Archived session
               </span>
-              {canArchiveSessionFor(activeSession) ? (
-                <button
-                  type="button"
-                  data-testid="archived-session-restore-button"
-                  onClick={() => void handleRestoreSession(activeSession.id)}
-                  className="touch-target state-transition shrink-0 rounded-xl bg-[var(--accent)] px-4 text-sm font-semibold text-white hover:opacity-90"
-                >
-                  Restore
-                </button>
-              ) : null}
+              <div className="flex shrink-0 items-center gap-2">
+                {canDeleteSessionFor(activeSession) && !activeSession.default ? (
+                  <button
+                    type="button"
+                    data-testid="archived-session-delete-button"
+                    onClick={() => void handleDeleteSession(activeSession.id)}
+                    className="touch-target state-transition shrink-0 rounded-xl border border-[var(--border-subtle)] px-3.5 text-sm font-medium text-[var(--danger)] hover:bg-[var(--surface-subtle)]"
+                  >
+                    Delete
+                  </button>
+                ) : null}
+                {canArchiveSessionFor(activeSession) ? (
+                  <button
+                    type="button"
+                    data-testid="archived-session-restore-button"
+                    onClick={() => void handleRestoreSession(activeSession.id)}
+                    className="touch-target state-transition shrink-0 rounded-xl bg-[var(--accent)] px-4 text-sm font-semibold text-white hover:opacity-90"
+                  >
+                    Restore
+                  </button>
+                ) : null}
+              </div>
             </div>
           </footer>
         ) : (
@@ -1482,6 +1777,7 @@ export function Shell({
             onDismissReplyTarget={handleDismissReplyTarget}
             onMessageSent={handleMessageSent}
             onReplySent={handleReplySent}
+            onEnsureSession={isLocalDraftActive ? handleEnsureSession : undefined}
             onUnauthorized={onUnauthorized}
           />
         )}
@@ -1599,6 +1895,18 @@ export function Shell({
               setNewSessionOpen(false);
               setCreateSessionError(null);
             }}
+          />
+        </Suspense>
+      ) : null}
+
+      {pendingDeleteSession ? (
+        <Suspense fallback={null}>
+          <DeleteSessionDialog
+            open
+            title={pendingDeleteSession.title}
+            busy={deletingSession}
+            onConfirm={() => void handleConfirmDeleteSession()}
+            onCancel={() => setPendingDeleteSession(null)}
           />
         </Suspense>
       ) : null}

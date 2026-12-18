@@ -316,6 +316,12 @@ export type SessionSnapshotEvent = z.infer<typeof SessionSnapshotEventSchema>;
 export const SessionUpdatedEventSchema = SessionSummarySchema;
 export type SessionUpdatedEvent = z.infer<typeof SessionUpdatedEventSchema>;
 
+/** Non-durable session deletion notice (carries no durable `seq`). */
+export const SessionDeletedEventSchema = z.looseObject({
+  session_id: NonEmptyStringSchema,
+});
+export type SessionDeletedEvent = z.infer<typeof SessionDeletedEventSchema>;
+
 /** Initial snapshot event on the backend stream (`GET /usp/v1/events`). */
 export const SessionsSnapshotEventSchema = z.looseObject({
   sessions: z.array(SessionSummarySchema),
@@ -360,6 +366,7 @@ export type ReplayCompleteEvent = z.infer<typeof ReplayCompleteEventSchema>;
 export const LIVE_AND_CONTROL_EVENT_SCHEMAS = {
   "session.snapshot": SessionSnapshotEventSchema,
   "session.updated": SessionUpdatedEventSchema,
+  "session.deleted": SessionDeletedEventSchema,
   "sessions.snapshot": SessionsSnapshotEventSchema,
   "session.options.updated": SessionOptionsUpdatedEventSchema,
   "plan.updated": SessionPlanSchema,
@@ -390,6 +397,7 @@ export const SESSION_STREAM_EVENT_SCHEMAS = {
   ...DURABLE_EVENT_SCHEMAS,
   "session.snapshot": SessionSnapshotEventSchema,
   "session.updated": SessionUpdatedEventSchema,
+  "session.deleted": SessionDeletedEventSchema,
   "session.options.updated": SessionOptionsUpdatedEventSchema,
   "plan.updated": SessionPlanSchema,
   "plan.removed": PlanRemovedEventSchema,
@@ -437,6 +445,7 @@ const optionalDurableFields = {
 export const BACKEND_STREAM_EVENT_SCHEMAS = {
   "sessions.snapshot": SessionsSnapshotEventSchema,
   "session.updated": SessionUpdatedEventSchema,
+  "session.deleted": SessionDeletedEventSchema,
   "approval.requested": z.extend(ApprovalRequestSchema, optionalDurableFields),
   "approval.resolved": z.extend(ApprovalResolvedPayloadSchema, optionalDurableFields),
   "question.requested": z.extend(QuestionRequestSchema, optionalDurableFields),

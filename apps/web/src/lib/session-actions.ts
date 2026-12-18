@@ -370,6 +370,33 @@ export async function restoreSession(
   return parsed.data;
 }
 
+export async function deleteSession(
+  origin: string,
+  sessionId: string,
+  fetchFn: FetchLike = fetch,
+  auth?: UspAuth,
+): Promise<void> {
+  const url = buildHomeEndpoint(origin, `/sessions/${encodeURIComponent(sessionId)}`);
+  const { credentials, headers } = buildAuthRequestInit(resolveRequestAuth(origin, auth), {
+    Accept: "application/json",
+  });
+  const response = await fetchFn(url, {
+    method: "DELETE",
+    credentials,
+    headers,
+  });
+
+  if (!response.ok) {
+    const problem = await readProblem(response);
+    throw new UspApiError(
+      response.status,
+      problem?.code ?? "delete_session_failed",
+      problem?.detail ?? problem?.title ?? `Delete session failed (HTTP ${response.status})`,
+      problem,
+    );
+  }
+}
+
 async function postSearchRequest(
   origin: string,
   path: string,

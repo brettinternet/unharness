@@ -64,17 +64,20 @@ Mobile                               Desktop (>1 session + artifact open)
   is connected, and a compact backend filter bar sits at the top of the session list. When the
   backend advertises `create_session`, a **New Session** control appears in the
   drawer/sidebar header and in `Cmd+K` (disabled while unreachable): backends declaring creation
-  fields open a creation sheet with only those fields, while backends needing none create the
-  session at once and focus the composer. Session rows expose an action menu (context menu on
+  fields open a creation sheet with only those fields, while backends needing none open a local
+  draft session immediately and focus the composer. New sessions without an initial message stay
+  client-local until the first message is sent: navigating away, closing, or archiving an empty
+  new session discards it cleanly, while a new session with a composer draft persists locally until
+  sent or discarded. Session rows expose an action menu (context menu on
   desktop, long-press on touch, or the row's keyboard-focusable `⋯` trigger, which stays collapsed
   until hover or focus on desktop so titles use the full row width) for client-local Pin/Unpin, plus
-  in-place rename and archive with an Undo notice when `rename_session` or `archive_session` is
-  advertised, and tapping the active session title in the header also renames it in place (clearing
-  a custom title or choosing **Reset title** in the session menu restores the backend's derived
-  title); archived
-  sessions move into a folded `Archived` group at the end of the list, stay reachable via `Cmd+K`
-  and deep links as read-only threads with a one-tap Restore bar, and never count toward unread or
-  Needs You badges. `Cmd+K` opens the command palette in both single-session and multi-session modes
+  in-place rename, archive with an Undo notice, and destructive delete (immediate for empty
+  sessions, confirmed for non-empty sessions) when `rename_session`, `archive_session`, or
+  `delete_session` is advertised, and tapping the active session title in the header also renames it
+  in place (clearing a custom title or choosing **Reset title** in the session menu restores the
+  backend's derived title); archived sessions move into a folded `Archived` group at the end of the
+  list, stay reachable via `Cmd+K` and deep links as read-only threads with a one-tap Restore (and
+  optional Delete) bar, and never count toward unread or Needs You badges. `Cmd+K` opens the command palette in both single-session and multi-session modes
   (switching sessions, including archived ones, starting a New Session when supported, and jumping
   to Session artifacts & links, Search thread, or Settings); on touch devices it opens without
   auto-focusing the search input so recent sessions and quick actions remain visible above the fold

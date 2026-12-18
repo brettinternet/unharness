@@ -511,6 +511,77 @@
             }
           }
         }
+      },
+      "delete": {
+        "operationId": "deleteSession",
+        "summary": "Permanently delete a session, stopping active runs and withdrawing pending attention (requires delete_session capability and read + send scopes)",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Opaque session identifier",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Session deleted"
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden (missing required scope)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Session not found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Cannot delete the default session",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "delete_session capability unsupported",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/sessions/{id}/archive": {
@@ -1208,6 +1279,21 @@
                       ],
                       "properties": {
                         "event": {
+                          "const": "session.deleted"
+                        },
+                        "data": {
+                          "$ref": "#/components/schemas/SessionDeletedEvent"
+                        }
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "required": [
+                        "event",
+                        "data"
+                      ],
+                      "properties": {
+                        "event": {
                           "const": "session.updated"
                         },
                         "data": {
@@ -1666,6 +1752,21 @@
                         },
                         "data": {
                           "$ref": "#/components/schemas/RunWaitUpdatedEvent"
+                        }
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "required": [
+                        "event",
+                        "data"
+                      ],
+                      "properties": {
+                        "event": {
+                          "const": "session.deleted"
+                        },
+                        "data": {
+                          "$ref": "#/components/schemas/SessionDeletedEvent"
                         }
                       }
                     },
@@ -3610,6 +3711,9 @@
           "archive_session": {
             "type": "boolean"
           },
+          "delete_session": {
+            "type": "boolean"
+          },
           "session_options": {
             "type": "boolean"
           },
@@ -4088,6 +4192,9 @@
             "type": "boolean"
           },
           "archive_session": {
+            "type": "boolean"
+          },
+          "delete_session": {
             "type": "boolean"
           }
         },
@@ -5015,6 +5122,9 @@
               "archive_session": {
                 "type": "boolean"
               },
+              "delete_session": {
+                "type": "boolean"
+              },
               "session_options": {
                 "type": "boolean"
               },
@@ -5880,6 +5990,9 @@
               },
               "archive_session": {
                 "type": "boolean"
+              },
+              "delete_session": {
+                "type": "boolean"
               }
             },
             "additionalProperties": {}
@@ -6190,6 +6303,9 @@
                       "type": "boolean"
                     },
                     "archive_session": {
+                      "type": "boolean"
+                    },
+                    "delete_session": {
                       "type": "boolean"
                     }
                   },
@@ -6553,6 +6669,9 @@
                   },
                   "archive_session": {
                     "type": "boolean"
+                  },
+                  "delete_session": {
+                    "type": "boolean"
                   }
                 },
                 "additionalProperties": {}
@@ -6889,6 +7008,9 @@
                   },
                   "archive_session": {
                     "type": "boolean"
+                  },
+                  "delete_session": {
+                    "type": "boolean"
                   }
                 },
                 "additionalProperties": {}
@@ -7203,6 +7325,9 @@
                     "type": "boolean"
                   },
                   "archive_session": {
+                    "type": "boolean"
+                  },
+                  "delete_session": {
                     "type": "boolean"
                   }
                 },
@@ -14193,6 +14318,19 @@
         ],
         "additionalProperties": {}
       },
+      "SessionDeletedEvent": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "session_id"
+        ],
+        "additionalProperties": {}
+      },
       "SessionOptionsUpdatedEvent": {
         "type": "object",
         "properties": {
@@ -14478,6 +14616,9 @@
                     "type": "boolean"
                   },
                   "archive_session": {
+                    "type": "boolean"
+                  },
+                  "delete_session": {
                     "type": "boolean"
                   }
                 },
@@ -16463,6 +16604,9 @@
               },
               "archive_session": {
                 "type": "boolean"
+              },
+              "delete_session": {
+                "type": "boolean"
               }
             },
             "additionalProperties": {}
@@ -16773,6 +16917,9 @@
                       "type": "boolean"
                     },
                     "archive_session": {
+                      "type": "boolean"
+                    },
+                    "delete_session": {
                       "type": "boolean"
                     }
                   },

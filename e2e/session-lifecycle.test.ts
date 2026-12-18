@@ -501,10 +501,19 @@ describe("E2E: session lifecycle, multi-agent metadata/overrides, keyboard-only,
             () => document.querySelector("header h1")?.textContent === "Keyboard Session",
             { timeout: 5000 },
           );
-          // Wait for post-create composer autofocus to settle before keyboard-navigating the sidebar
+          // Wait for post-create composer autofocus to settle, then send a message to materialize the session
           await page.waitForFunction(() => document.activeElement?.id === "composer-input", {
             timeout: 5000,
           });
+          await page.keyboard.type("Keyboard turn");
+          await page.keyboard.press("Enter");
+          await page.waitForFunction(
+            () =>
+              document
+                .querySelector('[data-testid="thread-items"]')
+                ?.textContent?.includes("Keyboard turn"),
+            { timeout: 5000 },
+          );
 
           // Focus row action button and rename using keyboard only
           const row = sidebar
@@ -580,6 +589,7 @@ describe("E2E: session lifecycle, multi-agent metadata/overrides, keyboard-only,
               create_session: false,
               rename_session: false,
               archive_session: false,
+              delete_session: false,
             },
           },
         },
@@ -612,6 +622,9 @@ describe("E2E: session lifecycle, multi-agent metadata/overrides, keyboard-only,
           await expect(
             rowMenu.locator('[data-testid="session-action-restore"]').count(),
           ).resolves.toBe(0);
+          await expect(
+            rowMenu.locator('[data-testid="session-action-delete"]').count(),
+          ).resolves.toBe(0);
           await page.keyboard.press("Escape");
 
           // Cmd+K also omits New session
@@ -625,5 +638,104 @@ describe("E2E: session lifecycle, multi-agent metadata/overrides, keyboard-only,
       );
     },
     { timeout: 15000 },
+  );
+
+  test(
+    "lazy draft sessions: empty disappears on navigate/reload, drafted persists until send, and delete_session removes active & archived sessions",
+    async () => {
+      await withScenario(
+        browser,
+        {
+          viewport: { width: 1120, height: 740 },
+          serverOptions: { stepDelayMs: 15 },
+        },
+        async ({ page }) => {
+          await page.locator('[data-testid="nav-drawer-button"]').click();
+          const sidebar = page.locator('[data-region="session-sidebar"]');
+          await sidebar.waitFor({ state: "visible", timeout: 5000 });
+
+          // 1. Start a new session, leave composer empty, navigate back to main -> draft disappears
+          await sidebar.locator('[data-testid="new-session-button"]').click();
+          await expect(sidebar.locator('[data-testid="session-row"]').count()).resolves.toBe(2);
+          await sidebar
+            .locator('[data-testid="session-row"][data-session-id="main"] button')
+            .first()
+            .click();
+          await expect(sidebar.locator('[data-testid="session-row"]').count()).resolves.toBe(1);
+
+          // 2. Start a new session, type a composer draft, navigate away & reload -> draft is kept
+          await sidebar.locator('[data-testid="new-session-button"]').click();
+          const composer = page.locator("#composer-input");
+          await composer.fill("Keep this unsent prompt");
+          await sidebar
+            .locator('[data-testid="session-row"][data-session-id="main"] button')
+            .first()
+            .click();
+          await expect(sidebar.locator('[data-testid="session-row"]').count()).resolves.toBe(2);
+
+          await page.reload({ waitUntil: "domcontentloaded" });
+          await sidebar.waitFor({ state: "visible", timeout: 5000 });
+          await expect(sidebar.locator('[data-testid="session-row"]').count()).resolves.toBe(2);
+
+          // Return to the drafted session, verify draft text survived, and send -> materializes on server
+          const draftRow = sidebar
+            .locator('[data-testid="session-row"]')
+            .filter({ hasText: "New Session" })
+            .first();
+          await draftRow.locator("button").first().click();
+          expect(await composer.inputValue()).toBe("Keep this unsent prompt");
+          await composer.press("Enter");
+          await page.waitForFunction(
+            () =>
+              document
+                .querySelector('[data-testid="thread-items"]')
+                ?.textContent?.includes("Keep this unsent prompt"),
+            { timeout: 5000 },
+          );
+          const materializedId = await sidebar
+            .locator('[data-testid="session-row"]')
+            .filter({ hasText: "New Session" })
+            .first()
+            .getAttribute("data-session-id");
+          expect(materializedId).toBeTruthy();
+          expect(materializedId?.startsWith("draft:")).toBe(false);
+
+          // 3. Deleting a non-empty session prompts confirmation; Cancel keeps it, Confirm deletes it
+          const savedRow = sidebar
+            .locator(`[data-testid="session-row"][data-session-id="${materializedId}"]`)
+            .first();
+          await savedRow.locator("button").first().click({ button: "right" });
+          await savedRow.locator('[data-testid="session-action-delete"]').click();
+          const dialog = page.locator('[data-testid="delete-session-dialog"]');
+          await dialog.waitFor({ state: "visible", timeout: 5000 });
+          await dialog.locator('[data-testid="delete-session-cancel"]').click();
+          await dialog.waitFor({ state: "detached", timeout: 5000 });
+          await expect(sidebar.locator('[data-testid="session-row"]').count()).resolves.toBe(2);
+
+          // Archive it, then delete from the Archived bar
+          await savedRow.locator("button").first().click({ button: "right" });
+          await savedRow.locator('[data-testid="session-action-archive"]').click();
+          const archivedToggle = sidebar.locator('[data-testid="archived-sessions-toggle"]');
+          await archivedToggle.waitFor({ state: "visible", timeout: 5000 });
+          await archivedToggle.click();
+          await sidebar
+            .locator('[data-session-group="archived"] [data-testid="session-row"] button')
+            .first()
+            .click();
+          await page.locator('[data-testid="archived-session-delete-button"]').click();
+          await dialog.waitFor({ state: "visible", timeout: 5000 });
+          await dialog.locator('[data-testid="delete-session-confirm"]').click();
+          await dialog.waitFor({ state: "detached", timeout: 5000 });
+
+          // Session is permanently gone (even after reload)
+          await archivedToggle.waitFor({ state: "detached", timeout: 5000 });
+          await expect(sidebar.locator('[data-testid="session-row"]').count()).resolves.toBe(1);
+          await page.reload({ waitUntil: "domcontentloaded" });
+          await sidebar.waitFor({ state: "visible", timeout: 5000 });
+          await expect(sidebar.locator('[data-testid="session-row"]').count()).resolves.toBe(1);
+        },
+      );
+    },
+    { timeout: 25000 },
   );
 });

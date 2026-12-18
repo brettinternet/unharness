@@ -94,6 +94,7 @@ export interface ComposerProps {
   onDismissReplyTarget?: () => void;
   onMessageSent?: () => void;
   onReplySent?: (questionId: string) => void;
+  onEnsureSession?: () => Promise<string | null>;
   onUnauthorized?: () => void;
 }
 
@@ -118,6 +119,7 @@ export function Composer({
   onDismissReplyTarget,
   onMessageSent,
   onReplySent,
+  onEnsureSession,
   onUnauthorized,
 }: ComposerProps) {
   const footerRef = useRef<HTMLElement | null>(null);
@@ -126,6 +128,7 @@ export function Composer({
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const optionsButtonRef = useRef<HTMLButtonElement | null>(null);
   const stopBusyRef = useRef(false);
+  const ensuringSessionRef = useRef(false);
 
   const [stopBusy, setStopBusy] = useState(false);
   const [paletteDismissed, setPaletteDismissed] = useState(false);
@@ -386,6 +389,47 @@ export function Composer({
       const protocolAttachments =
         outgoingAttachments.length > 0 ? toProtocolAttachments(outgoingAttachments) : undefined;
 
+      if (
+        !replyTarget &&
+        !(
+          liveVoiceActive &&
+          liveContextStagingEnabled &&
+          onStageLiveContext &&
+          !text.startsWith("/")
+        ) &&
+        onEnsureSession
+      ) {
+        if (ensuringSessionRef.current) return;
+        ensuringSessionRef.current = true;
+        setComposerError(backend.backendId, sessionId, null);
+        void onEnsureSession()
+          .then((targetSessionId) => {
+            if (!targetSessionId) return;
+            applyDraft("");
+            features.handleAfterSend(text, true);
+            if (includeAttachments && outgoingAttachments.length > 0) {
+              clearComposerAttachments(backend.backendId, sessionId);
+            }
+            void import("../lib/outbox").then(({ sendOrQueueMessage }) => {
+              sendOrQueueMessage({
+                backendId: backend.backendId,
+                origin: backend.origin,
+                sessionId: targetSessionId,
+                text,
+                attachments: protocolAttachments,
+                mode,
+                input: inputSource,
+                onUnauthorized,
+              });
+            });
+            onMessageSent?.();
+          })
+          .finally(() => {
+            ensuringSessionRef.current = false;
+          });
+        return;
+      }
+
       applyDraft("");
       features.handleAfterSend(text, true);
       if (includeAttachments && outgoingAttachments.length > 0) {
@@ -457,6 +501,7 @@ export function Composer({
       liveContextStagingEnabled,
       liveVoiceActive,
       onClearScreen,
+      onEnsureSession,
       onMessageSent,
       onReplySent,
       onStageLiveContext,

@@ -129,6 +129,7 @@ export const SessionCapabilitiesOverrideSchema = z.looseObject({
   plans: z.optional(z.boolean()),
   rename_session: z.optional(z.boolean()),
   archive_session: z.optional(z.boolean()),
+  delete_session: z.optional(z.boolean()),
 });
 export type SessionCapabilitiesOverride = z.infer<typeof SessionCapabilitiesOverrideSchema>;
 

@@ -27,6 +27,7 @@ export const CapabilitiesSchema = z.looseObject({
   create_session: z.optional(z.union([z.boolean(), CreateSessionCapabilitySchema])),
   rename_session: z.optional(z.boolean()),
   archive_session: z.optional(z.boolean()),
+  delete_session: z.optional(z.boolean()),
   session_options: z.optional(z.boolean()),
   plans: z.optional(z.boolean()),
   wait_status: z.optional(z.boolean()),

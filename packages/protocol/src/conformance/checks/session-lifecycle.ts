@@ -1,4 +1,4 @@
-import { HistoryResponseSchema } from "../../schemas/events";
+import { HistoryResponseSchema, SessionDeletedEventSchema } from "../../schemas/events";
 import {
   ArchiveSessionResponseSchema,
   CreateSessionResponseSchema,
@@ -582,6 +582,132 @@ export async function runSessionLifecycleChecks(ctx: ConformanceContext): Promis
       } finally {
         backendStream.close();
         sessionStream.close();
+      }
+    },
+  );
+
+  // 4. delete_session
+  await ctx.recordCheck(
+    "sessions.delete_session",
+    "DELETE /sessions/:id enforces read+send scopes, protects default session, broadcasts session.deleted, and removes history",
+    async () => {
+      if (ctx.info?.capabilities.delete_session !== true) {
+        throw new CheckSkipError("Backend does not advertise delete_session capability");
+      }
+
+      const listRes = await fetch(ctx.apiUrl("/sessions"), { headers: ctx.bearerHeaders() });
+      assert(listRes.status === 200, `GET /sessions returned HTTP ${listRes.status}`);
+      const list = ListSessionsResponseSchema.parse(await listRes.json());
+      const defaultSession = list.sessions.find((s) => s.default === true);
+
+      // Default session MUST NOT be deleted -> 409 invalid_request
+      if (defaultSession !== undefined) {
+        const deleteDefaultRes = await fetch(
+          ctx.apiUrl(`/sessions/${encodeURIComponent(defaultSession.id)}`),
+          {
+            method: "DELETE",
+            headers: ctx.bearerHeaders(),
+          },
+        );
+        await assertProblem(
+          deleteDefaultRes,
+          409,
+          "invalid_request",
+          "delete default session rejected",
+        );
+      }
+
+      // Create a fresh throwaway session if possible; otherwise reuse createdSessionId
+      let targetId = createdSessionId;
+      if (targetId === null && ctx.info?.capabilities.create_session) {
+        const createRes = await fetch(ctx.apiUrl("/sessions"), {
+          method: "POST",
+          headers: ctx.bearerHeaders({ "Content-Type": "application/json" }),
+          body: JSON.stringify({
+            idempotency_key: generateUuidV7(),
+            title: "Conformance Delete Target",
+          }),
+        });
+        assert(createRes.status === 201, `POST /sessions returned HTTP ${createRes.status}`);
+        targetId = CreateSessionResponseSchema.parse(await createRes.json()).session.id;
+      }
+      if (targetId === null) {
+        throw new CheckSkipError("No disposable non-default session available to delete");
+      }
+      const encoded = encodeURIComponent(targetId);
+
+      // Unauthenticated -> 401
+      const unauthDelete = await fetch(ctx.apiUrl(`/sessions/${encoded}`), {
+        method: "DELETE",
+      });
+      await assertProblem(
+        unauthDelete,
+        401,
+        "unauthorized",
+        "unauthenticated DELETE /sessions/:id",
+      );
+
+      // Read-only scope -> 403
+      if (ctx.readOnlyToken !== null) {
+        const readOnlyDelete = await fetch(ctx.apiUrl(`/sessions/${encoded}`), {
+          method: "DELETE",
+          headers: { Authorization: `Bearer ${ctx.readOnlyToken}` },
+        });
+        await assertProblem(readOnlyDelete, 403, "forbidden", "read-only DELETE /sessions/:id");
+      }
+
+      // Unknown session -> 404
+      const missingDelete = await fetch(ctx.apiUrl("/sessions/sess_conformance_unknown_9999"), {
+        method: "DELETE",
+        headers: ctx.bearerHeaders(),
+      });
+      await assertProblem(missingDelete, 404, "not_found", "delete unknown session");
+
+      const backendStream = await openCollectedStream(
+        ctx.apiUrl("/events"),
+        ctx.bearerHeaders(),
+        ctx.timeoutMs,
+      );
+      try {
+        await backendStream.waitFor(
+          (f) => f.event === "sessions.snapshot",
+          "delete backend sessions.snapshot",
+        );
+        const startCount = backendStream.frames.length;
+
+        const deleteRes = await fetch(ctx.apiUrl(`/sessions/${encoded}`), {
+          method: "DELETE",
+          headers: ctx.bearerHeaders(),
+        });
+        assert(deleteRes.status === 204, `DELETE /sessions/:id returned HTTP ${deleteRes.status}`);
+
+        await backendStream.waitFor((f) => {
+          if (backendStream.frames.indexOf(f) < startCount || f.event !== "session.deleted") {
+            return false;
+          }
+          const parsed = SessionDeletedEventSchema.safeParse(parseFrameJson(f));
+          return parsed.success && parsed.data.session_id === targetId;
+        }, "delete backend session.deleted");
+
+        // Session is gone from GET /sessions and GET /history -> 404
+        const afterListRes = await fetch(ctx.apiUrl("/sessions"), {
+          headers: ctx.bearerHeaders(),
+        });
+        assert(afterListRes.status === 200, `GET /sessions returned HTTP ${afterListRes.status}`);
+        const afterList = ListSessionsResponseSchema.parse(await afterListRes.json());
+        assert(
+          !afterList.sessions.some((s) => s.id === targetId),
+          `Deleted session ${targetId} still present in GET /sessions`,
+        );
+
+        const afterHistoryRes = await fetch(ctx.apiUrl(`/sessions/${encoded}/history?limit=5`), {
+          headers: ctx.bearerHeaders(),
+        });
+        await assertProblem(afterHistoryRes, 404, "not_found", "history of deleted session");
+
+        return `Deleted ${targetId} with default protection, session.deleted broadcast, and 404 post-delete`;
+      } finally {
+        backendStream.close();
       }
     },
   );

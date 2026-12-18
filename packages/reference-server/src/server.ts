@@ -141,6 +141,7 @@ export interface ReferenceServerCapabilitiesOverride {
   create_session?: boolean | CreateSessionCapability;
   rename_session?: boolean;
   archive_session?: boolean;
+  delete_session?: boolean;
   session_options?: boolean;
   wait_status?: boolean;
   plans?: boolean;
@@ -384,6 +385,7 @@ export async function startReferenceServer(
         : true;
   const renameSessionCap = options.capabilities?.rename_session ?? true;
   const archiveSessionCap = options.capabilities?.archive_session ?? true;
+  const deleteSessionCap = options.capabilities?.delete_session ?? true;
   const sessionOptionsCap =
     options.capabilities?.session_options ?? options.scenario === "multi-agent";
 
@@ -770,6 +772,7 @@ export async function startReferenceServer(
           create_session: createSessionCap,
           rename_session: renameSessionCap,
           archive_session: archiveSessionCap,
+          delete_session: deleteSessionCap,
           session_options: sessionOptionsCap,
           wait_status: options.capabilities?.wait_status ?? true,
           plans: options.capabilities?.plans ?? true,
@@ -1237,6 +1240,47 @@ export async function startReferenceServer(
         updated_at: summary.updated_at,
       });
       return jsonResponse({ session: summary }, 200);
+    }
+
+    // DELETE /usp/v1/sessions/:id (scopes: read + send, capability: delete_session) — permanently delete session
+    const deleteSessionMatch = /^\/sessions\/([^/]+)$/.exec(subPath);
+    if (method === "DELETE" && deleteSessionMatch?.[1] !== undefined) {
+      const auth = await registry.authenticateRequest(request, {
+        requiredScopes: ["read", "send"],
+        allowedOrigins: getAllowedOrigins(),
+      });
+      if (!auth.ok) {
+        return auth.response();
+      }
+      if (!deleteSessionCap) {
+        return problemResponse(501, "capability_unsupported", {
+          title: "Capability Unsupported",
+          detail: "Session deletion is not enabled on this backend",
+        });
+      }
+      const sessionId = decodeURIComponent(deleteSessionMatch[1]);
+      const session = hub.getSession(sessionId);
+      if (session === null) {
+        return problemResponse(404, "not_found", {
+          detail: `Session "${sessionId}" not found`,
+        });
+      }
+      if (session.getCapabilities()?.delete_session === false) {
+        return problemResponse(501, "capability_unsupported", {
+          title: "Capability Unsupported",
+          detail: `Session "${sessionId}" does not support deletion`,
+        });
+      }
+      if (session.isDefaultSession()) {
+        return problemResponse(409, "invalid_request", {
+          title: "Cannot Delete Default Session",
+          detail: "The default session cannot be deleted",
+        });
+      }
+      await simulator.archiveSession(session);
+      hub.deleteSession(sessionId);
+      store.deleteSession(sessionId);
+      return new Response(null, { status: 204 });
     }
 
     // POST /usp/v1/search (scope: read, capability: search)

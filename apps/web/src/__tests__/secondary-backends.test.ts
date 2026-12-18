@@ -573,6 +573,7 @@ describe("secondary cross-origin backends with bearer credentials (UNH-25)", () 
       threads: {},
       pendingApprovals: {},
       openQuestions: {},
+      localDraftSessions: {},
       composerDrafts: {},
       composerAttachments: {},
       composerErrors: {},

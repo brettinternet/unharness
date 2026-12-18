@@ -564,7 +564,14 @@ describe("USP SSE events: durable vs live, unknown tolerance, and strict known v
       expect(sessionUpdated.value.durable).toBe(false);
     }
 
-    expect(Object.keys(ALL_EVENT_SCHEMAS).length).toBe(32);
+    const sessionDeleted = parseSessionStreamEvent("session.deleted", { session_id: "s-1" });
+    expect(sessionDeleted.ok).toBe(true);
+    if (sessionDeleted.ok) {
+      expect(sessionDeleted.value.known).toBe(true);
+      expect(sessionDeleted.value.durable).toBe(false);
+    }
+
+    expect(Object.keys(ALL_EVENT_SCHEMAS).length).toBe(33);
 
     const messageDeleted = parseSessionStreamEvent("message.deleted", {
       seq: 15,

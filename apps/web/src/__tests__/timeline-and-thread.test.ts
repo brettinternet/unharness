@@ -1735,6 +1735,7 @@ describe("activity outcome chips and thinking visibility", () => {
           pinnedSessionIds: [],
           sessionRecency: {},
           sessions: {},
+          localDraftSessions: {},
           threads: {},
           pendingApprovals: {},
           openQuestions: {},

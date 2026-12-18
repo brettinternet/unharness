@@ -89,6 +89,7 @@ Design lineage:
 | `PATCH /sessions/:id`                             | `rename_session`   | Rename a session                                                       |
 | `POST /sessions/:id/archive`                      | `archive_session`  | Archive a session (stops active work, withdraws attention)             |
 | `POST /sessions/:id/restore`                      | `archive_session`  | Restore an archived session                                            |
+| `DELETE /sessions/:id`                            | `delete_session`   | Permanently delete a non-default session and its history               |
 | `GET /sessions/:id/options`                       | `session_options`  | Fetch backend-declared options and current values for a session        |
 | `PUT /sessions/:id/options/:option_id`            | `session_options`  | Set a session option and receive the full updated options list         |
 | `POST /sessions/:id/retry`                        | `wait_status`      | Retry an active retryable provider wait immediately                    |
@@ -125,6 +126,7 @@ Backends declare what they support; the client hides controls for anything absen
         "create_session": false,
         "rename_session": false,
         "archive_session": false,
+        "delete_session": false,
         "session_options": false,
         "plans": false,
         "wait_status": false,
@@ -531,10 +533,11 @@ broadcasts a live `session.updated` (without advancing `last_seq`) on both strea
 clears its badge, and SHOULD treat the cursor as acknowledgement that cancels pending out-of-band
 escalations (such as a Pushover siren) for events at or before `seq`.
 
-### 4.1 Session Lifecycle (`create_session`, `rename_session`, `archive_session`)
+### 4.1 Session Lifecycle (`create_session`, `rename_session`, `archive_session`, `delete_session`)
 
-All lifecycle routes require `send` scope and return `501 capability_unsupported` when the
-corresponding capability is absent or `false`.
+All lifecycle routes return `501 capability_unsupported` when the corresponding capability is absent
+or `false`. Create, rename, archive, and restore require `send` scope; delete requires both `read`
+and `send` scopes.
 
 - **Create (`POST /sessions`):** Idempotent via `idempotency_key` (UUIDv7). Accepts optional
   `title`, `agent_id` (must match an entry in `create_session.agents`), `context_id` (must match an
@@ -561,6 +564,13 @@ corresponding capability is absent or `false`.
     - Backends MUST reject archiving the `default: true` session with `409 invalid_request`.
 - **Restore (`POST /sessions/:id/restore`):** Idempotent. Clears `archived` and `archived_at`,
   returns `200` with `{"session": ...}`, and broadcasts `session.updated`.
+- **Delete (`DELETE /sessions/:id`):** Capability-gated by `delete_session` and requires both
+  `read` and `send` scopes (never invocable with a `send`-only token). Stops any active run,
+  withdraws pending approvals and open questions, permanently removes the session and its durable
+  history/search entries, broadcasts non-durable `session.deleted` (`{"session_id": "..."}`) on
+  both `GET /events` and `GET /sessions/:id/events` before closing session streams, and returns
+  `204 No Content`. Backends MUST reject deleting the `default: true` session with
+  `409 invalid_request` and return `404 not_found` for unknown sessions.
 
 ### 4.2 Session Options (`session_options`)
 

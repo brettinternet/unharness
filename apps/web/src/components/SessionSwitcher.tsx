@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { isLocalDraftSessionId } from "../lib/draft-sessions";
 import { useEnterTransition } from "../lib/motion";
 import {
   formatSessionContext,
@@ -48,6 +49,7 @@ interface SessionListProps {
   onTogglePin: (sessionId: string, backendId?: string) => void;
   canRenameSession?: (session: SessionSummary, backendId?: string) => boolean;
   canArchiveSession?: (session: SessionSummary, backendId?: string) => boolean;
+  canDeleteSession?: (session: SessionSummary, backendId?: string) => boolean;
   onRenameSession?: (
     sessionId: string,
     nextTitle: string | null,
@@ -55,6 +57,7 @@ interface SessionListProps {
   ) => void | Promise<void>;
   onArchiveSession?: (sessionId: string, backendId?: string) => void | Promise<void>;
   onRestoreSession?: (sessionId: string, backendId?: string) => void | Promise<void>;
+  onDeleteSession?: (sessionId: string, backendId?: string) => void | Promise<void>;
 }
 
 const SessionRow = memo(function SessionRow({
@@ -67,9 +70,12 @@ const SessionRow = memo(function SessionRow({
   canRename,
   canArchive,
   canRestore,
+  canDelete,
+  isLocalDraft,
   onRenameSession,
   onArchiveSession,
   onRestoreSession,
+  onDeleteSession,
 }: {
   item: SessionListItem;
   active: boolean;
@@ -80,6 +86,8 @@ const SessionRow = memo(function SessionRow({
   canRename: boolean;
   canArchive: boolean;
   canRestore: boolean;
+  canDelete: boolean;
+  isLocalDraft: boolean;
   onRenameSession?: (
     sessionId: string,
     nextTitle: string | null,
@@ -87,11 +95,12 @@ const SessionRow = memo(function SessionRow({
   ) => void | Promise<void>;
   onArchiveSession?: (sessionId: string, backendId?: string) => void | Promise<void>;
   onRestoreSession?: (sessionId: string, backendId?: string) => void | Promise<void>;
+  onDeleteSession?: (sessionId: string, backendId?: string) => void | Promise<void>;
 }) {
   const { session, pinned, needsYouCount } = item;
   const unread = session.archived ? 0 : session.unread_count;
-  const canPin = !session.archived;
-  const hasActions = canPin || canRename || canArchive || canRestore;
+  const canPin = !session.archived && !isLocalDraft;
+  const hasActions = canPin || canRename || canArchive || canRestore || canDelete;
 
   const [menuOpen, setMenuOpen] = useState(false);
   const [renaming, setRenaming] = useState(false);
@@ -457,6 +466,20 @@ const SessionRow = memo(function SessionRow({
               Restore
             </button>
           ) : null}
+          {canDelete ? (
+            <button
+              type="button"
+              role="menuitem"
+              data-testid="session-action-delete"
+              onClick={() => {
+                setMenuOpen(false);
+                void onDeleteSession?.(session.id, item.backendId);
+              }}
+              className="touch-target flex w-full items-center rounded-lg px-3 text-left text-sm text-[var(--danger)] hover:bg-[var(--surface-subtle)] focus-visible:bg-[var(--surface-subtle)]"
+            >
+              {isLocalDraft ? "Discard" : "Delete"}
+            </button>
+          ) : null}
         </div>
       ) : null}
     </div>
@@ -473,19 +496,29 @@ function SessionGroups({
   onTogglePin,
   canRenameSession,
   canArchiveSession,
+  canDeleteSession,
   onRenameSession,
   onArchiveSession,
   onRestoreSession,
+  onDeleteSession,
 }: SessionListProps) {
   const [archivedOpen, setArchivedOpen] = useState(false);
   const showGroupLabels = ordered.pinned.length > 0 && ordered.recent.length > 0;
 
   const renderRow = (item: SessionListItem) => {
     const s = item.session;
+    const isLocalDraft = isLocalDraftSessionId(s.id);
     const canRename = Boolean(onRenameSession && canRenameSession?.(s, item.backendId));
     const allowArchiveCap = Boolean(canArchiveSession?.(s, item.backendId));
-    const canArchive = Boolean(onArchiveSession && allowArchiveCap && !s.archived && !s.default);
-    const canRestore = Boolean(onRestoreSession && allowArchiveCap && s.archived === true);
+    const canArchive = Boolean(
+      !isLocalDraft && onArchiveSession && allowArchiveCap && !s.archived && !s.default,
+    );
+    const canRestore = Boolean(
+      !isLocalDraft && onRestoreSession && allowArchiveCap && s.archived === true,
+    );
+    const canDelete = Boolean(
+      onDeleteSession && (isLocalDraft || (canDeleteSession?.(s, item.backendId) && !s.default)),
+    );
     const isActive =
       s.id === activeSessionId &&
       (!activeBackendId || !item.backendId || item.backendId === activeBackendId);
@@ -501,9 +534,12 @@ function SessionGroups({
         canRename={canRename}
         canArchive={canArchive}
         canRestore={canRestore}
+        canDelete={canDelete}
+        isLocalDraft={isLocalDraft}
         onRenameSession={onRenameSession}
         onArchiveSession={onArchiveSession}
         onRestoreSession={onRestoreSession}
+        onDeleteSession={onDeleteSession}
       />
     );
   };
@@ -608,9 +644,11 @@ export function NavContent({
   onTogglePin,
   canRenameSession,
   canArchiveSession,
+  canDeleteSession,
   onRenameSession,
   onArchiveSession,
   onRestoreSession,
+  onDeleteSession,
   onOpenPalette,
   onOpenSettings,
   onCollapseSidebar,
@@ -761,9 +799,11 @@ export function NavContent({
             onTogglePin={onTogglePin}
             canRenameSession={canRenameSession}
             canArchiveSession={canArchiveSession}
+            canDeleteSession={canDeleteSession}
             onRenameSession={onRenameSession}
             onArchiveSession={onArchiveSession}
             onRestoreSession={onRestoreSession}
+            onDeleteSession={onDeleteSession}
           />
         ) : null}
       </nav>

@@ -46,6 +46,7 @@ function makeBackendState(overrides: Partial<BackendState> = {}): BackendState {
     pinnedSessionIds: [],
     sessionRecency: {},
     sessions: {},
+    localDraftSessions: {},
     threads: {},
     pendingApprovals: {},
     openQuestions: {},

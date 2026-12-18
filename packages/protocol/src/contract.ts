@@ -494,6 +494,19 @@ export function generateOpenApiDocument(): JsonObject {
             ...defaultAuthErrors,
           },
         },
+        delete: {
+          operationId: "deleteSession",
+          summary:
+            "Permanently delete a session, stopping active runs and withdrawing pending attention (requires delete_session capability and read + send scopes)",
+          parameters: [sessionIdParam],
+          responses: {
+            "204": { description: "Session deleted" },
+            "404": problemErrorResponse("Session not found"),
+            "409": problemErrorResponse("Cannot delete the default session"),
+            "501": problemErrorResponse("delete_session capability unsupported"),
+            ...defaultAuthErrors,
+          },
+        },
       },
       "/sessions/{id}/archive": {
         post: {

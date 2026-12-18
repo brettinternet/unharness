@@ -44,15 +44,24 @@ import type { CardActionHandlers } from "./CardArtifactView";
 import { QuoteIcon } from "./Icons";
 import type { OpenArtifactFn } from "./InlineArtifactPreview";
 import { MessageRowView } from "./ThreadMessageRows";
-import {
-  MarkerRowView,
-  OptimisticMessageRowView,
-  ProviderWaitLine,
-  SessionErrorNotice,
-  WaitingIndicator,
-} from "./ThreadTailRows";
 
 export { MAX_RENDERED_ROWS, type ThreadSearchTarget };
+
+const MarkerRowView = lazy(() =>
+  import("./ThreadTailRows").then((m) => ({ default: m.MarkerRowView })),
+);
+const OptimisticMessageRowView = lazy(() =>
+  import("./ThreadTailRows").then((m) => ({ default: m.OptimisticMessageRowView })),
+);
+const ProviderWaitLine = lazy(() =>
+  import("./ThreadTailRows").then((m) => ({ default: m.ProviderWaitLine })),
+);
+const SessionErrorNotice = lazy(() =>
+  import("./ThreadTailRows").then((m) => ({ default: m.SessionErrorNotice })),
+);
+const WaitingIndicator = lazy(() =>
+  import("./ThreadTailRows").then((m) => ({ default: m.WaitingIndicator })),
+);
 
 const ActivityLine = lazy(() =>
   import("./ActivityLine").then((m) => ({ default: m.ActivityLine })),
@@ -207,7 +216,9 @@ const SettledRowList = memo(function SettledRowList({
               </div>
             ) : null}
             {row.kind === "marker" ? (
-              <MarkerRowView row={row} />
+              <Suspense fallback={null}>
+                <MarkerRowView row={row} />
+              </Suspense>
             ) : row.kind === "activity" ? (
               <Suspense fallback={null}>
                 <ActivityLine
@@ -723,8 +734,9 @@ export const ThreadView = memo(function ThreadView({
           ))
         : null}
 
-      {atLiveTail
-        ? optimisticMessages.map((item) => (
+      {atLiveTail && optimisticMessages.length > 0 ? (
+        <Suspense fallback={null}>
+          {optimisticMessages.map((item) => (
             <OptimisticMessageRowView
               key={item.idempotencyKey}
               item={item}
@@ -732,22 +744,31 @@ export const ThreadView = memo(function ThreadView({
               onEdit={handleEditOptimistic}
               onDismiss={handleDismissOptimistic}
             />
-          ))
-        : null}
-
-      {atLiveTail && activeProviderWait !== null ? (
-        <ProviderWaitLine
-          wait={activeProviderWait.wait}
-          canRetry={canRetryWait}
-          canStop={canStop}
-          onRetry={onRetryWait ? () => onRetryWait(activeProviderWait.runId) : undefined}
-          onStop={onStopWait ? () => onStopWait(activeProviderWait.runId) : undefined}
-        />
-      ) : atLiveTail && waitingRunStartedAt !== null ? (
-        <WaitingIndicator startedAt={waitingRunStartedAt} />
+          ))}
+        </Suspense>
       ) : null}
 
-      {atLiveTail && sessionError !== null ? <SessionErrorNotice error={sessionError} /> : null}
+      {atLiveTail && activeProviderWait !== null ? (
+        <Suspense fallback={null}>
+          <ProviderWaitLine
+            wait={activeProviderWait.wait}
+            canRetry={canRetryWait}
+            canStop={canStop}
+            onRetry={onRetryWait ? () => onRetryWait(activeProviderWait.runId) : undefined}
+            onStop={onStopWait ? () => onStopWait(activeProviderWait.runId) : undefined}
+          />
+        </Suspense>
+      ) : atLiveTail && waitingRunStartedAt !== null ? (
+        <Suspense fallback={null}>
+          <WaitingIndicator startedAt={waitingRunStartedAt} />
+        </Suspense>
+      ) : null}
+
+      {atLiveTail && sessionError !== null ? (
+        <Suspense fallback={null}>
+          <SessionErrorNotice error={sessionError} />
+        </Suspense>
+      ) : null}
 
       {selectionQuote && onQuote ? (
         <button

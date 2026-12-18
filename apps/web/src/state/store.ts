@@ -15,6 +15,13 @@ import { create } from "zustand";
 import { clearDraftEdits, purgeArtifactCache } from "../lib/artifact-helpers";
 import { type ComposerAttachment, revokeAttachmentPreviews } from "../lib/attachment-helpers";
 import { getBackendAuth, registerOriginAuthResolver } from "../lib/auth";
+import {
+  clearPersistedLocalDraftSessions,
+  isLocalDraftSessionId,
+  type LocalDraftSession,
+  readPersistedLocalDraftSessions,
+  writePersistedLocalDraftSessions,
+} from "../lib/draft-sessions";
 import type { OpenTarget } from "../lib/open-target";
 import { isPlanCompleted } from "../lib/plan-helpers";
 import { type AppRoute, getRouteSessionId } from "../lib/router";
@@ -83,6 +90,7 @@ export interface BackendState {
   pinnedSessionIds: string[];
   sessionRecency: Record<string, string>;
   sessions: Record<string, SessionSummary>;
+  localDraftSessions: Record<string, LocalDraftSession>;
   threads: Record<string, ThreadState>;
   pendingApprovals: Record<string, ApprovalRequest>;
   openQuestions: Record<string, QuestionRequest>;
@@ -160,6 +168,9 @@ export interface AppStoreState {
   ) => void;
   trimThreadToTail: (backendId: string, sessionId: string, maxEvents?: number) => void;
   setActiveSession: (backendId: string, sessionId: string) => void;
+  addLocalDraftSession: (backendId: string, draft: LocalDraftSession) => void;
+  renameLocalDraftSession: (backendId: string, sessionId: string, title: string) => void;
+  removeLocalDraftSession: (backendId: string, sessionId: string) => void;
   togglePinnedSession: (backendId: string, sessionId: string) => void;
   setConnectionState: (backendId: string, connectionState: ConnectionState) => void;
   setConnectionRetrying: (backendId: string, retrying: boolean) => void;
@@ -328,6 +339,13 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         }
       }
 
+      const mergedDrafts = { ...drafts, ...(existing?.composerDrafts ?? {}) };
+      const restoredLocalDrafts = readPersistedLocalDraftSessions(record.backendId, mergedDrafts);
+      const localDraftSessions = {
+        ...restoredLocalDrafts,
+        ...(existing?.localDraftSessions ?? {}),
+      };
+
       const baseBackend: BackendState = {
         backendId: record.backendId,
         origin: record.origin,
@@ -351,10 +369,11 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         pinnedSessionIds,
         sessionRecency,
         sessions,
+        localDraftSessions,
         threads,
         pendingApprovals,
         openQuestions,
-        composerDrafts: { ...drafts, ...(existing?.composerDrafts ?? {}) },
+        composerDrafts: mergedDrafts,
         composerAttachments: existing?.composerAttachments ?? {},
         composerErrors: existing?.composerErrors ?? {},
         dockItems: [],
@@ -430,6 +449,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       pinnedSessionIds: existing?.pinnedSessionIds ?? [],
       sessionRecency: existing?.sessionRecency ?? {},
       sessions: existing?.sessions ?? {},
+      localDraftSessions: existing?.localDraftSessions ?? {},
       threads: existing?.threads ?? {},
       pendingApprovals: existing?.pendingApprovals ?? {},
       openQuestions: existing?.openQuestions ?? {},
@@ -477,6 +497,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       pinnedSessionIds: existing?.pinnedSessionIds ?? [],
       sessionRecency: existing?.sessionRecency ?? {},
       sessions: existing?.sessions ?? {},
+      localDraftSessions: existing?.localDraftSessions ?? {},
       threads: existing?.threads ?? {},
       pendingApprovals: existing?.pendingApprovals ?? {},
       openQuestions: existing?.openQuestions ?? {},
@@ -647,6 +668,96 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       };
     }),
 
+  addLocalDraftSession: (backendId, draft) =>
+    set((state) => {
+      const existing = state.backends[backendId];
+      if (!existing) return state;
+      const nextDrafts = {
+        ...existing.localDraftSessions,
+        [draft.id]: draft,
+      };
+      const nextRecency = {
+        ...existing.sessionRecency,
+        [draft.id]: draft.createdAt,
+      };
+      writePersistedLocalDraftSessions(backendId, nextDrafts, existing.composerDrafts);
+      return {
+        backends: {
+          ...state.backends,
+          [backendId]: {
+            ...existing,
+            localDraftSessions: nextDrafts,
+            sessionRecency: nextRecency,
+          },
+        },
+      };
+    }),
+
+  renameLocalDraftSession: (backendId, sessionId, title) =>
+    set((state) => {
+      const existing = state.backends[backendId];
+      const current = existing?.localDraftSessions[sessionId];
+      if (!existing || !current) return state;
+      const updated: LocalDraftSession = {
+        ...current,
+        title,
+        createRequest: {
+          ...current.createRequest,
+          title,
+        },
+      };
+      const nextDrafts = {
+        ...existing.localDraftSessions,
+        [sessionId]: updated,
+      };
+      writePersistedLocalDraftSessions(backendId, nextDrafts, existing.composerDrafts);
+      return {
+        backends: {
+          ...state.backends,
+          [backendId]: {
+            ...existing,
+            localDraftSessions: nextDrafts,
+          },
+        },
+      };
+    }),
+
+  removeLocalDraftSession: (backendId, sessionId) =>
+    set((state) => {
+      const existing = state.backends[backendId];
+      if (!existing || !(sessionId in existing.localDraftSessions)) return state;
+      const nextLocalDrafts = { ...existing.localDraftSessions };
+      delete nextLocalDrafts[sessionId];
+      const nextRecency = { ...existing.sessionRecency };
+      delete nextRecency[sessionId];
+      const nextComposerDrafts = { ...existing.composerDrafts };
+      delete nextComposerDrafts[sessionId];
+      const nextComposerAttachments = { ...existing.composerAttachments };
+      const removedAttachments = nextComposerAttachments[sessionId];
+      if (removedAttachments && removedAttachments.length > 0) {
+        revokeAttachmentPreviews(removedAttachments);
+      }
+      delete nextComposerAttachments[sessionId];
+      const nextComposerErrors = { ...existing.composerErrors };
+      delete nextComposerErrors[sessionId];
+      const nextPinned = existing.pinnedSessionIds.filter((id) => id !== sessionId);
+      writePersistedLocalDraftSessions(backendId, nextLocalDrafts, nextComposerDrafts);
+      return {
+        backends: {
+          ...state.backends,
+          [backendId]: {
+            ...existing,
+            localDraftSessions: nextLocalDrafts,
+            sessionRecency: nextRecency,
+            composerDrafts: nextComposerDrafts,
+            composerAttachments: nextComposerAttachments,
+            composerErrors: nextComposerErrors,
+            pinnedSessionIds: nextPinned,
+          },
+        },
+      };
+    }),
+
   togglePinnedSession: (backendId, sessionId) =>
     set((state) => {
       const existing = state.backends[backendId];
@@ -702,15 +813,23 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     set((state) => {
       const existing = state.backends[backendId];
       if (!existing) return state;
+      const nextComposerDrafts = {
+        ...existing.composerDrafts,
+        [sessionId]: text,
+      };
+      if (sessionId in existing.localDraftSessions) {
+        writePersistedLocalDraftSessions(
+          backendId,
+          existing.localDraftSessions,
+          nextComposerDrafts,
+        );
+      }
       return {
         backends: {
           ...state.backends,
           [backendId]: {
             ...existing,
-            composerDrafts: {
-              ...existing.composerDrafts,
-              [sessionId]: text,
-            },
+            composerDrafts: nextComposerDrafts,
           },
         },
       };
@@ -965,6 +1084,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     }
     purgeArtifactCache(backendId);
     clearDraftEdits(backendId);
+    clearPersistedLocalDraftSessions(backendId);
     set((state) => {
       const nextBackends = { ...state.backends };
       delete nextBackends[backendId];
@@ -1001,6 +1121,17 @@ registerOriginAuthResolver((origin) => {
 });
 
 export function toPersistedBackendRecord(backend: BackendState): PersistedBackendRecord {
+  let persistedActiveSessionId = backend.activeSessionId;
+  if (
+    isLocalDraftSessionId(persistedActiveSessionId) &&
+    (backend.composerDrafts[persistedActiveSessionId]?.trim().length ?? 0) === 0
+  ) {
+    const all = Object.values(backend.sessions);
+    persistedActiveSessionId =
+      all.find((s) => s.default === true && !s.archived)?.id ??
+      all.find((s) => !s.archived)?.id ??
+      DEFAULT_SESSION_ID;
+  }
   return {
     backendId: backend.backendId,
     origin: backend.origin,
@@ -1014,7 +1145,7 @@ export function toPersistedBackendRecord(backend: BackendState): PersistedBacken
     defaultBusyMode: backend.defaultBusyMode,
     maxAttachmentBytes: backend.maxAttachmentBytes,
     acceptedAttachmentTypes: backend.acceptedAttachmentTypes,
-    activeSessionId: backend.activeSessionId,
+    activeSessionId: persistedActiveSessionId,
     pinnedSessionIds: backend.pinnedSessionIds,
     updatedAt: new Date().toISOString(),
   };

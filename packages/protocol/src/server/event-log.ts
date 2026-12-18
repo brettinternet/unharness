@@ -986,6 +986,12 @@ export class SessionEventLog {
     return closed;
   }
 
+  /** Notify active session subscribers of permanent deletion, then close all session streams. */
+  notifyDeletedAndClose(): void {
+    this.broadcastLive("session.deleted", { session_id: this.id });
+    this.closeAllStreams();
+  }
+
   /** Close all active session SSE subscribers. */
   closeAllStreams(): void {
     for (const sub of Array.from(this.subscribers.keys())) {
@@ -1101,6 +1107,17 @@ export class UspSessionHub {
 
   getSession(sessionId: string): SessionEventLog | null {
     return this.sessions.get(sessionId) ?? null;
+  }
+
+  deleteSession(sessionId: string): boolean {
+    const session = this.sessions.get(sessionId);
+    if (session === undefined) {
+      return false;
+    }
+    this.sessions.delete(sessionId);
+    session.notifyDeletedAndClose();
+    this.broadcastBackendEvent("session.deleted", { session_id: sessionId });
+    return true;
   }
 
   listSessions(): SessionSummary[] {

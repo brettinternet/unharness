@@ -30,10 +30,13 @@ import {
   ThumbsDownIcon,
   ThumbsUpIcon,
 } from "./Icons";
-import { InlineArtifactPreview, type OpenArtifactFn } from "./InlineArtifactPreview";
+import type { OpenArtifactFn } from "./InlineArtifactPreview";
 import { MarkdownContent } from "./MarkdownContent";
 
 const DraftCard = lazy(() => import("./DraftCard").then((m) => ({ default: m.DraftCard })));
+const InlineArtifactPreview = lazy(() =>
+  import("./InlineArtifactPreview").then((m) => ({ default: m.InlineArtifactPreview })),
+);
 const MessageOverflowPopover = lazy(() =>
   import("./MessageOverflowMenu").then((m) => ({ default: m.MessageOverflowPopover })),
 );
@@ -301,14 +304,15 @@ function MessageArtifacts({
       {refs
         .filter((ref) => ref.kind !== "draft")
         .map((ref) => (
-          <InlineArtifactPreview
-            key={ref.artifactId}
-            backendId={backendId}
-            origin={origin}
-            artifact={ref}
-            onOpen={open}
-            cardActions={cardActions}
-          />
+          <Suspense key={ref.artifactId} fallback={null}>
+            <InlineArtifactPreview
+              backendId={backendId}
+              origin={origin}
+              artifact={ref}
+              onOpen={open}
+              cardActions={cardActions}
+            />
+          </Suspense>
         ))}
       {refs
         .filter((ref) => ref.kind === "draft")

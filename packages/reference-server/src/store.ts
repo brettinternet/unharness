@@ -1085,6 +1085,11 @@ export class ReferenceStore {
     return trimmed && trimmed.length > 0 ? trimmed : null;
   }
 
+  deleteSession(sessionId: string): boolean {
+    const result = this.db.query("DELETE FROM sessions WHERE id = ?").run(sessionId);
+    return result.changes > 0;
+  }
+
   listSessions(): StoredSessionRow[] {
     const rows = this.db
       .query(

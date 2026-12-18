@@ -136,6 +136,9 @@
               },
               "archive_session": {
                 "type": "boolean"
+              },
+              "delete_session": {
+                "type": "boolean"
               }
             },
             "additionalProperties": {}

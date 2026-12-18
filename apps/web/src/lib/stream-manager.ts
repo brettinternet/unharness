@@ -16,6 +16,7 @@ import {
   toPersistedThreadRecord,
   useAppStore,
 } from "../state/store";
+import { isLocalDraftSessionId } from "./draft-sessions";
 import {
   deletePersistedOutboxItem,
   loadPersistedThread,
@@ -298,6 +299,10 @@ export class BackendStreamManager {
     this.sessionStream = null;
     this.streamErrors.session = 0;
     this.activeSessionId = targetSessionId;
+
+    if (isLocalDraftSessionId(targetSessionId)) {
+      return;
+    }
 
     const backend = useAppStore.getState().backends[this.backendId];
     const cachedThread = backend?.threads[targetSessionId];

@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://unharness.dev/schemas/usp/v1/events/session.deleted.schema.json",
+  "title": "session.deleted",
+  "type": "object",
+  "properties": {
+    "session_id": {
+      "type": "string",
+      "minLength": 1
+    }
+  },
+  "required": [
+    "session_id"
+  ],
+  "additionalProperties": {}
+}

@@ -24,6 +24,7 @@ export interface ResolvedSessionCapabilities {
   sessionOptions: boolean;
   renameSession: boolean;
   archiveSession: boolean;
+  deleteSession: boolean;
 }
 
 /**
@@ -68,6 +69,7 @@ export function resolveSessionCapabilities(
     sessionOptions: pickBool(override?.session_options, backendCaps.session_options, false),
     renameSession: pickBool(override?.rename_session, backendCaps.rename_session, false),
     archiveSession: pickBool(override?.archive_session, backendCaps.archive_session, false),
+    deleteSession: pickBool(override?.delete_session, backendCaps.delete_session, false),
   };
 }
 
