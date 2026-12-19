@@ -8,13 +8,15 @@ milestone: m8-public-release
 blocked_by:
   - UNH-76
   - UNH-83
+  - UNH-98
+  - UNH-99
 related: [UNH-85, UNH-90, UNH-91, UNH-92, UNH-95, UNH-96, UNH-97]
 rank: j
 created: 2026-12-17T19:47:46Z
-updated: 2026-12-19T21:11:19Z
+updated: 2026-12-19T22:13:08Z
 ---
 
-`usp/1` is pre-release: it changes in place, with no version bump or compatibility shims, while development is single-user (`AGENTS.md`, `docs/protocol.md` Status). The first public release ends that. From the freeze on, every change within `usp/1` is additive and capability-gated, and third parties can build on the contract. Do this only after the Live Voice and general-client gates close, because both stages change the contract.
+`usp/1` is pre-release: it changes in place, with no version bump or compatibility shims, while development is single-user (`AGENTS.md`, `docs/protocol.md` Status). The first public release ends that. From the freeze on, every change within `usp/1` is additive and capability-gated, and third parties can build on the contract. Do this only after the Live Voice and general-client gates close, the shared client fixtures exist (UNH-98), and the client set is declared ready to publicize (UNH-99). Each of those can still change the contract, and the release waits for clients worth publicizing, not for a date.
 
 ### Before The Freeze
 
@@ -47,3 +49,7 @@ updated: 2026-12-19T21:11:19Z
 ### 2026-12-19T21:11:19Z pi
 
 Removed UNH-90 and `../agent` BL-65 and BL-71 as blockers. Run traces (UNH-90), handoff (UNH-96), plan approvals and provenance (UNH-95), and surface metadata are additive and capability-gated, which is what the post-freeze policy already allows, so the freeze waits only on the two hardware gates. The audit checks each planned addition against the frozen schemas instead of waiting for it to ship.
+
+### 2026-12-19T22:13:08Z pi
+
+The release now waits for clients worth publicizing. Added UNH-98 (shared client fixtures) and UNH-99 (client-readiness gate) as blockers: the fixtures show whether the contract or `apps/web` specifies client behavior, and a second client built before the freeze is the contract's best test. The additive features (UNH-90, UNH-95, UNH-96) still do not block the freeze.
