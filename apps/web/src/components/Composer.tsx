@@ -44,8 +44,7 @@ import { useComposerFeatures } from "../lib/useComposerFeatures";
 import { mergeTranscriptIntoDraft } from "../lib/voice-draft";
 import { type BackendState, useAppStore } from "../state/store";
 import { ComposerActionButton } from "./ComposerActionButton";
-import { ComposerPlusMenu } from "./ComposerPlusMenu";
-import { ChevronDownIcon, CloseIcon, MicIcon, SlidersIcon } from "./Icons";
+import { ChevronDownIcon, CloseIcon, MicIcon, PlusIcon, SlidersIcon } from "./Icons";
 
 type SlashAutocompleteModule = typeof import("./ComposerCommandPalette");
 
@@ -67,6 +66,13 @@ const VoiceRecorder = lazy(() =>
 const SessionOptionsPicker = lazy(() =>
   import("./SessionOptionsPicker").then((m) => ({ default: m.SessionOptionsPicker })),
 );
+const ComposerPlusMenu = lazy(() =>
+  import("./ComposerPlusMenu").then((m) => ({ default: m.ComposerPlusMenu })),
+);
+
+const preventBlur = (event: { preventDefault(): void }) => {
+  event.preventDefault();
+};
 
 const EMPTY_ATTACHMENTS: readonly ComposerAttachment[] = [];
 const EMPTY_OPTIONS: readonly SessionOption[] = [];
@@ -139,6 +145,9 @@ export function Composer({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const optionsButtonRef = useRef<HTMLButtonElement | null>(null);
+  const plusMenuWrapRef = useRef<HTMLDivElement | null>(null);
+  const plusButtonRef = useRef<HTMLButtonElement | null>(null);
+  const plusMenuOpenedByKeyboardRef = useRef(false);
   const stopBusyRef = useRef(false);
   const ensuringSessionRef = useRef(false);
 
@@ -186,6 +195,7 @@ export function Composer({
     ? (activeThread?.options ?? EMPTY_OPTIONS)
     : EMPTY_OPTIONS;
   const hasSessionOptions = sessionOptions.length > 0;
+  const menuPresence = useAnimatedPresence(menuOpen);
   const optionsPresence = useAnimatedPresence(
     optionsOpen && hasSessionOptions && Boolean(onChangeSessionOption),
   );
@@ -957,28 +967,53 @@ export function Composer({
             {canSend || hasSessionOptions ? (
               <div className={`flex items-center gap-1 ${voiceActive ? "hidden" : ""} ${plusCls}`}>
                 {canSend ? (
-                  <ComposerPlusMenu
-                    open={menuOpen}
-                    onOpenChange={setMenuOpen}
-                    hasCommands={allCommands.length > 0}
-                    hasOptions={hasSessionOptions}
-                    optionsSummary={optionsSummary}
-                    hidden={voiceActive}
-                    className=""
-                    onCamera={() => cameraInputRef.current?.click()}
-                    onAttachFile={() => fileInputRef.current?.click()}
-                    onCommands={() => {
-                      const trimmed = draft.trimStart();
-                      if (trimmed.startsWith("/")) {
-                        setPaletteDismissed(false);
-                        setSelectedCommandIdx(0);
-                      } else {
-                        updateDraft(`/${trimmed}`);
-                      }
-                      textareaRef.current?.focus({ preventScroll: true });
-                    }}
-                    onOptions={() => setOptionsOpen(true)}
-                  />
+                  <div ref={plusMenuWrapRef} className="relative">
+                    <button
+                      ref={plusButtonRef}
+                      type="button"
+                      data-testid="composer-plus-button"
+                      aria-label="Add"
+                      aria-haspopup="menu"
+                      aria-expanded={menuOpen}
+                      onPointerDown={preventBlur}
+                      onMouseDown={preventBlur}
+                      onClick={(event) => {
+                        plusMenuOpenedByKeyboardRef.current = !menuOpen && event.detail === 0;
+                        setMenuOpen(!menuOpen);
+                      }}
+                      className="touch-target state-transition flex items-center justify-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
+                    >
+                      <PlusIcon size={22} />
+                    </button>
+                    {menuPresence.mounted ? (
+                      <Suspense fallback={null}>
+                        <ComposerPlusMenu
+                          open={menuOpen}
+                          visualState={menuOpen && menuPresence.visible ? "open" : "closed"}
+                          openedByKeyboard={plusMenuOpenedByKeyboardRef.current}
+                          menuWrapRef={plusMenuWrapRef}
+                          plusButtonRef={plusButtonRef}
+                          onOpenChange={setMenuOpen}
+                          hasCommands={allCommands.length > 0}
+                          hasOptions={hasSessionOptions}
+                          optionsSummary={optionsSummary}
+                          onCamera={() => cameraInputRef.current?.click()}
+                          onAttachFile={() => fileInputRef.current?.click()}
+                          onCommands={() => {
+                            const trimmed = draft.trimStart();
+                            if (trimmed.startsWith("/")) {
+                              setPaletteDismissed(false);
+                              setSelectedCommandIdx(0);
+                            } else {
+                              updateDraft(`/${trimmed}`);
+                            }
+                            textareaRef.current?.focus({ preventScroll: true });
+                          }}
+                          onOptions={() => setOptionsOpen(true)}
+                        />
+                      </Suspense>
+                    ) : null}
+                  </div>
                 ) : null}
                 {hasSessionOptions ? (
                   <button
@@ -988,6 +1023,8 @@ export function Composer({
                     aria-label={`Session options: ${optionsSummary}`}
                     aria-haspopup="dialog"
                     aria-expanded={optionsOpen}
+                    onPointerDown={preventBlur}
+                    onMouseDown={preventBlur}
                     onClick={() => setOptionsOpen(!optionsOpen)}
                     className={`${
                       expanded ? "inline-flex" : "hidden md:inline-flex"

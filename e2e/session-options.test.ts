@@ -249,6 +249,26 @@ describe("E2E: session options picker, keyboard-only, mobile, live sync, rollbac
           .textContent();
         expect(updatedSummary).toContain("Opus 4");
         expect(updatedSummary).toContain("Fast mode");
+        await page.keyboard.press("Escape");
+
+        // Focused empty mobile composer: tapping the inline options/effort button opens the
+        // bottom sheet instead of blurring and hiding the button before click fires.
+        const input = page.locator("#composer-input");
+        await input.click();
+        const optionsBtn = page.locator('[data-testid="composer-options-button"]');
+        await optionsBtn.waitFor({ state: "visible", timeout: 5000 });
+        await optionsBtn.click();
+        await picker.waitFor({ state: "visible", timeout: 5000 });
+        await picker.locator('[data-testid="session-option-effort-high"]').click();
+        await page.waitForFunction(
+          () =>
+            document
+              .querySelector('[data-testid="composer-options-button"]')
+              ?.textContent?.includes("High"),
+          { timeout: 5000 },
+        );
+        await picker.locator('button[aria-label="Close session options"]').last().click();
+        await picker.waitFor({ state: "detached", timeout: 5000 });
       },
     );
   }, 25_000);

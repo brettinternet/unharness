@@ -65,6 +65,19 @@ describe("E2E: modern composer, + menu, and mobile keyboard pinning", () => {
         expect(await input.inputValue()).toBe("/");
         await input.fill("");
 
+        // Focused mobile composer: tapping + opens the menu without blurring the textarea or
+        // collapsing the expanded card (so the mobile virtual keyboard stays open).
+        await input.click();
+        expect(await card.getAttribute("data-expanded")).toBe("true");
+        expect(await page.evaluate(() => document.activeElement?.id)).toBe("composer-input");
+        await plus.click();
+        await menu.waitFor({ state: "visible" });
+        expect(await page.evaluate(() => document.activeElement?.id)).toBe("composer-input");
+        expect(await card.getAttribute("data-expanded")).toBe("true");
+        await page.keyboard.press("Escape");
+        await menu.waitFor({ state: "hidden" });
+        expect(await page.evaluate(() => document.activeElement?.id)).toBe("composer-input");
+
         // Local /clear folds visible history without erasing it, and Show earlier messages restores it.
         const beforeClearRows = await page.locator('[data-region="thread"] [data-row-key]').count();
         expect(beforeClearRows).toBeGreaterThan(0);

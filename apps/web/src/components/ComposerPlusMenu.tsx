@@ -1,15 +1,17 @@
-import { useEffect, useRef } from "react";
-import { useAnimatedPresence } from "../lib/motion";
-import { CameraIcon, PaperclipIcon, PlusIcon, SlashIcon, SlidersIcon } from "./Icons";
+import { type RefObject, useEffect } from "react";
+import { useEnterTransition } from "../lib/motion";
+import { CameraIcon, PaperclipIcon, SlashIcon, SlidersIcon } from "./Icons";
 
 export interface ComposerPlusMenuProps {
   open: boolean;
+  visualState: "open" | "closed";
+  openedByKeyboard: boolean;
+  menuWrapRef: RefObject<HTMLDivElement | null>;
+  plusButtonRef: RefObject<HTMLButtonElement | null>;
   onOpenChange: (open: boolean) => void;
   hasCommands: boolean;
   hasOptions?: boolean;
   optionsSummary?: string;
-  hidden: boolean;
-  className: string;
   onCamera: () => void;
   onAttachFile: () => void;
   onCommands: () => void;
@@ -19,34 +21,43 @@ export interface ComposerPlusMenuProps {
 const MENU_ITEM_CLS =
   "touch-target state-transition flex w-full items-center gap-3 rounded-xl px-3 text-left text-sm text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] focus-visible:bg-[var(--surface-subtle)]";
 
+const preventBlur = (event: { preventDefault(): void }) => {
+  event.preventDefault();
+};
+
 export function ComposerPlusMenu({
   open,
+  visualState,
+  openedByKeyboard,
+  menuWrapRef,
+  plusButtonRef,
   onOpenChange,
   hasCommands,
   hasOptions = false,
   optionsSummary,
-  hidden,
-  className,
   onCamera,
   onAttachFile,
   onCommands,
   onOptions,
 }: ComposerPlusMenuProps) {
-  const menuWrapRef = useRef<HTMLDivElement | null>(null);
-  const plusButtonRef = useRef<HTMLButtonElement | null>(null);
-  const menuPresence = useAnimatedPresence(open);
-  const menuVisualState = open && menuPresence.visible ? "open" : "closed";
+  const effectiveVisualState = useEnterTransition(visualState);
 
-  // `+` menu: Esc and outside press close it (Esc never stops a run); focus lands on the first item.
+  // `+` menu: Esc and outside press close it (Esc never stops a run); only move focus into the
+  // menu when opened from the keyboard so tapping `+` on mobile keeps the composer & keyboard open.
   useEffect(() => {
     if (!open) return;
-    menuWrapRef.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
+    if (openedByKeyboard) {
+      menuWrapRef.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
+    }
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.key === "Escape") {
         event.preventDefault();
         event.stopPropagation();
+        const shouldRestoreTriggerFocus = menuWrapRef.current?.contains(document.activeElement);
         onOpenChange(false);
-        plusButtonRef.current?.focus();
+        if (shouldRestoreTriggerFocus) {
+          plusButtonRef.current?.focus();
+        }
       }
     };
     const onPointerDown = (event: globalThis.PointerEvent) => {
@@ -60,95 +71,81 @@ export function ComposerPlusMenu({
       window.removeEventListener("keydown", onKeyDown, true);
       window.removeEventListener("pointerdown", onPointerDown, true);
     };
-  }, [open, onOpenChange]);
+  }, [menuWrapRef, onOpenChange, open, openedByKeyboard, plusButtonRef]);
 
   return (
-    <div ref={menuWrapRef} className={`relative ${hidden ? "hidden" : ""} ${className}`}>
+    <div
+      role="menu"
+      aria-label="Add to message"
+      aria-hidden={!open || undefined}
+      data-testid="composer-plus-menu"
+      data-state={effectiveVisualState}
+      onPointerDown={preventBlur}
+      onMouseDown={preventBlur}
+      className={`popover-panel absolute bottom-full left-0 z-30 mb-2 w-60 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-composer)] p-1.5 [box-shadow:var(--shadow-float)]${
+        open ? "" : " pointer-events-none"
+      }`}
+    >
       <button
-        ref={plusButtonRef}
         type="button"
-        data-testid="composer-plus-button"
-        aria-label="Add"
-        aria-haspopup="menu"
-        aria-expanded={open}
-        onClick={() => onOpenChange(!open)}
-        className="touch-target state-transition flex items-center justify-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
+        role="menuitem"
+        data-testid="attach-camera-button"
+        onClick={() => {
+          onOpenChange(false);
+          onCamera();
+        }}
+        className={MENU_ITEM_CLS}
       >
-        <PlusIcon size={22} />
+        <CameraIcon size={20} />
+        Take photo
       </button>
-      {menuPresence.mounted ? (
-        <div
-          role="menu"
-          aria-label="Add to message"
-          aria-hidden={!open || undefined}
-          data-testid="composer-plus-menu"
-          data-state={menuVisualState}
-          className={`popover-panel absolute bottom-full left-0 z-30 mb-2 w-60 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-composer)] p-1.5 [box-shadow:var(--shadow-float)]${
-            open ? "" : " pointer-events-none"
-          }`}
+      <button
+        type="button"
+        role="menuitem"
+        data-testid="attach-file-button"
+        onClick={() => {
+          onOpenChange(false);
+          onAttachFile();
+        }}
+        className={MENU_ITEM_CLS}
+      >
+        <PaperclipIcon size={20} />
+        Attach file or photo
+      </button>
+      {hasCommands ? (
+        <button
+          type="button"
+          role="menuitem"
+          data-testid="attach-commands-button"
+          onClick={() => {
+            onOpenChange(false);
+            onCommands();
+          }}
+          className={MENU_ITEM_CLS}
         >
-          <button
-            type="button"
-            role="menuitem"
-            data-testid="attach-camera-button"
-            onClick={() => {
-              onOpenChange(false);
-              onCamera();
-            }}
-            className={MENU_ITEM_CLS}
-          >
-            <CameraIcon size={20} />
-            Take photo
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            data-testid="attach-file-button"
-            onClick={() => {
-              onOpenChange(false);
-              onAttachFile();
-            }}
-            className={MENU_ITEM_CLS}
-          >
-            <PaperclipIcon size={20} />
-            Attach file or photo
-          </button>
-          {hasCommands ? (
-            <button
-              type="button"
-              role="menuitem"
-              data-testid="attach-commands-button"
-              onClick={() => {
-                onOpenChange(false);
-                onCommands();
-              }}
-              className={MENU_ITEM_CLS}
-            >
-              <SlashIcon size={20} />
-              Commands
-            </button>
+          <SlashIcon size={20} />
+          Commands
+        </button>
+      ) : null}
+      {hasOptions && onOptions ? (
+        <button
+          type="button"
+          role="menuitem"
+          data-testid="plus-menu-options-button"
+          onClick={() => {
+            onOpenChange(false);
+            onOptions();
+          }}
+          className={MENU_ITEM_CLS}
+        >
+          <SlidersIcon size={18} />
+          <span className="flex-1 truncate">Options</span>
+          {optionsSummary ? (
+            <span className="max-w-[8rem] truncate text-xs text-[var(--text-muted)]">
+              {optionsSummary}
+            </span>
           ) : null}
-          {hasOptions && onOptions ? (
-            <button
-              type="button"
-              role="menuitem"
-              data-testid="plus-menu-options-button"
-              onClick={() => {
-                onOpenChange(false);
-                onOptions();
-              }}
-              className={MENU_ITEM_CLS}
-            >
-              <SlidersIcon size={18} />
-              <span className="flex-1 truncate">Options</span>
-              {optionsSummary ? (
-                <span className="max-w-[8rem] truncate text-xs text-[var(--text-muted)]">
-                  {optionsSummary}
-                </span>
-              ) : null}
-            </button>
-          ) : null}
-        </div>
+        </button>
       ) : null}
     </div>
   );
