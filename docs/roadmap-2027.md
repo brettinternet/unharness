@@ -111,13 +111,27 @@ Extend `ArtifactMetadataSchema` with optional additive fields:
 This single seam unifies Tier-2 interactive revision-bound cards (`UNH-67`, stale-revision `409`
 protection) and the macOS Silent Call Guide HUD without inventing a second UI event family.
 
-### 2.4 Forward-Compatibility Conformance
+### 2.4 Atomic Multi-Action Plan Approvals & Provenance Warnings
+
+Extend `approval.requested` (`packages/protocol/src/schemas/approvals.ts`) with optional additive
+fields while preserving the exact single-hash content-binding invariant:
+
+- `kind?: "tool" | "plan"` (default `"tool"`)
+- `steps?: Array<{ tool_name: string; summary: string; preview_args?: Record<string, unknown> }>`
+  for coordinated multi-write proposals (bound client-side into the same canonical
+  `SHA-256(tool_name || 0x00 || JCS(args))` digest over the exact ordered step array rendered to the
+  user)
+- `provenance?: { taint: "trusted_user" | "untrusted_external" | "restricted_phi"; sources?: string[] }`
+  so clients render an unmistakable visual warning badge whenever an approval was triggered after
+  reading untrusted web/mail/Watch content
+
+### 2.5 Forward-Compatibility Conformance
 
 Add explicit conformance tests in `packages/protocol/src/conformance/` asserting that client SDKs
 tolerate unknown event types, unknown object fields, and unknown enum values, and servers ignore
 unknown optional request fields—locking in safe post-freeze evolution for `UNH-84`.
 
-## 3. Calm Per-Turn Cost, Cache, Trace & Diff Inspection (`apps/web`)
+## 3. Calm Per-Turn Cost, Cache, Trace, Diff & Plan Approval UX (`apps/web`)
 
 Preserve the calm visual hierarchy in [`docs/design.md`](./design.md):
 
@@ -132,6 +146,11 @@ Preserve the calm visual hierarchy in [`docs/design.md`](./design.md):
        budget.
     3. **Diffs:** Unified multi-file diff switcher reusing `DiffView.tsx` across all `diff` artifacts
        emitted during the run.
+- **Atomic Plan Approval & Provenance Card (`ApprovalCard.tsx`):** When `kind === "plan"`, renders
+  the ordered step list with per-step previews, verifies the full-plan `action_hash` client-side
+  (disabling approval on mismatch), and displays a clear warning banner when `provenance.taint` is
+  `untrusted_external` or `restricted_phi`. Sandbox outputs (charts, CSVs, `browser_verify`
+  screenshot proofs) reuse `ArtifactViewer.tsx`, `DelimitedTableView.tsx`, and `MediaLightbox.tsx`.
 
 ## 4. Expanding `packages/bridge` (First-Class Pi + Claude Code Interop)
 
@@ -155,8 +174,9 @@ Built after `usp/1` freezes (`UNH-84`) and packages publish (`UNH-70`):
 
 - Pure Swift 6 package under `apps/apple/Packages/UnharnessKit/`.
 - Implements typed USP models, resumable `URLSession` SSE streaming (`Last-Event-ID`), RFC 8785 JCS
-    - SHA-256 `action_hash` verification, AES-256-GCM sealed push preview decryption, and hardware
-      post-quantum approval signing via `SecureEnclave.MLDSA65` (Apple Silicon / iOS 26+).
+  and SHA-256 `action_hash` verification, AES-256-GCM sealed push preview decryption, hardware
+  post-quantum approval signing via `SecureEnclave.MLDSA65` (Apple Silicon / iOS 26+), and
+  offline-first local SwiftData queueing with UUIDv7 idempotent replay on reconnect.
 - CI validates `UnharnessKit` directly against `packages/protocol/golden/*.jsonl`.
 
 ### 5.2 iOS / iPadOS Native App (`UNH-16`)
