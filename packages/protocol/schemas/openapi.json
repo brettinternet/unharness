@@ -3900,6 +3900,9 @@
                   "allow_initial_message": {
                     "type": "boolean"
                   },
+                  "handoff": {
+                    "type": "boolean"
+                  },
                   "options": {
                     "type": "array",
                     "items": {
@@ -4248,6 +4251,9 @@
             "type": "boolean"
           },
           "allow_initial_message": {
+            "type": "boolean"
+          },
+          "handoff": {
             "type": "boolean"
           },
           "options": {
@@ -5367,6 +5373,9 @@
                         "type": "boolean"
                       },
                       "allow_initial_message": {
+                        "type": "boolean"
+                      },
+                      "handoff": {
                         "type": "boolean"
                       },
                       "options": {
@@ -7054,6 +7063,124 @@
           },
           "initial_message": {
             "type": "string"
+          },
+          "handoff": {
+            "type": "object",
+            "properties": {
+              "version": {
+                "type": "number",
+                "const": 1
+              },
+              "source_backend_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "source_session_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "title": {
+                "type": "string",
+                "minLength": 1
+              },
+              "goal": {
+                "type": "string",
+                "minLength": 1
+              },
+              "summary": {
+                "type": "string"
+              },
+              "constraints": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "files": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "path": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "note": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "path"
+                  ],
+                  "additionalProperties": {}
+                }
+              },
+              "anchors": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "entry_id": {
+                      "anyOf": [
+                        {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      ]
+                    },
+                    "preview": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "entry_id"
+                  ],
+                  "additionalProperties": {}
+                }
+              },
+              "git": {
+                "type": "object",
+                "properties": {
+                  "repo": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "branch": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "base_sha": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "additionalProperties": {}
+              },
+              "open_questions": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "version",
+              "source_backend_id",
+              "source_session_id",
+              "title",
+              "goal",
+              "summary",
+              "constraints",
+              "files",
+              "anchors",
+              "open_questions"
+            ],
+            "additionalProperties": {}
           },
           "options": {
             "type": "object",
@@ -9476,7 +9603,8 @@
                                 "json",
                                 "text",
                                 "draft",
-                                "card"
+                                "card",
+                                "handoff"
                               ]
                             },
                             "title": {
@@ -10685,7 +10813,8 @@
               "json",
               "text",
               "draft",
-              "card"
+              "card",
+              "handoff"
             ]
           },
           "title": {
@@ -12347,6 +12476,183 @@
           "blocks"
         ],
         "additionalProperties": false
+      },
+      "HandoffFileRef": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "minLength": 1
+          },
+          "note": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "additionalProperties": {}
+      },
+      "HandoffAnchor": {
+        "type": "object",
+        "properties": {
+          "entry_id": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "string",
+                "minLength": 1
+              }
+            ]
+          },
+          "preview": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "entry_id"
+        ],
+        "additionalProperties": {}
+      },
+      "HandoffGit": {
+        "type": "object",
+        "properties": {
+          "repo": {
+            "type": "string",
+            "minLength": 1
+          },
+          "branch": {
+            "type": "string",
+            "minLength": 1
+          },
+          "base_sha": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": {}
+      },
+      "HandoffArtifact": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "number",
+            "const": 1
+          },
+          "source_backend_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "source_session_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1
+          },
+          "goal": {
+            "type": "string",
+            "minLength": 1
+          },
+          "summary": {
+            "type": "string"
+          },
+          "constraints": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "note": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "path"
+              ],
+              "additionalProperties": {}
+            }
+          },
+          "anchors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "entry_id": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  ]
+                },
+                "preview": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "entry_id"
+              ],
+              "additionalProperties": {}
+            }
+          },
+          "git": {
+            "type": "object",
+            "properties": {
+              "repo": {
+                "type": "string",
+                "minLength": 1
+              },
+              "branch": {
+                "type": "string",
+                "minLength": 1
+              },
+              "base_sha": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "additionalProperties": {}
+          },
+          "open_questions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "version",
+          "source_backend_id",
+          "source_session_id",
+          "title",
+          "goal",
+          "summary",
+          "constraints",
+          "files",
+          "anchors",
+          "open_questions"
+        ],
+        "additionalProperties": {}
       },
       "TranscribeResponse": {
         "type": "object",
@@ -14114,7 +14420,8 @@
                           "json",
                           "text",
                           "draft",
-                          "card"
+                          "card",
+                          "handoff"
                         ]
                       },
                       "title": {
@@ -14597,7 +14904,8 @@
               "json",
               "text",
               "draft",
-              "card"
+              "card",
+              "handoff"
             ]
           },
           "title": {
@@ -17146,7 +17454,8 @@
                                 "json",
                                 "text",
                                 "draft",
-                                "card"
+                                "card",
+                                "handoff"
                               ]
                             },
                             "title": {

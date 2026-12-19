@@ -110,6 +110,7 @@ export const CreateSessionCapabilitySchema = z.looseObject({
   contexts: z.optional(z.array(SessionContextOptionSchema)),
   allow_title: z.optional(z.boolean()),
   allow_initial_message: z.optional(z.boolean()),
+  handoff: z.optional(z.boolean()),
   options: z.optional(z.array(SessionOptionSchema)),
 });
 export type CreateSessionCapability = z.infer<typeof CreateSessionCapabilitySchema>;

@@ -1,0 +1,99 @@
+{
+  "epoch": "ep_handoff",
+  "last_seq": 5,
+  "session": {
+    "id": "main",
+    "title": "Personal Assistant",
+    "status": "idle",
+    "default": true,
+    "durable": true,
+    "unread_count": 0,
+    "pending_approvals": 0,
+    "open_questions": 0,
+    "updated_at": "2026-12-14T15:00:05.000Z",
+    "epoch": "ep_handoff",
+    "last_seq": 5,
+    "read_seq": 5
+  },
+  "events": [
+    {
+      "event": "message.created",
+      "data": {
+        "seq": 1,
+        "ts": "2026-12-14T15:00:01.000Z",
+        "message_id": "msg_ho_01",
+        "role": "user",
+        "origin": "user",
+        "disposition": "started",
+        "parts": [
+          {
+            "type": "text",
+            "text": "Prepare a handoff for splitting the relay config loader into per-module schemas."
+          }
+        ]
+      }
+    },
+    {
+      "event": "run.started",
+      "data": {
+        "seq": 2,
+        "ts": "2026-12-14T15:00:02.000Z",
+        "run_id": "run_ho_01",
+        "trigger": "user",
+        "model": "reference-v0"
+      }
+    },
+    {
+      "event": "artifact.created",
+      "data": {
+        "artifact_id": "art_handoff_01",
+        "message_id": "msg_ho_02",
+        "run_id": "run_ho_01",
+        "kind": "handoff",
+        "title": "Refactor relay config loader",
+        "mime_type": "application/vnd.unharness.handoff+json",
+        "byte_size": 848,
+        "inline_preview": "{\n  \"version\": 1,\n  \"source_backend_id\": \"personal-agent\",\n  \"source_session_id\": \"main\",\n  \"title\": \"Refactor relay config loader\",\n  \"goal\": \"Split the config loader into per-module schemas\",\n  \"summary\": \"Agreed on schema_version: 2 with fail-closed validation.\",\n  \"constraints\": [\n    \"No legacy v1 runtime fallback\",\n    \"Preserve secret prefixes\"\n  ],\n  \"files\": [\n    {\n      \"path\": \"src/config.ts\",\n      \"note\": \"Current monolithic schema\"\n    },\n    {\n      \"path\": \"src/schemas/relay.ts\",\n      \"not",
+        "seq": 3,
+        "ts": "2026-12-14T15:00:03.000Z"
+      }
+    },
+    {
+      "event": "message.created",
+      "data": {
+        "seq": 4,
+        "ts": "2026-12-14T15:00:04.000Z",
+        "message_id": "msg_ho_02",
+        "role": "assistant",
+        "origin": "user",
+        "parts": [
+          {
+            "type": "text",
+            "text": "Handoff prepared. Review the full payload below and continue in your coding backend."
+          },
+          {
+            "type": "artifact",
+            "artifact_id": "art_handoff_01"
+          }
+        ],
+        "run_id": "run_ho_01"
+      }
+    },
+    {
+      "event": "run.finished",
+      "data": {
+        "seq": 5,
+        "ts": "2026-12-14T15:00:05.000Z",
+        "run_id": "run_ho_01",
+        "status": "completed",
+        "usage": {
+          "input_tokens": 420,
+          "output_tokens": 185
+        }
+      }
+    }
+  ],
+  "pending_approvals": [],
+  "open_questions": [],
+  "active_runs": []
+}

@@ -1,5 +1,11 @@
-import type { SearchMatch } from "@unharness/protocol";
-import type { ArtifactRef, TimelineRow } from "./timeline";
+import type { DurableEventEnvelope, SearchMatch } from "@unharness/protocol";
+import { fetchSessionHistory } from "./session-actions";
+import {
+  type ArtifactRef,
+  buildSettledTimeline,
+  type SettledTimelineResult,
+  type TimelineRow,
+} from "./timeline";
 
 export type ThreadSearchMatchSource = "text" | "artifact" | "activity" | "card";
 
@@ -211,4 +217,164 @@ export function mergeSearchMatches(
     }
   }
   return merged;
+}
+
+const SEARCH_HISTORY_PAGE_LIMIT = 100;
+const MAX_SEARCH_HISTORY_PAGES = 25;
+const AROUND_SEQ_WINDOW_LIMIT = 50;
+const AROUND_SEQ_LOOKAHEAD = 25;
+
+export interface SearchHistoryWindowResult {
+  readonly events: readonly DurableEventEnvelope[];
+  readonly settledResult: SettledTimelineResult;
+  readonly targetRowKey: string;
+  readonly targetSeq: number;
+}
+
+export type JumpToSearchMatchOutcome =
+  | { kind: "loaded"; rowKey: string }
+  | {
+      kind: "prepend";
+      rowKey: string;
+      events: readonly DurableEventEnvelope[];
+      hasMore: boolean;
+    }
+  | { kind: "window"; window: SearchHistoryWindowResult }
+  | { kind: "fallback"; match: SearchMatch };
+
+/**
+ * Resolve a server search match against loaded thread events, fetching a bounded
+ * around-seq history window only when the match predates loaded history.
+ */
+export async function resolveSearchMatchJump(options: {
+  origin: string;
+  sessionId: string;
+  match: SearchMatch;
+  getThread: () =>
+    | {
+        events: readonly DurableEventEnvelope[];
+        messageStatuses: Readonly<Record<string, "started" | "canceled">>;
+      }
+    | undefined;
+  isStale: () => boolean;
+}): Promise<JumpToSearchMatchOutcome | null> {
+  const currentThread = options.getThread();
+  const currentTimeline = buildSettledTimeline(
+    currentThread?.events ?? [],
+    currentThread?.messageStatuses,
+  );
+  const loadedRowKey = findRowKeyForSearchMatch(currentTimeline.rows, options.match);
+  if (loadedRowKey !== null) {
+    return { kind: "loaded", rowKey: loadedRowKey };
+  }
+
+  try {
+    const response = await fetchSessionHistory(options.origin, options.sessionId, {
+      beforeSeq: options.match.seq + AROUND_SEQ_LOOKAHEAD,
+      limit: AROUND_SEQ_WINDOW_LIMIT,
+    });
+    if (options.isStale()) return null;
+
+    const windowTimeline = buildSettledTimeline(response.events, currentThread?.messageStatuses);
+    const windowRowKey = findRowKeyForSearchMatch(windowTimeline.rows, options.match);
+    if (windowRowKey === null) {
+      return { kind: "fallback", match: options.match };
+    }
+
+    const latestThread = options.getThread();
+    const oldestLoadedSeq = latestThread?.events[0]?.data.seq;
+    const newestFetchedSeq = response.events.at(-1)?.data.seq;
+
+    if (
+      oldestLoadedSeq !== undefined &&
+      newestFetchedSeq !== undefined &&
+      newestFetchedSeq >= oldestLoadedSeq - 1
+    ) {
+      return {
+        kind: "prepend",
+        rowKey: windowRowKey,
+        events: response.events,
+        hasMore: response.has_more,
+      };
+    }
+
+    return {
+      kind: "window",
+      window: {
+        events: response.events,
+        settledResult: windowTimeline,
+        targetRowKey: windowRowKey,
+        targetSeq: options.match.seq,
+      },
+    };
+  } catch {
+    if (options.isStale()) return null;
+    return { kind: "fallback", match: options.match };
+  }
+}
+
+/**
+ * Page backwards through older session history until a new client-side search match is
+ * discovered or the bounded page budget is exhausted.
+ */
+export async function loadOlderSearchHistory(options: {
+  origin: string;
+  sessionId: string;
+  query: string;
+  getThread: () =>
+    | {
+        events: readonly DurableEventEnvelope[];
+        messageStatuses: Readonly<Record<string, "started" | "canceled">>;
+        hasMoreHistory: boolean;
+      }
+    | undefined;
+  prependHistory: (events: readonly DurableEventEnvelope[], hasMore: boolean) => void;
+  isStale: () => boolean;
+}): Promise<string | null> {
+  const initialThread = options.getThread();
+  const initialTimeline = buildSettledTimeline(
+    initialThread?.events ?? [],
+    initialThread?.messageStatuses,
+  );
+  const seenKeys = new Set(
+    searchTimelineRows(initialTimeline.rows, options.query, initialTimeline.artifacts).map(
+      (m) => m.rowKey,
+    ),
+  );
+
+  for (let page = 0; page < MAX_SEARCH_HISTORY_PAGES; page += 1) {
+    if (options.isStale()) return null;
+    const currentThread = options.getThread();
+    if (!currentThread?.hasMoreHistory) return null;
+    const oldestSeq = currentThread.events[0]?.data.seq;
+    if (!oldestSeq || oldestSeq <= 1) return null;
+
+    const response = await fetchSessionHistory(options.origin, options.sessionId, {
+      beforeSeq: oldestSeq,
+      limit: SEARCH_HISTORY_PAGE_LIMIT,
+    });
+    if (options.isStale()) return null;
+
+    options.prependHistory(response.events, response.has_more);
+
+    const updatedThread = options.getThread();
+    const updatedTimeline = buildSettledTimeline(
+      updatedThread?.events ?? [],
+      updatedThread?.messageStatuses,
+    );
+    const allMatches = searchTimelineRows(
+      updatedTimeline.rows,
+      options.query,
+      updatedTimeline.artifacts,
+    );
+    const newMatches = allMatches.filter((m) => !seenKeys.has(m.rowKey));
+    const newestNewMatch = newMatches.at(-1);
+    if (newestNewMatch) {
+      return newestNewMatch.rowKey;
+    }
+    if (!response.has_more || response.events.length === 0) {
+      return null;
+    }
+  }
+  return null;
 }

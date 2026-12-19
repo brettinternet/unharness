@@ -12,6 +12,10 @@ import {
   ArtifactDraftSchema,
   ArtifactMetadataSchema,
   CardArtifactSchema,
+  HandoffAnchorSchema,
+  HandoffArtifactSchema,
+  HandoffFileRefSchema,
+  HandoffGitSchema,
   TranscribeResponseSchema,
 } from "./schemas/artifacts";
 import { ProblemDetailsSchema, USP_BASE_PATH, USP_PROTOCOL_VERSION } from "./schemas/common";
@@ -251,6 +255,10 @@ export function generateOpenApiDocument(): JsonObject {
     ArtifactDraft: toComponentSchema(ArtifactDraftSchema),
     ArtifactMetadata: toComponentSchema(ArtifactMetadataSchema),
     CardArtifact: toComponentSchema(CardArtifactSchema),
+    HandoffFileRef: toComponentSchema(HandoffFileRefSchema),
+    HandoffAnchor: toComponentSchema(HandoffAnchorSchema),
+    HandoffGit: toComponentSchema(HandoffGitSchema),
+    HandoffArtifact: toComponentSchema(HandoffArtifactSchema),
     TranscribeResponse: toComponentSchema(TranscribeResponseSchema),
     PushSubscriptionRequest: toComponentSchema(PushSubscriptionRequestSchema),
     PushSubscriptionResponse: toComponentSchema(PushSubscriptionResponseSchema),

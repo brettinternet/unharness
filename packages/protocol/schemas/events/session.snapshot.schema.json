@@ -1392,7 +1392,8 @@
                           "json",
                           "text",
                           "draft",
-                          "card"
+                          "card",
+                          "handoff"
                         ]
                       },
                       "title": {

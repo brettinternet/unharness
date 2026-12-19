@@ -3,6 +3,7 @@ import {
   CARD_ARTIFACT_MIME_TYPE,
   type CardArtifact,
   type DurableEventEnvelope,
+  type HandoffArtifact,
 } from "@unharness/protocol";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -11,6 +12,7 @@ import { ArtifactIndexSheet } from "../components/ArtifactIndexSheet";
 import { ArtifactBodyContent, DiffView, JsonArtifactView } from "../components/ArtifactViewer";
 import { CardArtifactView, InlineCardPreview } from "../components/CardArtifactView";
 import { DraftCard } from "../components/DraftCard";
+import { HandoffArtifactView, resolveHandoffTargets } from "../components/HandoffArtifactView";
 import { InlineArtifactPreview } from "../components/InlineArtifactPreview";
 import {
   buildSessionArtifactIndex,
@@ -1470,5 +1472,85 @@ describe("Declarative card artifacts (CardArtifactView, InlineArtifactPreview, A
     expect(links.find((l) => l.href === "https://511.example.gov/Event/Incidents/42")?.label).toBe(
       "Road closure on Main St",
     );
+  });
+});
+
+describe("Portable handoff card and target resolution (UNH-96)", () => {
+  test("HandoffArtifactView renders full payload fields, escapes HTML, and resolveHandoffTargets filters by create_session.handoff + send scope", () => {
+    const handoff: HandoffArtifact = {
+      version: 1,
+      source_backend_id: "personal-agent",
+      source_session_id: "sess_019",
+      title: "Refactor relay config loader",
+      goal: "Split the config loader into <script>alert(1)</script> per-module schemas",
+      summary: "Agreed on schema_version: 2 with fail-closed validation.",
+      constraints: ["No legacy v1 runtime fallback", "Preserve secret prefixes"],
+      files: [{ path: "src/config.ts", note: "Current monolithic schema" }],
+      anchors: [{ entry_id: 42, preview: "Decision on the config layout" }],
+      git: { repo: "acme/watch", branch: "main", base_sha: "0a1b2c3" },
+      open_questions: ["Should dev mode warn or fail closed?"],
+    };
+
+    const targets = resolveHandoffTargets({
+      home: {
+        backendId: "home",
+        displayName: "Personal Assistant",
+        origin: "https://home.example.test",
+        isHome: true,
+        connectionState: "connected",
+        scopes: ["read", "send"],
+        capabilities: { create_session: true },
+      } as never,
+      readonlyBridge: {
+        backendId: "readonly-bridge",
+        displayName: "Read-Only Bridge",
+        origin: "https://ro.example.test",
+        isHome: false,
+        connectionState: "connected",
+        scopes: ["read"],
+        capabilities: { create_session: { handoff: true } },
+      } as never,
+      codingBridge: {
+        backendId: "dev-bridge",
+        displayName: "Dev Bridge",
+        origin: "https://bridge.example.test",
+        isHome: false,
+        connectionState: "connected",
+        scopes: ["read", "send"],
+        capabilities: {
+          create_session: {
+            agents: [
+              { id: "pi", label: "Pi" },
+              { id: "claude", label: "Claude Code" },
+            ],
+            allow_title: true,
+            handoff: true,
+          },
+        },
+      } as never,
+    });
+
+    expect(targets.map((t) => t.backendId)).toEqual(["dev-bridge"]);
+
+    const html = renderToStaticMarkup(
+      createElement(HandoffArtifactView, {
+        handoff,
+        targets,
+        onContinue: () => {},
+      }),
+    );
+
+    expect(html).toContain('data-handoff-card="true"');
+    expect(html).toContain("Refactor relay config loader");
+    expect(html).toContain("personal-agent");
+    expect(html).toContain("sess_019");
+    expect(html).toContain("Agreed on schema_version: 2 with fail-closed validation.");
+    expect(html).toContain("No legacy v1 runtime fallback");
+    expect(html).toContain("src/config.ts");
+    expect(html).toContain("#42");
+    expect(html).toContain("acme/watch");
+    expect(html).toContain("Should dev mode warn or fail closed?");
+    expect(html).toContain("Continue in…");
+    expect(html).not.toContain("<script>alert(1)</script>");
   });
 });

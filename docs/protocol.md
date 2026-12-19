@@ -188,6 +188,7 @@ structured object declaring only the creation fields the backend offers:
     ],
     "allow_title": true,
     "allow_initial_message": true,
+    "handoff": true,
     "options": []
 }
 ```
@@ -600,10 +601,12 @@ and `send` scopes.
 - **Create (`POST /sessions`):** Idempotent via `idempotency_key` (UUIDv7). Accepts optional
   `title`, `agent_id` (must match an entry in `create_session.agents`), `context_id` (must match an
   entry in `create_session.contexts`; clients never send raw paths or commands), `initial_message`
-  (when `allow_initial_message: true`, immediately starts the first run), and `options` (initial
-  option values when declared in `create_session.options`). Returns `201` with `{"session": ...}`
-  and broadcasts `session.updated` on `GET /events`. Invalid `agent_id`, `context_id`, or `options`
-  return `400 invalid_request`.
+  (when `allow_initial_message: true`, immediately starts the first run), `handoff` (when
+  `create_session.handoff: true`, seeds the new session from a portable `HandoffArtifact` payload
+  and starts its first context), and `options` (initial option values when declared in
+  `create_session.options`). Returns `201` with `{"session": ...}` and broadcasts
+  `session.updated` on `GET /events`. Invalid `agent_id`, `context_id`, `options`, or disallowed
+  `initial_message` / `handoff` return `400 invalid_request`.
 - **Rename (`PATCH /sessions/:id`):** Accepts `{"title": "..."}` (1–200 non-whitespace characters)
   to set a custom title, or `{"title": null}` to clear a custom title and restore the backend's
   derived or default title. Returns `200` with `{"session": ...}` (with optional
@@ -888,6 +891,15 @@ a payload fails schema validation. Supported block types are:
   (`label`, `artifact_id`; clients MUST open only artifacts referenced in the session), and
   `open_url` (`label`, `url` restricted to `http:` / `https:` without embedded credentials,
   displaying the destination host). Card actions MUST NEVER resolve approvals or execute scripts.
+
+A `handoff` artifact carries a portable thread-handoff JSON payload (`mime_type:
+"application/vnd.unharness.handoff+json"`, validated by `HandoffArtifactSchema` with `version: 1`,
+`source_backend_id`, `source_session_id`, `title`, `goal`, `summary`, `constraints[]`, `files[]`
+of `{ path, note? }`, transcript `anchors[]` of `{ entry_id, preview? }`, optional `git`
+(`{ repo?, branch?, base_sha? }`), and `open_questions[]`). Because the client is the only party
+that can reach multiple paired backends, the client displays the full handoff payload before
+sending and forwards it to the chosen receiving backend via `POST /sessions` (`handoff`) when that
+backend advertises `capabilities.create_session.handoff: true`.
 
 `GET /artifacts/:id` serves the full body with `ETag`, `X-Content-Type-Options: nosniff`, and
 `Content-Security-Policy: sandbox; default-src 'none'` so direct navigation can never execute it.

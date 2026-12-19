@@ -7,6 +7,8 @@ import {
   type AgentIdentity,
   type CommandInfo,
   type CreateSessionCapability,
+  HANDOFF_ARTIFACT_MIME_TYPE,
+  type HandoffArtifact,
   LIVE_VOICE_CHANNEL,
   type SessionCapabilitiesOverride,
   type SessionContextEntry,
@@ -28,6 +30,7 @@ export const NAMED_SCENARIOS = [
   "wait-and-errors",
   "multi-agent",
   "live-voice",
+  "handoff",
 ] as const;
 
 export interface MultiAgentProfile {
@@ -99,6 +102,7 @@ export const MULTI_AGENT_CREATE_CAPABILITY: CreateSessionCapability = {
   ],
   allow_title: true,
   allow_initial_message: true,
+  handoff: true,
   options: [
     {
       id: "model",
@@ -1740,6 +1744,114 @@ async function seedLiveVoice(ctx: ScenarioSeedContext): Promise<void> {
   persistReadSeq(ctx, main, main.getLastSeq());
 }
 
+/**
+ * `handoff`: Portable handoff artifact scenario (UNH-96).
+ *
+ * Seeds a personal-assistant thread that produces an `application/vnd.unharness.handoff+json`
+ * artifact carrying title, goal, summary, constraints, files, transcript anchors, git context,
+ * and open questions so the client can render the full payload and hand off to another backend.
+ */
+async function seedHandoff(ctx: ScenarioSeedContext): Promise<void> {
+  const main = createPersistedSession(ctx, {
+    id: "main",
+    title: "Personal Assistant",
+    epoch: "ep_handoff",
+    default: true,
+    durable: true,
+  });
+
+  ctx.simulator.appendDurable(
+    main,
+    "message.created",
+    {
+      message_id: "msg_ho_01",
+      role: "user",
+      origin: "user",
+      disposition: "started",
+      parts: [
+        {
+          type: "text",
+          text: "Prepare a handoff for splitting the relay config loader into per-module schemas.",
+        },
+      ],
+    },
+    { ts: ctx.tick() },
+  );
+
+  ctx.simulator.appendDurable(
+    main,
+    "run.started",
+    {
+      run_id: "run_ho_01",
+      trigger: "user",
+      model: "reference-v0",
+    },
+    { ts: ctx.tick() },
+  );
+
+  const handoffPayload: HandoffArtifact = {
+    version: 1,
+    source_backend_id: "personal-agent",
+    source_session_id: "main",
+    title: "Refactor relay config loader",
+    goal: "Split the config loader into per-module schemas",
+    summary: "Agreed on schema_version: 2 with fail-closed validation.",
+    constraints: ["No legacy v1 runtime fallback", "Preserve secret prefixes"],
+    files: [
+      { path: "src/config.ts", note: "Current monolithic schema" },
+      { path: "src/schemas/relay.ts", note: "Target per-module relay schema" },
+    ],
+    anchors: [{ entry_id: 1, preview: "Decision on the config layout" }],
+    git: { repo: "acme/watch", branch: "main", base_sha: "0a1b2c3" },
+    open_questions: ["Should unknown top-level keys warn or fail closed in dev mode?"],
+  };
+
+  const handoffBody = JSON.stringify(handoffPayload, null, 2);
+
+  const handoffArtifact = await ctx.simulator.createArtifact(main, {
+    artifact_id: "art_handoff_01",
+    message_id: "msg_ho_02",
+    run_id: "run_ho_01",
+    kind: "handoff",
+    title: handoffPayload.title,
+    mime_type: HANDOFF_ARTIFACT_MIME_TYPE,
+    body: handoffBody,
+    ts: ctx.tick(),
+  });
+
+  ctx.simulator.appendDurable(
+    main,
+    "message.created",
+    {
+      message_id: "msg_ho_02",
+      run_id: "run_ho_01",
+      role: "assistant",
+      origin: "user",
+      parts: [
+        {
+          type: "text",
+          text: "Handoff prepared. Review the full payload below and continue in your coding backend.",
+        },
+        { type: "artifact", artifact_id: handoffArtifact.artifact_id },
+      ],
+    },
+    { ts: ctx.tick() },
+  );
+
+  ctx.simulator.appendDurable(
+    main,
+    "run.finished",
+    {
+      run_id: "run_ho_01",
+      status: "completed",
+      usage: { input_tokens: 420, output_tokens: 185 },
+    },
+    { ts: ctx.tick() },
+  );
+
+  persistReadSeq(ctx, main, main.getLastSeq());
+}
+
 export async function seedScenario(
   scenario: ScenarioName | undefined,
   options: {
@@ -1794,6 +1906,9 @@ export async function seedScenario(
         break;
       case "live-voice":
         await seedLiveVoice(ctx);
+        break;
+      case "handoff":
+        await seedHandoff(ctx);
         break;
       case undefined:
         await seedDefaultSession(ctx);

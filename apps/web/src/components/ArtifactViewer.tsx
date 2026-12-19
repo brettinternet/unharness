@@ -66,6 +66,7 @@ const KIND_LABELS: Record<ArtifactRef["kind"], string> = {
   text: "Text",
   draft: "Draft",
   card: "Card",
+  handoff: "Handoff",
 };
 
 const TEXT_COPYABLE_KINDS = new Set<ArtifactRef["kind"]>([
@@ -76,6 +77,7 @@ const TEXT_COPYABLE_KINDS = new Set<ArtifactRef["kind"]>([
   "html",
   "svg",
   "card",
+  "handoff",
 ]);
 
 // ---------------------------------------------------------------------------
@@ -720,6 +722,7 @@ export const ArtifactViewer = memo(function ArtifactViewer({
               bytes={result.entry.bytes}
               mimeType={effectiveMime}
               blobUrl={blobUrl}
+              onHandoffCreated={onClose}
               cardActions={
                 cardActions
                   ? {
