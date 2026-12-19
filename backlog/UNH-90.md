@@ -7,7 +7,7 @@ priority: medium
 labels: [protocol, telemetry]
 milestone: m7-general-client
 created: 2026-12-19T19:00:52Z
-updated: 2026-12-19T21:11:09Z
+updated: 2026-12-19T21:55:41Z
 ---
 
 Design reference: `docs/roadmap-2027.md` §2.1.
@@ -40,3 +40,7 @@ Forward-compatibility conformance stays with UNH-84. Handoff is UNH-96, plan app
 ### 2026-12-19T20:23:34Z pi
 
 Expanded scope per docs/roadmap-2027.md §2.4: include optional kind=plan, ordered steps[], and provenance taint metadata on approval.requested before UNH-84 freezes usp/1.
+
+### 2026-12-19T21:55:41Z pi
+
+Superseding the 2026-12-19T20:23:34Z comment: plan approvals (`propose_plan`) and `provenance` metadata were moved to UNH-95 and decoupled from the UNH-84 freeze. Scope for UNH-90 is strictly enriched `RunUsage` and optional run traces (`capabilities.run_traces` + `GET /usp/v1/sessions/:id/runs/:runId/trace`).

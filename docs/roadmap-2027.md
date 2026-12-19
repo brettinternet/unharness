@@ -142,8 +142,9 @@ designed with `UNH-67` when one of them does.
 `{ steps: [{ tool_name, args }] }`. The existing `SHA-256(tool_name || 0x00 || JCS(args))` therefore
 covers every step's exact arguments, and the client verifies it the way it verifies any approval.
 There is no second hash rule and no schema change; `docs/protocol.md` documents the convention, and
-the client renders `args.steps` as an ordered list. A step's arguments are never replaced by a server
-summary: what is rendered is what is hashed.
+the client renders `args.steps` as an ordered list with every step's arguments **expanded by
+default** (never hidden behind collapsed sections before approval). A step's arguments are never
+replaced by a server summary: what is rendered is what is hashed.
 
 A plan is one approval for an ordered batch, not a transaction. Backends run the steps in order, stop
 at the first failure, and report what completed.
@@ -159,8 +160,9 @@ provenance?: {
 ```
 
 When `integrity` is `untrusted` the client shows a banner naming the sources that cannot be
-dismissed, so an approval requested after reading web, mail, or inbox content stands out. The two axes
-match the personal agent's information-flow labels (`../agent/docs/harness-2027.md` §9).
+dismissed and enforces high-risk hold-to-approve confirmation, so an approval requested after
+reading web, mail, or inbox content stands out and cannot be single-tapped. The two axes match the
+personal agent's information-flow labels (`../agent/docs/harness-2027.md` §9).
 
 ### 2.5 Forward-Compatibility Conformance (`UNH-84`)
 
@@ -186,7 +188,9 @@ Preserve the hierarchy in [`docs/design.md`](./design.md):
   `thinking_level`, and tool spans into `run.finished.usage` and the bridge's trace store.
 - **Run-linked diffs:** file edits from both adapters become `diff` artifacts tied to `run_id`.
 - **ACP v2 is in Preview, not frozen**, and remote transports and prompt steering are not in it yet.
-  The bridge keeps negotiating v1 and v2 per connection, pins the SDK's experimental v2 entry point,
+  The bridge keeps its lean, hand-written JSON-RPC client (`src/acp/jsonrpc.ts`, `adapter.ts`)
+  negotiating v1 and v2 per connection (rather than adding `@agentclientprotocol/sdk`), pins its
+  implemented v2 shapes to an explicit upstream ACP v2 Preview schema tag (`schema-v2.0.0-beta.N`),
   and maps what v2 changes: diffs as git patch text plus structured file operations, tool calls as
   upserts keyed by `toolCallId`, child sessions through `subagent_update`, and `idempotencyKey` for
   safe prompt retries.
