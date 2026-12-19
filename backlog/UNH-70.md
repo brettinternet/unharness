@@ -5,16 +5,16 @@ status: todo
 priority: medium
 labels: [packaging, protocol]
 milestone: m8-public-release
-blocked_by: [UNH-84]
+blocked_by: [UNH-84, UNH-98]
 related: [UNH-74, UNH-81, UNH-87]
 rank: k
 created: 2026-12-16T22:56:41Z
-updated: 2026-12-17T20:18:04Z
+updated: 2026-12-19T21:45:33Z
 ---
 
 Publish the packages external consumers need once `usp/1` is frozen (UNH-84), so downstream agents (such as `../agent`, BL-44) depend on them through `package.json` instead of sibling repo path aliases and BuildKit contexts:
 
-- `@unharness/protocol`: schemas, client SDK, server helpers, and the conformance runner;
+- `@unharness/protocol`: schemas, client SDK, server helpers, the conformance runner, and the client fixtures from UNH-98 (hash vectors, golden streams, and expected snapshots), so a client outside this repository can run the same checks;
 - `@unharness/live-voice`: the Live Voice controller and provider adapters (UNH-74, UNH-87);
 - `@unharness/web`: the prebuilt `apps/web/dist` static PWA bundle (plus a tiny path helper for `createStaticBundleHandler`), so JS/TS backends—including `../agent` (BL-44) and `packages/bridge` in home-backend mode—serve the PWA with zero sibling checkout;
 - the bridge CLI from `packages/bridge` (UNH-81), depending on `@unharness/protocol` and `@unharness/web`.
@@ -30,6 +30,8 @@ This closes the public-release gate (`docs/architecture.md` §8, stage 8): the p
 - [ ] README.md and examples/homelab-agent/Dockerfile.agent document installing and consuming each published package (including the PWA static bundle) from outside the monorepo
 
 - [ ] `../agent` BL-44 is done: the agent drops both `unharness-protocol` and `unharness-web` sibling BuildKit contexts and builds, tests, and passes USP conformance with no sibling checkout
+
+- [ ] The published @unharness/protocol package includes schemas/, golden/ (streams and expected snapshots), and vectors/, and a consumer outside the monorepo runs the client checks from them
 
 ## Definition of done
 

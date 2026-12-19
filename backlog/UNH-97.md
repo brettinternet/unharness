@@ -8,14 +8,14 @@ labels: [voice, macos, spike]
 milestone: m9-apple-ambient
 related: [UNH-94, UNH-67, UNH-16]
 created: 2026-12-19T20:59:47Z
-updated: 2026-12-19T21:16:23Z
+updated: 2026-12-19T21:45:33Z
 ---
 
 Design reference: `docs/roadmap-2027.md` §5.3.
 
 The call guide (UNH-94) sits several items behind the freeze, and its real risk is not the panel: it is whether the loop from speech to a useful card closes fast enough to matter, and what the contract needs to carry it. Find that out now, cheaply, the way the iOS push and Live Voice spikes did, and before the freeze in case the answer touches `usp/1`.
 
-Build the smallest thing that closes the loop on a desktop, as throwaway code outside the shipped client:
+Build the smallest thing that closes the loop on a desktop, as throwaway code under `spikes/call-guide/`, outside the workspaces, CI, and published packages:
 
 - Capture microphone and call audio as two streams, transcribe on-device, and send bounded transcript deltas to the personal agent over endpoints that exist today (ordinary session messages, or Live Voice context staging if a call session fits). Add nothing to the protocol for the spike; note what was awkward.
 - Show what comes back in a floating always-on-top window.
