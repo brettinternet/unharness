@@ -25,7 +25,7 @@ unharness/
     reference-server/  # Deterministic simulator + golden generator
   apps/
     web/               # @unharness/web: mobile + desktop PWA (<150 KB gzipped initial JS)
-    apple/             # SwiftPM, outside the Bun workspace; after the freeze (UNH-93)
+    apple/             # SwiftPM, outside the Bun workspace; before the freeze, once chosen (UNH-93)
       Packages/UnharnessKit/  # Models, SSE, JCS/SHA-256, reducer, ML-DSA-65
       UnharnessApp/           # iOS/iPadOS app, macOS app, and the call guide
   spikes/              # Throwaway prototypes (UNH-97); outside workspaces, CI, and published packages
@@ -63,8 +63,10 @@ who needs a shared session, and start from a thin sync relay over USP sessions, 
 
 ## 2. Protocol Additions Around the Freeze
 
-**What the freeze needs** (`UNH-84`): the last breaking changes in one pass, and forward-compatibility
-conformance (§2.5). Nothing else.
+**What the freeze needs** (`UNH-84`): the last breaking changes in one pass, forward-compatibility
+conformance (§2.5), the shared client fixtures (`UNH-98`), and the client set declared ready to
+publicize (`UNH-99`). The release waits for clients worth publicizing, not for a date, and a second
+client built while the contract can still change is its best test.
 
 **What it does not need:** every addition below is optional and capability-gated, which is exactly
 what the post-freeze policy allows. Each lands when it has a consumer, before or after the freeze, and
@@ -201,7 +203,8 @@ Preserve the hierarchy in [`docs/design.md`](./design.md):
 
 ### 5.1 `UnharnessKit` (`UNH-93`)
 
-A Swift 6 package under `apps/apple/Packages/UnharnessKit/`, built after the freeze: typed USP models,
+A Swift 6 package under `apps/apple/Packages/UnharnessKit/`, built before the freeze once a native
+client is chosen (the Live Voice gate or the call guide spike records that decision): typed USP models,
 resumable `URLSession` SSE (`Last-Event-ID`), RFC 8785 JCS and SHA-256 `action_hash` verification,
 AES-256-GCM sealed push preview decryption, hardware post-quantum approval signing through
 `SecureEnclave.MLDSA65`, and offline SwiftData queueing with UUIDv7 idempotent replay. A macOS CI job
@@ -267,13 +270,16 @@ not depend on the iOS client or on the npm packages being published.
 
 ## 7. Delivery Sequence Across Repositories
 
-1. **Hardware gates:** `UNH-76` (Live Voice on a real iPhone), then `UNH-83` (a week of a coding agent
-   beside the personal assistant). In parallel, the call guide spike (`UNH-97`).
+1. **Hardware gates and groundwork:** `UNH-76` (Live Voice on a real iPhone), then `UNH-83` (a week of
+   a coding agent beside the personal assistant). In parallel, the call guide spike (`UNH-97`) and the
+   shared client fixtures (`UNH-98`).
 2. **Additive protocol work as consumers arrive:** run usage and traces (`UNH-90`) with the inspector
    (`UNH-91`) and bridge parity (`UNH-92`); plan approvals and provenance (`UNH-95`); handoff
-   (`UNH-96`). None of these blocks step 3.
-3. **Freeze and publish:** `UNH-84` → `UNH-70` → `../agent` `BL-44`.
-4. **Native:** `UNH-93` → `UNH-94`, and `UNH-16` if the PWA's limits justify it.
+   (`UNH-96`). None of these blocks the freeze.
+3. **Native clients, when chosen:** `UNH-93` → `UNH-94`, and `UNH-16` if the PWA's limits justify it.
+   They are built against the contract while it can still change.
+4. **Client readiness, then release:** `UNH-99` (the operator declares the client set ready to
+   publicize) → `UNH-84` (freeze) → `UNH-70` (publish) → `../agent` `BL-44`.
 
 The wave table that lines this up with the `../agent` and `../watch` work is in
 `../agent/docs/harness-2027.md` §16.

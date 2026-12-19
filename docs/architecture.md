@@ -291,12 +291,14 @@ before the client is polished. Each stage ends with a gate on real hardware.
 7. **General client:** The multi-agent session model, the coding-agent bridge, and secondary
    backends. The gate is a week of running a coding agent beside the personal assistant in one
    client, from a phone.
-8. **Public release:** Freeze `usp/1`, publish the packages, and ship the landing page and demo.
-   The gate is the personal agent building from the published packages alone and passing
-   conformance.
+8. **Public release:** The release waits for clients worth publicizing, not for a date. Once the
+   shared client fixtures pass and the operator declares the client set ready, freeze `usp/1`,
+   publish the packages, and ship the landing page and demo. The gate is the personal agent building
+   from the published packages alone and passing conformance.
 
-A native client, a sandbox origin for interactive widgets, and interactive cards wait for evidence
-from these stages. See [`docs/roadmap-2027.md`](./roadmap-2027.md) for the additive `usp/1` features
+A sandbox origin for interactive widgets and interactive cards wait for evidence from these stages.
+A native client is decided by the Live Voice gate and the call guide spike; when one is chosen it is
+built before the freeze, because a second client is the contract's best test. See [`docs/roadmap-2027.md`](./roadmap-2027.md) for the additive `usp/1` features
 planned around the freeze (run traces, handoff, plan approvals), the coding-bridge plan, and the
 native Apple and desktop call guide plan.
 
