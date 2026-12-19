@@ -82,8 +82,8 @@ export function ComposerPlusMenu({
       data-state={effectiveVisualState}
       onPointerDown={preventBlur}
       onMouseDown={preventBlur}
-      className={`popover-panel absolute bottom-full left-0 z-30 mb-2 w-60 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-composer)] p-1.5 [box-shadow:var(--shadow-float)]${
-        open ? "" : " pointer-events-none"
+      className={`popover-panel absolute bottom-full left-0 z-30 mb-2 w-60 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-composer)] p-1.5 [box-shadow:var(--shadow-float)] ${
+        open ? "" : "pointer-events-none"
       }`}
     >
       <button

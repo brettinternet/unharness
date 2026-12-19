@@ -106,8 +106,8 @@ export function SessionOptionsPicker({
     <div
       data-state={effectiveVisualState}
       aria-hidden={!open || undefined}
-      className={`fixed inset-0 z-50 flex items-end justify-center sm:static sm:inset-auto sm:z-40 sm:block${
-        open ? "" : " pointer-events-none"
+      className={`fixed inset-0 z-50 flex items-end justify-center sm:static sm:inset-auto sm:z-40 sm:block ${
+        open ? "" : "pointer-events-none"
       }`}
     >
       {/* Mobile bottom-sheet backdrop */}

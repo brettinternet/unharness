@@ -155,8 +155,8 @@ export function NewSessionSheet({
           onClose();
         }
       }}
-      className={`fixed inset-0 z-50 flex items-end justify-center overflow-x-hidden sm:items-center sm:p-4${
-        open ? "" : " pointer-events-none"
+      className={`fixed inset-0 z-50 flex items-end justify-center overflow-x-hidden sm:items-center sm:p-4 ${
+        open ? "" : "pointer-events-none"
       }`}
     >
       <button

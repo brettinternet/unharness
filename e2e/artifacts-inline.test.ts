@@ -666,11 +666,23 @@ describe("E2E: inline rich artifact previews and full-screen viewer", () => {
             transitionProperty: style.transitionProperty,
             transitionDuration: style.transitionDuration,
             marginRight: style.marginRight,
+            boxShadow: style.boxShadow,
+            borderLeftWidth: style.borderLeftWidth,
           };
         });
         expect(drawerMotion?.transitionProperty).toContain("margin-right");
         expect(drawerMotion?.transitionDuration).not.toBe("0s");
         expect(drawerMotion?.marginRight).toBe("0px");
+        expect(drawerMotion?.borderLeftWidth).toBe("1px");
+        // Tailwind v4's `md:shadow-none` zeroes all shadow layers rather than emitting literal `none`.
+        const shadowLayers = (drawerMotion?.boxShadow ?? "")
+          .split(/,(?=\s*(?:rgba?|none))/)
+          .map((layer) => layer.trim());
+        expect(
+          shadowLayers.every(
+            (layer) => layer === "none" || layer === "rgba(0, 0, 0, 0) 0px 0px 0px 0px",
+          ),
+        ).toBe(true);
 
         const headerRects = await page.evaluate(() => {
           const sidebarHeader = document.querySelector<HTMLElement>(

@@ -423,8 +423,8 @@ export const ArtifactViewer = memo(function ArtifactViewer({
         data-state={effectiveVisualState}
         data-artifact-viewer={artifact.artifactId}
         data-artifact-kind={artifact.kind}
-        className={`fullscreen-panel fixed inset-0 z-50 flex flex-col bg-black/92 text-white${
-          effectiveVisualState === "closed" ? " pointer-events-none" : ""
+        className={`fullscreen-panel fixed inset-0 z-50 flex flex-col bg-black/92 text-white ${
+          effectiveVisualState === "closed" ? "pointer-events-none" : ""
         }`}
       >
         <div
@@ -564,11 +564,11 @@ export const ArtifactViewer = memo(function ArtifactViewer({
   }
 
   const asideClass = fullscreen
-    ? `fullscreen-panel fixed inset-0 z-50 flex h-[100dvh] w-screen max-w-none flex-col overflow-hidden rounded-none bg-[var(--surface-canvas)] text-[var(--text-primary)]${
-        effectiveVisualState === "closed" ? " pointer-events-none" : ""
+    ? `fullscreen-panel fixed inset-0 z-50 flex h-[100dvh] w-screen max-w-none flex-col overflow-hidden rounded-none bg-[var(--surface-canvas)] text-[var(--text-primary)] ${
+        effectiveVisualState === "closed" ? "pointer-events-none" : ""
       }`
-    : `sheet-panel fixed inset-x-0 bottom-0 z-50 flex max-h-[85dvh] w-full max-w-full flex-col overflow-hidden overflow-x-hidden overscroll-none rounded-t-2xl border-t border-[var(--border-subtle)] bg-[var(--surface-canvas)] text-[var(--text-primary)] shadow-2xl md:static md:inset-auto md:z-auto md:h-full md:max-h-none md:shrink-0 md:rounded-none md:border-l md:border-t-0 md:shadow-none${
-        effectiveVisualState === "closed" ? " pointer-events-none" : ""
+    : `sheet-panel fixed inset-x-0 bottom-0 z-50 flex max-h-[85dvh] w-full max-w-full flex-col overflow-hidden overflow-x-hidden overscroll-none rounded-t-2xl border-t border-[var(--border-subtle)] bg-[var(--surface-canvas)] text-[var(--text-primary)] shadow-2xl md:static md:inset-auto md:z-auto md:h-full md:max-h-none md:shrink-0 md:rounded-none md:border-l md:border-t-0 md:shadow-none ${
+        effectiveVisualState === "closed" ? "pointer-events-none" : ""
       }`;
 
   return (
@@ -583,8 +583,8 @@ export const ArtifactViewer = memo(function ArtifactViewer({
           onClick={onClose}
           onTouchStart={(event) => event.stopPropagation()}
           onTouchMove={(event) => event.stopPropagation()}
-          className={`sheet-backdrop fixed inset-0 z-40 touch-none overscroll-none bg-black/45 md:hidden${
-            effectiveVisualState === "closed" ? " pointer-events-none" : ""
+          className={`sheet-backdrop fixed inset-0 z-40 touch-none overscroll-none bg-black/45 md:hidden ${
+            effectiveVisualState === "closed" ? "pointer-events-none" : ""
           }`}
         />
       )}

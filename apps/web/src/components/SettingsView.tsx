@@ -471,8 +471,8 @@ export function SettingsView({
       aria-modal="true"
       aria-label="Settings"
       {...swipeHandlers}
-      className={`settings-panel fixed inset-0 z-40 flex flex-col bg-[var(--surface-grouped)] text-[var(--text-primary)]${
-        effectiveVisualState === "closed" ? " pointer-events-none" : ""
+      className={`settings-panel fixed inset-0 z-40 flex flex-col bg-[var(--surface-grouped)] text-[var(--text-primary)] ${
+        effectiveVisualState === "closed" ? "pointer-events-none" : ""
       }`}
       style={{
         paddingTop: "env(safe-area-inset-top)",
