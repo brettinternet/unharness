@@ -387,7 +387,7 @@ describe("USP conformance suite against reference-server", () => {
     }
   });
 
-  test("published golden JSONL streams match all 8 named scenarios with zero drift and valid USP schemas", async () => {
+  test("published golden JSONL streams match all named scenarios with zero drift and valid USP schemas", async () => {
     const drift = await checkGoldenStreams();
     expect(drift.mismatches).toEqual([]);
     expect(drift.ok).toBe(true);

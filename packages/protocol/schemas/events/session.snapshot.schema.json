@@ -1039,6 +1039,36 @@
                           "type": "string"
                         }
                       },
+                      "provenance": {
+                        "type": "object",
+                        "properties": {
+                          "integrity": {
+                            "type": "string",
+                            "enum": [
+                              "trusted",
+                              "untrusted"
+                            ]
+                          },
+                          "confidentiality": {
+                            "type": "string",
+                            "enum": [
+                              "public",
+                              "private",
+                              "restricted"
+                            ]
+                          },
+                          "sources": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          }
+                        },
+                        "required": [
+                          "integrity"
+                        ],
+                        "additionalProperties": {}
+                      },
                       "expires_at": {
                         "type": "string",
                         "format": "date-time",
@@ -1646,6 +1676,36 @@
             "items": {
               "type": "string"
             }
+          },
+          "provenance": {
+            "type": "object",
+            "properties": {
+              "integrity": {
+                "type": "string",
+                "enum": [
+                  "trusted",
+                  "untrusted"
+                ]
+              },
+              "confidentiality": {
+                "type": "string",
+                "enum": [
+                  "public",
+                  "private",
+                  "restricted"
+                ]
+              },
+              "sources": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "integrity"
+            ],
+            "additionalProperties": {}
           },
           "expires_at": {
             "type": "string",

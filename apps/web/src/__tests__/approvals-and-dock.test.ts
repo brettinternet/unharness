@@ -13,6 +13,7 @@ import {
   formatExpiryCountdown,
   formatResolutionResultMessage,
   getBatchApprovableItems,
+  parsePlanApprovalArgs,
 } from "../lib/approvals";
 import { sendOrQueueMessage } from "../lib/outbox";
 import { buildSettledTimeline } from "../lib/timeline";
@@ -125,6 +126,70 @@ describe("approval payload preview, batch eligibility, and result messages", () 
       "appr_high_reviewed",
     ]);
     expect(eligible.every((item) => item.option.kind === "allow_once")).toBe(true);
+  });
+
+  test("parsePlanApprovalArgs validates steps and rejects malformed propose_plan payloads", () => {
+    const valid = parsePlanApprovalArgs({
+      steps: [
+        { tool_name: "file_write", args: { path: "CHANGELOG.md", content: "v2.4.0" } },
+        { tool_name: "git_tag", args: { tag: "v2.4.0" } },
+      ],
+      note: "Release batch",
+    });
+    expect(valid.valid).toBe(true);
+    if (valid.valid) {
+      expect(valid.steps).toHaveLength(2);
+      expect(valid.steps[0]?.toolName).toBe("file_write");
+      expect(valid.steps[0]?.fields.map((f) => f.key)).toEqual(["path", "content"]);
+      expect(valid.steps[1]?.toolName).toBe("git_tag");
+      expect(valid.extraFields.map((f) => f.key)).toEqual(["note"]);
+    }
+
+    expect(parsePlanApprovalArgs({}).valid).toBe(false);
+    expect(parsePlanApprovalArgs({ steps: [] }).valid).toBe(false);
+    expect(parsePlanApprovalArgs({ steps: ["not-an-object"] }).valid).toBe(false);
+    expect(parsePlanApprovalArgs({ steps: [{ tool_name: "", args: {} }] }).valid).toBe(false);
+    expect(parsePlanApprovalArgs({ steps: [{ tool_name: "git_tag", args: null }] }).valid).toBe(
+      false,
+    );
+    expect(parsePlanApprovalArgs({ steps: [{ tool_name: "git_tag", args: [] }] }).valid).toBe(
+      false,
+    );
+  });
+
+  test("getBatchApprovableItems excludes untrusted provenance and malformed propose_plan approvals", async () => {
+    const untrustedNormal = await makeApproval({
+      approval_id: "appr_untrusted_norm",
+      risk: "normal",
+      provenance: {
+        integrity: "untrusted",
+        sources: ["web:https://example.test/page"],
+      },
+    });
+    const malformedPlan = await makeApproval({
+      approval_id: "appr_bad_plan",
+      tool_name: "propose_plan",
+      args: { steps: [] },
+      risk: "normal",
+    });
+    const validPlan = await makeApproval({
+      approval_id: "appr_good_plan",
+      tool_name: "propose_plan",
+      args: { steps: [{ tool_name: "git_tag", args: { tag: "v1.0.0" } }] },
+      risk: "normal",
+    });
+
+    const eligible = getBatchApprovableItems([untrustedNormal, malformedPlan, validPlan], {
+      verifiedHashes: {
+        appr_untrusted_norm: true,
+        appr_bad_plan: true,
+        appr_good_plan: true,
+      },
+      reviewedHighRiskIds: new Set(["appr_untrusted_norm"]),
+      nowMs: Date.parse("2026-12-14T15:00:00.000Z"),
+    });
+
+    expect(eligible.map((item) => item.approval.approval_id)).toEqual(["appr_good_plan"]);
   });
 
   test("formatExpiryCountdown and formatResolutionResultMessage cover all states", () => {

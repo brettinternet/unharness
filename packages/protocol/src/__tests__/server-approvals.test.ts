@@ -301,4 +301,61 @@ describe("content-bound approval manager", () => {
     }
     expect(manager.listPendingApprovals("main")).toHaveLength(2);
   });
+
+  test("preserves provenance outside action_hash and blocks untrusted provenance in multi-item batches", async () => {
+    const manager = new ApprovalManager({ now: () => BEFORE_EXPIRY });
+    const plain = await manager.createApproval({
+      session_id: "main",
+      approval_id: "appr_plain",
+      tool_name: "mail_send",
+      args: { to: ["pat@example.com"], subject: "Hello" },
+      title: "Send email",
+      risk: "normal",
+      expires_at: EXPIRES,
+      options: [{ id: "allow", label: "Send", kind: "allow_once" }],
+    });
+    const withProvenance = await manager.createApproval({
+      session_id: "main",
+      approval_id: "appr_untrusted",
+      tool_name: "mail_send",
+      args: { to: ["pat@example.com"], subject: "Hello" },
+      title: "Send email",
+      risk: "normal",
+      provenance: {
+        integrity: "untrusted",
+        confidentiality: "restricted",
+        sources: ["mail:vendor@external.example.com"],
+      },
+      expires_at: EXPIRES,
+      options: [{ id: "allow", label: "Send", kind: "allow_once" }],
+    });
+
+    // Provenance is display metadata outside action_hash.
+    expect(withProvenance.action_hash).toBe(plain.action_hash);
+    expect(withProvenance.provenance).toEqual({
+      integrity: "untrusted",
+      confidentiality: "restricted",
+      sources: ["mail:vendor@external.example.com"],
+    });
+
+    const batch = await manager.resolveBatch(
+      {
+        idempotency_key: IDEM_KEY,
+        resolutions: [
+          { approval_id: "appr_plain", option_id: "allow", action_hash: plain.action_hash },
+          {
+            approval_id: "appr_untrusted",
+            option_id: "allow",
+            action_hash: withProvenance.action_hash,
+          },
+        ],
+      },
+      { rejectHighRiskInBatch: true },
+    );
+    expect(batch.ok).toBe(false);
+    if (!batch.ok) {
+      expect(batch.status).toBe(400);
+      expect(batch.problem.code).toBe("invalid_request");
+    }
+  });
 });

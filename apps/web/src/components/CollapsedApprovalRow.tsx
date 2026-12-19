@@ -1,5 +1,11 @@
 import { memo, useMemo, useState } from "react";
-import { extractBoundArgsFields } from "../lib/approvals";
+import {
+  extractBoundArgsFields,
+  isPlanApproval,
+  isUntrustedProvenance,
+  parsePlanApprovalArgs,
+  requiresHighRiskConfirmation,
+} from "../lib/approvals";
 import { useAnimatedPresence } from "../lib/motion";
 import { formatFullTimestamp } from "../lib/thread-ergonomics";
 import type { ApprovalRow, ArtifactRef } from "../lib/timeline";
@@ -33,8 +39,20 @@ export const CollapsedApprovalRow = memo(function CollapsedApprovalRow({
   const statusPillLabel =
     resolutionStatus === "resolved" ? resolution?.optionLabel || "Resolved" : resolutionStatusText;
 
-  const isHighRisk = row.approval.risk === "high";
-  const fields = useMemo(() => extractBoundArgsFields(row.approval.args), [row.approval.args]);
+  const isPlan = isPlanApproval(row.approval);
+  const planParse = useMemo(
+    () => (isPlan ? parsePlanApprovalArgs(row.approval.args) : null),
+    [isPlan, row.approval.args],
+  );
+  const untrustedProvenance = isUntrustedProvenance(row.approval);
+  const isHighRisk = requiresHighRiskConfirmation(row.approval);
+  const fields = useMemo(
+    () =>
+      isPlan && planParse?.valid
+        ? planParse.extraFields
+        : extractBoundArgsFields(row.approval.args),
+    [isPlan, planParse, row.approval.args],
+  );
   const formattedResolvedAt = resolution?.resolvedAt
     ? (formatFullTimestamp(resolution.resolvedAt) ?? resolution.resolvedAt)
     : null;
@@ -132,11 +150,65 @@ export const CollapsedApprovalRow = memo(function CollapsedApprovalRow({
                 </div>
               ) : null}
 
+              {/* Untrusted provenance metadata */}
+              {untrustedProvenance ? (
+                <div
+                  data-testid="approval-provenance-banner"
+                  className="flex flex-col gap-1 rounded-lg border border-[var(--attention-border)] bg-[var(--attention-subtle)] px-2.5 py-2 text-xs text-[var(--attention-fg)]"
+                >
+                  <div className="font-semibold">Untrusted provenance</div>
+                  {row.approval.provenance?.sources &&
+                  row.approval.provenance.sources.length > 0 ? (
+                    <ul className="flex flex-col gap-0.5 font-mono text-xs">
+                      {row.approval.provenance.sources.map((source, idx) => (
+                        <li key={`${source}:${idx}`} className="break-all">
+                          {source}
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
+                </div>
+              ) : null}
+
               {/* Bound args */}
               <div
                 data-testid="approval-expanded-args"
                 className="flex flex-col gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-2.5"
               >
+                {isPlan && planParse?.valid ? (
+                  <ol className="flex flex-col gap-2">
+                    {planParse.steps.map((step) => {
+                      const stepFields = [...step.fields, ...step.extraFields];
+                      return (
+                        <li
+                          key={`${step.index}:${step.toolName}`}
+                          className="flex flex-col gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--surface-canvas)] p-2"
+                        >
+                          <div className="flex items-center gap-1.5 font-mono text-xs font-semibold text-[var(--text-primary)]">
+                            <span className="text-[var(--text-muted)]">{step.index + 1}.</span>
+                            <span>{step.toolName}</span>
+                          </div>
+                          {stepFields.length > 0 ? (
+                            <dl className="flex flex-col gap-1">
+                              {stepFields.map((field) => (
+                                <div key={field.key} className="flex flex-col gap-0.5">
+                                  <dt className="font-mono text-xs text-[var(--text-muted)]">
+                                    {field.label}
+                                  </dt>
+                                  <dd className="whitespace-pre-wrap break-words font-mono text-xs leading-[1.5] text-[var(--text-primary)]">
+                                    {field.value}
+                                  </dd>
+                                </div>
+                              ))}
+                            </dl>
+                          ) : (
+                            <div className="font-mono text-xs text-[var(--text-muted)]">{"{}"}</div>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ol>
+                ) : null}
                 {fields.length > 0 ? (
                   <dl className="flex flex-col gap-1.5">
                     {fields.map((field) => (
@@ -154,7 +226,7 @@ export const CollapsedApprovalRow = memo(function CollapsedApprovalRow({
                       </div>
                     ))}
                   </dl>
-                ) : (
+                ) : isPlan && planParse?.valid ? null : (
                   <div className="font-mono text-xs text-[var(--text-muted)]">{"{}"}</div>
                 )}
               </div>

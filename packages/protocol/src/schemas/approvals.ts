@@ -24,6 +24,22 @@ export const ApprovalOptionSchema = z.looseObject({
 });
 export type ApprovalOption = z.infer<typeof ApprovalOptionSchema>;
 
+export const ApprovalProvenanceIntegritySchema = z.enum(["trusted", "untrusted"]);
+export type ApprovalProvenanceIntegrity = z.infer<typeof ApprovalProvenanceIntegritySchema>;
+
+export const ApprovalProvenanceConfidentialitySchema = z.enum(["public", "private", "restricted"]);
+export type ApprovalProvenanceConfidentiality = z.infer<
+  typeof ApprovalProvenanceConfidentialitySchema
+>;
+
+/** Optional provenance display metadata outside `action_hash` (like `warnings`). */
+export const ApprovalProvenanceSchema = z.looseObject({
+  integrity: ApprovalProvenanceIntegritySchema,
+  confidentiality: z.optional(ApprovalProvenanceConfidentialitySchema),
+  sources: z.optional(z.array(z.string())),
+});
+export type ApprovalProvenance = z.infer<typeof ApprovalProvenanceSchema>;
+
 /** Pending approval payload (shared by `GET /attention`, snapshots, and `approval.requested`). */
 export const ApprovalRequestSchema = z.looseObject({
   session_id: NonEmptyStringSchema,
@@ -35,6 +51,7 @@ export const ApprovalRequestSchema = z.looseObject({
   risk: ApprovalRiskSchema,
   host_badge: z.optional(NonEmptyStringSchema),
   warnings: z.array(z.string()),
+  provenance: z.optional(ApprovalProvenanceSchema),
   expires_at: TimestampSchema,
   options: z.array(ApprovalOptionSchema).check(z.minLength(1)),
   run_id: z.optional(NonEmptyStringSchema),

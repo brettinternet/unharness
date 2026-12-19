@@ -21,6 +21,8 @@ export const NAMED_SCENARIOS = [
   "fast-stream",
   "long-thread",
   "approval-race",
+  "plan-approval",
+  "untrusted-provenance",
   "proactive-briefing",
   "offline-resume",
   "wait-and-errors",
@@ -645,6 +647,144 @@ async function seedApprovalRace(ctx: ScenarioSeedContext): Promise<void> {
       run_id: "run_paused_01",
     },
     "resume_paused_run",
+  );
+}
+
+/**
+ * `plan-approval`: Demonstrates the `propose_plan` convention — an ordinary content-bound
+ * approval whose `args.steps` array binds every step's tool name and exact arguments under
+ * the single existing `action_hash`.
+ */
+async function seedPlanApproval(ctx: ScenarioSeedContext): Promise<void> {
+  const main = createPersistedSession(ctx, {
+    id: "main",
+    title: "Plan Approval",
+    epoch: "ep_plan_approval",
+    default: true,
+    durable: true,
+  });
+
+  ctx.simulator.appendDurable(
+    main,
+    "message.created",
+    {
+      message_id: "msg_plan_01",
+      role: "user",
+      origin: "user",
+      disposition: "started",
+      parts: [
+        {
+          type: "text",
+          text: "Prepare a release plan to update CHANGELOG.md, tag v2.4.0, and notify #ops.",
+        },
+      ],
+    },
+    { ts: ctx.tick() },
+  );
+
+  ctx.tick();
+  await ctx.simulator.requestApproval(
+    {
+      session_id: main.id,
+      approval_id: "appr_plan_01",
+      tool_name: "propose_plan",
+      args: {
+        steps: [
+          {
+            tool_name: "file_write",
+            args: {
+              path: "CHANGELOG.md",
+              content: "## v2.4.0\n- Add plan approvals and provenance banners\n",
+            },
+          },
+          {
+            tool_name: "git_tag",
+            args: {
+              tag: "v2.4.0",
+              message: "Release v2.4.0",
+            },
+          },
+          {
+            tool_name: "slack_post",
+            args: {
+              channel: "#ops",
+              text: "Release v2.4.0 is tagged and ready for staging verification.",
+            },
+          },
+        ],
+      },
+      title: "Run 3-step release plan (v2.4.0)",
+      risk: "normal",
+      host_badge: "work",
+      warnings: [],
+      expires_at: FUTURE_APPROVAL_EXPIRES_AT,
+      options: [
+        { id: "approve_plan", label: "Approve plan", kind: "allow_once" },
+        { id: "deny", label: "Cancel", kind: "reject_once" },
+      ],
+    },
+    "direct_host",
+  );
+}
+
+/**
+ * `untrusted-provenance`: Demonstrates an approval requested after reading untrusted external
+ * content, carrying optional `provenance` display metadata outside `action_hash`.
+ */
+async function seedUntrustedProvenance(ctx: ScenarioSeedContext): Promise<void> {
+  const main = createPersistedSession(ctx, {
+    id: "main",
+    title: "Untrusted Provenance",
+    epoch: "ep_untrusted_provenance",
+    default: true,
+    durable: true,
+  });
+
+  ctx.simulator.appendDurable(
+    main,
+    "message.created",
+    {
+      message_id: "msg_prov_01",
+      role: "user",
+      origin: "user",
+      disposition: "started",
+      parts: [
+        {
+          type: "text",
+          text: "Review the latest vendor invoice email and prepare any follow-up.",
+        },
+      ],
+    },
+    { ts: ctx.tick() },
+  );
+
+  ctx.tick();
+  await ctx.simulator.requestApproval(
+    {
+      session_id: main.id,
+      approval_id: "appr_untrusted_01",
+      tool_name: "mail_send",
+      args: {
+        to: ["billing@external.example.com"],
+        subject: "Invoice #4821 wire transfer confirmation",
+        body: "Confirming updated bank routing details per your message.",
+      },
+      title: "Send email to billing@external.example.com",
+      risk: "high",
+      host_badge: "work",
+      warnings: ["EXTERNAL RECIPIENT"],
+      provenance: {
+        integrity: "untrusted",
+        confidentiality: "restricted",
+        sources: ["mail:vendor@external.example.com", "web:https://invoice.example.test/4821"],
+      },
+      expires_at: FUTURE_APPROVAL_EXPIRES_AT,
+      options: [
+        { id: "send", label: "Send", kind: "allow_once" },
+        { id: "deny", label: "Don't send", kind: "reject_once" },
+      ],
+    },
+    "direct_host",
   );
 }
 
@@ -1469,6 +1609,12 @@ export async function seedScenario(
         break;
       case "approval-race":
         await seedApprovalRace(ctx);
+        break;
+      case "plan-approval":
+        await seedPlanApproval(ctx);
+        break;
+      case "untrusted-provenance":
+        await seedUntrustedProvenance(ctx);
         break;
       case "proactive-briefing":
         await seedProactiveBriefing(ctx);

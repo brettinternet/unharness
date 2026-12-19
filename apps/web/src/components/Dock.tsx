@@ -21,6 +21,8 @@ import {
   formatExpiryCountdown,
   formatResolutionResultMessage,
   getBatchApprovableItems,
+  isUntrustedProvenance,
+  requiresHighRiskConfirmation,
   resolveApprovals,
 } from "../lib/approvals";
 import { STATE_DURATION_MS, useAnimatedPresence } from "../lib/motion";
@@ -734,7 +736,12 @@ export const Dock = memo(function Dock({
                 {w}
               </span>
             ))}
-            {approval.risk === "high" ? (
+            {isUntrustedProvenance(approval) ? (
+              <span className="rounded-md bg-[var(--attention)] px-1.5 py-0.5 text-xs font-bold uppercase text-white">
+                Untrusted
+              </span>
+            ) : null}
+            {requiresHighRiskConfirmation(approval) ? (
               <span className="rounded-md border border-[var(--attention-border)] bg-[var(--surface-canvas)] px-1.5 py-0.5 text-xs font-semibold text-[var(--attention-fg)]">
                 High risk
               </span>

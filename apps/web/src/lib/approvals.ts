@@ -60,6 +60,7 @@ export async function resolveApprovals(
 export const LONG_ARG_VALUE_CHARS = 120;
 export const LONG_ARG_VALUE_LINES = 3;
 export const HOLD_TO_APPROVE_MS = 850;
+export const PROPOSE_PLAN_TOOL_NAME = "propose_plan";
 
 export interface BoundArgField {
   key: string;
@@ -68,6 +69,18 @@ export interface BoundArgField {
   preview: string;
   isLong: boolean;
 }
+
+export interface PlanApprovalStep {
+  index: number;
+  toolName: string;
+  args: Record<string, unknown>;
+  fields: BoundArgField[];
+  extraFields: BoundArgField[];
+}
+
+export type PlanApprovalParseResult =
+  | { valid: true; steps: PlanApprovalStep[]; extraFields: BoundArgField[] }
+  | { valid: false; reason: string };
 
 export interface ExpiryCountdown {
   expired: boolean;
@@ -82,6 +95,80 @@ export interface BatchApprovableItem {
 
 export function isApproveOptionKind(kind: ApprovalOptionKind): boolean {
   return kind === "allow_once" || kind === "allow_always";
+}
+
+export function isPlanApproval(approval: Pick<ApprovalRequest, "tool_name">): boolean {
+  return approval.tool_name === PROPOSE_PLAN_TOOL_NAME;
+}
+
+export function isUntrustedProvenance(approval: Pick<ApprovalRequest, "provenance">): boolean {
+  return approval.provenance?.integrity === "untrusted";
+}
+
+export function requiresHighRiskConfirmation(
+  approval: Pick<ApprovalRequest, "risk" | "provenance">,
+): boolean {
+  return approval.risk === "high" || isUntrustedProvenance(approval);
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Parse and validate `propose_plan` `args` (`{ steps: [{ tool_name, args }] }`).
+ * Every hashed field on each step and at the top level is extracted so nothing bound
+ * by `action_hash` is ever omitted from the UI.
+ */
+export function parsePlanApprovalArgs(args: Record<string, unknown>): PlanApprovalParseResult {
+  const rawSteps = args.steps;
+  if (!Array.isArray(rawSteps) || rawSteps.length === 0) {
+    return { valid: false, reason: "Plan must include a non-empty steps array." };
+  }
+
+  const steps: PlanApprovalStep[] = [];
+  for (let i = 0; i < rawSteps.length; i += 1) {
+    const rawStep: unknown = rawSteps[i];
+    if (!isPlainRecord(rawStep)) {
+      return { valid: false, reason: `Step ${i + 1} must be an object.` };
+    }
+    const toolName = rawStep.tool_name;
+    if (typeof toolName !== "string" || toolName.trim().length === 0) {
+      return { valid: false, reason: `Step ${i + 1} is missing a valid tool_name.` };
+    }
+    const stepArgs = rawStep.args;
+    if (!isPlainRecord(stepArgs)) {
+      return { valid: false, reason: `Step ${i + 1} (${toolName}) is missing an args object.` };
+    }
+
+    const extraStepObj: Record<string, unknown> = {};
+    for (const key of Object.keys(rawStep)) {
+      if (key !== "tool_name" && key !== "args") {
+        extraStepObj[key] = rawStep[key];
+      }
+    }
+
+    steps.push({
+      index: i,
+      toolName,
+      args: stepArgs,
+      fields: extractBoundArgsFields(stepArgs),
+      extraFields: extractBoundArgsFields(extraStepObj),
+    });
+  }
+
+  const extraTopObj: Record<string, unknown> = {};
+  for (const key of Object.keys(args)) {
+    if (key !== "steps") {
+      extraTopObj[key] = args[key];
+    }
+  }
+
+  return {
+    valid: true,
+    steps,
+    extraFields: extractBoundArgsFields(extraTopObj),
+  };
 }
 
 function formatFieldLabel(key: string): string {
@@ -198,6 +285,12 @@ export function getBatchApprovableItems(
       continue;
     }
     if (formatExpiryCountdown(approval.expires_at, nowMs).expired) {
+      continue;
+    }
+    if (isUntrustedProvenance(approval)) {
+      continue;
+    }
+    if (isPlanApproval(approval) && !parsePlanApprovalArgs(approval.args).valid) {
       continue;
     }
     if (approval.risk === "high" && !reviewed?.has(approval.approval_id)) {
