@@ -22,6 +22,7 @@ import {
   DURABLE_EVENT_SCHEMAS,
   DurableEventEnvelopeSchema,
   HistoryResponseSchema,
+  RunUsageSchema,
   SESSION_STREAM_EVENT_SCHEMAS,
   type UspEventType,
 } from "./schemas/events";
@@ -109,6 +110,11 @@ import {
   UpdateSessionRequestSchema,
   UpdateSessionResponseSchema,
 } from "./schemas/sessions";
+import {
+  RunTraceResponseSchema,
+  RunTraceSpanSchema,
+  RunTraceSpanStatusSchema,
+} from "./schemas/traces";
 
 export const JSON_SCHEMA_DRAFT_2020_12 = "https://json-schema.org/draft/2020-12/schema" as const;
 export const OPENAPI_VERSION = "3.2.0" as const;
@@ -255,6 +261,10 @@ export function generateOpenApiDocument(): JsonObject {
     PushDoorbell: toComponentSchema(PushDoorbellSchema),
     DeclarativePushMessage: toComponentSchema(DeclarativePushMessageSchema),
     ActiveRun: toComponentSchema(ActiveRunSchema),
+    RunUsage: toComponentSchema(RunUsageSchema),
+    RunTraceSpanStatus: toComponentSchema(RunTraceSpanStatusSchema),
+    RunTraceSpan: toComponentSchema(RunTraceSpanSchema),
+    RunTraceResponse: toComponentSchema(RunTraceResponseSchema),
     DurableEventEnvelope: toComponentSchema(DurableEventEnvelopeSchema),
   };
 
@@ -312,6 +322,14 @@ export function generateOpenApiDocument(): JsonObject {
     in: "path",
     required: true,
     description: "Opaque session identifier",
+    schema: { type: "string", minLength: 1 },
+  };
+
+  const runIdParam: JsonObject = {
+    name: "run_id",
+    in: "path",
+    required: true,
+    description: "Opaque run identifier",
     schema: { type: "string", minLength: 1 },
   };
 
@@ -780,6 +798,23 @@ export function generateOpenApiDocument(): JsonObject {
               content: jsonContent("HistoryResponse"),
             },
             "404": problemErrorResponse("Session not found"),
+            ...defaultAuthErrors,
+          },
+        },
+      },
+      "/sessions/{id}/runs/{run_id}/trace": {
+        get: {
+          operationId: "getRunTrace",
+          summary:
+            "Fetch bounded metadata-only execution spans for a run (requires run_traces capability and read scope)",
+          parameters: [sessionIdParam, runIdParam],
+          responses: {
+            "200": {
+              description: "Bounded metadata-only run trace",
+              content: jsonContent("RunTraceResponse"),
+            },
+            "404": problemErrorResponse("Session or run trace not found"),
+            "501": problemErrorResponse("Capability unsupported"),
             ...defaultAuthErrors,
           },
         },

@@ -126,6 +126,13 @@ describe("USP conformance suite against reference-server", () => {
         "pass",
       );
       expect(report.checks.find((c) => c.id === "search.contract")?.status).toBe("pass");
+      expect(report.checks.find((c) => c.id === "run_traces.capability_gating")?.status).toBe(
+        "pass",
+      );
+      expect(report.checks.find((c) => c.id === "run_traces.contract")?.status).toBe("pass");
+      expect(report.checks.find((c) => c.id === "run_traces.unknown_span_kind")?.status).toBe(
+        "pass",
+      );
       expect(report.checks.find((c) => c.id === "presence.device_presence")?.status).toBe("pass");
       expect(report.checks.find((c) => c.id === "wait_status.wait_lifecycle")?.status).toBe("pass");
       expect(report.checks.find((c) => c.id === "wait_status.session_error")?.status).toBe("pass");
@@ -157,7 +164,7 @@ describe("USP conformance suite against reference-server", () => {
         report.checks.find((c) => c.id === "live_voice.transfer_reconnect_and_trace")?.status,
       ).toBe("pass");
       expect(report.checks.find((c) => c.id === "sessions.delete_session")?.status).toBe("pass");
-      expect(report.summary.passed).toBe(38);
+      expect(report.summary.passed).toBe(41);
     } finally {
       handle.stop();
     }
@@ -246,7 +253,11 @@ describe("USP conformance suite against reference-server", () => {
         "pass",
       );
       expect(parsed.checks.find((c) => c.id === "live_voice.lifecycle_auth")?.status).toBe("pass");
-      expect(parsed.summary.passed).toBe(37);
+      expect(parsed.checks.find((c) => c.id === "run_traces.contract")?.status).toBe("pass");
+      expect(parsed.checks.find((c) => c.id === "run_traces.unknown_span_kind")?.status).toBe(
+        "pass",
+      );
+      expect(parsed.summary.passed).toBe(40);
     } finally {
       handle.stop();
     }
@@ -260,6 +271,7 @@ describe("USP conformance suite against reference-server", () => {
       scenario: "approval-race",
       stepDelayMs: 15,
       keepaliveIntervalMs: 60_000,
+      capabilities: { run_traces: false },
     });
 
     const proxy = Bun.serve({
@@ -324,6 +336,13 @@ describe("USP conformance suite against reference-server", () => {
       expect(report.checks.find((c) => c.id === "sessions.create_session")?.status).toBe("skip");
       expect(report.checks.find((c) => c.id === "sessions.rename_session")?.status).toBe("skip");
       expect(report.checks.find((c) => c.id === "sessions.archive_session")?.status).toBe("skip");
+      expect(report.checks.find((c) => c.id === "run_traces.capability_gating")?.status).toBe(
+        "pass",
+      );
+      expect(report.checks.find((c) => c.id === "run_traces.contract")?.status).toBe("skip");
+      expect(report.checks.find((c) => c.id === "run_traces.unknown_span_kind")?.status).toBe(
+        "pass",
+      );
       expect(report.checks.find((c) => c.id === "live_voice.lifecycle_auth")?.status).toBe("skip");
       expect(
         report.checks.find((c) => c.id === "live_voice.websocket_audio_security")?.status,

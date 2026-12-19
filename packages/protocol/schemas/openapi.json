@@ -2092,6 +2092,86 @@
         }
       }
     },
+    "/sessions/{id}/runs/{run_id}/trace": {
+      "get": {
+        "operationId": "getRunTrace",
+        "summary": "Fetch bounded metadata-only execution spans for a run (requires run_traces capability and read scope)",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Opaque session identifier",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "description": "Opaque run identifier",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Bounded metadata-only run trace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunTraceResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden (missing required scope)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Session or run trace not found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "Capability unsupported",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/sessions/{id}/messages": {
       "post": {
         "operationId": "sendMessage",
@@ -4002,6 +4082,9 @@
           "search": {
             "type": "boolean"
           },
+          "run_traces": {
+            "type": "boolean"
+          },
           "live_voice": {
             "anyOf": [
               {
@@ -4423,6 +4506,9 @@
             "type": "boolean"
           },
           "search": {
+            "type": "boolean"
+          },
+          "run_traces": {
             "type": "boolean"
           },
           "session_options": {
@@ -5465,6 +5551,9 @@
               "search": {
                 "type": "boolean"
               },
+              "run_traces": {
+                "type": "boolean"
+              },
               "live_voice": {
                 "anyOf": [
                   {
@@ -6320,6 +6409,9 @@
               "search": {
                 "type": "boolean"
               },
+              "run_traces": {
+                "type": "boolean"
+              },
               "session_options": {
                 "type": "boolean"
               },
@@ -6687,6 +6779,9 @@
                       "type": "boolean"
                     },
                     "search": {
+                      "type": "boolean"
+                    },
+                    "run_traces": {
                       "type": "boolean"
                     },
                     "session_options": {
@@ -7109,6 +7204,9 @@
                   "search": {
                     "type": "boolean"
                   },
+                  "run_traces": {
+                    "type": "boolean"
+                  },
                   "session_options": {
                     "type": "boolean"
                   },
@@ -7503,6 +7601,9 @@
                   "search": {
                     "type": "boolean"
                   },
+                  "run_traces": {
+                    "type": "boolean"
+                  },
                   "session_options": {
                     "type": "boolean"
                   },
@@ -7874,6 +7975,9 @@
                     "type": "boolean"
                   },
                   "search": {
+                    "type": "boolean"
+                  },
+                  "run_traces": {
                     "type": "boolean"
                   },
                   "session_options": {
@@ -9499,6 +9603,27 @@
                                   "maximum": 9007199254740991
                                 },
                                 "cost_usd": {
+                                  "type": "number"
+                                },
+                                "duration_ms": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 9007199254740991
+                                },
+                                "model_id": {
+                                  "type": "string",
+                                  "minLength": 1
+                                },
+                                "thinking_level": {
+                                  "type": "string",
+                                  "minLength": 1
+                                },
+                                "tool_calls_count": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 9007199254740991
+                                },
+                                "budget_remaining_usd": {
                                   "type": "number"
                                 }
                               },
@@ -12686,6 +12811,300 @@
         ],
         "additionalProperties": {}
       },
+      "RunUsage": {
+        "type": "object",
+        "properties": {
+          "input_tokens": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "output_tokens": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "cache_read_tokens": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "cache_write_tokens": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "cost_usd": {
+            "type": "number"
+          },
+          "duration_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "model_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "thinking_level": {
+            "type": "string",
+            "minLength": 1
+          },
+          "tool_calls_count": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "budget_remaining_usd": {
+            "type": "number"
+          }
+        },
+        "additionalProperties": {}
+      },
+      "RunTraceSpanStatus": {
+        "type": "string",
+        "enum": [
+          "ok",
+          "error",
+          "budget_exceeded",
+          "denied",
+          "canceled"
+        ]
+      },
+      "RunTraceSpan": {
+        "type": "object",
+        "properties": {
+          "span_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "parent_span_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "kind": {
+            "type": "string",
+            "minLength": 1
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+          },
+          "duration_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "usage": {
+            "type": "object",
+            "properties": {
+              "input_tokens": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "output_tokens": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "cache_read_tokens": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "cache_write_tokens": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "cost_usd": {
+                "type": "number"
+              },
+              "duration_ms": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "model_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "thinking_level": {
+                "type": "string",
+                "minLength": 1
+              },
+              "tool_calls_count": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "budget_remaining_usd": {
+                "type": "number"
+              }
+            },
+            "additionalProperties": {}
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "error",
+              "budget_exceeded",
+              "denied",
+              "canceled"
+            ]
+          },
+          "error_code": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "span_id",
+          "kind",
+          "name",
+          "started_at",
+          "duration_ms",
+          "status"
+        ],
+        "additionalProperties": {}
+      },
+      "RunTraceResponse": {
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "trace_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "truncated": {
+            "type": "boolean"
+          },
+          "spans": {
+            "maxItems": 500,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "span_id": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "parent_span_id": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "kind": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "name": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "started_at": {
+                  "type": "string",
+                  "format": "date-time",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                },
+                "duration_ms": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "usage": {
+                  "type": "object",
+                  "properties": {
+                    "input_tokens": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "output_tokens": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "cache_read_tokens": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "cache_write_tokens": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "cost_usd": {
+                      "type": "number"
+                    },
+                    "duration_ms": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "model_id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "thinking_level": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "tool_calls_count": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "budget_remaining_usd": {
+                      "type": "number"
+                    }
+                  },
+                  "additionalProperties": {}
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "ok",
+                    "error",
+                    "budget_exceeded",
+                    "denied",
+                    "canceled"
+                  ]
+                },
+                "error_code": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "span_id",
+                "kind",
+                "name",
+                "started_at",
+                "duration_ms",
+                "status"
+              ],
+              "additionalProperties": {}
+            }
+          }
+        },
+        "required": [
+          "run_id",
+          "trace_id",
+          "spans"
+        ],
+        "additionalProperties": {}
+      },
       "DurableEventEnvelope": {
         "anyOf": [
           {
@@ -13822,6 +14241,27 @@
                             "maximum": 9007199254740991
                           },
                           "cost_usd": {
+                            "type": "number"
+                          },
+                          "duration_ms": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          "model_id": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "thinking_level": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "tool_calls_count": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          "budget_remaining_usd": {
                             "type": "number"
                           }
                         },
@@ -15015,6 +15455,27 @@
               },
               "cost_usd": {
                 "type": "number"
+              },
+              "duration_ms": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "model_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "thinking_level": {
+                "type": "string",
+                "minLength": 1
+              },
+              "tool_calls_count": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "budget_remaining_usd": {
+                "type": "number"
               }
             },
             "additionalProperties": {}
@@ -15427,6 +15888,9 @@
                     "type": "boolean"
                   },
                   "search": {
+                    "type": "boolean"
+                  },
+                  "run_traces": {
                     "type": "boolean"
                   },
                   "session_options": {
@@ -16810,6 +17274,27 @@
                                 },
                                 "cost_usd": {
                                   "type": "number"
+                                },
+                                "duration_ms": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 9007199254740991
+                                },
+                                "model_id": {
+                                  "type": "string",
+                                  "minLength": 1
+                                },
+                                "thinking_level": {
+                                  "type": "string",
+                                  "minLength": 1
+                                },
+                                "tool_calls_count": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 9007199254740991
+                                },
+                                "budget_remaining_usd": {
+                                  "type": "number"
                                 }
                               },
                               "additionalProperties": {}
@@ -17531,6 +18016,9 @@
               "search": {
                 "type": "boolean"
               },
+              "run_traces": {
+                "type": "boolean"
+              },
               "session_options": {
                 "type": "boolean"
               },
@@ -17898,6 +18386,9 @@
                       "type": "boolean"
                     },
                     "search": {
+                      "type": "boolean"
+                    },
+                    "run_traces": {
                       "type": "boolean"
                     },
                     "session_options": {

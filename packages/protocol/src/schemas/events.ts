@@ -194,6 +194,11 @@ export const RunUsageSchema = z.looseObject({
   cache_read_tokens: z.optional(NonNegativeIntSchema),
   cache_write_tokens: z.optional(NonNegativeIntSchema),
   cost_usd: z.optional(z.number()),
+  duration_ms: z.optional(NonNegativeIntSchema),
+  model_id: z.optional(NonEmptyStringSchema),
+  thinking_level: z.optional(NonEmptyStringSchema),
+  tool_calls_count: z.optional(NonNegativeIntSchema),
+  budget_remaining_usd: z.optional(z.number()),
 });
 export type RunUsage = z.infer<typeof RunUsageSchema>;
 

@@ -16,6 +16,7 @@ import { runMessageFeedbackCheck } from "./checks/message-feedback";
 import { runMessageChecks } from "./checks/messages";
 import { runPlanChecks } from "./checks/plans";
 import { runPresenceCheck } from "./checks/presence";
+import { runRunTracesChecks } from "./checks/run-traces";
 import { runSearchChecks } from "./checks/search";
 import { runSessionLifecycleChecks } from "./checks/session-lifecycle";
 import { runSessionOptionsChecks } from "./checks/session-options";
@@ -109,6 +110,7 @@ export async function runConformanceSuite(
     await runDeleteMessageCheck(ctx);
     await runMessageFeedbackCheck(ctx);
     await runSearchChecks(ctx);
+    await runRunTracesChecks(ctx);
     await runPresenceCheck(ctx);
     await runWaitStatusChecks(ctx);
     await runPlanChecks(ctx);

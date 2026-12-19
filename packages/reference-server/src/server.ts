@@ -156,6 +156,7 @@ export interface ReferenceServerCapabilitiesOverride {
   voice_stt?: boolean;
   delete_message?: boolean;
   message_feedback?: boolean;
+  run_traces?: boolean;
 }
 
 export interface ReferenceServerOptions {
@@ -389,6 +390,7 @@ export async function startReferenceServer(
   const deleteSessionCap = options.capabilities?.delete_session ?? true;
   const sessionOptionsCap =
     options.capabilities?.session_options ?? options.scenario === "multi-agent";
+  const runTracesCap = options.capabilities?.run_traces ?? true;
 
   let scenarioClockMs: number | null = null;
   const now = (): number => scenarioClockMs ?? Date.now();
@@ -790,6 +792,7 @@ export async function startReferenceServer(
           message_feedback: options.capabilities?.message_feedback ?? true,
           device_admin: deviceAdminEnabled,
           search: searchEnabled,
+          run_traces: runTracesCap,
           live_voice: liveVoiceEnabled
             ? {
                 transports: [...liveVoiceTransports],
@@ -2078,6 +2081,45 @@ export async function startReferenceServer(
         message_id: messageId,
       });
       return new Response(null, { status: 204 });
+    }
+
+    // GET /usp/v1/sessions/:id/runs/:run_id/trace (capability: run_traces, scope: read)
+    const runTraceMatch = /^\/sessions\/([^/]+)\/runs\/([^/]+)\/trace$/.exec(subPath);
+    if (method === "GET" && runTraceMatch?.[1] !== undefined && runTraceMatch[2] !== undefined) {
+      const auth = await registry.authenticateRequest(request, {
+        requiredScope: "read",
+        allowedOrigins: getAllowedOrigins(),
+      });
+      if (!auth.ok) {
+        return auth.response();
+      }
+      if (!runTracesCap) {
+        return problemResponse(501, "capability_unsupported", {
+          title: "Capability Unsupported",
+          detail: "Run traces are not enabled on this backend",
+        });
+      }
+      const sessionId = decodeURIComponent(runTraceMatch[1]);
+      const runId = decodeURIComponent(runTraceMatch[2]);
+      const session = hub.getSession(sessionId);
+      if (session === null) {
+        return problemResponse(404, "not_found", {
+          detail: `Session "${sessionId}" not found`,
+        });
+      }
+      if (session.getCapabilities()?.run_traces === false) {
+        return problemResponse(501, "capability_unsupported", {
+          title: "Capability Unsupported",
+          detail: `Session "${sessionId}" does not support run traces`,
+        });
+      }
+      const trace = store.getRunTrace(sessionId, runId);
+      if (trace === null) {
+        return problemResponse(404, "not_found", {
+          detail: `Run trace "${runId}" not found in session "${sessionId}"`,
+        });
+      }
+      return jsonResponse(trace, 200);
     }
 
     // PUT /usp/v1/sessions/:id/options/:option_id (send scope)

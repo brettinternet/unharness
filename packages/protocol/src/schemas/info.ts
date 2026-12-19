@@ -60,6 +60,7 @@ export const CapabilitiesSchema = z.looseObject({
   message_feedback: z.optional(z.boolean()),
   device_admin: z.optional(z.boolean()),
   search: z.optional(z.boolean()),
+  run_traces: z.optional(z.boolean()),
   live_voice: z.optional(z.union([z.literal(false), LiveVoiceCapabilitySchema])),
   push: z.optional(z.union([z.literal(false), PushCapabilitySchema])),
 });
