@@ -296,9 +296,9 @@ before the client is polished. Each stage ends with a gate on real hardware.
    conformance.
 
 A native client, a sandbox origin for interactive widgets, and interactive cards wait for evidence
-from these stages. See [`docs/roadmap-2027.md`](./roadmap-2027.md) for the pre-freeze `usp/1`
-trace/handoff refinements, coding-bridge parity plan, and post-release `apps/apple` + macOS Silent
-Call Guide HUD architecture.
+from these stages. See [`docs/roadmap-2027.md`](./roadmap-2027.md) for the additive `usp/1` features
+planned around the freeze (run traces, handoff, plan approvals), the coding-bridge plan, and the
+native Apple and desktop call guide plan.
 
 ## 9. Bridge Architecture (`packages/bridge`)
 

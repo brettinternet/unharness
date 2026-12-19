@@ -1,58 +1,58 @@
 # 2027 Roadmap: Inspectable USP, Bridge Interop & Native Ambient Clients
 
-This document extends [`docs/architecture.md`](./architecture.md) §8 with the concrete pre-freeze
-protocol additions, coding-bridge expansions, and post-release native Apple architecture—including
-the macOS **Silent Call Guide HUD**.
+This document extends [`docs/architecture.md`](./architecture.md) §8 with the protocol additions
+planned around the freeze, the coding-bridge expansion, and the native Apple work, including the
+desktop **call guide**. It follows the same rule as the delivery order there: nothing is designed
+into the contract ahead of evidence from real use.
 
 ## 1. Repository & Client Topology Decisions
 
-### 1.1 Keep All First-Party Open Clients in the `unharness` Monorepo
+### 1.1 Keep First-Party Clients in the `unharness` Monorepo
 
-Do **not** split native clients into separate repositories. Keeping every first-party client
-alongside `packages/protocol` guarantees one CI contract gate against `packages/protocol/schemas/`
-and `packages/protocol/golden/*.jsonl`:
+Native clients stay beside `packages/protocol`, so every client passes one contract gate against
+`packages/protocol/schemas/` and `packages/protocol/golden/*.jsonl`:
 
 ```text
 unharness/
   packages/
-    protocol/          # @unharness/protocol — normative usp/1 schemas, SDK, server helpers, conformance
-    live-voice/        # @unharness/live-voice — provider-agnostic WebRTC + WS voice controller
-    bridge/            # @unharness/bridge — ACP v1/v2, Pi RPC, exec adapters + portable handoff
+    protocol/          # @unharness/protocol: normative usp/1 schemas, SDK, server helpers, conformance
+    live-voice/        # @unharness/live-voice: provider-agnostic WebRTC + WS voice controller
+    bridge/            # @unharness/bridge: ACP v1/v2, Pi RPC, exec adapters
     reference-server/  # Deterministic simulator + golden JSONL generator
   apps/
-    web/               # @unharness/web — mobile + desktop PWA (<150 KB gzipped initial JS)
-    apple/             # Post-freeze native SwiftUI multiplatform client (macOS + iOS/iPadOS)
+    web/               # @unharness/web: mobile + desktop PWA (<150 KB gzipped initial JS)
+    apple/             # Native SwiftUI multiplatform client (macOS + iOS/iPadOS), after the freeze
       Packages/UnharnessKit/  # Shared Swift 6 USP client, JCS/SHA-256, ML-DSA-65, golden tests
-      UnharnessApp/           # iOS/iPadOS app + macOS desktop app & Silent Call Guide HUD
+      UnharnessApp/           # iOS/iPadOS app, macOS app, and the call guide
 ```
 
-### 1.2 Retire `../unharness-amp` (No Central Message Bus)
+### 1.2 `../unharness-amp` Is Parked, Not Retired
 
-The earlier Go messaging control plane (`../unharness-amp`) proved that a central hub database and
-generic orchestration bus add operational drag without solving daily assistant ergonomics. The
-high-value multiplayer and multi-agent capabilities—running Pi (OpenRouter), Claude Code, and the
-durable personal assistant side-by-side and handing threads cleanly between them—live directly on
-**USP multi-backend federation + `packages/bridge` + portable handoff artifacts**. Revisit a thin
-sync relay only if real-time multi-human co-editing becomes a concrete requirement.
+The earlier Go messaging control plane showed that a central hub database and a generic orchestration
+bus add operational weight without improving daily assistant use. The parts of that idea worth having
+now (running Pi, Claude Code, and the personal assistant side by side and moving a thread between
+them) are covered by multi-backend USP, `packages/bridge`, and handoff artifacts, with no hub.
 
-## 2. Pre-Freeze `usp/1` Refinements (Land Before `UNH-84`)
+What a hub would still add is multiplayer: several people in one thread, shared delegation, and
+presence. That remains a possible later direction. Revisit it when there is a concrete second person
+who needs a shared session, and start from a thin sync relay over USP sessions, not from a bus.
 
-While `usp/1` remains pre-release, fold these four minimal, high-leverage capabilities into the
-contract before freezing (`UNH-84`) and publishing (`UNH-70`):
+## 2. Protocol Additions Around the Freeze
 
-### 2.1 Enriched `RunUsage` & Optional `run_traces` (`capabilities.run_traces`)
+**What the freeze needs** (`UNH-84`): the last breaking changes in one pass, and forward-compatibility
+conformance (§2.5). Nothing else.
 
-Extend `RunUsageSchema` (`packages/protocol/src/schemas/events.ts`) with optional telemetry fields:
+**What it does not need:** every addition below is optional and capability-gated, which is exactly
+what the post-freeze policy allows. Each lands when it has a consumer, before or after the freeze, and
+the freeze audit checks each against the frozen schemas to confirm none needs a breaking change.
 
-- `duration_ms`: non-negative integer wall time of the run
-- `model_id`: string identifier of the primary model used
-- `thinking_level`: string effort/thinking tier used
-- `tool_calls_count`: non-negative integer count of tool invocations in the run
-- `budget_remaining_usd`: optional remaining daily budget reported by the backend
+### 2.1 Enriched `RunUsage` and Run Traces (`UNH-90`)
 
-Add optional endpoint `GET /usp/v1/sessions/:id/runs/:runId/trace` (gated by
-`capabilities.run_traces: true`, requires `sessions:read` scope) returning a bounded flat array of
-redacted `RunTraceSpan` records:
+Optional fields on `RunUsageSchema`: `duration_ms`, `model_id`, `thinking_level`, `tool_calls_count`,
+and `budget_remaining_usd`.
+
+Optional endpoint `GET /usp/v1/sessions/:id/runs/:runId/trace` (gated by `capabilities.run_traces`,
+scope `sessions:read`) returning a bounded flat list:
 
 ```ts
 {
@@ -62,7 +62,7 @@ redacted `RunTraceSpan` records:
   spans: Array<{
     span_id: string;
     parent_span_id?: string;
-    kind: "main_turn" | "llm_call" | "tool_call" | "mcp_relay" | "subagent" | "triage" | "compaction" | "live_voice";
+    kind: string; // open; well-known values below
     name: string;
     started_at: string; // RFC 3339
     duration_ms: number;
@@ -73,11 +73,16 @@ redacted `RunTraceSpan` records:
 }
 ```
 
-Spans carry **metadata only**—never raw tool arguments, outputs, or secrets.
+- Spans carry metadata only: never raw tool arguments, outputs, or secrets.
+- **`kind` is an open string.** Well-known values follow the OpenTelemetry GenAI
+  `gen_ai.operation.name` vocabulary (`chat`, `execute_tool`, `invoke_agent`, and so on), so a bridge
+  for any agent can report spans without mapping onto one backend's internals. Backends may add
+  values, and clients render an unknown kind as a generic row. Those conventions are still in
+  development upstream, so this document lists the values it borrows and does not track renames.
 
-### 2.2 Portable Session Handoff Artifact (`kind: "handoff"`)
+### 2.2 Portable Handoff (`UNH-96`)
 
-Add artifact kind `"handoff"` with MIME type `application/vnd.unharness.handoff+json`:
+Artifact kind `handoff`, MIME `application/vnd.unharness.handoff+json`:
 
 ```json
 {
@@ -85,157 +90,161 @@ Add artifact kind `"handoff"` with MIME type `application/vnd.unharness.handoff+
     "source_backend_id": "personal-agent",
     "source_session_id": "sess_019...",
     "title": "Refactor relay config loader",
-    "goal": "Split src/config.ts into modular v2 per-collector schemas",
-    "summary": "Agreed on schema_version: 2 with fail-closed validation and migration CLI.",
-    "constraints": ["Zero legacy v1 runtime fallback", "Preserve Varlock secret prefixes"],
-    "files": [{ "path": "src/config.ts", "note": "Current 36 KB monolithic schema" }],
-    "anchors": [{ "entry_id": 42, "preview": "Decision on relay.local.yaml layout" }],
-    "git": { "repo": "acme/watch", "branch": "main", "base_sha": "9936399" },
+    "goal": "Split the config loader into per-module schemas",
+    "summary": "Agreed on schema_version: 2 with fail-closed validation.",
+    "constraints": ["No legacy v1 runtime fallback", "Preserve secret prefixes"],
+    "files": [{ "path": "src/config.ts", "note": "Current monolithic schema" }],
+    "anchors": [{ "entry_id": 42, "preview": "Decision on the config layout" }],
+    "git": { "repo": "acme/watch", "branch": "main", "base_sha": "0a1b2c3" },
     "open_questions": []
 }
 ```
 
-Extend `POST /usp/v1/sessions` (when `capabilities.create_session` advertises `handoff: true`) with
-optional `handoff` JSON so any client can seed a fresh session on another backend or coding-agent
-adapter in one tap (e.g., Personal Agent → Pi, or Claude Code → Pi).
+`POST /usp/v1/sessions` accepts an optional `handoff` payload when
+`capabilities.create_session.handoff` is advertised. The client is the only party that can reach both
+backends, so the client carries the handoff: it shows the full payload on a card and creates the
+seeded session on the backend the user picks.
 
-### 2.3 Revision-Bound Surface Metadata on Artifacts
+### 2.3 Surface Metadata (held for evidence)
 
-Extend `ArtifactMetadataSchema` with optional additive fields:
+`surface_id`, `revision`, and `ephemeral` on artifact metadata were proposed as one seam for
+interactive cards (`UNH-67`) and the call guide. Neither has exercised it, and it is additive, so it
+is not designed now. The desktop spike (`UNH-97`) records whether the call guide needs it, and it is
+designed with `UNH-67` when one of them does.
 
-- `surface_id?: string` — stable identifier for a live-updating declarative surface
-- `revision?: number` — monotonic positive integer revision (`pv`) bound to user actions
-- `ephemeral?: boolean` — hint that the surface belongs in an overlay/dock/HUD rather than cluttering
-  the permanent transcript
+### 2.4 Plan Approvals and Provenance (`UNH-95`)
 
-This single seam unifies Tier-2 interactive revision-bound cards (`UNH-67`, stale-revision `409`
-protection) and the macOS Silent Call Guide HUD without inventing a second UI event family.
+**A plan is an ordinary approval.** `tool_name` is `propose_plan` and `args` is
+`{ steps: [{ tool_name, args }] }`. The existing `SHA-256(tool_name || 0x00 || JCS(args))` therefore
+covers every step's exact arguments, and the client verifies it the way it verifies any approval.
+There is no second hash rule and no schema change; `docs/protocol.md` documents the convention, and
+the client renders `args.steps` as an ordered list. A step's arguments are never replaced by a server
+summary: what is rendered is what is hashed.
 
-### 2.4 Atomic Multi-Action Plan Approvals & Provenance Warnings
+A plan is one approval for an ordered batch, not a transaction. Backends run the steps in order, stop
+at the first failure, and report what completed.
 
-Extend `approval.requested` (`packages/protocol/src/schemas/approvals.ts`) with optional additive
-fields while preserving the exact single-hash content-binding invariant:
+**Provenance** is an optional field on the approval request, outside the hash like `warnings`:
 
-- `kind?: "tool" | "plan"` (default `"tool"`)
-- `steps?: Array<{ tool_name: string; summary: string; preview_args?: Record<string, unknown> }>`
-  for coordinated multi-write proposals (bound client-side into the same canonical
-  `SHA-256(tool_name || 0x00 || JCS(args))` digest over the exact ordered step array rendered to the
-  user)
-- `provenance?: { taint: "trusted_user" | "untrusted_external" | "restricted_phi"; sources?: string[] }`
-  so clients render an unmistakable visual warning badge whenever an approval was triggered after
-  reading untrusted web/mail/Watch content
-
-### 2.5 Forward-Compatibility Conformance
-
-Add explicit conformance tests in `packages/protocol/src/conformance/` asserting that client SDKs
-tolerate unknown event types, unknown object fields, and unknown enum values, and servers ignore
-unknown optional request fields—locking in safe post-freeze evolution for `UNH-84`.
-
-## 3. Calm Per-Turn Cost, Cache, Trace, Diff & Plan Approval UX (`apps/web`)
-
-Preserve the calm visual hierarchy in [`docs/design.md`](./design.md):
-
-- **Default thread state stays uncluttered:** Completed runs show at most a quiet muted metadata
-  trigger (`3.8s · 88% cache · $0.012 · 3 diffs`, toggleable in Settings).
-- **Lazy-loaded Run Inspector Sheet:** Clicking/tapping the trigger dynamically imports the
-  inspector (keeping initial JS strictly under the `150 KB` gzipped budget) with three tabs:
-    1. **Trace:** Indented span waterfall showing `llm_call`, `tool_call`, `subagent`, and `mcp_relay`
-       latencies and statuses.
-    2. **Usage:** Input/output/cache-read/cache-write token breakdown, prompt-cache hit ratio
-       (`cache_read / (input + cache_read)`), USD cost, model, thinking level, and remaining daily
-       budget.
-    3. **Diffs:** Unified multi-file diff switcher reusing `DiffView.tsx` across all `diff` artifacts
-       emitted during the run.
-- **Atomic Plan Approval & Provenance Card (`ApprovalCard.tsx`):** When `kind === "plan"`, renders
-  the ordered step list with per-step previews, verifies the full-plan `action_hash` client-side
-  (disabling approval on mismatch), and displays a clear warning banner when `provenance.taint` is
-  `untrusted_external` or `restricted_phi`. Sandbox outputs (charts, CSVs, `browser_verify`
-  screenshot proofs) reuse `ArtifactViewer.tsx`, `DelimitedTableView.tsx`, and `MediaLightbox.tsx`.
-
-## 4. Expanding `packages/bridge` (First-Class Pi + Claude Code Interop)
-
-To make daily switching between **Pi (OpenRouter)** and **Claude Code** seamless inside one client:
-
-- **ACP v2 & Pi RPC telemetry parity:** Map provider token/cache/cost usage, `model_id`,
-  `thinking_level`, and tool execution spans into USP `run.finished.usage` and the bridge's
-  `GET /sessions/:id/runs/:runId/trace` store.
-- **Rich multi-file diff artifacts:** Ensure both ACP (`tool_call_update` diffs) and Pi RPC file edit
-  events emit structured `diff` artifacts linked to `run_id` so the Run Inspector Sheet renders full
-  change sets on phone or desktop.
-- **Cross-backend handoff:** Implement `handoff` seeding on `POST /sessions` in `packages/bridge`
-  (rendering a crisp deterministic seed prompt for ACP/Pi/exec adapters) and expose a one-tap
-  **"Continue in..."** action on `handoff` cards in `apps/web`.
-
-## 5. Native Apple Suite & macOS Silent Call Guide HUD (`apps/apple`, `m9-apple-ambient`)
-
-Built after `usp/1` freezes (`UNH-84`) and packages publish (`UNH-70`):
-
-### 5.1 Shared `UnharnessKit` Swift Package
-
-- Pure Swift 6 package under `apps/apple/Packages/UnharnessKit/`.
-- Implements typed USP models, resumable `URLSession` SSE streaming (`Last-Event-ID`), RFC 8785 JCS
-  and SHA-256 `action_hash` verification, AES-256-GCM sealed push preview decryption, hardware
-  post-quantum approval signing via `SecureEnclave.MLDSA65` (Apple Silicon / iOS 26+), and
-  offline-first local SwiftData queueing with UUIDv7 idempotent replay on reconnect.
-- CI validates `UnharnessKit` directly against `packages/protocol/golden/*.jsonl`.
-
-### 5.2 iOS / iPadOS Native App (`UNH-16`)
-
-- Consumes documented `usp/1` endpoints with zero backend hacks.
-- Adds content-free APNs doorbells + Notification Service Extension preview decryption, Lock Screen
-  / Dynamic Island Live Activities for active runs and pending approvals, Share Extension, and
-  Face ID hardware PQ approval confirmation.
-
-### 5.3 macOS Desktop App & Silent Call Guide HUD
-
-Unlike bidirectional `live_voice` (where the agent speaks back over your speakers), live meetings
-and phone calls require **asymmetric listen-and-whisper assistance**:
-
-```text
-  macOS CoreAudio Process Tap / ScreenCaptureKit
-    ├── Mic stream ("me")
-    └── Call app audio stream ("other")
-              │
-              ▼  100% On-Device (Apple Silicon MLX / CoreML)
-  Local VAD + Real-Time STT (Parakeet / WhisperKit)
-  • Raw call audio NEVER leaves the Mac
-  • Optional opt-in active-window OCR/title with visible capture indicator
-              │
-              ▼  Selective transcript deltas (USP live context staging: ambient_hud)
-  Durable Personal Agent (../agent over usp/1)
-  • Searches Memory, Mail, Notes, Calendar, Watch, Linear
-  • Emits ephemeral revision-bound CardArtifacts (surface_id: "call_hud")
-              │
-              ▼
-  Floating Non-Activating NSPanel HUD (always-on-top, never steals focus)
-  • Context Card (people, tickets, prior commitments mentioned)
-  • Talking Points (2–3 crisp answers or clarifying questions)
-  • Live Commitments (one-click promote to Reminders / create_draft follow-up)
-  • "End Call & Summarize" → commits durable summary to thread, drops raw buffer
+```ts
+provenance?: {
+  integrity: "trusted" | "untrusted";
+  confidentiality?: "public" | "private" | "restricted";
+  sources?: string[];
+}
 ```
 
-- **Privacy defaults:** Explicit per-call start/stop with menu-bar + HUD recording indicator; zero
-  cloud audio upload; raw ephemeral transcript discarded on call end unless explicitly saved.
+When `integrity` is `untrusted` the client shows a banner naming the sources that cannot be
+dismissed, so an approval requested after reading web, mail, or inbox content stands out. The two axes
+match the personal agent's information-flow labels (`../agent/docs/harness-2027.md` §9).
+
+### 2.5 Forward-Compatibility Conformance (`UNH-84`)
+
+Conformance asserts that the client SDK tolerates unknown event types, object fields, and enum values
+(artifact `kind`, draft `channel`, span `kind`, error `code`, `status`), and that servers ignore
+unknown optional request fields. This is what makes every addition above safe after the freeze.
+
+## 3. Calm Per-Turn Cost, Cache, Trace, and Diff Inspection (`UNH-91`)
+
+Preserve the hierarchy in [`docs/design.md`](./design.md):
+
+- **The thread stays uncluttered.** A completed run shows at most a quiet metadata trigger
+  (`3.8s · 88% cache · $0.012 · 3 diffs`), which can be turned off in Settings.
+- **Lazy-loaded Run Inspector sheet** (initial JS stays under the 150 KB gzipped budget):
+    1. **Trace:** an indented span waterfall with latency and status; unknown kinds render generically.
+    2. **Usage:** input, output, cache-read, and cache-write tokens, prompt-cache hit ratio
+       (`cache_read / (input + cache_read)`), cost, model, thinking level, and remaining budget.
+    3. **Diffs:** a multi-file switcher over the run's `diff` artifacts, reusing `DiffView.tsx`.
+
+## 4. Expanding `packages/bridge` (`UNH-92`, `UNH-96`)
+
+- **Usage and trace parity:** ACP and Pi RPC adapters map token, cache, and cost usage, `model_id`,
+  `thinking_level`, and tool spans into `run.finished.usage` and the bridge's trace store.
+- **Run-linked diffs:** file edits from both adapters become `diff` artifacts tied to `run_id`.
+- **ACP v2 is in Preview, not frozen**, and remote transports and prompt steering are not in it yet.
+  The bridge keeps negotiating v1 and v2 per connection, pins the SDK's experimental v2 entry point,
+  and maps what v2 changes: diffs as git patch text plus structured file operations, tool calls as
+  upserts keyed by `toolCallId`, child sessions through `subagent_update`, and `idempotencyKey` for
+  safe prompt retries.
+- **Handoff seeding:** ACP, Pi RPC, and `exec` adapters start a session from a handoff payload with a
+  deterministic seed prompt (§2.2).
+
+## 5. Native Apple Suite & the Call Guide (`m9-apple-ambient`)
+
+### 5.1 `UnharnessKit` (`UNH-93`)
+
+A Swift 6 package under `apps/apple/Packages/UnharnessKit/`, built after the freeze: typed USP models,
+resumable `URLSession` SSE (`Last-Event-ID`), RFC 8785 JCS and SHA-256 `action_hash` verification,
+AES-256-GCM sealed push preview decryption, hardware post-quantum approval signing through
+`SecureEnclave.MLDSA65`, and offline SwiftData queueing with UUIDv7 idempotent replay. CI validates it
+against `packages/protocol/golden/*.jsonl`.
+
+### 5.2 iOS and iPadOS (`UNH-16`)
+
+Built only if the PWA's measured limits justify it: content-free APNs doorbells with preview
+decryption in a Notification Service Extension, Live Activities for active runs and pending approvals,
+a Share Extension, and Face ID hardware approval confirmation.
+
+### 5.3 The Desktop Call Guide (`UNH-97`, then `UNH-94`)
+
+Live Voice is a conversation with the agent. A meeting or phone call needs the opposite shape: the
+agent listens and offers help silently.
+
+```text
+  Core Audio process tap / ScreenCaptureKit
+    ├── Microphone ("me")
+    └── Call app audio ("other")
+              │
+              ▼  on-device VAD and speech-to-text; raw audio never leaves the Mac
+  Bounded transcript deltas over USP
+              │
+              ▼
+  Personal agent: pre-call briefing + fast read-only ambient turns (../agent BL-81)
+              │
+              ▼
+  Floating non-activating panel: context, talking points, commitments
+  "End Call & Summarize" → durable summary in the thread; transcript buffer dropped
+```
+
+**The spike comes first (`UNH-97`).** The risk is not the panel. It is whether the loop from speech to
+a useful card closes fast enough to matter, and what the contract must carry. A throwaway desktop
+prototype measures that on real, consented calls, the way the push and Live Voice spikes did, and it
+runs before the freeze in case the answer touches `usp/1`. It tries the cheapest capture path first
+(Chrome system-audio capture with a Document Picture-in-Picture window and on-device recognition)
+against a minimal Swift menu-bar prototype, and records what each can do.
+
+The spike's outputs are a latency budget and trigger policy for the agent's ambient loop, a decision
+on surface metadata (§2.3), and a promote-or-defer decision on `UNH-94` and `UNH-16`.
+
+**The product (`UNH-94`)** depends on `UnharnessKit`, the spike, and the agent's ambient loop. It does
+not depend on the iOS client or on the npm packages being published.
+
+- **Privacy:** raw call audio never leaves the machine, and the transcript buffer is discarded at the
+  end of a call unless the user keeps it.
+- **Consent:** guidance starts only on an explicit per-call action, a recording indicator stays
+  visible, and the app makes telling the other party easy. Recording law differs by jurisdiction, so
+  the default is the cautious one.
+- **Untrusted by construction:** a transcript is other people's words. The agent treats it as
+  untrusted input, so an ambient turn can read and suggest but never write.
 
 ## 6. Cryptography & Post-Quantum Constraints
 
-- **Standardized post-quantum & 256-bit primitives:** Native Apple approvals use
-  `SecureEnclave.MLDSA65`; sealed push previews use per-device AES-256-GCM; approval action hashes
-  use SHA-256 over canonical JCS.
-- **Explicit external protocol constraints:** Web Push VAPID (`RFC 8292`) currently mandates ECDSA
-  P-256, and browser WebRTC DTLS cipher negotiation is controlled by the browser engine. Unharness
-  surfaces these constraints transparently and mitigates relay exposure by keeping push doorbells
-  content-free and sealing optional previews end-to-end under 256-bit symmetric keys.
+- **Standardized post-quantum and 256-bit primitives:** native Apple approvals use
+  `SecureEnclave.MLDSA65`, sealed push previews use per-device AES-256-GCM, and approval hashes use
+  SHA-256 over canonical JCS.
+- **External protocol constraints, stated plainly:** Web Push VAPID (RFC 8292) mandates ECDSA P-256,
+  and browser WebRTC cipher negotiation belongs to the browser engine. Unharness keeps push doorbells
+  content-free and seals optional previews under 256-bit symmetric keys.
 
 ## 7. Delivery Sequence Across Repositories
 
-1. **Close active hardware gates:** `UNH-76` (Live Voice on real iPhone) and `UNH-83` (1 week of
-   coding agents beside personal assistant via `packages/bridge`).
-2. **Land pre-freeze `usp/1` refinements + inspector + bridge parity:** Run traces, enriched
-   `RunUsage`, portable `handoff` artifacts, revision-bound surface metadata, Run Inspector Sheet in
-   `apps/web`, and ACP/Pi bridge upgrades (in lockstep with `../agent` Phase 0–2 work).
-3. **Freeze & publish:** `UNH-84` (`usp/1` stable) → `UNH-70` (publish `@unharness/protocol`,
-   `@unharness/live-voice`, `@unharness/web`, `@unharness/bridge`) → `../agent` `BL-44` standalone
-   decoupling.
-4. **Build `apps/apple` (`m9-apple-ambient`):** `UnharnessKit` Swift package → iOS/macOS base USP
-   client (`UNH-16`) → macOS Silent Call Guide HUD.
+1. **Hardware gates:** `UNH-76` (Live Voice on a real iPhone), then `UNH-83` (a week of a coding agent
+   beside the personal assistant). In parallel, the call guide spike (`UNH-97`).
+2. **Additive protocol work as consumers arrive:** run usage and traces (`UNH-90`) with the inspector
+   (`UNH-91`) and bridge parity (`UNH-92`); plan approvals and provenance (`UNH-95`); handoff
+   (`UNH-96`). None of these blocks step 3.
+3. **Freeze and publish:** `UNH-84` → `UNH-70` → `../agent` `BL-44`.
+4. **Native:** `UNH-93` → `UNH-94`, and `UNH-16` if the PWA's limits justify it.
+
+The wave table that lines this up with the `../agent` and `../watch` work is in
+`../agent/docs/harness-2027.md` §16.
