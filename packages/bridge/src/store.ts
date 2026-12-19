@@ -7,6 +7,7 @@ import type {
   CommandInfo,
   DurableEventEnvelope,
   DurableEventType,
+  RunTraceResponse,
   Scope,
   SessionCapabilitiesOverride,
   SessionContextEntry,
@@ -147,6 +148,17 @@ export class BridgeStore {
         metadata_json TEXT NOT NULL,
         body BLOB NOT NULL,
         etag TEXT NOT NULL,
+        FOREIGN KEY (session_id) REFERENCES sessions (id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS run_traces (
+        session_id TEXT NOT NULL,
+        run_id TEXT NOT NULL,
+        trace_id TEXT NOT NULL,
+        truncated INTEGER NOT NULL DEFAULT 0,
+        spans_json TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (session_id, run_id),
         FOREIGN KEY (session_id) REFERENCES sessions (id) ON DELETE CASCADE
       );
 
@@ -442,6 +454,55 @@ export class BridgeStore {
       metadata: JSON.parse(row.metadata_json) as ArtifactMetadata,
       body: new Uint8Array(row.body),
       etag: row.etag,
+    };
+  }
+
+  // ---------------------------------------------------------------------------
+  // Run Traces (metadata-only, bounded)
+  // ---------------------------------------------------------------------------
+
+  saveRunTrace(sessionId: string, trace: RunTraceResponse, updatedAt: string): void {
+    this.db
+      .query(
+        `
+      INSERT INTO run_traces (session_id, run_id, trace_id, truncated, spans_json, updated_at)
+      VALUES ($session_id, $run_id, $trace_id, $truncated, $spans_json, $updated_at)
+      ON CONFLICT(session_id, run_id) DO UPDATE SET
+        trace_id = excluded.trace_id,
+        truncated = excluded.truncated,
+        spans_json = excluded.spans_json,
+        updated_at = excluded.updated_at
+    `,
+      )
+      .run({
+        $session_id: sessionId,
+        $run_id: trace.run_id,
+        $trace_id: trace.trace_id,
+        $truncated: trace.truncated === true ? 1 : 0,
+        $spans_json: JSON.stringify(trace.spans),
+        $updated_at: updatedAt,
+      });
+  }
+
+  getRunTrace(sessionId: string, runId: string): RunTraceResponse | null {
+    const row = this.db
+      .query(
+        "SELECT run_id, trace_id, truncated, spans_json FROM run_traces WHERE session_id = ? AND run_id = ?",
+      )
+      .get(sessionId, runId) as {
+      run_id: string;
+      trace_id: string;
+      truncated: number;
+      spans_json: string;
+    } | null;
+    if (row === null) {
+      return null;
+    }
+    return {
+      run_id: row.run_id,
+      trace_id: row.trace_id,
+      truncated: row.truncated === 1,
+      spans: parseJson<RunTraceResponse["spans"]>(row.spans_json, []),
     };
   }
 

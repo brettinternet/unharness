@@ -88,6 +88,7 @@ export const PI_RPC_CAPABILITIES: SessionCapabilitiesOverride = {
   plans: false,
   rename_session: true,
   archive_session: true,
+  run_traces: true,
 };
 
 /**
@@ -250,6 +251,97 @@ function extractPiToolContentText(container: unknown): string {
     return rec.text;
   }
   return "";
+}
+
+function synthesizeUnifiedDiff(path: string | undefined, oldText: string, newText: string): string {
+  const oldLines = oldText.length > 0 ? oldText.split("\n").map((l) => `-${l}`) : [];
+  const newLines = newText.length > 0 ? newText.split("\n").map((l) => `+${l}`) : [];
+  const header =
+    path !== undefined
+      ? oldText.length === 0
+        ? `--- /dev/null\n+++ b/${path}\n`
+        : `--- a/${path}\n+++ b/${path}\n`
+      : "";
+  return `${header}${[...oldLines, ...newLines].join("\n")}`;
+}
+
+function extractPiToolDiff(
+  toolName: string,
+  args: Record<string, unknown>,
+  result: unknown,
+): { title: string; path?: string; diff: string } | null {
+  const resultRec =
+    typeof result === "object" && result !== null ? (result as Record<string, unknown>) : null;
+  const details =
+    typeof resultRec?.details === "object" && resultRec.details !== null
+      ? (resultRec.details as Record<string, unknown>)
+      : null;
+
+  const rawPath =
+    typeof details?.path === "string" && details.path.trim().length > 0
+      ? details.path.trim()
+      : typeof args.path === "string" && args.path.trim().length > 0
+        ? args.path.trim()
+        : typeof args.file_path === "string" && args.file_path.trim().length > 0
+          ? args.file_path.trim()
+          : undefined;
+  const title = rawPath !== undefined ? `Diff: ${rawPath}` : "Diff";
+
+  if (typeof details?.diff === "string" && details.diff.trim().length > 0) {
+    return {
+      title,
+      ...(rawPath !== undefined ? { path: rawPath } : {}),
+      diff: details.diff,
+    };
+  }
+
+  const normalizedName = toolName.trim().toLowerCase();
+  if (normalizedName === "edit" || normalizedName === "edit_file") {
+    if (typeof args.oldText === "string" || typeof args.newText === "string") {
+      const diff = synthesizeUnifiedDiff(
+        rawPath,
+        typeof args.oldText === "string" ? args.oldText : "",
+        typeof args.newText === "string" ? args.newText : "",
+      );
+      if (diff.trim().length > 0) {
+        return { title, ...(rawPath !== undefined ? { path: rawPath } : {}), diff };
+      }
+    }
+    if (Array.isArray(args.edits) && args.edits.length > 0) {
+      const chunks: string[] = [];
+      for (const editItem of args.edits) {
+        if (typeof editItem !== "object" || editItem === null) continue;
+        const eRec = editItem as Record<string, unknown>;
+        const oldText = typeof eRec.oldText === "string" ? eRec.oldText : "";
+        const newText = typeof eRec.newText === "string" ? eRec.newText : "";
+        if (oldText.length > 0 || newText.length > 0) {
+          chunks.push(synthesizeUnifiedDiff(undefined, oldText, newText));
+        }
+      }
+      if (chunks.length > 0) {
+        const header = rawPath !== undefined ? `--- a/${rawPath}\n+++ b/${rawPath}\n` : "";
+        return {
+          title,
+          ...(rawPath !== undefined ? { path: rawPath } : {}),
+          diff: `${header}${chunks.join("\n")}`,
+        };
+      }
+    }
+  }
+
+  if (
+    (normalizedName === "write" || normalizedName === "write_file") &&
+    typeof args.content === "string" &&
+    args.content.length > 0
+  ) {
+    return {
+      title,
+      ...(rawPath !== undefined ? { path: rawPath } : {}),
+      diff: synthesizeUnifiedDiff(rawPath, "", args.content),
+    };
+  }
+
+  return null;
 }
 
 function mapPiUsage(raw: unknown): RunUsage | undefined {
@@ -497,6 +589,9 @@ class PiRpcAdapterSession implements AdapterSession {
   private currentThinkingLevel: string | null;
 
   private activeRunId: string | null = null;
+  private activeRunStartedAtMs: number | null = null;
+  private activeRunToolCallsCount = 0;
+  private activeRunModelId: string | undefined;
   private runStartedEmitted = false;
   private activeMessageId: string | null = null;
   private accumulatedUsage: RunUsage | undefined;
@@ -509,6 +604,10 @@ class PiRpcAdapterSession implements AdapterSession {
 
   private readonly queuedMessages: TrackedQueuedMessage[] = [];
   private readonly pendingDialogs = new Map<string, PendingDialog>();
+  private readonly activeToolCalls = new Map<
+    string,
+    { toolName: string; args: Record<string, unknown>; startedAtMs: number }
+  >();
 
   constructor(params: {
     nativeSessionId: string;
@@ -551,6 +650,9 @@ class PiRpcAdapterSession implements AdapterSession {
         if (this.activeRunId === null) {
           this.activeRunId = randomId("run");
         }
+        if (this.activeRunStartedAtMs === null) {
+          this.activeRunStartedAtMs = this.now();
+        }
         if (!this.runStartedEmitted) {
           this.runStartedEmitted = true;
           this.emit({
@@ -578,21 +680,43 @@ class PiRpcAdapterSession implements AdapterSession {
             : this.lastAssistantError !== undefined
               ? "failed"
               : "completed";
+          const durationMs =
+            this.activeRunStartedAtMs !== null
+              ? Math.max(0, Math.floor(this.now() - this.activeRunStartedAtMs))
+              : undefined;
+          const modelId =
+            this.activeRunModelId ??
+            (this.currentModel?.provider !== undefined && this.currentModel?.id !== undefined
+              ? `${this.currentModel.provider}/${this.currentModel.id}`
+              : undefined);
+          const enrichedUsage: RunUsage = {
+            ...(this.accumulatedUsage ?? {}),
+            ...(durationMs !== undefined ? { duration_ms: durationMs } : {}),
+            ...(modelId !== undefined ? { model_id: modelId } : {}),
+            ...(this.currentThinkingLevel !== null && this.currentThinkingLevel.length > 0
+              ? { thinking_level: this.currentThinkingLevel }
+              : {}),
+            tool_calls_count: this.activeRunToolCallsCount,
+          };
           this.emit({
             type: "run.finished",
             runId,
             status,
-            ...(this.accumulatedUsage !== undefined ? { usage: this.accumulatedUsage } : {}),
+            usage: enrichedUsage,
             ...(status === "failed" && this.lastAssistantError !== undefined
               ? { error: this.lastAssistantError }
               : {}),
           });
         }
         this.activeRunId = null;
+        this.activeRunStartedAtMs = null;
+        this.activeRunToolCallsCount = 0;
+        this.activeRunModelId = undefined;
         this.runStartedEmitted = false;
         this.activeMessageId = null;
         this.accumulatedUsage = undefined;
         this.lastAssistantError = undefined;
+        this.activeToolCalls.clear();
         this.queuedMessages.length = 0;
         break;
       }
@@ -647,6 +771,11 @@ class PiRpcAdapterSession implements AdapterSession {
 
         const usage = mapPiUsage(msg.usage);
         this.accumulatedUsage = mergeRunUsage(this.accumulatedUsage, usage);
+        if (typeof msg.provider === "string" && typeof msg.model === "string") {
+          this.activeRunModelId = `${msg.provider}/${msg.model}`;
+        } else if (typeof msg.model === "string" && msg.model.length > 0) {
+          this.activeRunModelId = msg.model;
+        }
 
         if (msg.stopReason === "error" && typeof msg.errorMessage === "string") {
           this.lastAssistantError = msg.errorMessage;
@@ -673,6 +802,8 @@ class PiRpcAdapterSession implements AdapterSession {
           typeof record.args === "object" && record.args !== null && !Array.isArray(record.args)
             ? (record.args as Record<string, unknown>)
             : {};
+        this.activeRunToolCallsCount += 1;
+        this.activeToolCalls.set(toolCallId, { toolName, args, startedAtMs: this.now() });
         this.emit({
           type: "tool.started",
           ...(this.activeRunId !== null ? { runId: this.activeRunId } : {}),
@@ -701,11 +832,33 @@ class PiRpcAdapterSession implements AdapterSession {
       case "tool_execution_end": {
         const toolCallId =
           typeof record.toolCallId === "string" ? record.toolCallId : randomId("tc");
+        const tracked = this.activeToolCalls.get(toolCallId);
+        this.activeToolCalls.delete(toolCallId);
+        const toolName =
+          typeof record.toolName === "string" ? record.toolName : (tracked?.toolName ?? "tool");
         const isError = record.isError === true;
         const rawText = extractPiToolContentText(record.result);
         const summary =
           rawText.length > 0 ? boundToolOutput(rawText, 1024) : isError ? "Tool failed" : "Done";
-        const durationMs = typeof record.durationMs === "number" ? record.durationMs : undefined;
+        const durationMs =
+          typeof record.durationMs === "number"
+            ? record.durationMs
+            : tracked !== undefined
+              ? Math.max(0, Math.floor(this.now() - tracked.startedAtMs))
+              : undefined;
+        if (!isError) {
+          const extractedDiff = extractPiToolDiff(toolName, tracked?.args ?? {}, record.result);
+          if (extractedDiff !== null) {
+            this.emit({
+              type: "artifact.diff",
+              ...(this.activeRunId !== null ? { runId: this.activeRunId } : {}),
+              toolCallId,
+              title: extractedDiff.title,
+              ...(extractedDiff.path !== undefined ? { path: extractedDiff.path } : {}),
+              diff: extractedDiff.diff,
+            });
+          }
+        }
         this.emit({
           type: "tool.completed",
           ...(this.activeRunId !== null ? { runId: this.activeRunId } : {}),
@@ -957,6 +1110,9 @@ class PiRpcAdapterSession implements AdapterSession {
     this.deferredEvents = [];
     const prevRunId = this.activeRunId;
     this.activeRunId = input.runId;
+    this.activeRunStartedAtMs = this.now();
+    this.activeRunToolCallsCount = 0;
+    this.activeRunModelId = undefined;
     this.runStartedEmitted = false;
     this.accumulatedUsage = undefined;
     this.lastAssistantError = undefined;

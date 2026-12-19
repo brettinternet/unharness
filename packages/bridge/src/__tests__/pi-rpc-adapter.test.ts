@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { generateUuidV7 } from "@unharness/protocol";
+import { generateUuidV7, RunTraceResponseSchema, RunUsageSchema } from "@unharness/protocol";
 import { BridgeConfigError, validateBridgeConfig } from "../config";
 import { encodePiSessionDirName, PiRpcAdapter } from "../pi/adapter";
 import { LfJsonlSplitter } from "../pi/jsonl";
@@ -126,12 +126,12 @@ describe("Pi RPC adapter (docs/protocol.md §10.3)", () => {
       expect(handledRes.body.disposition).toBe("handled");
       expect(handledRes.body.run_id).toBeUndefined();
 
-      // 2. U+2028 / U+2029 inside JSONL + thinking + tool + compaction + retry
+      // 2. U+2028 / U+2029 inside JSONL + thinking + tool + diff + compaction + retry
       const richRes = await sendPrompt(
         handle,
         token,
         sessionId,
-        "Test [unicode] [thinking] [tool] [compaction] [retry]",
+        "Test [unicode] [thinking] [tool] [diff] [compaction] [retry]",
       );
       expect(richRes.status).toBe(202);
       expect(richRes.body.disposition).toBe("started");
@@ -159,6 +159,54 @@ describe("Pi RPC adapter (docs/protocol.md §10.3)", () => {
           (e.data as { kind?: string }).kind === "context_compacted",
       );
       expect(compactionMarker).toBeDefined();
+
+      // Verify enriched RunUsage, run-linked diff artifact, and redacted run trace
+      const runFinishedEvent = events.find((e) => e.event === "run.finished");
+      expect(runFinishedEvent).toBeDefined();
+      const finishedRunId =
+        runFinishedEvent?.event === "run.finished" ? String(runFinishedEvent.data.run_id) : "";
+      expect(finishedRunId).toBe(String(richRes.body.run_id));
+      if (runFinishedEvent?.event === "run.finished") {
+        const usage = RunUsageSchema.parse(runFinishedEvent.data.usage);
+        expect(usage.input_tokens).toBe(20);
+        expect(usage.output_tokens).toBe(10);
+        expect(usage.cache_read_tokens).toBe(12);
+        expect(usage.cache_write_tokens).toBe(4);
+        expect(usage.cost_usd).toBeCloseTo(0.0004, 6);
+        expect(usage.duration_ms).toBeGreaterThanOrEqual(0);
+        expect(usage.model_id).toBe("anthropic/claude-sonnet-4-6");
+        expect(usage.thinking_level).toBe("medium");
+        expect(usage.tool_calls_count).toBe(2);
+      }
+
+      const diffArtEvent = events.find((e) => e.event === "artifact.created");
+      expect(diffArtEvent).toBeDefined();
+      if (diffArtEvent?.event === "artifact.created") {
+        expect(diffArtEvent.data.kind).toBe("diff");
+        expect(diffArtEvent.data.run_id).toBe(finishedRunId);
+        expect(diffArtEvent.data.title).toBe("Diff: src/app.ts");
+        const artRes = await fetch(`${handle.url}${diffArtEvent.data.url}`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        expect(artRes.status).toBe(200);
+        expect(await artRes.text()).toContain("+const x = 2;");
+      }
+
+      const traceRes = await fetch(
+        `${handle.url}/usp/v1/sessions/${sessionId}/runs/${encodeURIComponent(finishedRunId)}/trace`,
+        { headers: { Authorization: `Bearer ${token}` } },
+      );
+      expect(traceRes.status).toBe(200);
+      const trace = RunTraceResponseSchema.parse(await traceRes.json());
+      expect(trace.run_id).toBe(finishedRunId);
+      expect(trace.truncated).toBe(false);
+      expect(trace.spans[0]?.kind).toBe("chat");
+      expect(trace.spans[0]?.usage?.model_id).toBe("anthropic/claude-sonnet-4-6");
+      expect(trace.spans.some((s) => s.kind === "execute_tool" && s.name === "bash")).toBe(true);
+      expect(trace.spans.some((s) => s.kind === "execute_tool" && s.name === "edit")).toBe(true);
+      const traceJson = JSON.stringify(trace);
+      expect(traceJson).not.toContain("echo hi");
+      expect(traceJson).not.toContain("const x = 2;");
 
       // 3. Model & thinking options (with dependent thinking level list update)
       const optsRes = await fetch(`${handle.url}/usp/v1/sessions/${sessionId}/options`, {

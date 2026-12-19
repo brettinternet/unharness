@@ -1,6 +1,7 @@
 import type {
   CommandInfo,
   MessagePart,
+  RunUsage,
   SessionCapabilitiesOverride,
   SessionOption,
   SessionOptionValue,
@@ -23,6 +24,7 @@ import {
   boundToolOutput,
   computeNativeEventKey,
   deriveApprovalRisk,
+  extractAcpCostUsd,
   extractDiffsFromToolContent,
   formatArgsPreview,
   isBypassModeValue,
@@ -91,6 +93,14 @@ interface PendingPermission {
 
 interface PendingQuestion {
   resolve: (result: unknown) => void;
+}
+
+interface MergedSubagentState {
+  subagentId: string;
+  label: string;
+  task?: string;
+  startedEmitted: boolean;
+  completedEmitted: boolean;
 }
 
 function extractTextFromContent(content: unknown): string {
@@ -231,10 +241,15 @@ class AcpAdapterSession implements AdapterSession {
   private readonly now: () => number;
   private readonly queue = new AsyncEventQueue<AdapterEvent>();
   private readonly mergedToolCalls = new Map<string, MergedToolCallState>();
+  private readonly subagents = new Map<string, MergedSubagentState>();
   private readonly pendingPermissions = new Map<string, PendingPermission>();
   private readonly pendingQuestions = new Map<string, PendingQuestion>();
 
   private activeRunId: string | null = null;
+  private activeRunStartedAtMs: number | null = null;
+  private activeRunToolCallsCount = 0;
+  private sessionCumulativeCostUsd: number | undefined;
+  private runStartCostUsd: number | undefined;
   private activeMessageId: string | null = null;
   private activeParts: MessagePart[] = [];
   private activeNativeMessageId: string | undefined;
@@ -275,7 +290,53 @@ class AcpAdapterSession implements AdapterSession {
       plans: true,
       rename_session: true,
       archive_session: true,
+      run_traces: true,
     };
+  }
+
+  private currentModelId(): string | undefined {
+    const opt = this.options.find((o) => o.category === "model" || o.id === "model");
+    return opt?.type === "select" && opt.value.length > 0 ? opt.value : undefined;
+  }
+
+  private currentThinkingLevel(): string | undefined {
+    const opt = this.options.find(
+      (o) => o.category === "effort" || o.id === "thinking_level" || o.id === "thought_level",
+    );
+    return opt?.type === "select" && opt.value.length > 0 ? opt.value : undefined;
+  }
+
+  private enrichRunUsage(rawUsage?: RunUsage): RunUsage {
+    const durationMs =
+      rawUsage?.duration_ms ??
+      (this.activeRunStartedAtMs !== null
+        ? Math.max(0, Math.floor(this.now() - this.activeRunStartedAtMs))
+        : undefined);
+    const modelId = rawUsage?.model_id ?? this.currentModelId();
+    const thinkingLevel = rawUsage?.thinking_level ?? this.currentThinkingLevel();
+    const toolCallsCount = rawUsage?.tool_calls_count ?? this.activeRunToolCallsCount;
+    let costUsd = rawUsage?.cost_usd;
+    if (costUsd === undefined && this.sessionCumulativeCostUsd !== undefined) {
+      const delta = this.sessionCumulativeCostUsd - (this.runStartCostUsd ?? 0);
+      if (Number.isFinite(delta) && delta >= 0) {
+        costUsd = Number(delta.toFixed(8));
+      }
+    }
+    return {
+      ...(rawUsage ?? {}),
+      ...(costUsd !== undefined ? { cost_usd: costUsd } : {}),
+      ...(durationMs !== undefined ? { duration_ms: durationMs } : {}),
+      ...(modelId !== undefined ? { model_id: modelId } : {}),
+      ...(thinkingLevel !== undefined ? { thinking_level: thinkingLevel } : {}),
+      tool_calls_count: toolCallsCount,
+    };
+  }
+
+  private clearActiveRunState(): void {
+    this.activeRunId = null;
+    this.activeRunStartedAtMs = null;
+    this.activeRunToolCallsCount = 0;
+    this.runStartCostUsd = undefined;
   }
 
   setReplaying(value: boolean): void {
@@ -307,12 +368,14 @@ class AcpAdapterSession implements AdapterSession {
 
     if (info.unexpected && this.activeRunId !== null) {
       const runId = this.activeRunId;
+      const usage = this.enrichRunUsage();
       this.flushActiveAssistantMessage();
-      this.activeRunId = null;
+      this.clearActiveRunState();
       this.queue.push({
         type: "run.finished",
         runId,
         status: "failed",
+        usage,
         error:
           info.stderrExcerpt || `Agent process exited unexpectedly (code ${String(info.code)})`,
       });
@@ -575,11 +638,14 @@ class AcpAdapterSession implements AdapterSession {
           typeof update.toolCallId === "string"
             ? this.mergedToolCalls.get(update.toolCallId)
             : undefined;
-        const merged = mergeAcpToolCall(existing, update);
+        const merged = mergeAcpToolCall(existing, update, this.now());
         this.mergedToolCalls.set(merged.toolCallId, merged);
 
         if (!merged.startedEmitted) {
           merged.startedEmitted = true;
+          if (!this.replaying) {
+            this.activeRunToolCallsCount += 1;
+          }
           this.queue.push({
             type: "tool.started",
             runId: this.replaying ? undefined : (this.activeRunId ?? undefined),
@@ -592,7 +658,11 @@ class AcpAdapterSession implements AdapterSession {
             ]),
             replayed: this.replaying,
           });
-        } else if (merged.status === "in_progress" || merged.status === "running") {
+        } else if (
+          merged.status === "in_progress" ||
+          merged.status === "running" ||
+          merged.status === "paused"
+        ) {
           this.queue.push({
             type: "tool.progress",
             runId: this.activeRunId ?? undefined,
@@ -631,12 +701,14 @@ class AcpAdapterSession implements AdapterSession {
               : typeof merged.rawOutput === "string" && merged.rawOutput.trim().length > 0
                 ? merged.rawOutput.trim().slice(0, 200)
                 : `${merged.title} (${completedStatus})`;
+          const durationMs = Math.max(0, Math.floor(this.now() - merged.startedAtMs));
           this.queue.push({
             type: "tool.completed",
             runId: this.replaying ? undefined : (this.activeRunId ?? undefined),
             toolCallId: merged.toolCallId,
             status: completedStatus,
             summary: summaryText,
+            durationMs,
             nativeEventKey: computeNativeEventKey("tool_done", merged.toolCallId, [
               merged.toolCallId,
             ]),
@@ -766,57 +838,174 @@ class AcpAdapterSession implements AdapterSession {
         break;
       }
 
+      case "usage_update": {
+        if ("cost" in update) {
+          if (update.cost === null) {
+            this.sessionCumulativeCostUsd = undefined;
+          } else {
+            const costUsd = extractAcpCostUsd(update.cost);
+            if (costUsd !== undefined) {
+              this.sessionCumulativeCostUsd = costUsd;
+            }
+          }
+        }
+        break;
+      }
+
       case "subagent_update": {
+        // ACP v2 (schema-v2.0.0-beta.8) identifies child sessions by `sessionId` with patch
+        // semantics (`title`, `description`, `state: StateUpdate | null`); keep legacy
+        // `subagentId` / `status` compatibility as well.
         const subagentId =
-          typeof update.subagentId === "string"
-            ? update.subagentId
-            : typeof update.id === "string"
-              ? update.id
-              : `sub_${randomBase64Url(6)}`;
-        const label =
-          typeof update.title === "string" && update.title.trim().length > 0
-            ? update.title.trim()
-            : typeof update.label === "string" && update.label.trim().length > 0
-              ? update.label.trim()
+          typeof update.sessionId === "string" && update.sessionId.length > 0
+            ? update.sessionId
+            : typeof update.subagentId === "string" && update.subagentId.length > 0
+              ? update.subagentId
+              : typeof update.id === "string" && update.id.length > 0
+                ? update.id
+                : `sub_${randomBase64Url(6)}`;
+
+        const existing = this.subagents.get(subagentId);
+        let label = existing?.label ?? "Subagent";
+        if ("title" in update) {
+          label =
+            typeof update.title === "string" && update.title.trim().length > 0
+              ? update.title.trim()
               : "Subagent";
-        const status = typeof update.status === "string" ? update.status.toLowerCase() : "running";
+        } else if (typeof update.label === "string" && update.label.trim().length > 0) {
+          label = update.label.trim();
+        }
+
+        let task = existing?.task;
+        if ("description" in update) {
+          task =
+            typeof update.description === "string" && update.description.trim().length > 0
+              ? update.description.trim()
+              : undefined;
+        } else if ("task" in update) {
+          task =
+            typeof update.task === "string" && update.task.trim().length > 0
+              ? update.task.trim()
+              : undefined;
+        }
+
+        const entry: MergedSubagentState = existing ?? {
+          subagentId,
+          label,
+          task,
+          startedEmitted: false,
+          completedEmitted: false,
+        };
+        entry.label = label;
+        entry.task = task;
+        this.subagents.set(subagentId, entry);
+
+        const stateObj =
+          typeof update.state === "object" && update.state !== null
+            ? (update.state as Record<string, unknown>)
+            : null;
+
+        if (stateObj !== null) {
+          const stateName = typeof stateObj.state === "string" ? stateObj.state.toLowerCase() : "";
+          if (stateName === "idle") {
+            if (entry.startedEmitted && !entry.completedEmitted) {
+              entry.completedEmitted = true;
+              entry.startedEmitted = false;
+              const stopReason =
+                typeof stateObj.stopReason === "string"
+                  ? stateObj.stopReason.toLowerCase()
+                  : "end_turn";
+              const completedStatus =
+                stopReason === "cancelled" || stopReason === "canceled"
+                  ? "stopped"
+                  : stopReason === "error" || stopReason === "failed"
+                    ? "error"
+                    : "ok";
+              const defaultSummary =
+                completedStatus === "stopped"
+                  ? `${entry.label} stopped`
+                  : completedStatus === "error"
+                    ? `${entry.label} failed`
+                    : `${entry.label} completed`;
+              this.queue.push({
+                type: "subagent.completed",
+                runId: this.activeRunId ?? undefined,
+                subagentId,
+                status: completedStatus,
+                summary:
+                  typeof update.summary === "string" && update.summary.trim().length > 0
+                    ? update.summary.trim()
+                    : defaultSummary,
+              });
+            }
+          } else if (stateName === "running" || stateName === "requires_action") {
+            if (!entry.startedEmitted) {
+              entry.startedEmitted = true;
+              entry.completedEmitted = false;
+              this.queue.push({
+                type: "subagent.started",
+                runId: this.activeRunId ?? undefined,
+                subagentId,
+                label: entry.label,
+                ...(entry.task !== undefined ? { task: entry.task } : {}),
+              });
+            }
+          }
+          break;
+        }
+
+        const status = typeof update.status === "string" ? update.status.toLowerCase() : "";
         if (status === "completed" || status === "done" || status === "ok") {
-          this.queue.push({
-            type: "subagent.completed",
-            runId: this.activeRunId ?? undefined,
-            subagentId,
-            status: "ok",
-            summary:
-              typeof update.summary === "string" && update.summary.trim().length > 0
-                ? update.summary.trim()
-                : `${label} completed`,
-          });
+          if (!entry.completedEmitted) {
+            entry.completedEmitted = true;
+            entry.startedEmitted = false;
+            this.queue.push({
+              type: "subagent.completed",
+              runId: this.activeRunId ?? undefined,
+              subagentId,
+              status: "ok",
+              summary:
+                typeof update.summary === "string" && update.summary.trim().length > 0
+                  ? update.summary.trim()
+                  : `${entry.label} completed`,
+            });
+          }
         } else if (status === "failed" || status === "error") {
-          this.queue.push({
-            type: "subagent.completed",
-            runId: this.activeRunId ?? undefined,
-            subagentId,
-            status: "error",
-            summary:
-              typeof update.summary === "string" && update.summary.trim().length > 0
-                ? update.summary.trim()
-                : `${label} failed`,
-          });
+          if (!entry.completedEmitted) {
+            entry.completedEmitted = true;
+            entry.startedEmitted = false;
+            this.queue.push({
+              type: "subagent.completed",
+              runId: this.activeRunId ?? undefined,
+              subagentId,
+              status: "error",
+              summary:
+                typeof update.summary === "string" && update.summary.trim().length > 0
+                  ? update.summary.trim()
+                  : `${entry.label} failed`,
+            });
+          }
         } else if (status === "stopped" || status === "cancelled" || status === "canceled") {
-          this.queue.push({
-            type: "subagent.completed",
-            runId: this.activeRunId ?? undefined,
-            subagentId,
-            status: "stopped",
-            summary: `${label} stopped`,
-          });
-        } else {
+          if (!entry.completedEmitted) {
+            entry.completedEmitted = true;
+            entry.startedEmitted = false;
+            this.queue.push({
+              type: "subagent.completed",
+              runId: this.activeRunId ?? undefined,
+              subagentId,
+              status: "stopped",
+              summary: `${entry.label} stopped`,
+            });
+          }
+        } else if (!entry.startedEmitted && (!("state" in update) || update.state !== null)) {
+          entry.startedEmitted = true;
+          entry.completedEmitted = false;
           this.queue.push({
             type: "subagent.started",
             runId: this.activeRunId ?? undefined,
             subagentId,
-            label,
-            task: typeof update.task === "string" ? update.task : undefined,
+            label: entry.label,
+            ...(entry.task !== undefined ? { task: entry.task } : {}),
           });
         }
         break;
@@ -827,17 +1016,23 @@ class AcpAdapterSession implements AdapterSession {
         if (state === "running") {
           if (this.activeRunId === null) {
             this.activeRunId = `run_${randomBase64Url(10)}`;
+            this.activeRunStartedAtMs = this.now();
+            this.activeRunToolCallsCount = 0;
+            this.runStartCostUsd = this.sessionCumulativeCostUsd;
+            const model = this.currentModelId();
             this.queue.push({
               type: "run.started",
               runId: this.activeRunId,
               trigger: "user",
+              ...(model !== undefined ? { model } : {}),
             });
           }
         } else if (state === "idle") {
           if (this.activeRunId !== null) {
             const runId = this.activeRunId;
+            const usage = this.enrichRunUsage(mapAcpUsage(update.usage));
             this.flushActiveAssistantMessage();
-            this.activeRunId = null;
+            this.clearActiveRunState();
             const stopReason =
               typeof update.stopReason === "string" ? update.stopReason.toLowerCase() : "end_turn";
             const finishedStatus =
@@ -850,7 +1045,7 @@ class AcpAdapterSession implements AdapterSession {
               type: "run.finished",
               runId,
               status: finishedStatus,
-              usage: mapAcpUsage(update.usage),
+              usage,
             });
           }
         }
@@ -1011,14 +1206,19 @@ class AcpAdapterSession implements AdapterSession {
 
   async prompt(input: AdapterPromptInput): Promise<AdapterPromptResult> {
     this.activeRunId = input.runId;
+    this.activeRunStartedAtMs = this.now();
+    this.activeRunToolCallsCount = 0;
+    this.runStartCostUsd = this.sessionCumulativeCostUsd;
     this.activeMessageId = null;
     this.activeParts = [];
     this.activeNativeMessageId = undefined;
 
+    const model = this.currentModelId();
     this.queue.push({
       type: "run.started",
       runId: input.runId,
       trigger: "user",
+      ...(model !== undefined ? { model } : {}),
     });
 
     if (this.protocolVersion === 2) {
@@ -1048,8 +1248,9 @@ class AcpAdapterSession implements AdapterSession {
         if (this.activeRunId !== input.runId) {
           return;
         }
+        const usage = this.enrichRunUsage(mapAcpUsage(res?.usage));
         this.flushActiveAssistantMessage();
-        this.activeRunId = null;
+        this.clearActiveRunState();
         const stopReason =
           typeof res?.stopReason === "string" ? res.stopReason.toLowerCase() : "end_turn";
         const status =
@@ -1062,7 +1263,7 @@ class AcpAdapterSession implements AdapterSession {
           type: "run.finished",
           runId: input.runId,
           status,
-          usage: mapAcpUsage(res?.usage),
+          usage,
         });
       })
       .catch((err) => {
@@ -1097,12 +1298,14 @@ class AcpAdapterSession implements AdapterSession {
         },
       });
     }
+    const usage = this.enrichRunUsage();
     this.flushActiveAssistantMessage();
-    this.activeRunId = null;
+    this.clearActiveRunState();
     this.queue.push({
       type: "run.finished",
       runId,
       status: "failed",
+      usage,
       error: err instanceof Error ? err.message : String(err),
     });
   }

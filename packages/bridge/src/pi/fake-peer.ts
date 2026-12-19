@@ -252,6 +252,31 @@ async function executeTurn(promptText: string): Promise<void> {
     });
   }
 
+  if (promptText.includes("[diff]")) {
+    const toolCallId = `call_edit_${randomBytes(4).toString("hex")}`;
+    writeRecord({
+      type: "tool_execution_start",
+      toolCallId,
+      toolName: "edit",
+      args: { path: "src/app.ts", oldText: "const x = 1;", newText: "const x = 2;" },
+    });
+    await Bun.sleep(10);
+    writeRecord({
+      type: "tool_execution_end",
+      toolCallId,
+      toolName: "edit",
+      result: {
+        content: [{ type: "text", text: "Successfully replaced text in src/app.ts." }],
+        details: {
+          path: "src/app.ts",
+          diff: "--- a/src/app.ts\n+++ b/src/app.ts\n@@ -1 +1 @@\n-const x = 1;\n+const x = 2;",
+        },
+      },
+      isError: false,
+      durationMs: 10,
+    });
+  }
+
   let questionAnswer = "";
   if (promptText.includes("[question]")) {
     // Emit fire-and-forget widget first (must be ignored by adapter)
@@ -360,10 +385,16 @@ async function executeTurn(promptText: string): Promise<void> {
     usage: {
       input: 20,
       output: 10,
-      cacheRead: 0,
-      cacheWrite: 0,
-      totalTokens: 30,
-      cost: { input: 0.0001, output: 0.0002, cacheRead: 0, cacheWrite: 0, total: 0.0003 },
+      cacheRead: 12,
+      cacheWrite: 4,
+      totalTokens: 46,
+      cost: {
+        input: 0.0001,
+        output: 0.0002,
+        cacheRead: 0.00005,
+        cacheWrite: 0.00005,
+        total: 0.0004,
+      },
     },
     timestamp: Date.now(),
   };

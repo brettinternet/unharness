@@ -17,6 +17,15 @@ import type {
   ToolCompletedStatus,
 } from "@unharness/protocol";
 
+/**
+ * Pinned upstream ACP v2 Preview schema tag (`agentclientprotocol/agent-client-protocol`).
+ *
+ * ACP v2 is in Preview and not yet frozen; `packages/bridge/src/acp/` implements a lean,
+ * zero-dependency hand-written JSON-RPC client against this pinned schema tag rather than
+ * depending on `@agentclientprotocol/sdk/experimental/v2`.
+ */
+export const ACP_V2_PREVIEW_SCHEMA_TAG = "schema-v2.0.0-beta.8" as const;
+
 function syncSha256Hex(input: string): string {
   return createHash("sha256").update(input, "utf8").digest("hex");
 }
@@ -386,60 +395,103 @@ export interface MergedToolCallState {
   status: string;
   rawInput: Record<string, unknown>;
   rawOutput?: unknown;
+  startedAtMs: number;
   startedEmitted: boolean;
   completedEmitted: boolean;
   emittedDiffKeys: Set<string>;
 }
 
+/**
+ * Upsert an ACP tool call keyed by `toolCallId` following ACP v2 (`schema-v2.0.0-beta.8`)
+ * `ToolCallUpdate` patch semantics: omitted fields retain their previous values, `null`
+ * clears/resets a field to its protocol default, and concrete values replace it.
+ */
 export function mergeAcpToolCall(
   existing: MergedToolCallState | undefined,
   patch: Record<string, unknown>,
+  nowMs?: number,
 ): MergedToolCallState {
   const toolCallId =
     typeof patch.toolCallId === "string" && patch.toolCallId.length > 0
       ? patch.toolCallId
       : (existing?.toolCallId ?? "tc_unknown");
 
-  const rawInputPatch =
-    typeof patch.rawInput === "object" && patch.rawInput !== null && !Array.isArray(patch.rawInput)
-      ? (patch.rawInput as Record<string, unknown>)
-      : typeof patch.input === "object" && patch.input !== null && !Array.isArray(patch.input)
-        ? (patch.input as Record<string, unknown>)
-        : null;
+  let mergedRawInput: Record<string, unknown>;
+  if ("rawInput" in patch && patch.rawInput === null) {
+    mergedRawInput = {};
+  } else {
+    const rawInputPatch =
+      typeof patch.rawInput === "object" &&
+      patch.rawInput !== null &&
+      !Array.isArray(patch.rawInput)
+        ? (patch.rawInput as Record<string, unknown>)
+        : typeof patch.input === "object" && patch.input !== null && !Array.isArray(patch.input)
+          ? (patch.input as Record<string, unknown>)
+          : null;
+    mergedRawInput =
+      rawInputPatch !== null && Object.keys(rawInputPatch).length > 0
+        ? { ...(existing?.rawInput ?? {}), ...rawInputPatch }
+        : { ...(existing?.rawInput ?? {}) };
+  }
 
-  const mergedRawInput =
-    rawInputPatch !== null && Object.keys(rawInputPatch).length > 0
-      ? { ...(existing?.rawInput ?? {}), ...rawInputPatch }
-      : { ...(existing?.rawInput ?? {}) };
+  let kind = existing?.kind;
+  if ("kind" in patch) {
+    if (patch.kind === null) {
+      kind = "other";
+    } else if (typeof patch.kind === "string" && patch.kind.trim().length > 0) {
+      kind = patch.kind.trim();
+    }
+  }
 
-  const patchTitle =
-    typeof patch.title === "string" && patch.title.trim().length > 0
-      ? patch.title.trim()
-      : undefined;
-  const patchName =
-    typeof patch.toolName === "string" && patch.toolName.trim().length > 0
-      ? patch.toolName.trim()
-      : typeof patch.name === "string" && patch.name.trim().length > 0
-        ? patch.name.trim()
-        : typeof patch.kind === "string" && patch.kind.trim().length > 0
-          ? patch.kind.trim()
+  let name: string;
+  if ("name" in patch && patch.name === null) {
+    name = kind ?? "tool";
+  } else {
+    const patchName =
+      typeof patch.toolName === "string" && patch.toolName.trim().length > 0
+        ? patch.toolName.trim()
+        : typeof patch.name === "string" && patch.name.trim().length > 0
+          ? patch.name.trim()
           : undefined;
+    name = patchName ?? existing?.name ?? kind ?? "tool";
+  }
 
-  const name = patchName ?? existing?.name ?? patchTitle ?? "tool";
-  const title = patchTitle ?? existing?.title ?? name;
-  const status =
-    typeof patch.status === "string" && patch.status.length > 0
-      ? patch.status
-      : (existing?.status ?? "pending");
+  let title: string;
+  if ("title" in patch && patch.title === null) {
+    title = name;
+  } else {
+    const patchTitle =
+      typeof patch.title === "string" && patch.title.trim().length > 0
+        ? patch.title.trim()
+        : undefined;
+    title = patchTitle ?? existing?.title ?? name;
+  }
+
+  let status: string;
+  if ("status" in patch && patch.status === null) {
+    status = "pending";
+  } else if (typeof patch.status === "string" && patch.status.length > 0) {
+    status = patch.status;
+  } else {
+    status = existing?.status ?? "pending";
+  }
+
+  const rawOutput =
+    "rawOutput" in patch
+      ? patch.rawOutput === null
+        ? undefined
+        : patch.rawOutput
+      : existing?.rawOutput;
 
   return {
     toolCallId,
     name,
     title,
-    kind: typeof patch.kind === "string" ? patch.kind : existing?.kind,
+    kind,
     status,
     rawInput: mergedRawInput,
-    rawOutput: patch.rawOutput !== undefined ? patch.rawOutput : existing?.rawOutput,
+    rawOutput,
+    startedAtMs: existing?.startedAtMs ?? nowMs ?? Date.now(),
     startedEmitted: existing?.startedEmitted ?? false,
     completedEmitted: existing?.completedEmitted ?? false,
     emittedDiffKeys: existing?.emittedDiffKeys ?? new Set<string>(),
@@ -466,11 +518,80 @@ export function mapToolStatus(acpStatus: string): ToolCompletedStatus | null {
   }
 }
 
+export interface DiffFileChange {
+  operation: string;
+  path: string;
+  oldPath?: string;
+  fileType?: string;
+  mimeType?: string;
+}
+
 export interface ExtractedDiff {
   key: string;
   path?: string;
   title: string;
   diff: string;
+  changes?: DiffFileChange[];
+}
+
+function parseAcpV2DiffChanges(rawChanges: unknown): DiffFileChange[] {
+  if (!Array.isArray(rawChanges)) {
+    return [];
+  }
+  const changes: DiffFileChange[] = [];
+  for (const item of rawChanges) {
+    if (typeof item !== "object" || item === null) {
+      continue;
+    }
+    const rec = item as Record<string, unknown>;
+    const operation = typeof rec.operation === "string" ? rec.operation.trim() : "";
+    const path = typeof rec.path === "string" ? rec.path.trim() : "";
+    if (operation.length === 0 || path.length === 0) {
+      continue;
+    }
+    changes.push({
+      operation,
+      path,
+      ...(typeof rec.oldPath === "string" && rec.oldPath.trim().length > 0
+        ? { oldPath: rec.oldPath.trim() }
+        : {}),
+      ...(typeof rec.fileType === "string" && rec.fileType.trim().length > 0
+        ? { fileType: rec.fileType.trim() }
+        : {}),
+      ...(typeof rec.mimeType === "string" && rec.mimeType.trim().length > 0
+        ? { mimeType: rec.mimeType.trim() }
+        : {}),
+    });
+  }
+  return changes;
+}
+
+function formatDiffTitleFromChanges(changes: readonly DiffFileChange[]): string {
+  const first = changes[0];
+  if (first === undefined) {
+    return "Diff";
+  }
+  if (changes.length === 1) {
+    if ((first.operation === "move" || first.operation === "copy") && first.oldPath !== undefined) {
+      return `Diff (${first.operation}): ${first.oldPath} -> ${first.path}`;
+    }
+    if (first.operation === "add" || first.operation === "delete") {
+      return `Diff (${first.operation}): ${first.path}`;
+    }
+    return `Diff: ${first.path}`;
+  }
+  return `Diff: ${first.path} (+${changes.length - 1} more)`;
+}
+
+function synthesizePatchFromChanges(changes: readonly DiffFileChange[]): string {
+  return changes
+    .map((c) => {
+      if ((c.operation === "move" || c.operation === "copy") && c.oldPath !== undefined) {
+        return `${c.operation} ${c.oldPath} -> ${c.path}`;
+      }
+      return `${c.operation} ${c.path}`;
+    })
+    .join("\n");
 }
 
 export function extractDiffsFromToolContent(content: unknown): ExtractedDiff[] {
@@ -487,6 +608,42 @@ export function extractDiffsFromToolContent(content: unknown): ExtractedDiff[] {
     if (rec.type !== "diff") {
       continue;
     }
+
+    // ACP v2 (schema-v2.0.0-beta.8): structured `changes[]` + optional `patch: { format, text }`
+    const changes = parseAcpV2DiffChanges(rec.changes);
+    const patchObj =
+      typeof rec.patch === "object" && rec.patch !== null
+        ? (rec.patch as Record<string, unknown>)
+        : null;
+    const v2PatchText =
+      typeof patchObj?.text === "string" && patchObj.text.length > 0 ? patchObj.text : undefined;
+
+    if (changes.length > 0 || v2PatchText !== undefined) {
+      const primaryPath = changes[0]?.path ?? (typeof rec.path === "string" ? rec.path : undefined);
+      const title =
+        changes.length > 0
+          ? formatDiffTitleFromChanges(changes)
+          : primaryPath !== undefined
+            ? `Diff: ${primaryPath}`
+            : "Diff";
+      const diffText =
+        v2PatchText ??
+        (typeof rec.diff === "string" && rec.diff.length > 0
+          ? rec.diff
+          : synthesizePatchFromChanges(changes));
+      const keyMaterial = `${JSON.stringify(changes)}\0${diffText}`;
+      const key = syncSha256Hex(keyMaterial);
+      diffs.push({
+        key,
+        ...(primaryPath !== undefined ? { path: primaryPath } : {}),
+        title,
+        diff: diffText,
+        ...(changes.length > 0 ? { changes } : {}),
+      });
+      continue;
+    }
+
+    // ACP v1 legacy shape: `{ type: "diff", path?, diff?, oldText?, newText? }`
     const path = typeof rec.path === "string" ? rec.path : undefined;
     const title = path !== undefined ? `Diff: ${path}` : "Diff";
     let diffText: string;
@@ -586,36 +743,110 @@ export function deriveApprovalRisk(
   return "normal";
 }
 
+function readFiniteNumber(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+
+export function extractAcpCostUsd(rawCost: unknown): number | undefined {
+  if (typeof rawCost === "number" && Number.isFinite(rawCost)) {
+    return rawCost;
+  }
+  if (typeof rawCost !== "object" || rawCost === null) {
+    return undefined;
+  }
+  const rec = rawCost as Record<string, unknown>;
+  const amount = readFiniteNumber(rec.amount);
+  if (amount !== undefined) {
+    const currency = typeof rec.currency === "string" ? rec.currency.toUpperCase() : "USD";
+    if (currency === "USD") {
+      return amount;
+    }
+    return undefined;
+  }
+  return readFiniteNumber(rec.total);
+}
+
 export function mapAcpUsage(raw: unknown): RunUsage | undefined {
   if (typeof raw !== "object" || raw === null) {
     return undefined;
   }
   const rec = raw as Record<string, unknown>;
   const inputTokens =
-    typeof rec.inputTokens === "number"
-      ? rec.inputTokens
-      : typeof rec.input_tokens === "number"
-        ? rec.input_tokens
-        : undefined;
+    readFiniteNumber(rec.inputTokens) ??
+    readFiniteNumber(rec.input_tokens) ??
+    readFiniteNumber(rec.input);
   const outputTokens =
-    typeof rec.outputTokens === "number"
-      ? rec.outputTokens
-      : typeof rec.output_tokens === "number"
-        ? rec.output_tokens
-        : undefined;
-  if (inputTokens === undefined || outputTokens === undefined) {
+    readFiniteNumber(rec.outputTokens) ??
+    readFiniteNumber(rec.output_tokens) ??
+    readFiniteNumber(rec.output);
+  const cacheReadTokens =
+    readFiniteNumber(rec.cachedReadTokens) ??
+    readFiniteNumber(rec.cacheReadTokens) ??
+    readFiniteNumber(rec.cache_read_tokens) ??
+    readFiniteNumber(rec.cacheRead);
+  const cacheWriteTokens =
+    readFiniteNumber(rec.cachedWriteTokens) ??
+    readFiniteNumber(rec.cacheWriteTokens) ??
+    readFiniteNumber(rec.cache_write_tokens) ??
+    readFiniteNumber(rec.cacheWrite);
+  const costUsd =
+    readFiniteNumber(rec.costUsd) ?? readFiniteNumber(rec.cost_usd) ?? extractAcpCostUsd(rec.cost);
+  const durationMs = readFiniteNumber(rec.durationMs) ?? readFiniteNumber(rec.duration_ms);
+  const modelId =
+    typeof rec.modelId === "string" && rec.modelId.trim().length > 0
+      ? rec.modelId.trim()
+      : typeof rec.model_id === "string" && rec.model_id.trim().length > 0
+        ? rec.model_id.trim()
+        : typeof rec.model === "string" && rec.model.trim().length > 0
+          ? rec.model.trim()
+          : undefined;
+  const thinkingLevel =
+    typeof rec.thinkingLevel === "string" && rec.thinkingLevel.trim().length > 0
+      ? rec.thinkingLevel.trim()
+      : typeof rec.thinking_level === "string" && rec.thinking_level.trim().length > 0
+        ? rec.thinking_level.trim()
+        : typeof rec.thoughtLevel === "string" && rec.thoughtLevel.trim().length > 0
+          ? rec.thoughtLevel.trim()
+          : typeof rec.effort === "string" && rec.effort.trim().length > 0
+            ? rec.effort.trim()
+            : undefined;
+  const toolCallsCount =
+    readFiniteNumber(rec.toolCallsCount) ?? readFiniteNumber(rec.tool_calls_count);
+  const budgetRemainingUsd =
+    readFiniteNumber(rec.budgetRemainingUsd) ?? readFiniteNumber(rec.budget_remaining_usd);
+
+  if (
+    inputTokens === undefined &&
+    outputTokens === undefined &&
+    cacheReadTokens === undefined &&
+    cacheWriteTokens === undefined &&
+    costUsd === undefined &&
+    durationMs === undefined &&
+    modelId === undefined &&
+    thinkingLevel === undefined &&
+    toolCallsCount === undefined &&
+    budgetRemainingUsd === undefined
+  ) {
     return undefined;
   }
-  const cachedTokens =
-    typeof rec.cachedReadTokens === "number"
-      ? rec.cachedReadTokens
-      : typeof rec.cached_tokens === "number"
-        ? rec.cached_tokens
-        : undefined;
+
   return {
-    input_tokens: Math.max(0, Math.floor(inputTokens)),
-    output_tokens: Math.max(0, Math.floor(outputTokens)),
-    ...(cachedTokens !== undefined ? { cached_tokens: Math.max(0, Math.floor(cachedTokens)) } : {}),
+    ...(inputTokens !== undefined ? { input_tokens: Math.max(0, Math.floor(inputTokens)) } : {}),
+    ...(outputTokens !== undefined ? { output_tokens: Math.max(0, Math.floor(outputTokens)) } : {}),
+    ...(cacheReadTokens !== undefined
+      ? { cache_read_tokens: Math.max(0, Math.floor(cacheReadTokens)) }
+      : {}),
+    ...(cacheWriteTokens !== undefined
+      ? { cache_write_tokens: Math.max(0, Math.floor(cacheWriteTokens)) }
+      : {}),
+    ...(costUsd !== undefined ? { cost_usd: costUsd } : {}),
+    ...(durationMs !== undefined ? { duration_ms: Math.max(0, Math.floor(durationMs)) } : {}),
+    ...(modelId !== undefined ? { model_id: modelId } : {}),
+    ...(thinkingLevel !== undefined ? { thinking_level: thinkingLevel } : {}),
+    ...(toolCallsCount !== undefined
+      ? { tool_calls_count: Math.max(0, Math.floor(toolCallsCount)) }
+      : {}),
+    ...(budgetRemainingUsd !== undefined ? { budget_remaining_usd: budgetRemainingUsd } : {}),
   };
 }
 

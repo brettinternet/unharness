@@ -2,9 +2,12 @@
 export { AcpAdapter, type AcpAdapterOptions } from "./acp/adapter";
 export { JsonRpcError, StdioJsonRpcClient, type StdioJsonRpcOptions } from "./acp/jsonrpc";
 export {
+  ACP_V2_PREVIEW_SCHEMA_TAG,
   boundToolOutput,
   computeNativeEventKey,
+  type DiffFileChange,
   deriveApprovalRisk,
+  extractAcpCostUsd,
   extractDiffsFromToolContent,
   isBypassModeValue,
   mapAcpAuthStatus,
