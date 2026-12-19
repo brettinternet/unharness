@@ -1,33 +1,32 @@
 ---
 id: UNH-90
-title: Extend usp/1 with per-turn trace spans, enriched RunUsage, handoff artifacts, and surface revision metadata
+title: Extend usp/1 with enriched RunUsage and optional run traces
 status: todo
 type: feature
-priority: high
+priority: medium
 labels: [protocol, telemetry]
 milestone: m7-general-client
 created: 2026-12-19T19:00:52Z
-updated: 2026-12-19T20:23:34Z
+updated: 2026-12-19T21:11:09Z
 ---
 
-Design reference: `docs/roadmap-2027.md` §2.
+Design reference: `docs/roadmap-2027.md` §2.1.
 
-Land the final high-leverage pre-freeze `usp/1` additions in place before `UNH-84` freezes the contract:
+Add run inspection to the contract. Both parts are optional and capability-gated, so they can land before or after the freeze (UNH-84) without breaking a client:
 
 - Enrich `RunUsageSchema` (`packages/protocol/src/schemas/events.ts`) with optional `duration_ms`, `model_id`, `thinking_level`, `tool_calls_count`, and `budget_remaining_usd`.
-- Add optional `capabilities.run_traces: boolean` and `GET /usp/v1/sessions/:id/runs/:runId/trace` (requiring `sessions:read` scope) returning bounded, metadata-only `RunTraceSpan[]` (never raw args, outputs, or secrets).
-- Add artifact kind `"handoff"` (MIME `application/vnd.unharness.handoff+json`) and optional `handoff` seeding on `POST /usp/v1/sessions` (gated by `capabilities.create_session.handoff`).
-- Add optional `surface_id`, `revision`, and `ephemeral` metadata fields on `ArtifactMetadataSchema` so Tier-2 interactive cards (`UNH-67`) and future ambient HUDs share one protocol seam.
-- Update `docs/protocol.md`, regenerate `packages/protocol/schemas/`, add reference-server scenarios + golden JSONL streams, and add forward-compatibility conformance checks (unknown event types, fields, and enum values).
+- Add optional `capabilities.run_traces` and `GET /usp/v1/sessions/:id/runs/:runId/trace` (scope `sessions:read`) returning a bounded flat list of `RunTraceSpan` records: metadata only, never arguments, outputs, or secrets.
+- **Span `kind` is an open string, not a closed enum.** Well-known values follow the OpenTelemetry GenAI `gen_ai.operation.name` vocabulary (`chat`, `execute_tool`, `invoke_agent`, and so on) so a bridge for any agent can report spans without mapping onto one backend's internals; backends may add their own values and clients render unknown kinds generically. The OpenTelemetry conventions are still in development, so the document names the well-known values it borrows and does not track upstream renames.
+- Update `docs/protocol.md`, regenerate `packages/protocol/schemas/`, and add reference-server scenarios and golden JSONL streams.
+
+Forward-compatibility conformance stays with UNH-84. Handoff is UNH-96, plan approvals and provenance are UNH-95, and surface metadata waits on UNH-67 and the spike in UNH-97.
 
 ## Acceptance criteria
 
-- [ ] packages/protocol schemas define enriched RunUsage, RunTraceResponse, handoff artifact payload, and surface_id/revision/ephemeral artifact metadata with generated JSON Schema and OpenAPI 3.2 in sync (task check:contract passes)
-- [ ] packages/reference-server serves GET /usp/v1/sessions/:id/runs/:runId/trace, accepts handoff seeding on session creation, and emits updated golden JSONL streams
-- [ ] packages/protocol conformance suite verifies run_traces auth/schema, handoff artifacts, and forward-compatibility tolerance for unknown events, fields, and enums
-- [ ] docs/protocol.md documents every new capability, endpoint, and schema field cleanly and task ci passes
-
-- [ ] approval.requested supports optional kind (tool|plan), ordered steps[], and provenance taint metadata (trusted_user|untrusted_external|restricted_phi) bound into the canonical SHA-256 action_hash
+- [ ] packages/protocol defines enriched RunUsage and RunTraceResponse with span kind as an open string and documented well-known values, with generated JSON Schema and OpenAPI in sync (task check:contract passes)
+- [ ] packages/reference-server serves GET /usp/v1/sessions/:id/runs/:runId/trace and emits updated golden JSONL streams
+- [ ] The conformance suite verifies run_traces auth and schema, and that a client tolerates an unknown span kind
+- [ ] docs/protocol.md documents the capability, endpoint, and fields, and task ci passes
 
 ## Definition of done
 

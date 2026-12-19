@@ -8,13 +8,10 @@ milestone: m8-public-release
 blocked_by:
   - UNH-76
   - UNH-83
-  - UNH-90
-  - "github.com%2Fbrettinternet%2Fagent/tasks:BL-65"
-  - github.com%2Fbrettinternet%2Fagent/tasks:BL-71
-related: [UNH-85, UNH-91, UNH-92, UNH-95]
+related: [UNH-85, UNH-90, UNH-91, UNH-92, UNH-95, UNH-96, UNH-97]
 rank: j
 created: 2026-12-17T19:47:46Z
-updated: 2026-12-19T20:35:46Z
+updated: 2026-12-19T21:11:19Z
 ---
 
 `usp/1` is pre-release: it changes in place, with no version bump or compatibility shims, while development is single-user (`AGENTS.md`, `docs/protocol.md` Status). The first public release ends that. From the freeze on, every change within `usp/1` is additive and capability-gated, and third parties can build on the contract. Do this only after the Live Voice and general-client gates close, because both stages change the contract.
@@ -36,9 +33,17 @@ updated: 2026-12-19T20:35:46Z
 - [ ] Conformance gains forward-compatibility checks (the client SDK tolerates unknown event types, fields, and enum values; servers ignore unknown request fields) and reports the contract version it verified
 - [ ] docs/protocol.md Status declares stable usp/1 with the additive-only compatibility and deprecation policy, a contract changelog exists, and AGENTS.md here and in `../agent` replace the modify-in-place clause with the additive-only rule
 
+- [ ] The audit checks each planned additive feature (run traces, handoff, plan approvals, provenance, surface metadata) against the frozen schemas and records that none needs a breaking change
+
 ## Definition of done
 
 - [ ] task ci passes on the final commit
 - [ ] Every checked acceptance criterion has --evidence naming the verification command and its result
 - [ ] No test was deleted, skipped, or weakened
 - [ ] User-visible behavior or protocol changes are reflected in README.md or docs/ in the same change
+
+## Comments
+
+### 2026-12-19T21:11:19Z pi
+
+Removed UNH-90 and `../agent` BL-65 and BL-71 as blockers. Run traces (UNH-90), handoff (UNH-96), plan approvals and provenance (UNH-95), and surface metadata are additive and capability-gated, which is what the post-freeze policy already allows, so the freeze waits only on the two hardware gates. The audit checks each planned addition against the frozen schemas instead of waiting for it to ship.

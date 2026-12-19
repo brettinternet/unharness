@@ -1,31 +1,39 @@
 ---
 id: UNH-95
-title: Render atomic multi-action Plan Approval cards and untrusted-provenance warnings in apps/web
+title: Render plan approvals and provenance warnings, and document both conventions in usp/1
 status: todo
 type: feature
 priority: medium
 labels: [web, security, ux]
 milestone: m7-general-client
-blocked_by: [UNH-90]
 created: 2026-12-19T20:23:34Z
-updated: 2026-12-19T20:23:34Z
+updated: 2026-12-19T21:11:10Z
 ---
 
 Design reference: `docs/roadmap-2027.md` §2.4 and §3.
 
-Upgrade `apps/web/src/components/ApprovalCard.tsx` to support coordinated multi-action plans and indirect prompt-injection warnings without compromising content-bound approval security:
+Support multi-step plans and injection warnings in the approval card without a second hash rule.
 
-- When `approval.requested` carries `kind: "plan"` and `steps[]`, render a calm, collapsible ordered step list showing each step's tool badge, summary, and preview arguments.
-- Recompute `SHA-256(tool_name || 0x00 || JCS(args))` client-side over the exact rendered plan payload and disable approval on any mismatch (same invariant as single-tool approvals).
-- When `provenance.taint` is `untrusted_external` or `restricted_phi`, display a clear, non-dismissible provenance warning banner naming the untrusted sources so indirect prompt-injection attempts stand out immediately.
-- Verify sandbox visual/CSV/screenshot proof artifacts render cleanly via existing `ArtifactViewer`, `DelimitedTableView`, and `MediaLightbox` components.
+Protocol (additive, no change to how an approval is bound):
+
+- **A plan is an ordinary approval.** `tool_name` is `propose_plan` and `args` is `{ steps: [{ tool_name, args }] }`, so the existing `SHA-256(tool_name || 0x00 || JCS(args))` covers every step and the client verifies it exactly as it does today. `docs/protocol.md` documents the convention; nothing in the hash is new.
+- **Provenance** is an optional field on the approval request: `{ integrity: "trusted" | "untrusted", confidentiality?: "public" | "private" | "restricted", sources?: string[] }`. It is display metadata outside the hash, like `warnings`.
+
+Client (`apps/web/src/components/ApprovalCard.tsx`):
+
+- When `tool_name` is `propose_plan`, render `args.steps` as an ordered, collapsible list with each step's tool badge and arguments. What is rendered is exactly what is hashed: a step's arguments are never replaced by a server summary.
+- When `provenance.integrity` is `untrusted`, show a provenance banner naming the sources that cannot be dismissed.
+- A malformed plan or a mismatched hash disables approval as today.
+
+The personal agent's side is `../agent` BL-71 (plans) and BL-67 (provenance).
 
 ## Acceptance criteria
 
-- [ ] ApprovalCard renders kind=plan approvals with collapsible ordered step previews and verifies the full-plan SHA-256 action_hash client-side (disabling approval on mismatch)
-- [ ] Approvals carrying provenance.taint of untrusted_external or restricted_phi render a clear visual warning badge naming source provenance
-- [ ] Playwright E2E tests in e2e/ verify plan approval verification, hash-mismatch lockout, and provenance warnings on desktop and mobile
-- [ ] task check:web-bundle stays strictly under 150 KB gzipped initial JS with strict CSP intact
+- [ ] docs/protocol.md documents the propose_plan convention and the optional provenance field, the generated schema is in sync, and the reference server has a plan scenario and an untrusted-provenance scenario with golden streams
+- [ ] ApprovalCard renders propose_plan steps from args as an ordered collapsible list and recomputes the existing action hash over the full args, disabling approval on mismatch
+- [ ] An approval with untrusted provenance shows a non-dismissible banner naming its sources
+- [ ] Playwright tests in e2e/ cover plan approval, hash-mismatch lockout, and the provenance banner on desktop and mobile
+- [ ] task check:web-bundle stays under 150 KB gzipped initial JS with strict CSP intact
 
 ## Definition of done
 

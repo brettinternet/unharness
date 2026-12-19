@@ -3,12 +3,12 @@ id: UNH-91
 title: Add calm per-turn cost, cache, trace waterfall, and multi-file diff inspector in apps/web
 status: todo
 type: feature
-priority: high
+priority: medium
 labels: [web, ux, telemetry]
 milestone: m7-general-client
 blocked_by: [UNH-90]
 created: 2026-12-19T19:00:53Z
-updated: 2026-12-19T19:00:53Z
+updated: 2026-12-19T21:11:09Z
 ---
 
 Design reference: `docs/roadmap-2027.md` §3 and `docs/design.md`.
@@ -28,6 +28,8 @@ Give operators deep visibility into model performance, prompt-cache hit rates, s
 - [ ] Trace tab renders nested parent/child span waterfalls with latency and status; Usage tab displays cache hit ratio and USD cost; Diffs tab switches across multi-file diff artifacts via DiffView
 - [ ] task check:web-bundle confirms initial JS remains strictly under 150 KB gzipped with strict CSP intact
 - [ ] Playwright E2E tests in e2e/ verify opening, inspecting, and closing the Run Inspector Sheet against reference-server on desktop and mobile viewports
+
+- [ ] Unknown span kinds render as a generic row instead of failing
 
 ## Definition of done
 
