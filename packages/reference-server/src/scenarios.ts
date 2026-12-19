@@ -350,10 +350,58 @@ async function seedFastStream(ctx: ScenarioSeedContext): Promise<void> {
     {
       run_id: "run_fs_01",
       status: "completed",
-      usage: { input_tokens: 42, output_tokens: 120 },
+      usage: {
+        input_tokens: 42,
+        output_tokens: 120,
+        cache_read_tokens: 24,
+        cache_write_tokens: 8,
+        cost_usd: 0.0014,
+        duration_ms: 1450,
+        model_id: "reference-fast-v0",
+        thinking_level: "medium",
+        tool_calls_count: 1,
+        budget_remaining_usd: 4.9986,
+      },
     },
     { ts: ctx.tick() },
   );
+
+  ctx.store.saveRunTrace(main.id, {
+    run_id: "run_fs_01",
+    trace_id: "trace_fs_01",
+    truncated: false,
+    spans: [
+      {
+        span_id: "span_fs_01_root",
+        kind: "chat",
+        name: "reference-fast-v0",
+        started_at: "2026-12-14T15:00:02.000Z",
+        duration_ms: 1450,
+        usage: {
+          input_tokens: 42,
+          output_tokens: 120,
+          cache_read_tokens: 24,
+          cache_write_tokens: 8,
+          cost_usd: 0.0014,
+          duration_ms: 1450,
+          model_id: "reference-fast-v0",
+          thinking_level: "medium",
+          tool_calls_count: 1,
+          budget_remaining_usd: 4.9986,
+        },
+        status: "ok",
+      },
+      {
+        span_id: "span_fs_01_tool",
+        parent_span_id: "span_fs_01_root",
+        kind: "execute_tool",
+        name: "benchmark_report",
+        started_at: "2026-12-14T15:00:02.350Z",
+        duration_ms: 210,
+        status: "ok",
+      },
+    ],
+  });
 
   persistReadSeq(ctx, main, main.getLastSeq());
 }
@@ -923,10 +971,80 @@ async function seedProactiveBriefing(ctx: ScenarioSeedContext): Promise<void> {
     {
       run_id: "run_pb_01",
       status: "completed",
-      usage: { input_tokens: 180, output_tokens: 95 },
+      usage: {
+        input_tokens: 180,
+        output_tokens: 95,
+        cache_read_tokens: 120,
+        cost_usd: 0.0032,
+        duration_ms: 2800,
+        model_id: "reference-sim-v0",
+        thinking_level: "high",
+        tool_calls_count: 2,
+        budget_remaining_usd: 4.9968,
+      },
     },
     { ts: ctx.tick() },
   );
+
+  ctx.store.saveRunTrace(main.id, {
+    run_id: "run_pb_01",
+    trace_id: "trace_pb_01",
+    truncated: false,
+    spans: [
+      {
+        span_id: "span_pb_01_root",
+        kind: "chat",
+        name: "reference-sim-v0",
+        started_at: "2026-12-14T15:00:01.000Z",
+        duration_ms: 2800,
+        usage: {
+          input_tokens: 180,
+          output_tokens: 95,
+          cache_read_tokens: 120,
+          cost_usd: 0.0032,
+          duration_ms: 2800,
+          model_id: "reference-sim-v0",
+          thinking_level: "high",
+          tool_calls_count: 2,
+          budget_remaining_usd: 4.9968,
+        },
+        status: "ok",
+      },
+      {
+        span_id: "span_pb_01_memory",
+        parent_span_id: "span_pb_01_root",
+        kind: "memory.recall",
+        name: "calendar_preferences",
+        started_at: "2026-12-14T15:00:01.120Z",
+        duration_ms: 85,
+        status: "ok",
+      },
+      {
+        span_id: "span_pb_01_tool_1",
+        parent_span_id: "span_pb_01_root",
+        kind: "execute_tool",
+        name: "calendar.list_events",
+        started_at: "2026-12-14T15:00:01.300Z",
+        duration_ms: 420,
+        status: "ok",
+      },
+      {
+        span_id: "span_pb_01_subagent",
+        parent_span_id: "span_pb_01_root",
+        kind: "invoke_agent",
+        name: "draft_reschedule_email",
+        started_at: "2026-12-14T15:00:01.900Z",
+        duration_ms: 680,
+        usage: {
+          input_tokens: 60,
+          output_tokens: 40,
+          duration_ms: 680,
+          model_id: "reference-fast-v0",
+        },
+        status: "ok",
+      },
+    ],
+  });
 
   // Unsolicited proactive alert on `alerts` session
   await ctx.simulator.emitProactiveEvent(alerts, {
@@ -1505,10 +1623,56 @@ async function seedLiveVoice(ctx: ScenarioSeedContext): Promise<void> {
     {
       run_id: "run_lv_01",
       status: "completed",
-      usage: { input_tokens: 96, output_tokens: 48 },
+      usage: {
+        input_tokens: 96,
+        output_tokens: 48,
+        cache_read_tokens: 32,
+        cost_usd: 0.0018,
+        duration_ms: 920,
+        model_id: "reference-sim-v0",
+        thinking_level: "low",
+        tool_calls_count: 1,
+        budget_remaining_usd: 4.9982,
+      },
     },
     { ts: ctx.tick() },
   );
+
+  ctx.store.saveRunTrace(main.id, {
+    run_id: "run_lv_01",
+    trace_id: "trace_lv_01",
+    truncated: false,
+    spans: [
+      {
+        span_id: "span_lv_01_root",
+        kind: "chat",
+        name: "reference-sim-v0",
+        started_at: "2026-12-14T15:00:10.000Z",
+        duration_ms: 920,
+        usage: {
+          input_tokens: 96,
+          output_tokens: 48,
+          cache_read_tokens: 32,
+          cost_usd: 0.0018,
+          duration_ms: 920,
+          model_id: "reference-sim-v0",
+          thinking_level: "low",
+          tool_calls_count: 1,
+          budget_remaining_usd: 4.9982,
+        },
+        status: "ok",
+      },
+      {
+        span_id: "span_lv_01_tool",
+        parent_span_id: "span_lv_01_root",
+        kind: "execute_tool",
+        name: "voice.delegate_summary",
+        started_at: "2026-12-14T15:00:10.220Z",
+        duration_ms: 310,
+        status: "ok",
+      },
+    ],
+  });
 
   // 5. Transfer call from `websocket` (phone) to `webrtc` (desktop) carrying bounded memory
   clockMs = Date.parse(ctx.tick(15_000));

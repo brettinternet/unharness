@@ -136,6 +136,9 @@
             "search": {
               "type": "boolean"
             },
+            "run_traces": {
+              "type": "boolean"
+            },
             "session_options": {
               "type": "boolean"
             },
@@ -1516,6 +1519,27 @@
                             "maximum": 9007199254740991
                           },
                           "cost_usd": {
+                            "type": "number"
+                          },
+                          "duration_ms": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          "model_id": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "thinking_level": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "tool_calls_count": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          "budget_remaining_usd": {
                             "type": "number"
                           }
                         },

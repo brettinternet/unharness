@@ -35,6 +35,9 @@ import {
   ResolveApprovalsResponseSchema,
   RetryWaitRequestSchema,
   RetryWaitResponseSchema,
+  RUN_TRACE_MAX_SPANS,
+  RunTraceResponseSchema,
+  RunUsageSchema,
   SendMessageRequestSchema,
   SendMessageResponseSchema,
   SessionOptionsResponseSchema,
@@ -46,6 +49,7 @@ import {
   StopRequestSchema,
   UpdateSessionRequestSchema,
   USP_PROTOCOL_VERSION,
+  WELL_KNOWN_RUN_TRACE_SPAN_KINDS,
 } from "../index";
 
 const VALID_UUID_V7 = "01945c90-7a10-7000-8000-000000000001";
@@ -1287,5 +1291,94 @@ describe("Live Voice additive usp/1 contract schemas", () => {
     if (callEndTranscript.ok) {
       expect(callEndTranscript.value.durable).toBe(true);
     }
+  });
+
+  test("validates enriched RunUsage and RunTraceResponse with open span kind and max-spans bound", () => {
+    const usage = RunUsageSchema.parse({
+      input_tokens: 180,
+      output_tokens: 95,
+      cache_read_tokens: 120,
+      cache_write_tokens: 16,
+      cost_usd: 0.0032,
+      duration_ms: 2800,
+      model_id: "acme-sonnet-4",
+      thinking_level: "high",
+      tool_calls_count: 2,
+      budget_remaining_usd: 4.9968,
+    });
+    expect(usage.duration_ms).toBe(2800);
+    expect(usage.model_id).toBe("acme-sonnet-4");
+    expect(usage.thinking_level).toBe("high");
+    expect(usage.tool_calls_count).toBe(2);
+    expect(usage.budget_remaining_usd).toBe(4.9968);
+
+    // Rejects negative duration_ms or tool_calls_count
+    expect(RunUsageSchema.safeParse({ duration_ms: -1 }).success).toBe(false);
+    expect(RunUsageSchema.safeParse({ tool_calls_count: -1 }).success).toBe(false);
+
+    expect(WELL_KNOWN_RUN_TRACE_SPAN_KINDS).toContain("chat");
+    expect(WELL_KNOWN_RUN_TRACE_SPAN_KINDS).toContain("execute_tool");
+    expect(WELL_KNOWN_RUN_TRACE_SPAN_KINDS).toContain("invoke_agent");
+
+    const trace = RunTraceResponseSchema.parse({
+      run_id: "run_01",
+      trace_id: "trace_01",
+      truncated: false,
+      spans: [
+        {
+          span_id: "span_1",
+          kind: "chat",
+          name: "acme-sonnet-4",
+          started_at: VALID_TS,
+          duration_ms: 1200,
+          usage,
+          status: "ok",
+        },
+        {
+          span_id: "span_2",
+          parent_span_id: "span_1",
+          kind: "vendor.custom_guardrail",
+          name: "policy.check",
+          started_at: VALID_TS,
+          duration_ms: 15,
+          status: "budget_exceeded",
+          error_code: "budget_cap_reached",
+        },
+      ],
+    });
+    expect(trace.spans[1]?.kind).toBe("vendor.custom_guardrail");
+
+    // Rejects empty span kind, invalid status, or spans exceeding RUN_TRACE_MAX_SPANS
+    expect(
+      RunTraceResponseSchema.safeParse({
+        run_id: "run_01",
+        trace_id: "trace_01",
+        spans: [
+          {
+            span_id: "span_1",
+            kind: "",
+            name: "bad",
+            started_at: VALID_TS,
+            duration_ms: 1,
+            status: "ok",
+          },
+        ],
+      }).success,
+    ).toBe(false);
+
+    expect(
+      RunTraceResponseSchema.safeParse({
+        run_id: "run_01",
+        trace_id: "trace_01",
+        spans: Array.from({ length: RUN_TRACE_MAX_SPANS + 1 }, (_, i) => ({
+          span_id: `span_${i}`,
+          kind: "chat",
+          name: "turn",
+          started_at: VALID_TS,
+          duration_ms: 1,
+          status: "ok" as const,
+        })),
+      }).success,
+    ).toBe(false);
   });
 });

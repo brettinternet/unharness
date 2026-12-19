@@ -79,6 +79,7 @@ Design lineage:
 | `GET /events`                                                 | Yes                | Backend stream: session summaries + attention events                   |
 | `GET /sessions/:id/events`                                    | Yes                | Session stream: resumable replay + live events                         |
 | `GET /sessions/:id/history`                                   | Yes                | Page older durable events (`before_seq`, `limit`)                      |
+| `GET /sessions/:id/runs/:run_id/trace`                        | `run_traces`       | Fetch bounded metadata-only execution spans for a run (`read` scope)   |
 | `POST /sessions/:id/search`                                   | `search`           | Search durable history within one session (query in JSON body)         |
 | `POST /search`                                                | `search`           | Search durable history across all sessions (query in JSON body)        |
 | `POST /sessions/:id/messages`                                 | Yes                | Send; steer or queue while a run is active; answer a question          |
@@ -144,6 +145,7 @@ Backends declare what they support; the client hides controls for anything absen
         "message_feedback": true,
         "device_admin": true,
         "search": true,
+        "run_traces": true,
         "live_voice": {
             "transports": ["websocket", "webrtc"],
             "voices": [{ "id": "ash", "label": "Ash" }],
@@ -412,7 +414,7 @@ Durable events (persisted in the session log; all carry `seq`, `ts`, and SSE `id
 | `question.requested` | `session_id`, `question_id`, `prompt`, `options[]` (`id`, `label`), `allow_text`, `expires_at?`, `run_id?`                                                                                                           |
 | `question.resolved`  | `session_id`, `question_id`, `status` (`answered\|expired\|withdrawn`), `answer_message_id?`, `resolved_by?`                                                                                                         |
 | `artifact.created`   | `artifact_id`, `message_id?`, `run_id?`, `kind`, `title`, `mime_type`, `byte_size`, `inline_preview?`, `draft?`                                                                                                      |
-| `run.finished`       | `run_id`, `status` (`completed\|stopped\|failed`), `usage?`, `error?`                                                                                                                                                |
+| `run.finished`       | `run_id`, `status` (`completed\|stopped\|failed`), `usage?` (§4.5), `error?`                                                                                                                                         |
 | `marker.created`     | `marker_id`, `kind` (`context_reset\|context_compacted`), `label?`                                                                                                                                                   |
 
 Live & control events (never persisted in the durable log, never allocate a new `seq`, never
@@ -644,6 +646,71 @@ history rows in the durable event log):
   `updated_at`) and `status: "error"` on `session.updated` and `session.snapshot.session`. Clients
   render `message` and `hint` as plain text (never raw HTML or linkified URLs). Clearing the error
   sets `error: null`.
+
+### 4.5 Run Usage & Optional Run Traces (`run_traces`)
+
+- **Enriched `RunUsage`:** `run.finished.usage` and `RunTraceSpan.usage` carry optional run
+  telemetry fields: `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens`,
+  `cost_usd`, `duration_ms` (non-negative integer milliseconds), `model_id`, `thinking_level`,
+  `tool_calls_count` (non-negative integer), and `budget_remaining_usd`. All fields are optional so
+  backends report only what they observe.
+- **Run traces (`GET /sessions/:id/runs/:run_id/trace`):** When a backend advertises
+  `capabilities.run_traces: true` (and the session does not override `run_traces: false`), callers
+  holding the `read` scope can fetch a bounded flat list of execution spans for a run. Backends
+  without the capability return `501 capability_unsupported`; unknown sessions or unknown/untraced
+  runs return `404 not_found`.
+
+```json
+{
+    "run_id": "run_pb_01",
+    "trace_id": "trace_pb_01",
+    "truncated": false,
+    "spans": [
+        {
+            "span_id": "span_pb_01_root",
+            "kind": "chat",
+            "name": "reference-sim-v0",
+            "started_at": "2026-12-14T15:00:01.000Z",
+            "duration_ms": 2800,
+            "usage": {
+                "input_tokens": 180,
+                "output_tokens": 95,
+                "cache_read_tokens": 120,
+                "cost_usd": 0.0032,
+                "duration_ms": 2800,
+                "model_id": "reference-sim-v0",
+                "thinking_level": "high",
+                "tool_calls_count": 2,
+                "budget_remaining_usd": 4.9968
+            },
+            "status": "ok"
+        },
+        {
+            "span_id": "span_pb_01_tool_1",
+            "parent_span_id": "span_pb_01_root",
+            "kind": "execute_tool",
+            "name": "calendar.list_events",
+            "started_at": "2026-12-14T15:00:01.300Z",
+            "duration_ms": 420,
+            "status": "ok"
+        }
+    ]
+}
+```
+
+- **Metadata only & bounded:** `spans[]` contains at most `500` `RunTraceSpan` records; when a run
+  exceeds the backend's cap, it truncates the list and sets `truncated: true`. Each span carries
+  `span_id`, optional `parent_span_id`, `kind`, `name`, `started_at` (RFC 3339 UTC), `duration_ms`,
+  optional `usage` (`RunUsage`), `status` (`ok | error | budget_exceeded | denied | canceled`), and
+  optional `error_code`. Spans MUST carry metadata only—never raw tool arguments, tool outputs,
+  prompts, or secrets.
+- **Open span `kind`:** `RunTraceSpan.kind` is an open non-empty string, **not** a closed enum.
+  Well-known values are borrowed from the OpenTelemetry GenAI `gen_ai.operation.name` vocabulary:
+  `chat`, `execute_tool`, `invoke_agent`, `generate_content`, `text_completion`, `embeddings`, and
+  `create_agent`. Because upstream OpenTelemetry GenAI conventions remain in development, USP names
+  these well-known values directly and does not track upstream renames. Backends MAY emit custom
+  kinds (for example `memory.recall` or `vendor.guardrail`), and clients MUST tolerate unknown
+  values and render them generically.
 
 ## 5. Content-Bound Approvals
 

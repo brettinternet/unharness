@@ -128,6 +128,9 @@
               "search": {
                 "type": "boolean"
               },
+              "run_traces": {
+                "type": "boolean"
+              },
               "session_options": {
                 "type": "boolean"
               },

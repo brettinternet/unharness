@@ -33,6 +33,7 @@ export * from "./schemas/questions";
 export * from "./schemas/search";
 export * from "./schemas/session-model";
 export * from "./schemas/sessions";
+export * from "./schemas/traces";
 export {
   type BackendStreamOptions,
   createBackendStream,

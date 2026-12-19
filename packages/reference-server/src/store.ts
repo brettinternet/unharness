@@ -10,6 +10,7 @@ import type {
   DurableEventType,
   MessageRole,
   QuestionRequest,
+  RunTraceResponse,
   Scope,
   SearchMatch,
   SearchMatchKind,
@@ -769,6 +770,14 @@ export class ReferenceStore {
         FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
       );
 
+      CREATE TABLE IF NOT EXISTS run_traces (
+        session_id TEXT NOT NULL,
+        run_id TEXT NOT NULL,
+        trace_json TEXT NOT NULL,
+        PRIMARY KEY (session_id, run_id),
+        FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
+      );
+
       CREATE INDEX IF NOT EXISTS idx_search_docs_session_msg
         ON search_docs(session_id, message_id);
 
@@ -888,6 +897,7 @@ export class ReferenceStore {
   /** Clear all session/event/artifact/approval/question state (used by `--reset` or scenario re-seed). */
   resetSessionState(): void {
     this.db.exec(`
+      DELETE FROM run_traces;
       DELETE FROM search_docs;
       DELETE FROM single_use_grants;
       DELETE FROM questions;
@@ -1626,5 +1636,35 @@ export class ReferenceStore {
       resolved_by: row.resolved_by,
       resolved_at: row.resolved_at,
     };
+  }
+
+  // -------------------------------------------------------------------------
+  // Run traces
+  // -------------------------------------------------------------------------
+
+  saveRunTrace(sessionId: string, trace: RunTraceResponse): void {
+    this.db
+      .query(
+        `INSERT INTO run_traces (session_id, run_id, trace_json)
+         VALUES (?, ?, ?)
+         ON CONFLICT(session_id, run_id) DO UPDATE SET
+           trace_json = excluded.trace_json`,
+      )
+      .run(sessionId, trace.run_id, JSON.stringify(trace));
+  }
+
+  getRunTrace(sessionId: string, runId: string): RunTraceResponse | null {
+    const row = this.db
+      .query(
+        `SELECT trace_json
+         FROM run_traces
+         WHERE session_id = ? AND run_id = ?`,
+      )
+      .get(sessionId, runId) as { trace_json: string } | null;
+
+    if (row === null) {
+      return null;
+    }
+    return JSON.parse(row.trace_json) as RunTraceResponse;
   }
 }

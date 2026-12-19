@@ -18,7 +18,10 @@ import type {
   QuestionOption,
   QuestionRequest,
   RetryWaitResponse,
+  RunTraceResponse,
+  RunTraceSpan,
   RunTrigger,
+  RunUsage,
   RunWait,
   RunWaitKind,
   SendMessageRequest,
@@ -1430,11 +1433,23 @@ export class ReferenceSimulator {
         { type: "text", text: fullText.trimEnd() },
       ],
     });
+    const usage: RunUsage = {
+      input_tokens: 48,
+      output_tokens: tokenCount + 12,
+      cache_read_tokens: 16,
+      cost_usd: 0.0012,
+      duration_ms: Math.max(1, tokenCount * this.fastStreamTokenDelayMs),
+      model_id: "reference-fast-v0",
+      thinking_level: "medium",
+      tool_calls_count: 0,
+      budget_remaining_usd: 4.9988,
+    };
+    this.recordRunTrace(session.id, control.runId, "reference-fast-v0", usage, "ok");
     this.activeRuns.delete(session.id);
     this.appendDurable(session, "run.finished", {
       run_id: control.runId,
       status: "completed",
-      usage: { input_tokens: 48, output_tokens: tokenCount + 12 },
+      usage,
     });
     this.drainNextQueuedMessage(session);
   }
@@ -1959,11 +1974,25 @@ export class ReferenceSimulator {
       parts: finalParts,
     });
 
+    const usage: RunUsage = {
+      input_tokens: 64,
+      output_tokens: 32,
+      cache_read_tokens: 24,
+      cost_usd: 0.0015,
+      duration_ms: Math.max(1, this.stepDelayMs * 4),
+      model_id: "reference-sim-v0",
+      thinking_level: "medium",
+      tool_calls_count: 1,
+      budget_remaining_usd: 4.9985,
+    };
+    this.recordRunTrace(session.id, control.runId, "reference-sim-v0", usage, "ok", [
+      "reference.inspect",
+    ]);
     this.activeRuns.delete(session.id);
     this.appendDurable(session, "run.finished", {
       run_id: control.runId,
       status: "completed",
-      usage: { input_tokens: 64, output_tokens: 32 },
+      usage,
     });
     this.drainNextQueuedMessage(session);
   }
@@ -2078,13 +2107,69 @@ export class ReferenceSimulator {
       parts: [{ type: "text", text: reply }],
     });
 
+    const usage: RunUsage = {
+      input_tokens: 18,
+      output_tokens: 24,
+      cost_usd: 0.0006,
+      duration_ms: Math.max(1, this.stepDelayMs * 2),
+      model_id: "reference-sim-v0",
+      thinking_level: "low",
+      tool_calls_count: 0,
+      budget_remaining_usd: 4.9994,
+    };
+    this.recordRunTrace(session.id, control.runId, "reference-sim-v0", usage, "ok");
     this.activeRuns.delete(session.id);
     this.appendDurable(session, "run.finished", {
       run_id: control.runId,
       status: "completed",
-      usage: { input_tokens: 18, output_tokens: 24 },
+      usage,
     });
     this.drainNextQueuedMessage(session);
+  }
+
+  private recordRunTrace(
+    sessionId: string,
+    runId: string,
+    modelId: string,
+    usage: RunUsage,
+    status: RunTraceSpan["status"],
+    toolNames: readonly string[] = [],
+  ): void {
+    const durationMs = usage.duration_ms ?? 1;
+    const endedAtMs = this.now();
+    const startedAtMs = Math.max(0, endedAtMs - durationMs);
+    const rootSpanId = `span_${runId}_root`;
+    const spans: RunTraceSpan[] = [
+      {
+        span_id: rootSpanId,
+        kind: "chat",
+        name: modelId,
+        started_at: new Date(startedAtMs).toISOString(),
+        duration_ms: durationMs,
+        usage,
+        status,
+      },
+    ];
+    for (let i = 0; i < toolNames.length; i += 1) {
+      const toolName = toolNames[i];
+      if (toolName === undefined) continue;
+      spans.push({
+        span_id: `span_${runId}_tool_${i + 1}`,
+        parent_span_id: rootSpanId,
+        kind: "execute_tool",
+        name: toolName,
+        started_at: new Date(startedAtMs + Math.min(durationMs, (i + 1) * 5)).toISOString(),
+        duration_ms: Math.max(1, Math.floor(durationMs / (toolNames.length + 1))),
+        status,
+      });
+    }
+    const trace: RunTraceResponse = {
+      run_id: runId,
+      trace_id: `trace_${runId}`,
+      truncated: false,
+      spans,
+    };
+    this.store.saveRunTrace(sessionId, trace);
   }
 
   private createRunControl(sessionId: string, runId: string): ActiveRunControl {
