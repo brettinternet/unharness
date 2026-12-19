@@ -27,11 +27,13 @@ import {
   type DensityPreference,
   getStoredDarkVariant,
   getStoredDensity,
+  getStoredRunTelemetry,
   getStoredTextSize,
   getStoredTheme,
   getStoredThinkingVisibility,
   setDarkVariantPreference,
   setDensityPreference,
+  setRunTelemetryPreference,
   setTextSizePreference,
   setThemePreference,
   setThinkingVisibilityPreference,
@@ -389,6 +391,7 @@ export function SettingsView({
   const [thinkingVisibility, setThinkingVisibility] = useState<ThinkingVisibilityPreference>(
     getStoredThinkingVisibility,
   );
+  const [runTelemetry, setRunTelemetry] = useState<boolean>(getStoredRunTelemetry);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [deviceSubDialogOpen, setDeviceSubDialogOpen] = useState(false);
   const settingsDialogRef = useRef<HTMLDivElement | null>(null);
@@ -653,6 +656,46 @@ export function SettingsView({
                       onClick={() => {
                         setThinkingVisibility(option.value);
                         setThinkingVisibilityPreference(option.value);
+                      }}
+                      className={`state-transition min-h-9 rounded-lg px-2.5 text-xs font-medium ${
+                        selected
+                          ? "bg-[var(--surface-canvas)] text-[var(--text-primary)] shadow-sm"
+                          : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                      }`}
+                    >
+                      {option.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="flex min-h-11 items-center justify-between gap-4 px-4 py-2 text-sm">
+              <span className="shrink-0 text-[var(--text-secondary)]">Run telemetry</span>
+              <div
+                role="radiogroup"
+                aria-label="Run telemetry"
+                data-testid="run-telemetry-selector"
+                className="grid grid-cols-2 gap-0.5 rounded-xl bg-[var(--surface-subtle)] p-0.5"
+              >
+                {(
+                  [
+                    { value: true, label: "Show", id: "on" },
+                    { value: false, label: "Hide", id: "off" },
+                  ] as const
+                ).map((option) => {
+                  const selected = runTelemetry === option.value;
+                  return (
+                    // biome-ignore lint/a11y/useSemanticElements: segmented control styled as buttons
+                    <button
+                      key={option.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      data-run-telemetry-option={option.id}
+                      onClick={() => {
+                        setRunTelemetry(option.value);
+                        setRunTelemetryPreference(option.value);
                       }}
                       className={`state-transition min-h-9 rounded-lg px-2.5 text-xs font-medium ${
                         selected

@@ -11,16 +11,14 @@ import {
   useRef,
   useState,
 } from "react";
-import { getLocalArtifactBlobUrl } from "../lib/artifact-helpers";
 import { splitTextWithBareLinks } from "../lib/markdown";
 import {
   copyCleanMessageToClipboard,
   formatFullTimestamp,
   formatMessageTime,
 } from "../lib/thread-ergonomics";
-import type { ArtifactRef, MessageRow } from "../lib/timeline";
+import type { ArtifactRef, MessageRow, RunTelemetry } from "../lib/timeline";
 import { useCopyFeedback } from "../lib/useCopyFeedback";
-import { ArtifactChip } from "./ArtifactChip";
 import type { CardActionHandlers } from "./CardArtifactView";
 import {
   CheckIcon,
@@ -37,11 +35,17 @@ const DraftCard = lazy(() => import("./DraftCard").then((m) => ({ default: m.Dra
 const InlineArtifactPreview = lazy(() =>
   import("./InlineArtifactPreview").then((m) => ({ default: m.InlineArtifactPreview })),
 );
+const UserMessageAttachments = lazy(() =>
+  import("./InlineArtifactPreview").then((m) => ({ default: m.UserMessageAttachments })),
+);
 const MessageOverflowPopover = lazy(() =>
   import("./MessageOverflowMenu").then((m) => ({ default: m.MessageOverflowPopover })),
 );
 const CompactMobileActionBar = lazy(() =>
   import("./MessageOverflowMenu").then((m) => ({ default: m.CompactMobileActionBar })),
+);
+const MessageFeedbackNote = lazy(() =>
+  import("./MessageOverflowMenu").then((m) => ({ default: m.MessageFeedbackNote })),
 );
 
 const COPIED_FEEDBACK_MS = 1600;
@@ -100,177 +104,6 @@ function shouldToggleTapActions(event: ReactMouseEvent<HTMLElement>): boolean {
     return false;
   }
   return true;
-}
-
-const UserAttachmentThumbnail = memo(function UserAttachmentThumbnail({
-  backendId,
-  origin,
-  artifact,
-  onOpen,
-}: {
-  backendId: string;
-  origin: string;
-  artifact: ArtifactRef;
-  onOpen: OpenArtifactFn;
-}) {
-  const hostRef = useRef<HTMLButtonElement | null>(null);
-  const initialLocalUrl = getLocalArtifactBlobUrl(backendId, artifact.artifactId);
-  const [visible, setVisible] = useState(initialLocalUrl !== null);
-  const [blobUrl, setBlobUrl] = useState<string | null>(initialLocalUrl);
-  const [failed, setFailed] = useState(false);
-
-  useEffect(() => {
-    const seeded = getLocalArtifactBlobUrl(backendId, artifact.artifactId);
-    if (seeded !== null) {
-      setBlobUrl(seeded);
-      setVisible(true);
-      setFailed(false);
-      return;
-    }
-    const host = hostRef.current;
-    if (typeof IntersectionObserver === "undefined" || !host) {
-      setVisible(true);
-      return;
-    }
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) {
-          setVisible(true);
-          observer.disconnect();
-        }
-      },
-      { rootMargin: "240px" },
-    );
-    observer.observe(host);
-    return () => observer.disconnect();
-  }, [backendId, artifact.artifactId]);
-
-  useEffect(() => {
-    if (!visible) return;
-    const seeded = getLocalArtifactBlobUrl(backendId, artifact.artifactId);
-    if (seeded !== null) {
-      setBlobUrl(seeded);
-      setFailed(false);
-      return;
-    }
-    const controller = new AbortController();
-    let objectUrl: string | null = null;
-    setFailed(false);
-    void import("../lib/artifacts")
-      .then(({ fetchArtifactBody, getSafeImageMimeType }) =>
-        fetchArtifactBody(origin, backendId, artifact.artifactId, {
-          signal: controller.signal,
-        }).then(({ entry }) => ({ entry, getSafeImageMimeType })),
-      )
-      .then(({ entry, getSafeImageMimeType }) => {
-        if (controller.signal.aborted) return;
-        const safeMime = getSafeImageMimeType(entry.mimeType || artifact.mimeType, artifact.kind);
-        if (safeMime === "application/octet-stream") {
-          setFailed(true);
-          return;
-        }
-        objectUrl = URL.createObjectURL(
-          new Blob([new Uint8Array(entry.bytes)], { type: safeMime }),
-        );
-        setBlobUrl(objectUrl);
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setFailed(true);
-      });
-    return () => {
-      controller.abort();
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
-    };
-  }, [visible, origin, backendId, artifact.artifactId, artifact.kind, artifact.mimeType]);
-
-  if (failed) {
-    return <ArtifactChip artifact={artifact} onOpen={(art) => onOpen(art)} />;
-  }
-
-  const isSvg = artifact.kind === "svg";
-  const imgMarker = isSvg
-    ? { "data-inline-artifact-svg": "img" }
-    : { "data-inline-artifact-image": "img" };
-
-  return (
-    <button
-      ref={hostRef}
-      type="button"
-      data-artifact-ref={artifact.artifactId}
-      data-artifact-kind={artifact.kind}
-      data-user-attachment-thumbnail="true"
-      aria-label={`View ${artifact.title} full screen`}
-      onClick={() => onOpen(artifact, { fullscreen: true })}
-      className="state-transition block h-28 w-28 shrink-0 cursor-zoom-in overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] hover:border-[var(--border-strong)]"
-    >
-      {blobUrl ? (
-        <img
-          src={blobUrl}
-          alt={artifact.title}
-          {...imgMarker}
-          className="block h-full w-full object-cover"
-        />
-      ) : (
-        <span
-          role="status"
-          aria-label="Loading image"
-          data-inline-artifact-loading="true"
-          className="block h-full w-full animate-pulse bg-[var(--surface-subtle)]"
-        />
-      )}
-    </button>
-  );
-});
-
-function UserMessageAttachments({
-  refs,
-  backendId,
-  origin,
-  onOpenArtifact,
-}: {
-  refs: ArtifactRef[];
-  backendId: string;
-  origin: string;
-  onOpenArtifact?: OpenArtifactFn;
-}) {
-  if (refs.length === 0) return null;
-  const mediaRefs = refs.filter((ref) => ref.kind === "image" || ref.kind === "svg");
-  const fileRefs = refs.filter((ref) => ref.kind !== "image" && ref.kind !== "svg");
-  const open: OpenArtifactFn = (art, options) => {
-    const isMedia = art.kind === "image" || art.kind === "svg";
-    onOpenArtifact?.(art, {
-      ...options,
-      gallery: options?.gallery ?? (isMedia && mediaRefs.length > 1 ? mediaRefs : undefined),
-    });
-  };
-
-  return (
-    <div data-testid="user-attachments" className="flex max-w-[85%] flex-col items-end gap-1.5">
-      {mediaRefs.length > 0 ? (
-        <div
-          data-testid="user-attachment-thumbnails"
-          className="flex flex-wrap justify-end gap-1.5"
-        >
-          {mediaRefs.map((ref) => (
-            <UserAttachmentThumbnail
-              key={ref.artifactId}
-              backendId={backendId}
-              origin={origin}
-              artifact={ref}
-              onOpen={open}
-            />
-          ))}
-        </div>
-      ) : null}
-      {fileRefs.length > 0 ? (
-        <div data-testid="user-attachment-files" className="flex flex-wrap justify-end gap-1.5">
-          {fileRefs.map((ref) => (
-            <ArtifactChip key={ref.artifactId} artifact={ref} onOpen={(art) => open(art)} />
-          ))}
-        </div>
-      ) : null}
-    </div>
-  );
 }
 
 function MessageArtifacts({
@@ -417,60 +250,46 @@ function MessageOverflowTrigger({
 
 type FeedbackChange = (body: MessageFeedbackRequest) => Promise<void> | void;
 
-function MessageFeedbackNote({
-  initial,
-  onSubmit,
-  onClose,
-}: {
-  initial: string;
-  onSubmit: (note: string) => void;
-  onClose: () => void;
-}) {
-  const [value, setValue] = useState(initial);
-  return (
-    <form
-      data-testid="feedback-note-form"
-      className="flex items-center gap-2 text-xs"
-      onSubmit={(event) => {
-        event.preventDefault();
-        onSubmit(value.trim());
-      }}
-    >
-      <input
-        // biome-ignore lint/a11y/noAutofocus: the note field opens on explicit user action
-        autoFocus
-        data-testid="feedback-note-input"
-        aria-label="Feedback note"
-        placeholder="What went wrong?"
-        maxLength={500}
-        value={value}
-        onChange={(event) => setValue(event.target.value)}
-        onKeyDown={(event) => {
-          if (event.key === "Escape") {
-            event.preventDefault();
-            event.stopPropagation();
-            onClose();
-          }
-        }}
-        className="min-w-0 flex-1 rounded-lg border border-[var(--border-subtle)] bg-transparent px-2 py-1 text-base text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
-      />
-      <button
-        type="submit"
-        data-testid="feedback-note-save"
-        className="state-transition rounded-lg px-1.5 py-1 text-[var(--text-primary)] hover:bg-[var(--surface-subtle)]"
-      >
-        Save
-      </button>
-      <button
-        type="button"
-        data-testid="feedback-note-cancel"
-        onClick={onClose}
-        className="state-transition rounded-lg px-1.5 py-1 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-      >
-        Cancel
-      </button>
-    </form>
-  );
+function formatRunTelemetryLabel(telemetry: RunTelemetry): string {
+  const parts: string[] = [];
+  const u = telemetry.usage;
+  if (u?.duration_ms !== undefined && Number.isFinite(u.duration_ms)) {
+    const ms = u.duration_ms;
+    parts.push(
+      ms < 1000
+        ? `${Math.round(ms)}ms`
+        : ms < 60_000
+          ? `${(ms / 1000).toFixed(1)}s`
+          : `${Math.floor(ms / 60_000)}m ${Math.round((ms % 60_000) / 1000)}s`,
+    );
+  }
+  if (u?.cache_read_tokens !== undefined) {
+    const denom = (u.input_tokens ?? 0) + u.cache_read_tokens;
+    if (denom > 0) {
+      parts.push(`${Math.round((u.cache_read_tokens / denom) * 100)}% cache`);
+    }
+  }
+  if (u?.cost_usd !== undefined && Number.isFinite(u.cost_usd)) {
+    const c = u.cost_usd;
+    parts.push(
+      c === 0
+        ? "$0"
+        : c >= 1
+          ? `$${c.toFixed(2)}`
+          : c >= 0.01
+            ? `$${c.toFixed(3).replace(/0$/, "")}`
+            : `$${c.toFixed(4).replace(/0+$/, "")}`,
+    );
+  }
+  const n = telemetry.diffArtifacts.length;
+  if (n > 0) {
+    parts.push(`${n} ${n === 1 ? "diff" : "diffs"}`);
+  }
+  if (parts.length === 0) {
+    const tok = (u?.input_tokens ?? 0) + (u?.output_tokens ?? 0);
+    parts.push(tok > 0 ? `${tok} tok` : "Inspect");
+  }
+  return parts.join(" · ");
 }
 
 function MessageActions({
@@ -481,6 +300,8 @@ function MessageActions({
   deleting = false,
   feedback,
   onFeedback,
+  runTelemetry,
+  onInspectRun,
 }: {
   text: string;
   timestamp?: string;
@@ -490,6 +311,8 @@ function MessageActions({
   /** Current rating; only meaningful when `onFeedback` is provided. */
   feedback?: MessageRow["feedback"];
   onFeedback?: FeedbackChange;
+  runTelemetry?: RunTelemetry;
+  onInspectRun?: (run: RunTelemetry) => void;
 }) {
   const [editingNote, setEditingNote] = useState(false);
   const rating = feedback?.rating;
@@ -516,7 +339,9 @@ function MessageActions({
   const btnCls =
     "touch-target state-transition flex items-center justify-center rounded-xl hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]";
 
-  if (!hasText && !hasOverflow && !time && !onFeedback) {
+  const showTelemetry = runTelemetry !== undefined && onInspectRun !== undefined;
+
+  if (!hasText && !hasOverflow && !time && !onFeedback && !showTelemetry) {
     return null;
   }
 
@@ -536,7 +361,7 @@ function MessageActions({
     <>
       <div
         data-testid="message-actions"
-        className="flex items-center gap-0.5 text-xs text-[var(--text-muted)]"
+        className="flex flex-wrap items-center gap-0.5 text-xs text-[var(--text-muted)]"
       >
         {hasText ? (
           <button
@@ -607,18 +432,32 @@ function MessageActions({
             {fullTime ? <span className="sr-only">{fullTime}</span> : null}
           </time>
         ) : null}
+        {showTelemetry ? (
+          <button
+            type="button"
+            data-testid="run-telemetry-trigger"
+            data-run-id={runTelemetry.runId}
+            aria-label={`Inspect run: ${formatRunTelemetryLabel(runTelemetry)}`}
+            onClick={() => onInspectRun(runTelemetry)}
+            className="state-transition ml-1.5 inline-flex min-h-7 items-center rounded-lg px-1.5 font-mono text-[11px] tabular-nums text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
+          >
+            {formatRunTelemetryLabel(runTelemetry)}
+          </button>
+        ) : null}
       </div>
       {onFeedback && rating === "down" && editingNote ? (
-        <MessageFeedbackNote
-          initial={savedNote ?? ""}
-          onClose={() => setEditingNote(false)}
-          onSubmit={(note) => {
-            setEditingNote(false);
-            if (note.length > 0 || savedNote !== undefined) {
-              void onFeedback(note.length > 0 ? { rating: "down", note } : { rating: "down" });
-            }
-          }}
-        />
+        <Suspense fallback={null}>
+          <MessageFeedbackNote
+            initial={savedNote ?? ""}
+            onClose={() => setEditingNote(false)}
+            onSubmit={(note) => {
+              setEditingNote(false);
+              if (note.length > 0 || savedNote !== undefined) {
+                void onFeedback(note.length > 0 ? { rating: "down", note } : { rating: "down" });
+              }
+            }}
+          />
+        </Suspense>
       ) : null}
       {onFeedback && rating === "down" && !editingNote && savedNote ? (
         <p
@@ -772,12 +611,16 @@ function CompactMessageRow({
             onClick={handleToggleMobileActions}
             className="flex flex-1 justify-end"
           >
-            <UserMessageAttachments
-              refs={row.artifactRefs}
-              backendId={backendId}
-              origin={origin}
-              onOpenArtifact={onOpenArtifact}
-            />
+            {row.artifactRefs.length > 0 ? (
+              <Suspense fallback={null}>
+                <UserMessageAttachments
+                  refs={row.artifactRefs}
+                  backendId={backendId}
+                  origin={origin}
+                  onOpenArtifact={onOpenArtifact}
+                />
+              </Suspense>
+            ) : null}
           </div>
         ) : (
           /* biome-ignore lint/a11y/noStaticElementInteractions: mobile tap-to-reveal action bar while preserving text selection */
@@ -844,13 +687,15 @@ function CompactMessageRow({
               {fullTimestamp}
             </time>
           ) : null}
-          {row.text.length > 0 && backendId && origin ? (
-            <UserMessageAttachments
-              refs={row.artifactRefs}
-              backendId={backendId}
-              origin={origin}
-              onOpenArtifact={onOpenArtifact}
-            />
+          {row.text.length > 0 && row.artifactRefs.length > 0 && backendId && origin ? (
+            <Suspense fallback={null}>
+              <UserMessageAttachments
+                refs={row.artifactRefs}
+                backendId={backendId}
+                origin={origin}
+                onOpenArtifact={onOpenArtifact}
+              />
+            </Suspense>
           ) : null}
           {dispositionLabel ? (
             <span data-testid="message-disposition" className="text-xs text-[var(--text-muted)]">
@@ -891,6 +736,7 @@ export const MessageRowView = memo(function MessageRowView({
   onQuote,
   onDeleteMessage,
   onFeedbackMessage,
+  onInspectRun,
 }: {
   row: MessageRow;
   backendId: string;
@@ -903,6 +749,7 @@ export const MessageRowView = memo(function MessageRowView({
   onQuote?: (text: string) => void;
   onDeleteMessage?: (messageId: string) => Promise<void> | void;
   onFeedbackMessage?: (messageId: string, body: MessageFeedbackRequest) => Promise<void> | void;
+  onInspectRun?: (run: RunTelemetry) => void;
 }) {
   const articleRef = useRef<HTMLElement | null>(null);
   const [deleting, setDeleting] = useState(false);
@@ -1007,7 +854,7 @@ export const MessageRowView = memo(function MessageRowView({
         onReviseDraft={onReviseDraft}
         cardActions={cardActions}
       />
-      {!row.live && (row.text.length > 0 || row.artifactRefs.length > 0) ? (
+      {!row.live && (row.text.length > 0 || row.artifactRefs.length > 0 || row.runTelemetry) ? (
         <MessageActions
           text={row.text}
           timestamp={row.timestamp}
@@ -1016,6 +863,8 @@ export const MessageRowView = memo(function MessageRowView({
           deleting={deleting}
           feedback={canRate ? row.feedback : undefined}
           onFeedback={canRate ? (body) => onFeedbackMessage?.(row.messageId, body) : undefined}
+          runTelemetry={row.runTelemetry}
+          onInspectRun={onInspectRun}
         />
       ) : null}
     </article>

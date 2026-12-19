@@ -16,7 +16,9 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
+import { getStoredRunTelemetry, subscribeRunTelemetry } from "../lib/theme";
 import {
   formatDayDividerLabel,
   getLocalDayKey,
@@ -29,6 +31,7 @@ import {
   buildLiveTail,
   buildSettledTimeline,
   getRowTimestamp,
+  type RunTelemetry,
   type SettledTimelineResult,
   type TimelineRow,
 } from "../lib/timeline";
@@ -111,6 +114,7 @@ export interface ThreadViewProps {
   onQuote?: (text: string) => void;
   onDeleteMessage?: (messageId: string) => Promise<void> | void;
   onFeedbackMessage?: (messageId: string, body: MessageFeedbackRequest) => Promise<void> | void;
+  onInspectRun?: (run: RunTelemetry) => void;
   onRetryWait?: (runId?: string) => Promise<void> | void;
   onStopWait?: (runId?: string) => Promise<void> | void;
   onBindQuestionToComposer?: (question: QuestionRequest) => void;
@@ -138,6 +142,7 @@ const SettledRowList = memo(function SettledRowList({
   onQuote,
   onDeleteMessage,
   onFeedbackMessage,
+  onInspectRun,
   onBindQuestionToComposer,
   onUnauthorized,
 }: {
@@ -159,6 +164,7 @@ const SettledRowList = memo(function SettledRowList({
   onQuote?: (text: string) => void;
   onDeleteMessage?: (messageId: string) => Promise<void> | void;
   onFeedbackMessage?: (messageId: string, body: MessageFeedbackRequest) => Promise<void> | void;
+  onInspectRun?: (run: RunTelemetry) => void;
   onBindQuestionToComposer?: (question: QuestionRequest) => void;
   onUnauthorized?: () => void;
 }) {
@@ -307,6 +313,7 @@ const SettledRowList = memo(function SettledRowList({
                 onQuote={onQuote}
                 onDeleteMessage={onDeleteMessage}
                 onFeedbackMessage={onFeedbackMessage}
+                onInspectRun={onInspectRun}
               />
             )}
           </Fragment>
@@ -341,6 +348,7 @@ export const ThreadView = memo(function ThreadView({
   onQuote,
   onDeleteMessage,
   onFeedbackMessage,
+  onInspectRun,
   onRetryWait,
   onStopWait,
   onBindQuestionToComposer,
@@ -348,6 +356,11 @@ export const ThreadView = memo(function ThreadView({
   onUnauthorized,
 }: ThreadViewProps) {
   const removeOptimisticMessage = useAppStore((s) => s.removeOptimisticMessage);
+  const showRunTelemetry = useSyncExternalStore(
+    subscribeRunTelemetry,
+    getStoredRunTelemetry,
+    getStoredRunTelemetry,
+  );
 
   const [selectionQuote, setSelectionQuote] = useState<{
     text: string;
@@ -708,6 +721,7 @@ export const ThreadView = memo(function ThreadView({
         onQuote={onQuote}
         onDeleteMessage={onDeleteMessage}
         onFeedbackMessage={onFeedbackMessage}
+        onInspectRun={showRunTelemetry ? onInspectRun : undefined}
         onBindQuestionToComposer={onBindQuestionToComposer}
         onUnauthorized={onUnauthorized}
       />

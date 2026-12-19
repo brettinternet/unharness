@@ -183,6 +183,14 @@ Mobile                               Desktop (>1 session + artifact open)
   the line shows the current step, and before the first activity step or token delta arrives a calm
   pulsing waiting indicator shows elapsed seconds. A thread of ten tool calls reads as prose with
   one line between paragraphs, not ten pills.
+- **Quiet per-turn telemetry & Run Inspector Sheet:** Completed runs with `run.finished` usage or
+  run-linked `diff` artifacts show a single quiet metadata trigger beside the assistant message
+  actions (`3.8s · 88% cache · $0.012 · 2 diffs`, toggleable via Settings → Appearance → Run
+  telemetry). Tapping it opens a lazy-loaded **Run Inspector Sheet** with three tabs: **Trace**
+  (on-demand `GET /usp/v1/sessions/:id/runs/:run_id/trace` nested parent/child span waterfall with
+  latency, status badges, and generic rendering for unknown span kinds), **Usage** (prompt-cache
+  hit ratio bar, USD cost, model, thinking level, remaining budget, and token breakdown), and
+  **Diffs** (multi-file switcher reusing `DiffView` across all `diff` artifacts linked to the run).
 - **Provider waits & actionable session errors:** When an active run pauses for a provider rate
   limit, subscription quota reset, or automatic retry backoff (`run.wait.updated`), the thread live
   line renders a calm status row (`Waiting for <provider> limit · resets HH:MM` with live countdown
