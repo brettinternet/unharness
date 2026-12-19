@@ -8,7 +8,7 @@ labels: [voice, macos, spike]
 milestone: m9-apple-ambient
 related: [UNH-94, UNH-67, UNH-16]
 created: 2026-12-19T20:59:47Z
-updated: 2026-12-19T21:11:08Z
+updated: 2026-12-19T21:16:23Z
 ---
 
 Design reference: `docs/roadmap-2027.md` §5.3.
@@ -17,7 +17,7 @@ The call guide (UNH-94) sits several items behind the freeze, and its real risk 
 
 Build the smallest thing that closes the loop on a desktop, as throwaway code outside the shipped client:
 
-- Capture microphone and call audio as two streams, transcribe on-device, and send bounded transcript deltas to the personal agent through the existing Live Voice context staging endpoint.
+- Capture microphone and call audio as two streams, transcribe on-device, and send bounded transcript deltas to the personal agent over endpoints that exist today (ordinary session messages, or Live Voice context staging if a call session fits). Add nothing to the protocol for the spike; note what was awkward.
 - Show what comes back in a floating always-on-top window.
 - Try the cheapest capture path first and record what each can and cannot do: Chrome's system-audio capture with a Document Picture-in-Picture window and on-device speech recognition, against a minimal Swift menu-bar prototype using Core Audio process taps. Whether on-device recognition accepts a captured system-audio track is unverified and is one of the questions.
 
