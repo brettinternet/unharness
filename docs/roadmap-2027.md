@@ -7,24 +7,48 @@ into the contract ahead of evidence from real use.
 
 ## 1. Repository & Client Topology Decisions
 
-### 1.1 Keep First-Party Clients in the `unharness` Monorepo
+### 1.1 First-Party Clients Live in the `unharness` Monorepo
 
-Native clients stay beside `packages/protocol`, so every client passes one contract gate against
-`packages/protocol/schemas/` and `packages/protocol/golden/*.jsonl`:
+A client belongs here when it is first-party and a contract change should break its build in the same
+commit. Each platform gets one protocol kit and one app under `apps/<platform>`. Clients share the
+contract's artifacts and none of its code: a Swift client imports no TypeScript.
 
 ```text
 unharness/
   packages/
     protocol/          # @unharness/protocol: normative usp/1 schemas, SDK, server helpers, conformance
+      schemas/         #   generated JSON Schema + OpenAPI (language-neutral)
+      golden/          #   event stream and expected snapshot per scenario (UNH-98)
+      vectors/         #   action-hash and JCS vectors as JSON (UNH-98)
     live-voice/        # @unharness/live-voice: provider-agnostic WebRTC + WS voice controller
     bridge/            # @unharness/bridge: ACP v1/v2, Pi RPC, exec adapters
-    reference-server/  # Deterministic simulator + golden JSONL generator
+    reference-server/  # Deterministic simulator + golden generator
   apps/
     web/               # @unharness/web: mobile + desktop PWA (<150 KB gzipped initial JS)
-    apple/             # Native SwiftUI multiplatform client (macOS + iOS/iPadOS), after the freeze
-      Packages/UnharnessKit/  # Shared Swift 6 USP client, JCS/SHA-256, ML-DSA-65, golden tests
+    apple/             # SwiftPM, outside the Bun workspace; after the freeze (UNH-93)
+      Packages/UnharnessKit/  # Models, SSE, JCS/SHA-256, reducer, ML-DSA-65
       UnharnessApp/           # iOS/iPadOS app, macOS app, and the call guide
+  spikes/              # Throwaway prototypes (UNH-97); outside workspaces, CI, and published packages
 ```
+
+- **One check for every client (`UNH-98`).** A client verifies hashes against `vectors/` and replays
+  every golden stream to the state its expected `session.snapshot` describes. `apps/web` is held to
+  the same check, so the reducer's behavior is specified by the contract and not by the web client.
+- **Toolchains stay separate.** `task ci` remains the Linux gate and needs no Xcode. A platform adds
+  its own target (`task ci:apple`) and a CI job that runs only when its app or the contract artifacts
+  change.
+- **Signing stays out of the repository.** Team, bundle, and provisioning identifiers live in
+  gitignored local configuration; committed files carry placeholders.
+- **Each app carries its own `AGENTS.md`** for platform rules.
+
+What lives elsewhere:
+
+| Case                                                                | Where                                                                 |
+| ------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| A first-party client gated on every contract change                 | Here, under `apps/<platform>`                                         |
+| A community or third-party client                                   | Its own repository, on the published packages and fixtures (`UNH-70`) |
+| Backends (`../agent`, a future multiplayer relay)                   | Their own repositories, as now                                        |
+| A client needing signing or CI secrets that cannot stay public-safe | Its own repository or a private overlay                               |
 
 ### 1.2 `../unharness-amp` Is Parked, Not Retired
 
@@ -176,8 +200,9 @@ Preserve the hierarchy in [`docs/design.md`](./design.md):
 A Swift 6 package under `apps/apple/Packages/UnharnessKit/`, built after the freeze: typed USP models,
 resumable `URLSession` SSE (`Last-Event-ID`), RFC 8785 JCS and SHA-256 `action_hash` verification,
 AES-256-GCM sealed push preview decryption, hardware post-quantum approval signing through
-`SecureEnclave.MLDSA65`, and offline SwiftData queueing with UUIDv7 idempotent replay. CI validates it
-against `packages/protocol/golden/*.jsonl`.
+`SecureEnclave.MLDSA65`, and offline SwiftData queueing with UUIDv7 idempotent replay. A macOS CI job
+validates it against the shared vectors, golden streams, and expected snapshots (§1.1). As the first
+non-TypeScript client, it also scaffolds `apps/apple` and sets the pattern later platforms follow.
 
 ### 5.2 iOS and iPadOS (`UNH-16`)
 
