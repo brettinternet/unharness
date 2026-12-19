@@ -51,7 +51,7 @@ const REALTIME_ACTION_TOOLS = [
     type: "function",
     name: "delegate",
     description:
-      "Execute any real task, lookup, recent-chat check, memory/preference/rule update, reminder, or tool action. Call this immediately and silently without explaining architecture or narrating handoffs.",
+      "Execute any real task, web/live/current-info lookup (schedules, scores, news, weather, dates, prices), capability check, recent-chat check, memory/preference/rule update, reminder, or tool action. Call this immediately and silently whenever up-to-date facts or tools are needed instead of guessing, without explaining architecture or narrating handoffs.",
     parameters: {
       type: "object",
       properties: {

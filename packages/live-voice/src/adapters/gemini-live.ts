@@ -59,7 +59,8 @@ const GEMINI_NON_BLOCKING_TOOLS = [
     functionDeclarations: [
       {
         name: "delegate",
-        description: "Delegate a task to the durable background agent.",
+        description:
+          "Execute any real task, web/live/current-info lookup (schedules, scores, news, weather, dates, prices), capability check, recent-chat check, memory/preference/rule update, reminder, or tool action. Call immediately and silently whenever up-to-date facts or tools are needed instead of guessing.",
         behavior: "NON_BLOCKING",
         parameters: {
           type: "OBJECT",
