@@ -407,7 +407,7 @@ Durable events (persisted in the session log; all carry `seq`, `ts`, and SSE `id
 | `tool.completed`     | `tool_call_id`, `status` (`ok\|error\|denied\|canceled`), `summary`, `run_id?`, `approval_id?`, `artifact_id?`                                                                                                       |
 | `subagent.started`   | `subagent_id`, `label`, `run_id?`, `tier?` (`fast\|deep`), `model?`                                                                                                                                                  |
 | `subagent.completed` | `subagent_id`, `status` (`ok\|error\|canceled`), `summary`, `run_id?`, `artifact_id?`                                                                                                                                |
-| `approval.requested` | `session_id`, `approval_id`, `tool_name`, `args`, `action_hash`, `title`, `risk` (`normal\|high`), `host_badge?`, `warnings[]`, `expires_at`, `options[]`, `run_id?`                                                 |
+| `approval.requested` | `session_id`, `approval_id`, `tool_name`, `args`, `action_hash`, `title`, `risk` (`normal\|high`), `host_badge?`, `warnings[]`, `provenance?`, `expires_at`, `options[]`, `run_id?`                                  |
 | `approval.resolved`  | `session_id`, `approval_id`, `option_id?`, `status` (`resolved\|expired\|withdrawn`), `resolved_by?`, `resolved_at`                                                                                                  |
 | `question.requested` | `session_id`, `question_id`, `prompt`, `options[]` (`id`, `label`), `allow_text`, `expires_at?`, `run_id?`                                                                                                           |
 | `question.resolved`  | `session_id`, `question_id`, `status` (`answered\|expired\|withdrawn`), `answer_message_id?`, `resolved_by?`                                                                                                         |
@@ -658,6 +658,11 @@ history rows in the durable event log):
     "risk": "high",
     "host_badge": "work",
     "warnings": ["CROSS-HOST WARNING"],
+    "provenance": {
+        "integrity": "untrusted",
+        "confidentiality": "restricted",
+        "sources": ["mail:vendor@external.example.com"]
+    },
     "expires_at": "2026-12-14T15:19:00Z",
     "options": [
         { "id": "send", "label": "Send", "kind": "allow_once" },
@@ -676,7 +681,23 @@ history rows in the durable event log):
   before its approve control arms. A hash over text the user never saw binds nothing.
 - Option `kind` uses ACP's values: `allow_once | allow_always | reject_once | reject_always`. Batch
   approval ("Approve all") selects only options with `kind: "allow_once"` (never `allow_always`) and
-  MUST NOT sweep unreviewed `risk: "high"` approvals.
+  MUST NOT sweep unreviewed `risk: "high"` or `provenance.integrity: "untrusted"` approvals.
+- **Optional `provenance` metadata:** An approval request may include
+  `provenance: { "integrity": "trusted" | "untrusted", "confidentiality"?: "public" | "private" | "restricted", "sources"?: string[] }`.
+  Like `warnings`, `provenance` is display metadata outside `action_hash`. When
+  `provenance.integrity` is `"untrusted"`, clients MUST render a non-dismissible provenance banner
+  naming any `sources` and enforce high-risk deliberate confirmation (hold-to-approve or accessible
+  two-step confirm, never single-tap or batch sweep).
+- **Multi-step plan approvals (`propose_plan` convention):** A multi-step plan is an ordinary
+  approval with `tool_name: "propose_plan"` and
+  `args: { "steps": [{ "tool_name": "<tool>", "args": { ... } }] }`. Because `action_hash` is
+  computed over `"propose_plan"` and the full `args` object with the existing
+  `SHA-256(tool_name || 0x00 || JCS(args))` rule, one hash binds every step and its exact arguments
+  without a second hash rule or schema change. Clients MUST render `args.steps` as an ordered list
+  with every step's tool badge and exact arguments expanded by default (never collapsed before
+  approval, never replaced by a server summary) and disable approval on malformed plan payloads or
+  hash mismatch. A plan is an ordered batch, not a transaction: backends execute steps in order,
+  stop at the first failure, and report what completed.
 
 ### `POST /approvals/resolve`
 

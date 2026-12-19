@@ -1,6 +1,7 @@
 import * as z from "zod/mini";
 import {
   ApprovalOptionSchema,
+  ApprovalProvenanceSchema,
   ApprovalRequestSchema,
   ApprovalResolutionItemSchema,
   ApprovalResolutionResultSchema,
@@ -233,6 +234,7 @@ export function generateOpenApiDocument(): JsonObject {
     StopRequest: toComponentSchema(StopRequestSchema),
     StopResponse: toComponentSchema(StopResponseSchema),
     ApprovalOption: toComponentSchema(ApprovalOptionSchema),
+    ApprovalProvenance: toComponentSchema(ApprovalProvenanceSchema),
     ApprovalRequest: toComponentSchema(ApprovalRequestSchema),
     ApprovalResolutionItem: toComponentSchema(ApprovalResolutionItemSchema),
     ResolveApprovalsRequest: toComponentSchema(ResolveApprovalsRequestSchema),

@@ -1,6 +1,7 @@
 import { canonicalJson, computeActionHash } from "../action-hash";
 import {
   type ApprovalOption,
+  type ApprovalProvenance,
   type ApprovalRequest,
   ApprovalRequestSchema,
   type ApprovalResolutionItem,
@@ -31,6 +32,7 @@ export interface CreateApprovalInput {
   risk: ApprovalRisk;
   host_badge?: string;
   warnings?: string[];
+  provenance?: ApprovalProvenance;
   expires_at: string;
   options: ApprovalOption[];
   run_id?: string;
@@ -138,6 +140,9 @@ export class ApprovalManager {
     };
     if (input.host_badge !== undefined) {
       request.host_badge = input.host_badge;
+    }
+    if (input.provenance !== undefined) {
+      request.provenance = structuredClone(input.provenance);
     }
     if (input.run_id !== undefined) {
       request.run_id = input.run_id;
@@ -292,7 +297,10 @@ export class ApprovalManager {
         if (record === undefined || record.state !== "pending") {
           continue;
         }
-        if (options.rejectHighRiskInBatch === true && record.request.risk === "high") {
+        if (
+          options.rejectHighRiskInBatch === true &&
+          (record.request.risk === "high" || record.request.provenance?.integrity === "untrusted")
+        ) {
           return {
             ok: false,
             status: 400,

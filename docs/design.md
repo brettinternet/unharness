@@ -374,8 +374,15 @@ payload_too_large` or `415 unsupported_media_type` response restores the message
   users hold to approve; under `prefers-reduced-motion` or keyboard/switch access, a motor-accessible
   two-step deliberate confirm (`Arm` → `Confirm`) replaces timed hold while preserving
   anti-accidental-tap protection.
-- **Batch approval** covers `allow_once` options only, never unreviewed `risk: "high"` cards, and
-  only when backend policy allows.
+- **Plan approvals (`propose_plan`):** Multi-step plan approvals render `args.steps` as an ordered
+  list with every step's tool badge and exact arguments expanded by default (collapsible only after
+  viewing, never collapsed before approval). What is rendered is exactly what is hashed; a malformed
+  plan or hash mismatch disables approval.
+- **Untrusted provenance:** Approvals carrying `provenance.integrity: "untrusted"` show a
+  non-dismissible provenance banner naming their `sources` and require high-risk deliberate
+  confirmation (never single-tap or batch approval).
+- **Batch approval** covers `allow_once` options only, never unreviewed `risk: "high"` or
+  `provenance.integrity: "untrusted"` cards, and only when backend policy allows.
 - **Resolved history rows:** Resolved approvals collapse into a quiet single-line disclosure in the
   thread that expands on tap to show the full title, `tool_name`, host/risk/warning badges,
   formatted bound `args`, resolution metadata (`status`, chosen option, `resolved_by`,
