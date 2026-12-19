@@ -614,6 +614,9 @@ export function Shell({
     maxAttachmentBytes: backend.maxAttachmentBytes,
     acceptedAttachmentTypes: backend.acceptedAttachmentTypes,
     settingsOpen,
+    hydrated:
+      !!backend.sessionsLoaded &&
+      allBackendsList.every((b) => b.sessionsLoaded || b.connectionState === "unreachable"),
     totalNeedsYouCount,
     totalUnreadCount,
   });

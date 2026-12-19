@@ -21,6 +21,7 @@ import {
   generateSealedPreviewKey,
   getPushEnvironmentStatus,
 } from "../lib/push";
+import { syncAppBadge } from "../lib/useShellEnvironment";
 
 describe("#open=<session_id>/<target_id> fragment handling", () => {
   test("extracts and strips #open= while preserving unrelated hash params", () => {
@@ -827,5 +828,31 @@ describe("Device presence reporting & focus-gated read cursor", () => {
     expect(reported.length).toBe(countAfterHide);
 
     reporter.stop();
+  });
+});
+
+describe("syncAppBadge", () => {
+  test("does not clear badge before hydration, sets positive counts immediately, and clears once hydrated", () => {
+    const calls: Array<{ method: "set" | "clear"; count?: number }> = [];
+    const nav = {
+      setAppBadge: async (count?: number) => {
+        calls.push({ method: "set", count });
+      },
+      clearAppBadge: async () => {
+        calls.push({ method: "clear" });
+      },
+    };
+
+    // Cold launch before backend attention state hydrates: must not wipe push-set badge.
+    syncAppBadge(0, false, nav);
+    expect(calls).toEqual([]);
+
+    // Positive Needs You count updates immediately even before all backends finish hydrating.
+    syncAppBadge(2, false, nav);
+    expect(calls).toEqual([{ method: "set", count: 2 }]);
+
+    // Once hydrated with zero Needs You items, clears the badge.
+    syncAppBadge(0, true, nav);
+    expect(calls).toEqual([{ method: "set", count: 2 }, { method: "clear" }]);
   });
 });

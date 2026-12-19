@@ -25,6 +25,30 @@ export function isDesktopAttentionViewport(): boolean {
   return !coarse && window.innerWidth > 768;
 }
 
+export interface AppBadgeNavigator {
+  setAppBadge?: (count?: number) => Promise<void>;
+  clearAppBadge?: () => Promise<void>;
+}
+
+/**
+ * Sync the OS/Home Screen app badge with the Needs You count (`docs/design.md` §4).
+ * Never calls `clearAppBadge()` before initial backend attention state has hydrated,
+ * so cold launch does not wipe a badge that a push doorbell just set.
+ */
+export function syncAppBadge(
+  count: number,
+  ready: boolean,
+  nav: AppBadgeNavigator = navigator as Navigator & AppBadgeNavigator,
+): void {
+  try {
+    void (count > 0 ? nav.setAppBadge?.(count) : ready ? nav.clearAppBadge?.() : undefined)?.catch(
+      () => {},
+    );
+  } catch {
+    // App Badging API unsupported.
+  }
+}
+
 export interface UseShellEnvironmentOptions {
   backendId: string;
   origin: string;
@@ -34,6 +58,7 @@ export interface UseShellEnvironmentOptions {
   maxAttachmentBytes: number | null;
   acceptedAttachmentTypes: readonly string[] | null;
   settingsOpen: boolean;
+  hydrated: boolean;
   totalNeedsYouCount: number;
   totalUnreadCount: number;
 }
@@ -60,6 +85,7 @@ export function useShellEnvironment({
   maxAttachmentBytes,
   acceptedAttachmentTypes,
   settingsOpen,
+  hydrated,
   totalNeedsYouCount,
   totalUnreadCount,
 }: UseShellEnvironmentOptions): UseShellEnvironmentResult {
@@ -79,22 +105,11 @@ export function useShellEnvironment({
   const presenceSessionIdRef = useRef<string | null>(sessionId || null);
   presenceSessionIdRef.current = sessionId || null;
 
-  // Sync app badge with Needs You count (`docs/design.md` §4).
+  // Sync app badge with Needs You count (`docs/design.md` §4), re-syncing on
+  // visibility and Settings transitions so newly granted permission applies.
   useEffect(() => {
-    try {
-      const nav = navigator as Navigator & {
-        setAppBadge?: (count?: number) => Promise<void>;
-        clearAppBadge?: () => Promise<void>;
-      };
-      if (totalNeedsYouCount > 0) {
-        void nav.setAppBadge?.(totalNeedsYouCount)?.catch(() => {});
-      } else {
-        void nav.clearAppBadge?.()?.catch(() => {});
-      }
-    } catch {
-      // App Badging API unsupported.
-    }
-  }, [totalNeedsYouCount]);
+    syncAppBadge(totalNeedsYouCount, hydrated);
+  }, [documentHidden, hydrated, settingsOpen, totalNeedsYouCount]);
 
   // Report ephemeral device focus/visibility to backend for server-side cross-device push suppression.
   useEffect(() => {
@@ -184,6 +199,7 @@ export function useShellEnvironment({
   useEffect(() => {
     const vv = window.visualViewport;
     if (!vv) return;
+    const root = document.documentElement;
     let lastWidth = vv.width;
     let maxHeight = Math.max(window.innerHeight, vv.height);
     const syncViewport = () => {
@@ -197,19 +213,18 @@ export function useShellEnvironment({
       if (!isZoomed && (window.scrollX !== 0 || window.scrollY !== 0)) {
         window.scrollTo(0, 0);
       }
-      const viewportShrank =
+      const isKeyboardOpen =
         !isZoomed && (window.innerHeight - vv.height > 120 || maxHeight - vv.height > 120);
-      const isKeyboardOpen = viewportShrank;
       const layoutHeight = isKeyboardOpen
         ? Math.max(window.innerHeight, maxHeight)
         : Math.max(window.innerHeight, vv.height);
-      document.documentElement.style.setProperty("--app-viewport-height", `${vv.height}px`);
-      document.documentElement.style.setProperty("--app-layout-height", `${layoutHeight}px`);
-      document.documentElement.style.setProperty(
+      root.style.setProperty("--app-viewport-height", `${vv.height}px`);
+      root.style.setProperty("--app-layout-height", `${layoutHeight}px`);
+      root.style.setProperty(
         "--app-viewport-offset-top",
         `${isZoomed ? 0 : Math.max(0, vv.offsetTop)}px`,
       );
-      document.documentElement.dataset.keyboardOpen = isKeyboardOpen ? "true" : "false";
+      root.dataset.keyboardOpen = String(isKeyboardOpen);
     };
     syncViewport();
     vv.addEventListener("resize", syncViewport);
@@ -223,10 +238,10 @@ export function useShellEnvironment({
       window.removeEventListener("scroll", syncViewport);
       document.removeEventListener("focusin", syncViewport);
       document.removeEventListener("focusout", syncViewport);
-      document.documentElement.style.removeProperty("--app-viewport-height");
-      document.documentElement.style.removeProperty("--app-layout-height");
-      document.documentElement.style.removeProperty("--app-viewport-offset-top");
-      delete document.documentElement.dataset.keyboardOpen;
+      root.style.removeProperty("--app-viewport-height");
+      root.style.removeProperty("--app-layout-height");
+      root.style.removeProperty("--app-viewport-offset-top");
+      delete root.dataset.keyboardOpen;
     };
   }, []);
 
