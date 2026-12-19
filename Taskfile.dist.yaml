@@ -48,8 +48,10 @@ tasks:
     cmd: mise exec backlog -- bl check
 
   check:contract:
-    desc: Verify generated USP JSON Schema and OpenAPI 3.2 match source schemas
-    cmd: mise exec bun -- bun run --cwd packages/protocol check:contract
+    desc: Verify generated USP schemas, OpenAPI, hash vectors, and golden fixtures match generators
+    cmds:
+      - mise exec bun -- bun run --cwd packages/protocol check:contract
+      - mise exec bun -- bun run --cwd packages/reference-server check:golden
 
   check:web-bundle:
     desc: Build apps/web and verify strict CSP, PWA assets, and <150 KB gzipped initial JS budget

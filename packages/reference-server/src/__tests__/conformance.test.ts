@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { parseSessionStreamEvent } from "@unharness/protocol";
+import { parseSessionStreamEvent, SessionSnapshotEventSchema } from "@unharness/protocol";
 import {
   type ConformanceReport,
   runConformanceCli,
@@ -406,7 +406,7 @@ describe("USP conformance suite against reference-server", () => {
     }
   });
 
-  test("published golden JSONL streams match all named scenarios with zero drift and valid USP schemas", async () => {
+  test("published golden JSONL streams and expected snapshots match all named scenarios with zero drift and valid USP schemas", async () => {
     const drift = await checkGoldenStreams();
     expect(drift.mismatches).toEqual([]);
     expect(drift.ok).toBe(true);
@@ -428,6 +428,17 @@ describe("USP conformance suite against reference-server", () => {
       const lastRecord = JSON.parse(lines[lines.length - 1] ?? "{}") as GoldenFrameRecord;
       expect(lastRecord.event).toBe("replay.complete");
       expect(lastRecord.id).toBeUndefined();
+
+      const snapshotRaw = JSON.parse(
+        await readFile(join(GOLDEN_DIR, `${scenario}.snapshot.json`), "utf8"),
+      ) as unknown;
+      const parsedSnapshot = SessionSnapshotEventSchema.safeParse(snapshotRaw);
+      expect(parsedSnapshot.success).toBe(true);
+      if (parsedSnapshot.success) {
+        expect(parsedSnapshot.data.last_seq).toBe(
+          (lastRecord.data as { last_seq: number }).last_seq,
+        );
+      }
     }
   });
 });

@@ -1,0 +1,71 @@
+{
+  "description": "RFC 8785 JSON Canonicalization Scheme (JCS) test vectors shared by all USP clients.",
+  "vectors": [
+    {
+      "name": "sorts object keys recursively by UTF-16 code unit order (surrogate before PUA)",
+      "input": {
+        "z": 1,
+        "a": {
+          "b": true,
+          "a": null
+        },
+        "": "private-use",
+        "😀": "emoji-surrogate",
+        "m": [
+          3,
+          2,
+          {
+            "y": "two",
+            "x": "one"
+          }
+        ]
+      },
+      "expected": "{\"a\":{\"a\":null,\"b\":true},\"m\":[3,2,{\"x\":\"one\",\"y\":\"two\"}],\"z\":1,\"😀\":\"emoji-surrogate\",\"\":\"private-use\"}"
+    },
+    {
+      "name": "empty object",
+      "input": {},
+      "expected": "{}"
+    },
+    {
+      "name": "empty array",
+      "input": [],
+      "expected": "[]"
+    },
+    {
+      "name": "primitive null",
+      "input": null,
+      "expected": "null"
+    },
+    {
+      "name": "primitive booleans in array",
+      "input": [
+        true,
+        false
+      ],
+      "expected": "[true,false]"
+    },
+    {
+      "name": "numbers and formatting",
+      "input": {
+        "int": 42,
+        "neg": -17,
+        "zero": 0,
+        "frac": 0.25,
+        "sci_small": 1e-7,
+        "sci_large": 1e+21
+      },
+      "expected": "{\"frac\":0.25,\"int\":42,\"neg\":-17,\"sci_large\":1e+21,\"sci_small\":1e-7,\"zero\":0}"
+    },
+    {
+      "name": "Unicode text and control character escaping",
+      "input": {
+        "cafe": "café",
+        "em_dash": "—",
+        "snowman": "☃",
+        "controls": "line1\nline2\t\"quoted\"\\slash"
+      },
+      "expected": "{\"cafe\":\"café\",\"controls\":\"line1\\nline2\\t\\\"quoted\\\"\\\\slash\",\"em_dash\":\"—\",\"snowman\":\"☃\"}"
+    }
+  ]
+}

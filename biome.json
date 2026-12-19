@@ -29,7 +29,9 @@
       "!**/.worktrees",
       "!**/dist",
       "!**/node_modules",
-      "!packages/protocol/schemas"
+      "!packages/protocol/schemas",
+      "!packages/protocol/golden",
+      "!packages/protocol/vectors"
     ]
   },
   "formatter": {

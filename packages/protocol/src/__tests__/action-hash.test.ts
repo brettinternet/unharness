@@ -1,6 +1,18 @@
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { canonicalJson, computeActionHash, verifyActionHash } from "../action-hash";
+import type { ActionHashVectorFile, JcsVectorFile } from "../vectors";
+
+const THIS_DIR = dirname(fileURLToPath(import.meta.url));
+const VECTORS_DIR = resolve(THIS_DIR, "../../vectors");
+
+const jcsVectors = JSON.parse(readFileSync(join(VECTORS_DIR, "jcs.json"), "utf8")) as JcsVectorFile;
+const actionHashVectors = JSON.parse(
+  readFileSync(join(VECTORS_DIR, "action-hash.json"), "utf8"),
+) as ActionHashVectorFile;
 
 /**
  * Reference copy of the personal agent's `PolicyGate` `hashToolInvocation`
@@ -26,20 +38,14 @@ function referencePersonalAgentHashToolInvocation(toolName: string, args: unknow
   return `sha256:${digest}`;
 }
 
-describe("RFC 8785 JCS canonicalJson", () => {
-  test("sorts object keys recursively by UTF-16 code unit order", () => {
-    const input = {
-      z: 1,
-      a: { b: true, a: null },
-      "\uE000": "private-use",
-      "\uD83D\uDE00": "emoji-surrogate", // U+1F600 -> UTF-16 0xD83D < 0xE000
-      m: [3, 2, { y: "two", x: "one" }],
-    };
+describe("RFC 8785 JCS canonicalJson (shared vectors/jcs.json)", () => {
+  expect(jcsVectors.vectors.length).toBeGreaterThan(0);
 
-    expect(canonicalJson(input)).toBe(
-      '{"a":{"a":null,"b":true},"m":[3,2,{"x":"one","y":"two"}],"z":1,"\uD83D\uDE00":"emoji-surrogate","\uE000":"private-use"}',
-    );
-  });
+  for (const vec of jcsVectors.vectors) {
+    test(vec.name, () => {
+      expect(canonicalJson(vec.input)).toBe(vec.expected);
+    });
+  }
 
   test("normalizes -0 to 0, omits undefined object members, and rejects non-finite numbers", () => {
     expect(canonicalJson(-0)).toBe("0");
@@ -50,70 +56,27 @@ describe("RFC 8785 JCS canonicalJson", () => {
   });
 });
 
-describe("action_hash vectors matching personal agent hashToolInvocation", () => {
-  const vectors: Array<{ name: string; tool: string; args: unknown; expectedHex?: string }> = [
-    {
-      name: "empty args object",
-      tool: "calendar_delete",
-      args: {},
-    },
-    {
-      name: "email send with unsorted keys and nested arrays",
-      tool: "mail_send",
-      args: {
-        subject: "Thursday",
-        body: "See you at 3pm.\nBest,\nAlex",
-        to: ["pat@example.com"],
-        cc: [],
-        urgent: false,
-      },
-    },
-    {
-      name: "Unicode text and nested objects",
-      tool: "notes_write",
-      args: {
-        path: "inbox/caf\u00E9.md",
-        metadata: { tags: ["work", "draft"], priority: 2, archived: null },
-        content: "Line 1 \u2014 \u2603",
-      },
-    },
-    {
-      name: "numbers and booleans",
-      tool: "schedule_update",
-      args: { enabled: true, interval_sec: 300, jitter: 0.25, offset: -0 },
-    },
-  ];
+describe("action_hash vectors (shared vectors/action-hash.json)", () => {
+  expect(actionHashVectors.vectors.length).toBeGreaterThan(0);
+  expect(actionHashVectors.tamper_vectors.length).toBeGreaterThan(0);
 
-  for (const vec of vectors) {
-    test(`matches hashToolInvocation for ${vec.name}`, async () => {
-      const expected = referencePersonalAgentHashToolInvocation(vec.tool, vec.args);
-      const actual = await computeActionHash(vec.tool, vec.args);
-      expect(actual).toBe(expected);
-      expect(await verifyActionHash(vec.tool, vec.args, expected)).toBe(true);
+  for (const vec of actionHashVectors.vectors) {
+    test(`matches shared vector and hashToolInvocation for ${vec.name}`, async () => {
+      expect(canonicalJson(vec.args)).toBe(vec.canonical_args);
+      expect(vec.action_hash).toMatch(/^sha256:[0-9a-f]{64}$/);
+
+      const actual = await computeActionHash(vec.tool_name, vec.args);
+      expect(actual).toBe(vec.action_hash);
+      expect(await verifyActionHash(vec.tool_name, vec.args, vec.action_hash)).toBe(true);
+
+      const reference = referencePersonalAgentHashToolInvocation(vec.tool_name, vec.args);
+      expect(actual).toBe(reference);
     });
   }
 
-  test("matches fixed known SHA-256 vector and detects tampering", async () => {
-    // Fixed precomputed vector: SHA-256("mail_send\0{\"body\":\"hi\",\"to\":[\"pat@example.com\"]}")
-    const expected = referencePersonalAgentHashToolInvocation("mail_send", {
-      to: ["pat@example.com"],
-      body: "hi",
+  for (const vec of actionHashVectors.tamper_vectors) {
+    test(`detects tampering: ${vec.name}`, async () => {
+      expect(await verifyActionHash(vec.tool_name, vec.args, vec.expected_action_hash)).toBe(false);
     });
-    expect(expected).toMatch(/^sha256:[0-9a-f]{64}$/);
-
-    // Different key insertion order produces identical hash
-    const hashReordered = await computeActionHash("mail_send", {
-      body: "hi",
-      to: ["pat@example.com"],
-    });
-    expect(hashReordered).toBe(expected);
-
-    // Tampering with args or tool name fails verification
-    expect(
-      await verifyActionHash("mail_send", { to: ["mallory@example.com"], body: "hi" }, expected),
-    ).toBe(false);
-    expect(
-      await verifyActionHash("mail_draft", { to: ["pat@example.com"], body: "hi" }, expected),
-    ).toBe(false);
-  });
+  }
 });

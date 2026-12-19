@@ -1,0 +1,39 @@
+{
+  "epoch": "ep_wait_errors_main",
+  "last_seq": 1,
+  "session": {
+    "id": "main",
+    "title": "Personal Assistant",
+    "status": "idle",
+    "default": true,
+    "durable": true,
+    "unread_count": 0,
+    "pending_approvals": 0,
+    "open_questions": 0,
+    "updated_at": "2026-12-14T15:00:01.000Z",
+    "epoch": "ep_wait_errors_main",
+    "last_seq": 1,
+    "read_seq": 1
+  },
+  "events": [
+    {
+      "event": "message.created",
+      "data": {
+        "seq": 1,
+        "ts": "2026-12-14T15:00:01.000Z",
+        "message_id": "msg_we_01",
+        "role": "assistant",
+        "origin": "proactive",
+        "parts": [
+          {
+            "type": "text",
+            "text": "Wait and error scenario ready. Send `wait-rate-limit`, `wait-quota-reset`, or `wait-retry-backoff` to simulate provider waits."
+          }
+        ]
+      }
+    }
+  ],
+  "pending_approvals": [],
+  "open_questions": [],
+  "active_runs": []
+}

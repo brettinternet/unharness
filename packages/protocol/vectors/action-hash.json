@@ -1,0 +1,115 @@
+{
+  "description": "USP content-bound approval hash vectors: \"sha256:\" + hex(SHA-256(UTF8(tool_name) || 0x00 || UTF8(JCS(args)))).",
+  "vectors": [
+    {
+      "name": "empty args object",
+      "tool_name": "calendar_delete",
+      "args": {},
+      "canonical_args": "{}",
+      "action_hash": "sha256:47037c6db69a5fa6e4f2c28e67078fc4d27ae8df6507dbceddcf595534187ab6"
+    },
+    {
+      "name": "email send with unsorted keys and nested arrays",
+      "tool_name": "mail_send",
+      "args": {
+        "subject": "Thursday",
+        "body": "See you at 3pm.\nBest,\nAlex",
+        "to": [
+          "pat@example.com"
+        ],
+        "cc": [],
+        "urgent": false
+      },
+      "canonical_args": "{\"body\":\"See you at 3pm.\\nBest,\\nAlex\",\"cc\":[],\"subject\":\"Thursday\",\"to\":[\"pat@example.com\"],\"urgent\":false}",
+      "action_hash": "sha256:3e9ab75e5e64afe7c14abfe8c2a387e3006c4c09e6b0ae3766aa457793a88ead"
+    },
+    {
+      "name": "Unicode text and nested objects",
+      "tool_name": "notes_write",
+      "args": {
+        "path": "inbox/café.md",
+        "metadata": {
+          "tags": [
+            "work",
+            "draft"
+          ],
+          "priority": 2,
+          "archived": null
+        },
+        "content": "Line 1 — ☃"
+      },
+      "canonical_args": "{\"content\":\"Line 1 — ☃\",\"metadata\":{\"archived\":null,\"priority\":2,\"tags\":[\"work\",\"draft\"]},\"path\":\"inbox/café.md\"}",
+      "action_hash": "sha256:ea13d4d8c1d574cdc5bfd335b8d121d015074c2cd3966145ffe9de6d83fd0ca1"
+    },
+    {
+      "name": "numbers and booleans",
+      "tool_name": "schedule_update",
+      "args": {
+        "enabled": true,
+        "interval_sec": 300,
+        "jitter": 0.25,
+        "offset": 0
+      },
+      "canonical_args": "{\"enabled\":true,\"interval_sec\":300,\"jitter\":0.25,\"offset\":0}",
+      "action_hash": "sha256:b4cc7514c11db314f7a13592cb2d83d11136836b7bdcfd0f7e791fbb0fcefd3a"
+    },
+    {
+      "name": "fixed mail_send vector",
+      "tool_name": "mail_send",
+      "args": {
+        "to": [
+          "pat@example.com"
+        ],
+        "body": "hi"
+      },
+      "canonical_args": "{\"body\":\"hi\",\"to\":[\"pat@example.com\"]}",
+      "action_hash": "sha256:39067be37bc02482e3660cc7857ab1cea8a2b4e84a2516622776e152d77ed3cc"
+    },
+    {
+      "name": "fixed mail_send vector with reordered keys",
+      "tool_name": "mail_send",
+      "args": {
+        "body": "hi",
+        "to": [
+          "pat@example.com"
+        ]
+      },
+      "canonical_args": "{\"body\":\"hi\",\"to\":[\"pat@example.com\"]}",
+      "action_hash": "sha256:39067be37bc02482e3660cc7857ab1cea8a2b4e84a2516622776e152d77ed3cc"
+    },
+    {
+      "name": "UTF-16 surrogate vs PUA key order in args",
+      "tool_name": "policy_check",
+      "args": {
+        "": "private-use",
+        "😀": "emoji-surrogate"
+      },
+      "canonical_args": "{\"😀\":\"emoji-surrogate\",\"\":\"private-use\"}",
+      "action_hash": "sha256:4bf175662a974bfb7a5f9fb1f95fa9d57440b8bee80413056e4450e182004b39"
+    }
+  ],
+  "tamper_vectors": [
+    {
+      "name": "tampered args value",
+      "tool_name": "mail_send",
+      "args": {
+        "to": [
+          "mallory@example.com"
+        ],
+        "body": "hi"
+      },
+      "expected_action_hash": "sha256:39067be37bc02482e3660cc7857ab1cea8a2b4e84a2516622776e152d77ed3cc"
+    },
+    {
+      "name": "tampered tool name",
+      "tool_name": "mail_draft",
+      "args": {
+        "to": [
+          "pat@example.com"
+        ],
+        "body": "hi"
+      },
+      "expected_action_hash": "sha256:39067be37bc02482e3660cc7857ab1cea8a2b4e84a2516622776e152d77ed3cc"
+    }
+  ]
+}

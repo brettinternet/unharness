@@ -1,0 +1,276 @@
+{
+  "epoch": "ep_offline_resume",
+  "last_seq": 19,
+  "session": {
+    "id": "main",
+    "title": "Offline Resume",
+    "status": "working",
+    "default": true,
+    "unread_count": 2,
+    "pending_approvals": 0,
+    "open_questions": 0,
+    "updated_at": "2026-12-14T15:00:19.000Z",
+    "epoch": "ep_offline_resume",
+    "last_seq": 19,
+    "read_seq": 10
+  },
+  "events": [
+    {
+      "event": "message.created",
+      "data": {
+        "seq": 1,
+        "ts": "2026-12-14T15:00:01.000Z",
+        "message_id": "msg_or_u_01",
+        "role": "user",
+        "origin": "user",
+        "disposition": "started",
+        "parts": [
+          {
+            "type": "text",
+            "text": "Offline checkpoint prompt #1"
+          }
+        ]
+      }
+    },
+    {
+      "event": "run.started",
+      "data": {
+        "seq": 2,
+        "ts": "2026-12-14T15:00:02.000Z",
+        "run_id": "run_or_01",
+        "trigger": "user",
+        "model": "reference-sim-v0"
+      }
+    },
+    {
+      "event": "message.created",
+      "data": {
+        "seq": 3,
+        "ts": "2026-12-14T15:00:03.000Z",
+        "message_id": "msg_or_a_01",
+        "role": "assistant",
+        "origin": "user",
+        "parts": [
+          {
+            "type": "text",
+            "text": "Checkpoint #1 recorded cleanly."
+          }
+        ]
+      }
+    },
+    {
+      "event": "run.finished",
+      "data": {
+        "seq": 4,
+        "ts": "2026-12-14T15:00:04.000Z",
+        "run_id": "run_or_01",
+        "status": "completed"
+      }
+    },
+    {
+      "event": "message.created",
+      "data": {
+        "seq": 5,
+        "ts": "2026-12-14T15:00:05.000Z",
+        "message_id": "msg_or_u_02",
+        "role": "user",
+        "origin": "user",
+        "disposition": "started",
+        "parts": [
+          {
+            "type": "text",
+            "text": "Offline checkpoint prompt #2"
+          }
+        ]
+      }
+    },
+    {
+      "event": "run.started",
+      "data": {
+        "seq": 6,
+        "ts": "2026-12-14T15:00:06.000Z",
+        "run_id": "run_or_02",
+        "trigger": "user",
+        "model": "reference-sim-v0"
+      }
+    },
+    {
+      "event": "message.created",
+      "data": {
+        "seq": 7,
+        "ts": "2026-12-14T15:00:07.000Z",
+        "message_id": "msg_or_a_02",
+        "role": "assistant",
+        "origin": "user",
+        "parts": [
+          {
+            "type": "text",
+            "text": "Checkpoint #2 recorded cleanly."
+          }
+        ]
+      }
+    },
+    {
+      "event": "run.finished",
+      "data": {
+        "seq": 8,
+        "ts": "2026-12-14T15:00:08.000Z",
+        "run_id": "run_or_02",
+        "status": "completed"
+      }
+    },
+    {
+      "event": "message.created",
+      "data": {
+        "seq": 9,
+        "ts": "2026-12-14T15:00:09.000Z",
+        "message_id": "msg_or_u_03",
+        "role": "user",
+        "origin": "user",
+        "disposition": "started",
+        "parts": [
+          {
+            "type": "text",
+            "text": "Offline checkpoint prompt #3"
+          }
+        ]
+      }
+    },
+    {
+      "event": "run.started",
+      "data": {
+        "seq": 10,
+        "ts": "2026-12-14T15:00:10.000Z",
+        "run_id": "run_or_03",
+        "trigger": "user",
+        "model": "reference-sim-v0"
+      }
+    },
+    {
+      "event": "message.created",
+      "data": {
+        "seq": 11,
+        "ts": "2026-12-14T15:00:11.000Z",
+        "message_id": "msg_or_a_03",
+        "role": "assistant",
+        "origin": "user",
+        "parts": [
+          {
+            "type": "text",
+            "text": "Checkpoint #3 recorded cleanly."
+          }
+        ]
+      }
+    },
+    {
+      "event": "run.finished",
+      "data": {
+        "seq": 12,
+        "ts": "2026-12-14T15:00:12.000Z",
+        "run_id": "run_or_03",
+        "status": "completed"
+      }
+    },
+    {
+      "event": "message.created",
+      "data": {
+        "seq": 13,
+        "ts": "2026-12-14T15:00:13.000Z",
+        "message_id": "msg_or_u_04",
+        "role": "user",
+        "origin": "user",
+        "disposition": "started",
+        "parts": [
+          {
+            "type": "text",
+            "text": "Offline checkpoint prompt #4"
+          }
+        ]
+      }
+    },
+    {
+      "event": "run.started",
+      "data": {
+        "seq": 14,
+        "ts": "2026-12-14T15:00:14.000Z",
+        "run_id": "run_or_04",
+        "trigger": "user",
+        "model": "reference-sim-v0"
+      }
+    },
+    {
+      "event": "message.created",
+      "data": {
+        "seq": 15,
+        "ts": "2026-12-14T15:00:15.000Z",
+        "message_id": "msg_or_a_04",
+        "role": "assistant",
+        "origin": "user",
+        "parts": [
+          {
+            "type": "text",
+            "text": "Checkpoint #4 recorded cleanly."
+          }
+        ]
+      }
+    },
+    {
+      "event": "run.finished",
+      "data": {
+        "seq": 16,
+        "ts": "2026-12-14T15:00:16.000Z",
+        "run_id": "run_or_04",
+        "status": "completed"
+      }
+    },
+    {
+      "event": "message.created",
+      "data": {
+        "seq": 17,
+        "ts": "2026-12-14T15:00:17.000Z",
+        "message_id": "msg_or_u_05",
+        "role": "user",
+        "origin": "user",
+        "disposition": "started",
+        "parts": [
+          {
+            "type": "text",
+            "text": "Continue syncing while my phone is offline."
+          }
+        ]
+      }
+    },
+    {
+      "event": "run.started",
+      "data": {
+        "seq": 18,
+        "ts": "2026-12-14T15:00:18.000Z",
+        "run_id": "run_or_05",
+        "trigger": "user",
+        "model": "reference-sim-v0"
+      }
+    },
+    {
+      "event": "tool.started",
+      "data": {
+        "seq": 19,
+        "ts": "2026-12-14T15:00:19.000Z",
+        "tool_call_id": "tool_or_05",
+        "name": "sync_notes",
+        "label": "Sync offline notes",
+        "args_preview": "{\"since_seq\":10}",
+        "run_id": "run_or_05"
+      }
+    }
+  ],
+  "pending_approvals": [],
+  "open_questions": [],
+  "active_runs": [
+    {
+      "run_id": "run_or_05",
+      "trigger": "user",
+      "model": "reference-sim-v0",
+      "started_at": "2026-12-14T15:00:18.000Z"
+    }
+  ]
+}

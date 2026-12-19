@@ -1,0 +1,157 @@
+{
+  "epoch": "ep_ma_main",
+  "last_seq": 1,
+  "session": {
+    "id": "main",
+    "title": "Pi · unharness",
+    "status": "idle",
+    "default": true,
+    "agent": {
+      "id": "pi",
+      "label": "Pi"
+    },
+    "context": [
+      {
+        "kind": "repo",
+        "value": "acme/unharness"
+      },
+      {
+        "kind": "branch",
+        "value": "main"
+      },
+      {
+        "kind": "host",
+        "value": "workstation.example.test"
+      }
+    ],
+    "capabilities": {
+      "default_busy_mode": "steer",
+      "steer": true,
+      "follow_up": true,
+      "stop": true,
+      "approvals": true,
+      "questions": true,
+      "session_options": true,
+      "plans": true
+    },
+    "commands": [
+      {
+        "name": "status",
+        "description": "Show Pi session status"
+      },
+      {
+        "name": "new",
+        "description": "Start a fresh Pi context",
+        "args_hint": "[handoff note]"
+      },
+      {
+        "name": "diff",
+        "description": "Summarize current git diff"
+      }
+    ],
+    "unread_count": 0,
+    "pending_approvals": 0,
+    "open_questions": 0,
+    "updated_at": "2026-12-14T15:00:01.000Z",
+    "epoch": "ep_ma_main",
+    "last_seq": 1,
+    "read_seq": 1
+  },
+  "events": [
+    {
+      "event": "message.created",
+      "data": {
+        "seq": 1,
+        "ts": "2026-12-14T15:00:01.000Z",
+        "message_id": "msg_ma_main_01",
+        "role": "assistant",
+        "origin": "proactive",
+        "parts": [
+          {
+            "type": "text",
+            "text": "Pi session ready in acme/unharness (main). Mid-run steering and `/diff` are enabled."
+          }
+        ]
+      }
+    }
+  ],
+  "pending_approvals": [],
+  "open_questions": [],
+  "active_runs": [],
+  "options": [
+    {
+      "id": "model",
+      "label": "Model",
+      "type": "select",
+      "category": "model",
+      "value": "sonnet",
+      "choices": [
+        {
+          "value": "sonnet",
+          "label": "Sonnet 4"
+        },
+        {
+          "value": "opus",
+          "label": "Opus 4"
+        },
+        {
+          "value": "haiku",
+          "label": "Haiku 4"
+        }
+      ],
+      "mutable_during_run": true
+    },
+    {
+      "id": "effort",
+      "label": "Effort",
+      "type": "select",
+      "category": "effort",
+      "value": "medium",
+      "choices": [
+        {
+          "value": "low",
+          "label": "Low"
+        },
+        {
+          "value": "medium",
+          "label": "Medium"
+        },
+        {
+          "value": "high",
+          "label": "High"
+        }
+      ],
+      "mutable_during_run": true
+    },
+    {
+      "id": "mode",
+      "label": "Mode",
+      "type": "select",
+      "category": "mode",
+      "value": "code",
+      "choices": [
+        {
+          "value": "code",
+          "label": "Code"
+        },
+        {
+          "value": "plan",
+          "label": "Plan"
+        },
+        {
+          "value": "ask",
+          "label": "Ask"
+        }
+      ],
+      "mutable_during_run": false
+    },
+    {
+      "id": "fast",
+      "label": "Fast mode",
+      "type": "boolean",
+      "category": "speed",
+      "value": false,
+      "mutable_during_run": true
+    }
+  ]
+}

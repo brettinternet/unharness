@@ -1,0 +1,132 @@
+{
+  "epoch": "ep_fast_stream",
+  "last_seq": 7,
+  "session": {
+    "id": "main",
+    "title": "Fast Stream Benchmark",
+    "status": "idle",
+    "default": true,
+    "unread_count": 0,
+    "pending_approvals": 0,
+    "open_questions": 0,
+    "updated_at": "2026-12-14T15:00:07.000Z",
+    "epoch": "ep_fast_stream",
+    "last_seq": 7,
+    "read_seq": 7
+  },
+  "events": [
+    {
+      "event": "message.created",
+      "data": {
+        "seq": 1,
+        "ts": "2026-12-14T15:00:01.000Z",
+        "message_id": "msg_fs_01",
+        "role": "user",
+        "origin": "user",
+        "disposition": "started",
+        "parts": [
+          {
+            "type": "text",
+            "text": "Stream a detailed performance report at 100 tokens/s."
+          }
+        ]
+      }
+    },
+    {
+      "event": "run.started",
+      "data": {
+        "seq": 2,
+        "ts": "2026-12-14T15:00:02.000Z",
+        "run_id": "run_fs_01",
+        "trigger": "user",
+        "model": "reference-fast-v0"
+      }
+    },
+    {
+      "event": "tool.started",
+      "data": {
+        "seq": 3,
+        "ts": "2026-12-14T15:00:03.000Z",
+        "tool_call_id": "tool_fs_01",
+        "name": "metrics_collect",
+        "label": "Collect streaming metrics",
+        "args_preview": "{\"target\":\"fast-stream\",\"rate_tps\":100}",
+        "run_id": "run_fs_01"
+      }
+    },
+    {
+      "event": "artifact.created",
+      "data": {
+        "artifact_id": "art_fs_01",
+        "run_id": "run_fs_01",
+        "kind": "markdown",
+        "title": "Fast Stream Trace Notes",
+        "mime_type": "text/markdown; charset=utf-8",
+        "byte_size": 251,
+        "inline_preview": "# Fast Stream Trace Notes\n\n- Target cadence: 100 tokens/s (10 ms per token)\n- Frame budget: no main-thread task > 50 ms at 4x CPU throttle\n- Live deltas are never persisted in the durable event log\n\n```ts\nexport const TARGET_TOKENS_PER_SEC = 100;\n```\n",
+        "seq": 4,
+        "ts": "2026-12-14T15:00:04.000Z"
+      }
+    },
+    {
+      "event": "tool.completed",
+      "data": {
+        "seq": 5,
+        "ts": "2026-12-14T15:00:05.000Z",
+        "tool_call_id": "tool_fs_01",
+        "status": "ok",
+        "summary": "Collected streaming benchmark profile",
+        "run_id": "run_fs_01",
+        "artifact_id": "art_fs_01"
+      }
+    },
+    {
+      "event": "message.created",
+      "data": {
+        "seq": 6,
+        "ts": "2026-12-14T15:00:06.000Z",
+        "message_id": "msg_fs_02",
+        "role": "assistant",
+        "origin": "user",
+        "parts": [
+          {
+            "type": "thinking",
+            "text": "Assembling deterministic benchmark summary."
+          },
+          {
+            "type": "text",
+            "text": "Baseline trace ready. Send any message containing `fast-stream` to trigger a live 100 tokens/s stream."
+          },
+          {
+            "type": "artifact",
+            "artifact_id": "art_fs_01"
+          }
+        ]
+      }
+    },
+    {
+      "event": "run.finished",
+      "data": {
+        "seq": 7,
+        "ts": "2026-12-14T15:00:07.000Z",
+        "run_id": "run_fs_01",
+        "status": "completed",
+        "usage": {
+          "input_tokens": 42,
+          "output_tokens": 120,
+          "cache_read_tokens": 24,
+          "cache_write_tokens": 8,
+          "cost_usd": 0.0014,
+          "duration_ms": 1450,
+          "model_id": "reference-fast-v0",
+          "thinking_level": "medium",
+          "tool_calls_count": 1,
+          "budget_remaining_usd": 4.9986
+        }
+      }
+    }
+  ],
+  "pending_approvals": [],
+  "open_questions": [],
+  "active_runs": []
+}
