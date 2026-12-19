@@ -4,10 +4,10 @@ title: Extend declarative card artifacts into interactive revision-bound surface
 status: draft
 priority: low
 labels: [protocol, pwa, security, ux]
-related: [UNH-53, UNH-54]
+related: [UNH-53, UNH-54, UNH-90, UNH-94]
 rank: w
 created: 2026-12-16T22:34:44Z
-updated: 2026-12-17T19:47:48Z
+updated: 2026-12-19T19:01:20Z
 ---
 
 Tier 2 extensibility step sitting between read-only application/vnd.unharness.card+json artifacts (UNH-54) and a dedicated sandbox origin for interactive HTML/MCP Apps widgets (UNH-53). Lets backends render safe interactive checklists, forms, and live status cards in the thread with zero untrusted client code:
