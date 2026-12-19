@@ -21,6 +21,7 @@ import {
   DevicePresenceRequestSchema,
   type DurableEventType,
   generateUuidV7,
+  type HandoffArtifact,
   HistoryQuerySchema,
   type InfoResponse,
   isAcceptedAttachmentType,
@@ -338,6 +339,54 @@ async function readBoundedJsonBody(
   }
 }
 
+function formatReferenceHandoffSeed(handoff: HandoffArtifact, initialMessage?: string): string {
+  const lines: string[] = [
+    `# Handoff: ${handoff.title}`,
+    "",
+    `- Source: ${handoff.source_backend_id} / ${handoff.source_session_id}`,
+  ];
+  if (handoff.git) {
+    const gitParts: string[] = [];
+    if (handoff.git.repo) gitParts.push(handoff.git.repo);
+    if (handoff.git.branch) gitParts.push(`@${handoff.git.branch}`);
+    if (handoff.git.base_sha) gitParts.push(`(${handoff.git.base_sha})`);
+    if (gitParts.length > 0) {
+      lines.push(`- Git: ${gitParts.join(" ")}`);
+    }
+  }
+  lines.push("", "## Goal", handoff.goal);
+  if (handoff.summary.trim().length > 0) {
+    lines.push("", "## Summary", handoff.summary);
+  }
+  if (handoff.constraints.length > 0) {
+    lines.push("", "## Constraints", ...handoff.constraints.map((c) => `- ${c}`));
+  }
+  if (handoff.files.length > 0) {
+    lines.push(
+      "",
+      "## Files",
+      ...handoff.files.map((f) => (f.note ? `- \`${f.path}\` — ${f.note}` : `- \`${f.path}\``)),
+    );
+  }
+  if (handoff.anchors.length > 0) {
+    lines.push(
+      "",
+      "## Anchors",
+      ...handoff.anchors.map((a) =>
+        a.preview ? `- #${String(a.entry_id)}: ${a.preview}` : `- #${String(a.entry_id)}`,
+      ),
+    );
+  }
+  if (handoff.open_questions.length > 0) {
+    lines.push("", "## Open Questions", ...handoff.open_questions.map((q) => `- ${q}`));
+  }
+  const extra = initialMessage?.trim() ?? "";
+  if (extra.length > 0) {
+    lines.push("", "## Initial Message", extra);
+  }
+  return lines.join("\n");
+}
+
 function stripDurableFields(data: Record<string, unknown>): Record<string, unknown> {
   const { seq: _seq, ts: _ts, ...rest } = data;
   return rest;
@@ -384,7 +433,9 @@ export async function startReferenceServer(
       ? options.capabilities.create_session
       : options.scenario === "multi-agent"
         ? MULTI_AGENT_CREATE_CAPABILITY
-        : true;
+        : options.scenario === "handoff"
+          ? { allow_title: true, allow_initial_message: true, handoff: true }
+          : true;
   const renameSessionCap = options.capabilities?.rename_session ?? true;
   const archiveSessionCap = options.capabilities?.archive_session ?? true;
   const deleteSessionCap = options.capabilities?.delete_session ?? true;
@@ -1048,6 +1099,12 @@ export async function startReferenceServer(
           detail: "This backend does not accept initial_message on session creation",
         });
       }
+      if (req.handoff !== undefined && capObj?.handoff !== true) {
+        return problemResponse(400, "invalid_request", {
+          title: "Handoff Not Supported",
+          detail: "This backend does not accept handoff payloads on session creation",
+        });
+      }
 
       if (req.options !== undefined) {
         const declaredOptions = capObj?.options ?? [];
@@ -1089,8 +1146,9 @@ export async function startReferenceServer(
         req,
         async () => {
           const sessionId = `sess_${randomBase64Url(9)}`;
-          const defaultTitle =
-            selectedAgent && selectedContextLabel
+          const defaultTitle = req.handoff
+            ? req.handoff.title
+            : selectedAgent && selectedContextLabel
               ? `${selectedAgent.label} · ${selectedContextLabel}`
               : selectedAgent
                 ? selectedAgent.label
@@ -1144,7 +1202,16 @@ export async function startReferenceServer(
             updated_at: summary.updated_at,
           });
 
-          if (trimmedInitialMessage.length > 0) {
+          if (req.handoff !== undefined) {
+            await simulator.handleSendMessage(
+              log,
+              {
+                idempotency_key: generateUuidV7(),
+                text: formatReferenceHandoffSeed(req.handoff, trimmedInitialMessage),
+              },
+              auth.device.device_id,
+            );
+          } else if (trimmedInitialMessage.length > 0) {
             await simulator.handleSendMessage(
               log,
               {

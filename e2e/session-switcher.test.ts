@@ -316,6 +316,7 @@ describe("E2E: multi-session switcher, pins, Cmd+K, mobile drawer, and single ba
         await page.waitForFunction(
           () => document.querySelector("header h1")?.textContent?.trim() === "Homelab Ops",
         );
+        await sidebar.waitFor({ state: "visible", timeout: 5000 });
         expect(await rowIds()).toEqual(pinnedOrder);
 
         // 6. Inside-sidebar button collapses the sidebar; header button re-opens it.

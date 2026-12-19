@@ -1,5 +1,6 @@
 import * as z from "zod/mini";
 import { NonEmptyStringSchema, NonNegativeIntSchema } from "./common";
+import { HANDOFF_ARTIFACT_MIME_TYPE } from "./handoff";
 
 export const MAX_INLINE_PREVIEW_BYTES = 4096;
 
@@ -13,6 +14,7 @@ export const ArtifactKindSchema = z.enum([
   "text",
   "draft",
   "card",
+  "handoff",
 ]);
 export type ArtifactKind = z.infer<typeof ArtifactKindSchema>;
 
@@ -70,6 +72,7 @@ export function attachmentMimeToArtifactKind(mimeType: string): ArtifactKind {
   if (normalized === "text/markdown" || normalized === "text/x-markdown") return "markdown";
   if (normalized === "text/html" || normalized === "application/xhtml+xml") return "html";
   if (normalized === "text/x-diff" || normalized === "text/x-patch") return "diff";
+  if (normalized === HANDOFF_ARTIFACT_MIME_TYPE) return "handoff";
   if (normalized === "application/json" || normalized.endsWith("+json")) return "json";
   return "text";
 }
@@ -104,3 +107,4 @@ export function isAcceptedAttachmentType(
 }
 
 export * from "./card";
+export * from "./handoff";

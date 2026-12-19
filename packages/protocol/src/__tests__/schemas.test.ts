@@ -13,6 +13,8 @@ import {
   DeclarativePushMessageSchema,
   ErrorCodeSchema,
   formatEventId,
+  HANDOFF_ARTIFACT_MIME_TYPE,
+  HandoffArtifactSchema,
   HistoryResponseSchema,
   InfoResponseSchema,
   isAcceptedAttachmentType,
@@ -29,6 +31,7 @@ import {
   parseBackendStreamEvent,
   parseCardArtifact,
   parseEventId,
+  parseHandoffArtifact,
   parseSafeCardUrl,
   parseSessionStreamEvent,
   ResolveApprovalsRequestSchema,
@@ -1380,5 +1383,75 @@ describe("Live Voice additive usp/1 contract schemas", () => {
         })),
       }).success,
     ).toBe(false);
+  });
+});
+
+describe("portable handoff artifact and create_session.handoff (UNH-96)", () => {
+  const VALID_HANDOFF = {
+    version: 1 as const,
+    source_backend_id: "personal-agent",
+    source_session_id: "sess_019",
+    title: "Refactor relay config loader",
+    goal: "Split the config loader into per-module schemas",
+    summary: "Agreed on schema_version: 2 with fail-closed validation.",
+    constraints: ["No legacy v1 runtime fallback", "Preserve secret prefixes"],
+    files: [{ path: "src/config.ts", note: "Current monolithic schema" }],
+    anchors: [
+      { entry_id: 42, preview: "Decision on the config layout" },
+      { entry_id: "msg_01", preview: "Follow-up confirmation" },
+    ],
+    git: { repo: "acme/watch", branch: "main", base_sha: "0a1b2c3" },
+    open_questions: ["Should dev mode warn or fail closed?"],
+  };
+
+  test("validates kind: 'handoff' metadata, MIME mapping, payload parser, and create_session capability + request", () => {
+    expect(attachmentMimeToArtifactKind(HANDOFF_ARTIFACT_MIME_TYPE)).toBe("handoff");
+
+    const meta = ArtifactMetadataSchema.parse({
+      artifact_id: "art_handoff_01",
+      kind: "handoff",
+      title: VALID_HANDOFF.title,
+      mime_type: HANDOFF_ARTIFACT_MIME_TYPE,
+      byte_size: 420,
+    });
+    expect(meta.kind).toBe("handoff");
+
+    const parsed = parseHandoffArtifact(JSON.stringify(VALID_HANDOFF));
+    expect(parsed.ok).toBe(true);
+    if (parsed.ok) {
+      expect(parsed.handoff.title).toBe(VALID_HANDOFF.title);
+      expect(parsed.handoff.git?.repo).toBe("acme/watch");
+    }
+
+    // Rejects invalid version or missing required fields
+    expect(HandoffArtifactSchema.safeParse({ ...VALID_HANDOFF, version: 2 }).success).toBe(false);
+    expect(HandoffArtifactSchema.safeParse({ ...VALID_HANDOFF, goal: "" }).success).toBe(false);
+    expect(parseHandoffArtifact("{not-json").ok).toBe(false);
+
+    // Capability-gated create_session.handoff in GET /info and POST /sessions
+    const info = InfoResponseSchema.parse({
+      protocol: USP_PROTOCOL_VERSION,
+      backend_id: "dev-bridge",
+      display_name: "Dev Bridge",
+      scopes: ["read", "send"],
+      capabilities: {
+        create_session: {
+          agents: [{ id: "pi", label: "Pi" }],
+          allow_title: true,
+          handoff: true,
+        },
+      },
+    });
+    expect(
+      typeof info.capabilities.create_session === "object" &&
+        info.capabilities.create_session.handoff === true,
+    ).toBe(true);
+
+    const createReq = CreateSessionRequestSchema.parse({
+      idempotency_key: VALID_UUID_V7,
+      agent_id: "pi",
+      handoff: VALID_HANDOFF,
+    });
+    expect(createReq.handoff?.title).toBe("Refactor relay config loader");
   });
 });

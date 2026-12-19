@@ -233,9 +233,14 @@ briefing`) so unsolicited content is never mistaken for a reply. Messages that a
   absent/truncated) and open in `ArtifactViewer` with a **Card / Raw JSON** toggle, falling back
   cleanly to `JsonArtifactView` on invalid payloads; card actions prefill the composer for review
   (`send_message`), open only session-referenced artifacts (`open_artifact`), or link to validated
-  `http:`/`https:` URLs with visible destination hosts (`open_url`). `html` artifacts never
-  auto-render inline and remain tap-to-open chips into a scriptless opaque-origin sandboxed iframe.
-  Nothing ever auto-opens a drawer or modal on session reopen.
+  `http:`/`https:` URLs with visible destination hosts (`open_url`). Portable `handoff` artifacts
+  (`application/vnd.unharness.handoff+json`) render a lazy-loaded handoff card displaying the full
+  payload (`title`, `goal`, `summary`, `git`, `constraints`, `files`, `anchors`, and
+  `open_questions`) with a **Continue in…** action listing paired backends and adapters that
+  advertise `capabilities.create_session.handoff: true`, creating and navigating to the seeded
+  session in one tap. `html` artifacts never auto-render inline and remain tap-to-open chips into a
+  scriptless opaque-origin sandboxed iframe. Nothing ever auto-opens a drawer or modal on session
+  reopen.
 - **Draft cards:** Outbound drafts (messages, emails, PR replies) render as cards with a single
   **Preview / Edit** toggle in the card header: Preview renders Markdown, fenced code, math, and
   Mermaid diagrams live via `<MarkdownContent>` (while preserving plain line breaks for simple

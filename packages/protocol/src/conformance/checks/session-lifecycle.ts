@@ -108,6 +108,33 @@ export async function runSessionLifecycleChecks(ctx: ConformanceContext): Promis
           "POST /sessions disallowed initial_message",
         );
       }
+      if (capObj?.handoff !== true) {
+        const invalidHandoffRes = await fetch(ctx.apiUrl("/sessions"), {
+          method: "POST",
+          headers: ctx.bearerHeaders({ "Content-Type": "application/json" }),
+          body: JSON.stringify({
+            idempotency_key: generateUuidV7(),
+            handoff: {
+              version: 1,
+              source_backend_id: "conformance-source",
+              source_session_id: "sess_source",
+              title: "Disallowed Handoff",
+              goal: "Verify capability gating",
+              summary: "Should fail when create_session.handoff is not true",
+              constraints: [],
+              files: [],
+              anchors: [],
+              open_questions: [],
+            },
+          }),
+        });
+        await assertProblem(
+          invalidHandoffRes,
+          400,
+          "invalid_request",
+          "POST /sessions disallowed handoff",
+        );
+      }
 
       // Open backend stream to verify live session.updated broadcast
       const backendStream = await openCollectedStream(

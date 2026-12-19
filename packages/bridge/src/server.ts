@@ -72,6 +72,7 @@ import {
   validateBridgeConfig,
 } from "./config";
 import { ExecAdapter } from "./exec/adapter";
+import { formatHandoffSeedPrompt } from "./handoff";
 import { PiRpcAdapter } from "./pi/adapter";
 import { BridgeStore, type StoredBridgeSession } from "./store";
 import { postAttentionWebhook } from "./webhook";
@@ -1421,6 +1422,7 @@ export async function startBridgeServer(
               })),
               allow_title: true,
               allow_initial_message: true,
+              handoff: true,
             },
             rename_session: true,
             archive_session: true,
@@ -1615,7 +1617,10 @@ export async function startBridgeServer(
               throw new Error(`Adapter "${selectedAgentCfg.id}" not registered`);
             }
             const sessionId = `sess_${randomBase64Url(10)}`;
-            const defaultTitle = `${selectedAgentCfg.label} · ${selectedRoot.label}`;
+            const defaultTitle =
+              reqData.handoff !== undefined
+                ? reqData.handoff.title
+                : `${selectedAgentCfg.label} · ${selectedRoot.label}`;
             const customTitleInput = reqData.title?.trim() ?? "";
             const hasCustomTitle = customTitleInput.length > 0;
             const title = hasCustomTitle ? customTitleInput : defaultTitle;
@@ -1668,10 +1673,13 @@ export async function startBridgeServer(
 
             let initialMessageId: string | undefined;
             let initialRunId: string | undefined;
-            if (
-              reqData.initial_message !== undefined &&
-              reqData.initial_message.trim().length > 0
-            ) {
+            const seedPrompt =
+              reqData.handoff !== undefined
+                ? formatHandoffSeedPrompt(reqData.handoff, reqData.initial_message)
+                : reqData.initial_message !== undefined && reqData.initial_message.trim().length > 0
+                  ? reqData.initial_message
+                  : null;
+            if (seedPrompt !== null) {
               initialMessageId = `msg_${randomBase64Url(10)}`;
               initialRunId = `run_${randomBase64Url(10)}`;
               appendDurable(sessionId, "message.created", {
@@ -1681,14 +1689,14 @@ export async function startBridgeServer(
                 origin: "user",
                 idempotency_key: reqData.idempotency_key,
                 disposition: "started",
-                parts: [{ type: "text", text: reqData.initial_message }],
+                parts: [{ type: "text", text: seedPrompt }],
               });
-              liveEntry.runPrompts.set(initialRunId, reqData.initial_message);
+              liveEntry.runPrompts.set(initialRunId, seedPrompt);
               await adapterSession.prompt({
                 runId: initialRunId,
                 messageId: initialMessageId,
                 idempotencyKey: reqData.idempotency_key,
-                text: reqData.initial_message,
+                text: seedPrompt,
               });
             }
 

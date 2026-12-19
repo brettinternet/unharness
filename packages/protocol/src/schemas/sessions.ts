@@ -8,6 +8,7 @@ import {
   PositiveIntSchema,
   TimestampSchema,
 } from "./common";
+import { HandoffArtifactSchema } from "./handoff";
 import { CommandInfoSchema } from "./info";
 import { QuestionRequestSchema } from "./questions";
 import {
@@ -58,6 +59,7 @@ export const CreateSessionRequestSchema = z.looseObject({
   agent_id: z.optional(NonEmptyStringSchema),
   context_id: z.optional(NonEmptyStringSchema),
   initial_message: z.optional(z.string()),
+  handoff: z.optional(HandoffArtifactSchema),
   options: z.optional(z.record(NonEmptyStringSchema, SessionOptionValueSchema)),
 });
 export type CreateSessionRequest = z.infer<typeof CreateSessionRequestSchema>;

@@ -71,6 +71,7 @@ const KIND_LABELS: Record<ArtifactRef["kind"], string> = {
   text: "Text",
   draft: "Draft",
   card: "Card",
+  handoff: "Handoff",
 };
 
 export type ArtifactIndexTab = "artifacts" | "links";

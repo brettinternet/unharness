@@ -62,6 +62,7 @@ export {
   ExecAdapter,
   type ExecAdapterOptions,
 } from "./exec/adapter";
+export { formatHandoffSeedPrompt } from "./handoff";
 export {
   encodePiSessionDirName,
   PI_RPC_CAPABILITIES,

@@ -16,6 +16,10 @@ const LazyInlineCardPreview = lazy(() =>
   import("./CardArtifactView").then((m) => ({ default: m.InlineCardPreview })),
 );
 
+const LazyInlineHandoffPreview = lazy(() =>
+  import("./HandoffArtifactView").then((m) => ({ default: m.InlineHandoffPreview })),
+);
+
 export type OpenArtifactFn = (
   artifact: ArtifactRef,
   options?: { fullscreen?: boolean; gallery?: readonly ArtifactRef[] },
@@ -38,6 +42,7 @@ const KIND_LABELS: Record<string, string> = {
   json: "JSON",
   text: "Text",
   card: "Card",
+  handoff: "Handoff",
 };
 
 /**
@@ -285,6 +290,17 @@ export const InlineArtifactPreview = memo(function InlineArtifactPreview(
         );
       }
       return <ArtifactChip artifact={artifact} onOpen={onOpen} />;
+    case "handoff":
+      return (
+        <Suspense fallback={<ArtifactChip artifact={artifact} onOpen={onOpen} />}>
+          <LazyInlineHandoffPreview
+            backendId={props.backendId}
+            origin={props.origin}
+            artifact={artifact}
+            onOpen={onOpen}
+          />
+        </Suspense>
+      );
     case "diff":
     case "markdown":
     case "json":

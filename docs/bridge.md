@@ -19,21 +19,22 @@ One install covers three adapter tiers behind a single `AgentAdapter` contract:
 
 ## Adapter Tier Support Matrix
 
-| Capability                      | ACP v2             | ACP v1                | Pi RPC (`pi_rpc`)        | Text-Only (`exec`)            |
-| ------------------------------- | ------------------ | --------------------- | ------------------------ | ----------------------------- |
-| Streaming text & thinking       | Yes                | Yes                   | Yes                      | Text only (ANSI-stripped)     |
-| Tool events & run-linked diffs  | Yes (patch + ops)  | Yes                   | Yes                      | No                            |
-| Enriched `RunUsage` & traces    | Yes (`run_traces`) | Yes (`run_traces`)    | Yes (`run_traces`)       | Root span (`run_traces`)      |
-| Content-bound approvals         | Yes                | Yes                   | No (`approvals: false`)  | No (`approvals: false`)       |
-| Interactive questions           | Yes (elicit)       | No                    | Yes (extension dialogs)  | No (`questions: false`)       |
-| Mid-run `steer`                 | No                 | No                    | Yes (native)             | No (`steer: false`)           |
-| `follow_up` queue & cancel      | Yes (bridge DB)    | Yes (bridge DB)       | Yes (native)             | Yes (bridge DB)               |
-| Stop / abort                    | `session/cancel`   | `session/cancel`      | `abort` / `abort_retry`  | `SIGINT` -> `SIGKILL`         |
-| Session options (model/effort)  | Yes                | Yes (`configOptions`) | Yes (model + thinking)   | No (`session_options: false`) |
-| Plans                           | Yes                | Yes                   | No (`plans: false`)      | No (`plans: false`)           |
-| Compaction markers & retry wait | Yes                | Quota/auth            | Yes                      | No                            |
-| Session list & terminal resume  | Yes (`replayFrom`) | Yes (deduped load)    | Yes (Pi JSONL files)     | No (CLI-managed memory)       |
-| Operator opt-in required        | Safe by default    | Safe by default       | `allow_unprompted_tools` | Safe by default (argv-only)   |
+| Capability                      | ACP v2              | ACP v1                | Pi RPC (`pi_rpc`)        | Text-Only (`exec`)            |
+| ------------------------------- | ------------------- | --------------------- | ------------------------ | ----------------------------- |
+| Streaming text & thinking       | Yes                 | Yes                   | Yes                      | Text only (ANSI-stripped)     |
+| Tool events & run-linked diffs  | Yes (patch + ops)   | Yes                   | Yes                      | No                            |
+| Enriched `RunUsage` & traces    | Yes (`run_traces`)  | Yes (`run_traces`)    | Yes (`run_traces`)       | Root span (`run_traces`)      |
+| Content-bound approvals         | Yes                 | Yes                   | No (`approvals: false`)  | No (`approvals: false`)       |
+| Interactive questions           | Yes (elicit)        | No                    | Yes (extension dialogs)  | No (`questions: false`)       |
+| Mid-run `steer`                 | No                  | No                    | Yes (native)             | No (`steer: false`)           |
+| `follow_up` queue & cancel      | Yes (bridge DB)     | Yes (bridge DB)       | Yes (native)             | Yes (bridge DB)               |
+| Stop / abort                    | `session/cancel`    | `session/cancel`      | `abort` / `abort_retry`  | `SIGINT` -> `SIGKILL`         |
+| Session options (model/effort)  | Yes                 | Yes (`configOptions`) | Yes (model + thinking)   | No (`session_options: false`) |
+| Plans                           | Yes                 | Yes                   | No (`plans: false`)      | No (`plans: false`)           |
+| Compaction markers & retry wait | Yes                 | Quota/auth            | Yes                      | No                            |
+| Session list & terminal resume  | Yes (`replayFrom`)  | Yes (deduped load)    | Yes (Pi JSONL files)     | No (CLI-managed memory)       |
+| Portable handoff seeding        | Yes (deterministic) | Yes (deterministic)   | Yes (deterministic)      | Yes (deterministic)           |
+| Operator opt-in required        | Safe by default     | Safe by default       | `allow_unprompted_tools` | Safe by default (argv-only)   |
 
 ## Install & Build
 

@@ -1,5 +1,5 @@
 import { parseCardArtifact } from "@unharness/protocol";
-import { memo, useMemo, useState } from "react";
+import { lazy, memo, Suspense, useMemo, useState } from "react";
 import { detectDelimitedFormat } from "../lib/artifact-viewers";
 import { decodeArtifactText, getSafeImageMimeType } from "../lib/artifacts";
 import type { ArtifactRef } from "../lib/timeline";
@@ -10,6 +10,10 @@ import { DiffView } from "./DiffView";
 import { DraftCard } from "./DraftCard";
 import { JsonArtifactView } from "./JsonArtifactView";
 import { MarkdownContent } from "./MarkdownContent";
+
+const LazyHandoffArtifactViewerBody = lazy(() =>
+  import("./HandoffArtifactView").then((m) => ({ default: m.HandoffArtifactViewerBody })),
+);
 
 export const CardArtifactViewerBody = memo(function CardArtifactViewerBody({
   text,
@@ -84,6 +88,7 @@ export interface ArtifactBodyContentProps {
   mimeType: string;
   blobUrl: string | null;
   cardActions?: CardActionHandlers;
+  onHandoffCreated?: () => void;
 }
 
 /**
@@ -104,6 +109,7 @@ export const ArtifactBodyContent = memo(function ArtifactBodyContent({
   mimeType,
   blobUrl,
   cardActions,
+  onHandoffCreated,
 }: ArtifactBodyContentProps) {
   const effectiveMime = mimeType || artifact.mimeType;
   const isBinary = isBinaryFallbackArtifact(artifact.kind, effectiveMime);
@@ -184,6 +190,23 @@ export const ArtifactBodyContent = memo(function ArtifactBodyContent({
     case "card":
       return (
         <CardArtifactViewerBody key={artifact.artifactId} text={text} cardActions={cardActions} />
+      );
+
+    case "handoff":
+      return (
+        <Suspense
+          fallback={
+            <div role="status" className="py-4 text-center text-sm text-[var(--text-muted)]">
+              Loading handoff…
+            </div>
+          }
+        >
+          <LazyHandoffArtifactViewerBody
+            key={artifact.artifactId}
+            text={text}
+            onHandoffCreated={onHandoffCreated}
+          />
+        </Suspense>
       );
 
     case "draft":
