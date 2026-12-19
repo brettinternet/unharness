@@ -7,7 +7,7 @@ priority: high
 labels: [protocol, telemetry]
 milestone: m7-general-client
 created: 2026-12-19T19:00:52Z
-updated: 2026-12-19T19:00:52Z
+updated: 2026-12-19T20:23:34Z
 ---
 
 Design reference: `docs/roadmap-2027.md` §2.
@@ -27,9 +27,17 @@ Land the final high-leverage pre-freeze `usp/1` additions in place before `UNH-8
 - [ ] packages/protocol conformance suite verifies run_traces auth/schema, handoff artifacts, and forward-compatibility tolerance for unknown events, fields, and enums
 - [ ] docs/protocol.md documents every new capability, endpoint, and schema field cleanly and task ci passes
 
+- [ ] approval.requested supports optional kind (tool|plan), ordered steps[], and provenance taint metadata (trusted_user|untrusted_external|restricted_phi) bound into the canonical SHA-256 action_hash
+
 ## Definition of done
 
 - [ ] task ci passes on the final commit
 - [ ] Every checked acceptance criterion has --evidence naming the verification command and its result
 - [ ] No test was deleted, skipped, or weakened
 - [ ] User-visible behavior or protocol changes are reflected in README.md or docs/ in the same change
+
+## Comments
+
+### 2026-12-19T20:23:34Z pi
+
+Expanded scope per docs/roadmap-2027.md §2.4: include optional kind=plan, ordered steps[], and provenance taint metadata on approval.requested before UNH-84 freezes usp/1.

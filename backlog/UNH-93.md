@@ -8,7 +8,7 @@ labels: [apple, protocol]
 milestone: m9-apple-ambient
 blocked_by: [UNH-84]
 created: 2026-12-19T19:01:20Z
-updated: 2026-12-19T19:01:20Z
+updated: 2026-12-19T20:23:44Z
 ---
 
 Design reference: `docs/roadmap-2027.md` §5.1.
@@ -27,6 +27,8 @@ Keep in `draft` until `UNH-84` freezes `usp/1`. Build the shared Swift 6 core li
 - [ ] JCS + SHA-256 action_hash verification matches packages/protocol canonical test vectors byte-for-byte
 - [ ] SSE decoder and state reducer replay all packages/protocol/golden/*.jsonl fixtures cleanly and tolerate unknown events, fields, and enum values
 - [ ] AES-256-GCM sealed preview decryption and SecureEnclave.MLDSA65 approval signing APIs are covered by unit tests
+
+- [ ] Offline-first SwiftData cache queues outbound messages and drafts locally and replays them cleanly with UUIDv7 idempotency keys on reconnect
 
 ## Definition of done
 

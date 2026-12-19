@@ -6,10 +6,10 @@ priority: medium
 labels: [protocol, ops]
 milestone: m8-public-release
 blocked_by: [UNH-76, UNH-83, UNH-90]
-related: [UNH-85, UNH-91, UNH-92]
+related: [UNH-85, UNH-91, UNH-92, UNH-95]
 rank: j
 created: 2026-12-17T19:47:46Z
-updated: 2026-12-19T19:01:20Z
+updated: 2026-12-19T20:23:44Z
 ---
 
 `usp/1` is pre-release: it changes in place, with no version bump or compatibility shims, while development is single-user (`AGENTS.md`, `docs/protocol.md` Status). The first public release ends that. From the freeze on, every change within `usp/1` is additive and capability-gated, and third parties can build on the contract. Do this only after the Live Voice and general-client gates close, because both stages change the contract.
