@@ -164,6 +164,13 @@ describe("USP conformance suite against BridgeServer as home backend", () => {
       expect(report.checks.find((c) => c.id === "device_admin.scope_enforcement")?.status).toBe(
         "pass",
       );
+      expect(report.checks.find((c) => c.id === "run_traces.capability_gating")?.status).toBe(
+        "pass",
+      );
+      expect(report.checks.find((c) => c.id === "run_traces.contract")?.status).toBe("pass");
+      expect(report.checks.find((c) => c.id === "run_traces.unknown_span_kind")?.status).toBe(
+        "pass",
+      );
     } finally {
       await handle.stop();
       tmp.cleanup();
@@ -245,6 +252,13 @@ describe("USP conformance suite against BridgeServer as home backend", () => {
       expect(report.checks.find((c) => c.id === "session_options.contract")?.status).toBe("pass");
       expect(report.checks.find((c) => c.id === "sessions.create_session")?.status).toBe("pass");
       expect(report.checks.find((c) => c.id === "wait_status.wait_lifecycle")?.status).toBe("pass");
+      expect(report.checks.find((c) => c.id === "run_traces.capability_gating")?.status).toBe(
+        "pass",
+      );
+      expect(report.checks.find((c) => c.id === "run_traces.contract")?.status).toBe("pass");
+      expect(report.checks.find((c) => c.id === "run_traces.unknown_span_kind")?.status).toBe(
+        "pass",
+      );
     } finally {
       await handle.stop();
       tmp.cleanup();
@@ -334,6 +348,13 @@ describe("USP conformance suite against BridgeServer as home backend", () => {
       expect(report.checks.find((c) => c.id === "sessions.rename_session")?.status).toBe("pass");
       expect(report.checks.find((c) => c.id === "sessions.archive_session")?.status).toBe("pass");
       expect(report.checks.find((c) => c.id === "wait_status.wait_lifecycle")?.status).toBe("pass");
+      expect(report.checks.find((c) => c.id === "run_traces.capability_gating")?.status).toBe(
+        "pass",
+      );
+      expect(report.checks.find((c) => c.id === "run_traces.contract")?.status).toBe("pass");
+      expect(report.checks.find((c) => c.id === "run_traces.unknown_span_kind")?.status).toBe(
+        "pass",
+      );
     } finally {
       await handle.stop();
       tmp.cleanup();

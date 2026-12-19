@@ -14,6 +14,11 @@ import {
   PushSubscriptionRequestSchema,
   ReadCursorRequestSchema,
   RetryWaitRequestSchema,
+  RUN_TRACE_MAX_SPANS,
+  type RunTraceResponse,
+  type RunTraceSpan,
+  type RunTraceSpanStatus,
+  type RunUsage,
   type Scope,
   SendMessageRequestSchema,
   type SessionOption,
@@ -112,6 +117,25 @@ export interface BridgeServerHandle {
   stop(): Promise<void>;
 }
 
+interface OpenChildSpan {
+  spanId: string;
+  kind: string;
+  name: string;
+  startedAtMs: number;
+}
+
+interface ActiveRunTrace {
+  runId: string;
+  traceId: string;
+  rootSpanId: string;
+  rootName: string;
+  startedAtMs: number;
+  openToolSpans: Map<string, OpenChildSpan>;
+  openSubagentSpans: Map<string, OpenChildSpan>;
+  completedChildSpans: RunTraceSpan[];
+  truncated: boolean;
+}
+
 interface LiveSessionEntry {
   sessionId: string;
   adapterId: string;
@@ -120,6 +144,83 @@ interface LiveSessionEntry {
   approvalToPermRequest: Map<string, string>;
   questionToElicitRequest: Map<string, string>;
   runPrompts: Map<string, string>;
+  runTraces: Map<string, ActiveRunTrace>;
+}
+
+function sanitizeSpanName(raw: string | undefined, fallback: string): string {
+  const cleaned = (raw ?? "").replace(/\s+/g, " ").trim();
+  if (cleaned.length === 0) {
+    return fallback;
+  }
+  return cleaned.length <= 120 ? cleaned : `${cleaned.slice(0, 119)}…`;
+}
+
+function sanitizeRunUsage(usage: RunUsage | undefined): RunUsage | undefined {
+  if (usage === undefined) {
+    return undefined;
+  }
+  const clean: RunUsage = {
+    ...(typeof usage.input_tokens === "number" ? { input_tokens: usage.input_tokens } : {}),
+    ...(typeof usage.output_tokens === "number" ? { output_tokens: usage.output_tokens } : {}),
+    ...(typeof usage.cache_read_tokens === "number"
+      ? { cache_read_tokens: usage.cache_read_tokens }
+      : {}),
+    ...(typeof usage.cache_write_tokens === "number"
+      ? { cache_write_tokens: usage.cache_write_tokens }
+      : {}),
+    ...(typeof usage.cost_usd === "number" ? { cost_usd: usage.cost_usd } : {}),
+    ...(typeof usage.duration_ms === "number" ? { duration_ms: usage.duration_ms } : {}),
+    ...(typeof usage.model_id === "string" && usage.model_id.length > 0
+      ? { model_id: usage.model_id }
+      : {}),
+    ...(typeof usage.thinking_level === "string" && usage.thinking_level.length > 0
+      ? { thinking_level: usage.thinking_level }
+      : {}),
+    ...(typeof usage.tool_calls_count === "number"
+      ? { tool_calls_count: usage.tool_calls_count }
+      : {}),
+    ...(typeof usage.budget_remaining_usd === "number"
+      ? { budget_remaining_usd: usage.budget_remaining_usd }
+      : {}),
+  };
+  return Object.keys(clean).length > 0 ? clean : undefined;
+}
+
+function buildRedactedSpan(span: RunTraceSpan): RunTraceSpan {
+  const usage = sanitizeRunUsage(span.usage);
+  return {
+    span_id: span.span_id,
+    ...(span.parent_span_id !== undefined ? { parent_span_id: span.parent_span_id } : {}),
+    kind: span.kind,
+    name: span.name,
+    started_at: span.started_at,
+    duration_ms: Math.max(0, Math.floor(span.duration_ms)),
+    ...(usage !== undefined ? { usage } : {}),
+    status: span.status,
+    ...(span.error_code !== undefined ? { error_code: span.error_code } : {}),
+  };
+}
+
+function pushChildSpan(trace: ActiveRunTrace, span: RunTraceSpan): void {
+  // Reserve index 0 for the root span so total spans never exceed RUN_TRACE_MAX_SPANS.
+  if (trace.completedChildSpans.length >= RUN_TRACE_MAX_SPANS - 1) {
+    trace.truncated = true;
+    return;
+  }
+  trace.completedChildSpans.push(buildRedactedSpan(span));
+}
+
+function resolveActiveTrace(
+  entry: LiveSessionEntry,
+  runId: string | undefined,
+): ActiveRunTrace | undefined {
+  if (runId !== undefined) {
+    return entry.runTraces.get(runId);
+  }
+  if (entry.runTraces.size === 1) {
+    return entry.runTraces.values().next().value;
+  }
+  return undefined;
 }
 
 function sendProblem(problem: ProblemDetails, extraHeaders?: Record<string, string>): Response {
@@ -449,6 +550,18 @@ export async function startBridgeServer(
       switch (ev.type) {
         case "run.started": {
           log.setSessionError(null);
+          const startedAtMs = now();
+          entry.runTraces.set(ev.runId, {
+            runId: ev.runId,
+            traceId: `trace_${randomBase64Url(10)}`,
+            rootSpanId: `span_${randomBase64Url(8)}`,
+            rootName: sanitizeSpanName(ev.model, entry.adapterId),
+            startedAtMs,
+            openToolSpans: new Map(),
+            openSubagentSpans: new Map(),
+            completedChildSpans: [],
+            truncated: false,
+          });
           appendDurable(sessionId, "run.started", {
             run_id: ev.runId,
             trigger: ev.trigger,
@@ -459,6 +572,67 @@ export async function startBridgeServer(
         }
 
         case "run.finished": {
+          const finishedAtMs = now();
+          const activeTrace = entry.runTraces.get(ev.runId);
+          entry.runTraces.delete(ev.runId);
+          const fallbackChildStatus: RunTraceSpanStatus =
+            ev.status === "stopped" ? "canceled" : "error";
+          const traceId = activeTrace?.traceId ?? `trace_${randomBase64Url(10)}`;
+          const rootSpanId = activeTrace?.rootSpanId ?? `span_${randomBase64Url(8)}`;
+          const rootStartedAtMs = activeTrace?.startedAtMs ?? finishedAtMs;
+          const completedChildren: RunTraceSpan[] = [];
+          let truncated = activeTrace?.truncated ?? false;
+
+          if (activeTrace !== undefined) {
+            for (const open of activeTrace.openToolSpans.values()) {
+              pushChildSpan(activeTrace, {
+                span_id: open.spanId,
+                parent_span_id: rootSpanId,
+                kind: open.kind,
+                name: open.name,
+                started_at: new Date(open.startedAtMs).toISOString(),
+                duration_ms: Math.max(0, Math.floor(finishedAtMs - open.startedAtMs)),
+                status: fallbackChildStatus,
+                ...(fallbackChildStatus === "error" ? { error_code: "tool_incomplete" } : {}),
+              });
+            }
+            for (const open of activeTrace.openSubagentSpans.values()) {
+              pushChildSpan(activeTrace, {
+                span_id: open.spanId,
+                parent_span_id: rootSpanId,
+                kind: open.kind,
+                name: open.name,
+                started_at: new Date(open.startedAtMs).toISOString(),
+                duration_ms: Math.max(0, Math.floor(finishedAtMs - open.startedAtMs)),
+                status: fallbackChildStatus,
+                ...(fallbackChildStatus === "error" ? { error_code: "subagent_incomplete" } : {}),
+              });
+            }
+            truncated = activeTrace.truncated;
+            completedChildren.push(...activeTrace.completedChildSpans);
+          }
+
+          const rootStatus: RunTraceSpanStatus =
+            ev.status === "completed" ? "ok" : ev.status === "stopped" ? "canceled" : "error";
+          const rootSpan = buildRedactedSpan({
+            span_id: rootSpanId,
+            kind: "chat",
+            name: sanitizeSpanName(ev.usage?.model_id ?? activeTrace?.rootName, entry.adapterId),
+            started_at: new Date(rootStartedAtMs).toISOString(),
+            duration_ms:
+              ev.usage?.duration_ms ?? Math.max(0, Math.floor(finishedAtMs - rootStartedAtMs)),
+            ...(ev.usage !== undefined ? { usage: ev.usage } : {}),
+            status: rootStatus,
+            ...(ev.status === "failed" ? { error_code: "run_failed" } : {}),
+          });
+          const trace: RunTraceResponse = {
+            run_id: ev.runId,
+            trace_id: traceId,
+            truncated,
+            spans: [rootSpan, ...completedChildren].slice(0, RUN_TRACE_MAX_SPANS),
+          };
+          store.saveRunTrace(sessionId, trace, new Date(finishedAtMs).toISOString());
+
           appendDurable(sessionId, "run.finished", {
             run_id: ev.runId,
             status: ev.status,
@@ -538,6 +712,17 @@ export async function startBridgeServer(
         }
 
         case "tool.started": {
+          if (ev.replayed !== true) {
+            const trace = resolveActiveTrace(entry, ev.runId);
+            if (trace !== undefined && !trace.openToolSpans.has(ev.toolCallId)) {
+              trace.openToolSpans.set(ev.toolCallId, {
+                spanId: `span_${randomBase64Url(8)}`,
+                kind: "execute_tool",
+                name: sanitizeSpanName(ev.name, "tool"),
+                startedAtMs: now(),
+              });
+            }
+          }
           appendDurable(
             sessionId,
             "tool.started",
@@ -564,6 +749,27 @@ export async function startBridgeServer(
         }
 
         case "tool.completed": {
+          if (ev.replayed !== true) {
+            const trace = resolveActiveTrace(entry, ev.runId);
+            if (trace !== undefined) {
+              const completedAtMs = now();
+              const open = trace.openToolSpans.get(ev.toolCallId);
+              trace.openToolSpans.delete(ev.toolCallId);
+              const startedAtMs = open?.startedAtMs ?? completedAtMs;
+              const spanStatus: RunTraceSpanStatus =
+                ev.status === "ok" ? "ok" : ev.status === "canceled" ? "canceled" : "error";
+              pushChildSpan(trace, {
+                span_id: open?.spanId ?? `span_${randomBase64Url(8)}`,
+                parent_span_id: trace.rootSpanId,
+                kind: open?.kind ?? "execute_tool",
+                name: open?.name ?? "tool",
+                started_at: new Date(startedAtMs).toISOString(),
+                duration_ms: ev.durationMs ?? Math.max(0, Math.floor(completedAtMs - startedAtMs)),
+                status: spanStatus,
+                ...(spanStatus === "error" ? { error_code: "tool_error" } : {}),
+              });
+            }
+          }
           appendDurable(
             sessionId,
             "tool.completed",
@@ -592,6 +798,7 @@ export async function startBridgeServer(
           const metadata: ArtifactMetadata = {
             artifact_id: artifactId,
             ...(ev.messageId !== undefined ? { message_id: ev.messageId } : {}),
+            ...(ev.runId !== undefined ? { run_id: ev.runId } : {}),
             kind: "diff",
             title: ev.title,
             mime_type: "text/x-diff",
@@ -600,15 +807,9 @@ export async function startBridgeServer(
             inline_safe: bodyBytes.byteLength <= 64 * 1024,
           };
           store.saveArtifact(sessionId, { metadata, body: bodyBytes, etag });
-          appendDurable(
-            sessionId,
-            "artifact.created",
-            {
-              ...metadata,
-              ...(ev.runId !== undefined ? { run_id: ev.runId } : {}),
-            },
-            { nativeEventKey: ev.nativeEventKey },
-          );
+          appendDurable(sessionId, "artifact.created", metadata, {
+            nativeEventKey: ev.nativeEventKey,
+          });
           break;
         }
 
@@ -739,6 +940,15 @@ export async function startBridgeServer(
         }
 
         case "subagent.started": {
+          const trace = resolveActiveTrace(entry, ev.runId);
+          if (trace !== undefined && !trace.openSubagentSpans.has(ev.subagentId)) {
+            trace.openSubagentSpans.set(ev.subagentId, {
+              spanId: `span_${randomBase64Url(8)}`,
+              kind: "invoke_agent",
+              name: sanitizeSpanName(ev.label, "subagent"),
+              startedAtMs: now(),
+            });
+          }
           appendDurable(
             sessionId,
             "subagent.started",
@@ -754,6 +964,25 @@ export async function startBridgeServer(
         }
 
         case "subagent.completed": {
+          const trace = resolveActiveTrace(entry, ev.runId);
+          if (trace !== undefined) {
+            const completedAtMs = now();
+            const open = trace.openSubagentSpans.get(ev.subagentId);
+            trace.openSubagentSpans.delete(ev.subagentId);
+            const startedAtMs = open?.startedAtMs ?? completedAtMs;
+            const spanStatus: RunTraceSpanStatus =
+              ev.status === "ok" ? "ok" : ev.status === "stopped" ? "canceled" : "error";
+            pushChildSpan(trace, {
+              span_id: open?.spanId ?? `span_${randomBase64Url(8)}`,
+              parent_span_id: trace.rootSpanId,
+              kind: open?.kind ?? "invoke_agent",
+              name: open?.name ?? "subagent",
+              started_at: new Date(startedAtMs).toISOString(),
+              duration_ms: Math.max(0, Math.floor(completedAtMs - startedAtMs)),
+              status: spanStatus,
+              ...(spanStatus === "error" ? { error_code: "subagent_error" } : {}),
+            });
+          }
           appendDurable(
             sessionId,
             "subagent.completed",
@@ -827,6 +1056,7 @@ export async function startBridgeServer(
       approvalToPermRequest: new Map(),
       questionToElicitRequest: new Map(),
       runPrompts: new Map(),
+      runTraces: new Map(),
     };
     liveSessions.set(sessionId, entry);
     void consumeAdapterEvents(entry);
@@ -950,6 +1180,7 @@ export async function startBridgeServer(
         plans: false,
         rename_session: true,
         archive_session: true,
+        run_traces: true,
       };
     }
     if (tier === "exec") {
@@ -964,6 +1195,7 @@ export async function startBridgeServer(
         plans: false,
         rename_session: true,
         archive_session: true,
+        run_traces: true,
       };
     }
     return {
@@ -977,6 +1209,7 @@ export async function startBridgeServer(
       plans: true,
       rename_session: true,
       archive_session: true,
+      run_traces: true,
     };
   };
 
@@ -1195,6 +1428,7 @@ export async function startBridgeServer(
             plans: hasAcp,
             wait_status: true,
             device_admin: true,
+            run_traces: true,
           },
         };
         return jsonResponse(info, 200, corsHeaders);
@@ -1768,6 +2002,47 @@ export async function startBridgeServer(
           200,
           corsHeaders,
         );
+      }
+
+      // -----------------------------------------------------------------------
+      // GET /sessions/:id/runs/:run_id/trace
+      // -----------------------------------------------------------------------
+      const runTraceMatch = /^\/sessions\/([^/]+)\/runs\/([^/]+)\/trace$/.exec(subPath);
+      if (method === "GET" && runTraceMatch?.[1] !== undefined && runTraceMatch[2] !== undefined) {
+        const auth = await authenticate(req, "read", corsHeaders);
+        if (!auth.ok) return auth.response;
+        const sessionId = decodeURIComponent(runTraceMatch[1]);
+        const runId = decodeURIComponent(runTraceMatch[2]);
+        const log = hub.getSession(sessionId);
+        if (log === null) {
+          return problemResponse(
+            404,
+            "not_found",
+            { title: "Session Not Found", detail: `Unknown session "${sessionId}"` },
+            corsHeaders,
+          );
+        }
+        if (log.getCapabilities()?.run_traces === false) {
+          return problemResponse(
+            501,
+            "capability_unsupported",
+            {
+              title: "Run Traces Unsupported",
+              detail: "This session does not support run traces",
+            },
+            corsHeaders,
+          );
+        }
+        const trace = store.getRunTrace(sessionId, runId);
+        if (trace === null) {
+          return problemResponse(
+            404,
+            "not_found",
+            { title: "Run Trace Not Found", detail: `No trace recorded for run "${runId}"` },
+            corsHeaders,
+          );
+        }
+        return jsonResponse(trace, 200, corsHeaders);
       }
 
       // -----------------------------------------------------------------------

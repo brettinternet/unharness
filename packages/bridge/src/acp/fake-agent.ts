@@ -16,7 +16,10 @@ interface StoredFakeSession {
   closed: boolean;
   mode: string;
   model: string;
+  thinkingLevel: string;
   fast: boolean;
+  cumulativeCostUsd: number;
+  seenIdempotencyKeys: Record<string, string>;
   messages: StoredMessage[];
 }
 
@@ -131,6 +134,18 @@ function buildConfigOptions(session: StoredFakeSession): unknown[] {
       ],
     },
     {
+      id: "thinking_level",
+      name: "Thinking Level",
+      category: "thought_level",
+      type: "select",
+      currentValue: session.thinkingLevel,
+      options: [
+        { value: "low", name: "Low" },
+        { value: "medium", name: "Medium" },
+        { value: "high", name: "High" },
+      ],
+    },
+    {
       id: "mode",
       name: "Permission Mode",
       category: "mode",
@@ -173,7 +188,16 @@ function getDefaultCommands(): unknown[] {
 async function runTurn(
   session: StoredFakeSession,
   promptText: string,
-): Promise<{ stopReason: string; usage: { inputTokens: number; outputTokens: number } }> {
+): Promise<{
+  stopReason: string;
+  usage: {
+    inputTokens: number;
+    outputTokens: number;
+    cachedReadTokens?: number;
+    cachedWriteTokens?: number;
+    costUsd?: number;
+  };
+}> {
   const cancelToken = { cancelled: false };
   activeCancels.set(session.id, cancelToken);
 
@@ -284,21 +308,45 @@ async function runTurn(
   }
 
   if (promptText.includes("[subagent]")) {
-    sessionUpdate(session.id, {
-      sessionUpdate: "subagent_update",
-      subagentId: "sub_1",
-      title: "Explorer",
-      task: "Scan config files",
-      status: "running",
-    });
-    await Bun.sleep(15);
-    sessionUpdate(session.id, {
-      sessionUpdate: "subagent_update",
-      subagentId: "sub_1",
-      title: "Explorer",
-      status: "completed",
-      summary: "Found 2 config files",
-    });
+    if (negotiatedVersion === 2) {
+      sessionUpdate(session.id, {
+        sessionUpdate: "subagent_update",
+        sessionId: "sub_1",
+        title: "Explorer",
+        description: "Scan config files",
+        state: { state: "running" },
+      });
+      await Bun.sleep(15);
+      sessionUpdate(session.id, {
+        sessionUpdate: "subagent_update",
+        sessionId: "sub_1",
+        state: { state: "idle", stopReason: "end_turn" },
+        summary: "Found 2 config files",
+      });
+      // Duplicate idle snapshot must be ignored idempotently per ACP v2
+      sessionUpdate(session.id, {
+        sessionUpdate: "subagent_update",
+        sessionId: "sub_1",
+        state: { state: "idle", stopReason: "end_turn" },
+        summary: "Found 2 config files",
+      });
+    } else {
+      sessionUpdate(session.id, {
+        sessionUpdate: "subagent_update",
+        subagentId: "sub_1",
+        title: "Explorer",
+        task: "Scan config files",
+        status: "running",
+      });
+      await Bun.sleep(15);
+      sessionUpdate(session.id, {
+        sessionUpdate: "subagent_update",
+        subagentId: "sub_1",
+        title: "Explorer",
+        status: "completed",
+        summary: "Found 2 config files",
+      });
+    }
   }
 
   if (promptText.includes("[compaction]")) {
@@ -315,13 +363,13 @@ async function runTurn(
     sessionUpdate(session.id, {
       sessionUpdate: "tool_call_update",
       toolCallId: tcId,
-      toolName: "edit_file",
+      name: "edit_file",
       title: "Edit file",
       status: "pending",
       rawInput: {},
     });
     await Bun.sleep(10);
-    // Incremental patch with real rawInput and title
+    // Incremental upsert with real rawInput and updated title
     sessionUpdate(session.id, {
       sessionUpdate: "tool_call_update",
       toolCallId: tcId,
@@ -334,6 +382,45 @@ async function runTurn(
       toolCallId: tcId,
       output: "\x1b[32mApplied patch to src/hello.ts\x1b[0m\n",
     });
+    const diffContent =
+      negotiatedVersion === 2
+        ? [
+            {
+              type: "diff",
+              changes: [{ operation: "modify", path: "src/hello.ts", fileType: "text" }],
+              patch: {
+                format: "git_patch",
+                text: '--- a/src/hello.ts\n+++ b/src/hello.ts\n@@ -1 +1 @@\n-export const greeting = "old";\n+export const greeting = "hello";',
+              },
+            },
+          ]
+        : [
+            {
+              type: "diff",
+              path: "src/hello.ts",
+              oldText: 'export const greeting = "old";',
+              newText: 'export const greeting = "hello";',
+            },
+          ];
+    sessionUpdate(session.id, {
+      sessionUpdate: "tool_call_update",
+      toolCallId: tcId,
+      status: "completed",
+      content: diffContent,
+      summary: "Updated src/hello.ts",
+    });
+  }
+
+  if (promptText.includes("[tool-diff-structured]")) {
+    const tcId = nextId("tc_struct");
+    sessionUpdate(session.id, {
+      sessionUpdate: "tool_call_update",
+      toolCallId: tcId,
+      name: "rename_file",
+      title: "Move src/old.ts to src/new.ts",
+      status: "in_progress",
+    });
+    await Bun.sleep(5);
     sessionUpdate(session.id, {
       sessionUpdate: "tool_call_update",
       toolCallId: tcId,
@@ -341,12 +428,11 @@ async function runTurn(
       content: [
         {
           type: "diff",
-          path: "src/hello.ts",
-          oldText: 'export const greeting = "old";',
-          newText: 'export const greeting = "hello";',
+          changes: [{ operation: "move", oldPath: "src/old.ts", path: "src/new.ts" }],
+          patch: null,
         },
       ],
-      summary: "Updated src/hello.ts",
+      summary: "Moved src/old.ts to src/new.ts",
     });
   }
 
@@ -464,10 +550,26 @@ async function runTurn(
 
   session.messages.push({ id: assistantId, role: "assistant", text: replyText });
   session.updatedAt = new Date().toISOString();
+  session.cumulativeCostUsd = Number(((session.cumulativeCostUsd ?? 0) + 0.0012).toFixed(6));
   saveState();
 
-  const out = { stopReason: "end_turn", usage: { inputTokens: 24, outputTokens: 16 } };
+  const out = {
+    stopReason: "end_turn",
+    usage: {
+      inputTokens: 24,
+      outputTokens: 16,
+      cachedReadTokens: 12,
+      cachedWriteTokens: 4,
+      ...(negotiatedVersion === 1 ? { costUsd: 0.0012 } : {}),
+    },
+  };
   if (negotiatedVersion === 2) {
+    sessionUpdate(session.id, {
+      sessionUpdate: "usage_update",
+      used: 40,
+      size: 200000,
+      cost: { amount: session.cumulativeCostUsd, currency: "USD" },
+    });
     sessionUpdate(session.id, {
       sessionUpdate: "state_update",
       state: "idle",
@@ -515,7 +617,10 @@ async function handleRequest(
         closed: false,
         mode: flags.defaultMode,
         model: "fake-sonnet",
+        thinkingLevel: "medium",
         fast: false,
+        cumulativeCostUsd: 0,
+        seenIdempotencyKeys: {},
         messages: [],
       };
       state.sessions[sessionId] = session;
@@ -602,6 +707,8 @@ async function handleRequest(
       const configId = typeof params.configId === "string" ? params.configId : "";
       if (configId === "model" && typeof params.value === "string") {
         session.model = params.value;
+      } else if (configId === "thinking_level" && typeof params.value === "string") {
+        session.thinkingLevel = params.value;
       } else if (configId === "mode" && typeof params.value === "string") {
         session.mode = params.value;
       } else if (configId === "fast" && typeof params.value === "boolean") {
@@ -685,8 +792,29 @@ async function handleRequest(
         .join("\n");
 
       if (negotiatedVersion === 2) {
+        const idempotencyKey =
+          typeof params.idempotencyKey === "string" && params.idempotencyKey.length > 0
+            ? params.idempotencyKey
+            : undefined;
+        session.seenIdempotencyKeys ??= {};
+        if (
+          idempotencyKey !== undefined &&
+          session.seenIdempotencyKeys[idempotencyKey] !== undefined
+        ) {
+          sendResult(id, {
+            accepted: true,
+            deduplicated: true,
+            messageId: session.seenIdempotencyKeys[idempotencyKey],
+          });
+          return;
+        }
+        const messageId = nextId("fake_prompt");
+        if (idempotencyKey !== undefined) {
+          session.seenIdempotencyKeys[idempotencyKey] = messageId;
+          saveState();
+        }
         // ACP v2 acknowledges immediately and streams state_update asynchronously
-        sendResult(id, { accepted: true });
+        sendResult(id, { accepted: true, messageId });
         void runTurn(session, text);
       } else {
         // ACP v1 blocks until turn finishes

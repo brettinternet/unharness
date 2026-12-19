@@ -22,7 +22,8 @@ One install covers three adapter tiers behind a single `AgentAdapter` contract:
 | Capability                      | ACP v2             | ACP v1                | Pi RPC (`pi_rpc`)        | Text-Only (`exec`)            |
 | ------------------------------- | ------------------ | --------------------- | ------------------------ | ----------------------------- |
 | Streaming text & thinking       | Yes                | Yes                   | Yes                      | Text only (ANSI-stripped)     |
-| Tool events & diffs             | Yes                | Yes                   | Tool events              | No                            |
+| Tool events & run-linked diffs  | Yes (patch + ops)  | Yes                   | Yes                      | No                            |
+| Enriched `RunUsage` & traces    | Yes (`run_traces`) | Yes (`run_traces`)    | Yes (`run_traces`)       | Root span (`run_traces`)      |
 | Content-bound approvals         | Yes                | Yes                   | No (`approvals: false`)  | No (`approvals: false`)       |
 | Interactive questions           | Yes (elicit)       | No                    | Yes (extension dialogs)  | No (`questions: false`)       |
 | Mid-run `steer`                 | No                 | No                    | Yes (native)             | No (`steer: false`)           |
@@ -71,7 +72,8 @@ All paths, agent commands, and policies live in one operator-owned JSON file:
 - **`bind` & `public_origin`**: Bind address (default `127.0.0.1:4175`) and public HTTPS origin
   (terminate TLS with Tailscale Serve, Traefik, or Caddy for remote access).
 - **`db_path`**: Path to the bridge's SQLite database (durable event log, `epoch`/`seq`, device
-  registry, pairing codes, push subscriptions, diff artifacts, and follow-up queue).
+  registry, pairing codes, push subscriptions, run-linked diff artifacts, bounded metadata-only run
+  traces, and follow-up queue).
 - **`doorbell`**: Controls which events ring (`on_approval`, `on_question`, `on_run_completed`,
   `on_run_failed`). Short retry backoffs, live deltas, plan updates, and archived sessions never
   ring, and focused devices are suppressed via `POST /usp/v1/presence`.
@@ -122,12 +124,35 @@ error in Unharness.
 Any stdio ACP v1 or v2 agent works with the same `"tier": "acp"` entry—point `argv` at its
 executable and allowlist only the environment variables it needs.
 
+### ACP v2 Preview Compatibility & Pinned Schema Tag
+
+ACP v2 is in Preview (not yet frozen). `packages/bridge/src/acp/` keeps a lean, zero-dependency
+hand-written JSON-RPC client (`jsonrpc.ts`, `adapter.ts`, `mapper.ts`) that negotiates
+`protocolVersion: 2` with automatic fallback to `1` per connection instead of pulling in
+`@agentclientprotocol/sdk/experimental/v2`. The implemented v2 message shapes are pinned to
+upstream `agentclientprotocol/agent-client-protocol` tag **`schema-v2.0.0-beta.8`**
+(`ACP_V2_PREVIEW_SCHEMA_TAG` in `packages/bridge/src/acp/mapper.ts`):
+
+- **Patch-based diffs + structured file operations (`Diff`):** Maps `changes[]` (`add`, `delete`,
+  `modify`, `move`, `copy`) and optional `patch: { format: "git_patch", text }` (synthesizing a
+  readable summary when `patch` is omitted or `null`) into `diff` artifacts linked to `run_id`.
+- **Tool-call upserts (`ToolCallUpdate`):** Upserts by `toolCallId` with v2 patch semantics
+  (omitted fields preserve state, `null` clears/resets to defaults, concrete values replace).
+- **Child sessions (`subagent_update`):** Maps child `sessionId`, `title`, `description`, and
+  mirrored `state` (`running` / `idle` + `stopReason`) snapshots idempotently into
+  `subagent.started` / `subagent.completed` events and `invoke_agent` trace spans.
+- **Usage & safe prompt retries:** Maps `usage_update` cumulative cost and per-turn token/cache
+  counters into enriched `RunUsage` (`model_id`, `thinking_level`, tokens, cache, `cost_usd`,
+  `duration_ms`, `tool_calls_count`), and sends `idempotencyKey` on `session/prompt`.
+
 ## Per-Agent Setup (Pi RPC)
 
 Pi's native RPC mode (`pi --mode rpc`) maps directly onto USP: prompt dispositions (`started`,
 `queued`, `handled`), native `steer` and `follow_up`, `abort`, queued-message cancellation via
 `clear_queue`, model and thinking-level options, compaction markers, retry backoff waits, tool
-execution events, interactive extension UI dialogs, and Pi session JSONL list/resume over strict
+execution events, run-linked `diff` artifacts for file edits (`edit` / `write`), enriched
+`RunUsage` (`model_id`, `thinking_level`, tokens, cache, `cost_usd`, `duration_ms`,
+`tool_calls_count`), interactive extension UI dialogs, and Pi session JSONL list/resume over strict
 LF-only JSONL framing.
 
 Because Pi runs tools without per-call permission prompts, `permission_policy.allow_unprompted_tools: true`
@@ -239,6 +264,11 @@ Options for `pair`:
 - **Follow-up queue**: While an ACP run is active, additional messages are queued in SQLite
   (`disposition: "queued"`), dispatched automatically when the active run finishes, and individually
   cancelable via `POST /usp/v1/sessions/:id/stop` (`target_id: message_id`).
+- **Run traces (`capabilities.run_traces`):** Completed runs persist a bounded (max 500 spans),
+  metadata-only `RunTraceResponse` in SQLite (`run_traces`) and serve it at
+  `GET /usp/v1/sessions/:id/runs/:run_id/trace` (`read` scope). Spans use the well-known OpenTelemetry
+  GenAI operation kinds (`chat`, `execute_tool`, `invoke_agent`) and never store raw tool arguments,
+  tool outputs, prompts, or secrets.
 - **Idle shutdown & crash recovery**: Idle child processes close cleanly after `idle_timeout_ms`
   and lazily resume on the next message. If an agent process crashes mid-run, the run is marked
   failed with a recoverable `agent_crashed` session error and the next message resumes it without
