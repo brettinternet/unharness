@@ -1,0 +1,257 @@
+{
+  "epoch": "ep_approval_race",
+  "last_seq": 5,
+  "session": {
+    "id": "main",
+    "title": "Approval Race",
+    "status": "working",
+    "default": true,
+    "durable": true,
+    "unread_count": 0,
+    "pending_approvals": 3,
+    "open_questions": 0,
+    "updated_at": "2026-12-14T15:00:05.000Z",
+    "epoch": "ep_approval_race",
+    "last_seq": 5,
+    "read_seq": 0
+  },
+  "events": [
+    {
+      "event": "message.created",
+      "data": {
+        "seq": 1,
+        "ts": "2026-12-14T15:00:01.000Z",
+        "message_id": "msg_ar_01",
+        "role": "user",
+        "origin": "user",
+        "disposition": "started",
+        "parts": [
+          {
+            "type": "text",
+            "text": "Prepare the calendar block, email to Pat, and staging release for approval."
+          }
+        ]
+      }
+    },
+    {
+      "event": "approval.requested",
+      "data": {
+        "session_id": "main",
+        "approval_id": "appr_direct_01",
+        "tool_name": "calendar_block",
+        "args": {
+          "title": "Deep work block",
+          "start": "2026-12-14T16:00:00Z",
+          "duration_minutes": 60
+        },
+        "action_hash": "sha256:8db31f08bdc949d0e7fbc98868549d032fd0c1a7b0e6d91ffe1eea491d70f1fa",
+        "title": "Block 60 minutes on home calendar",
+        "risk": "normal",
+        "host_badge": "home",
+        "warnings": [],
+        "expires_at": "2030-12-14T15:19:00.000Z",
+        "options": [
+          {
+            "id": "allow",
+            "label": "Allow once",
+            "kind": "allow_once"
+          },
+          {
+            "id": "deny",
+            "label": "Deny",
+            "kind": "reject_once"
+          }
+        ],
+        "seq": 2,
+        "ts": "2026-12-14T15:00:02.000Z"
+      }
+    },
+    {
+      "event": "approval.requested",
+      "data": {
+        "session_id": "main",
+        "approval_id": "appr_grant_01",
+        "tool_name": "mail_send",
+        "args": {
+          "to": [
+            "pat@example.com"
+          ],
+          "subject": "Thursday schedule confirmation",
+          "body": "Hi Pat, confirming our 14:00 UTC meeting on Thursday."
+        },
+        "action_hash": "sha256:55d4a9c69038790a973a78103511420ffd8ffd3125fa573a5a0e30cdd3de6008",
+        "title": "Send email to pat@example.com",
+        "risk": "high",
+        "host_badge": "work",
+        "warnings": [
+          "CROSS-HOST WARNING",
+          "EXTERNAL RECIPIENT"
+        ],
+        "expires_at": "2030-12-14T15:19:00.000Z",
+        "options": [
+          {
+            "id": "send",
+            "label": "Send",
+            "kind": "allow_once"
+          },
+          {
+            "id": "deny",
+            "label": "Don't send",
+            "kind": "reject_once"
+          }
+        ],
+        "seq": 3,
+        "ts": "2026-12-14T15:00:03.000Z"
+      }
+    },
+    {
+      "event": "run.started",
+      "data": {
+        "seq": 4,
+        "ts": "2026-12-14T15:00:04.000Z",
+        "run_id": "run_paused_01",
+        "trigger": "user",
+        "model": "reference-sim-v0"
+      }
+    },
+    {
+      "event": "approval.requested",
+      "data": {
+        "session_id": "main",
+        "approval_id": "appr_resume_01",
+        "tool_name": "deploy_release",
+        "args": {
+          "environment": "staging",
+          "version": "2026.12.14",
+          "rollback_on_error": true
+        },
+        "action_hash": "sha256:e3c7de841908c9bf2f3ad9f4b8238b3fabd58d32f833b7e9ebf803efc1a6f235",
+        "title": "Deploy release 2026.12.14 to staging",
+        "risk": "high",
+        "host_badge": "prod",
+        "warnings": [
+          "DESTRUCTIVE ACTION"
+        ],
+        "expires_at": "2030-12-14T15:19:00.000Z",
+        "options": [
+          {
+            "id": "deploy",
+            "label": "Deploy",
+            "kind": "allow_once"
+          },
+          {
+            "id": "deny",
+            "label": "Cancel",
+            "kind": "reject_once"
+          }
+        ],
+        "run_id": "run_paused_01",
+        "seq": 5,
+        "ts": "2026-12-14T15:00:05.000Z"
+      }
+    }
+  ],
+  "pending_approvals": [
+    {
+      "session_id": "main",
+      "approval_id": "appr_direct_01",
+      "tool_name": "calendar_block",
+      "args": {
+        "title": "Deep work block",
+        "start": "2026-12-14T16:00:00Z",
+        "duration_minutes": 60
+      },
+      "action_hash": "sha256:8db31f08bdc949d0e7fbc98868549d032fd0c1a7b0e6d91ffe1eea491d70f1fa",
+      "title": "Block 60 minutes on home calendar",
+      "risk": "normal",
+      "host_badge": "home",
+      "warnings": [],
+      "expires_at": "2030-12-14T15:19:00.000Z",
+      "options": [
+        {
+          "id": "allow",
+          "label": "Allow once",
+          "kind": "allow_once"
+        },
+        {
+          "id": "deny",
+          "label": "Deny",
+          "kind": "reject_once"
+        }
+      ]
+    },
+    {
+      "session_id": "main",
+      "approval_id": "appr_grant_01",
+      "tool_name": "mail_send",
+      "args": {
+        "to": [
+          "pat@example.com"
+        ],
+        "subject": "Thursday schedule confirmation",
+        "body": "Hi Pat, confirming our 14:00 UTC meeting on Thursday."
+      },
+      "action_hash": "sha256:55d4a9c69038790a973a78103511420ffd8ffd3125fa573a5a0e30cdd3de6008",
+      "title": "Send email to pat@example.com",
+      "risk": "high",
+      "host_badge": "work",
+      "warnings": [
+        "CROSS-HOST WARNING",
+        "EXTERNAL RECIPIENT"
+      ],
+      "expires_at": "2030-12-14T15:19:00.000Z",
+      "options": [
+        {
+          "id": "send",
+          "label": "Send",
+          "kind": "allow_once"
+        },
+        {
+          "id": "deny",
+          "label": "Don't send",
+          "kind": "reject_once"
+        }
+      ]
+    },
+    {
+      "session_id": "main",
+      "approval_id": "appr_resume_01",
+      "tool_name": "deploy_release",
+      "args": {
+        "environment": "staging",
+        "version": "2026.12.14",
+        "rollback_on_error": true
+      },
+      "action_hash": "sha256:e3c7de841908c9bf2f3ad9f4b8238b3fabd58d32f833b7e9ebf803efc1a6f235",
+      "title": "Deploy release 2026.12.14 to staging",
+      "risk": "high",
+      "host_badge": "prod",
+      "warnings": [
+        "DESTRUCTIVE ACTION"
+      ],
+      "expires_at": "2030-12-14T15:19:00.000Z",
+      "options": [
+        {
+          "id": "deploy",
+          "label": "Deploy",
+          "kind": "allow_once"
+        },
+        {
+          "id": "deny",
+          "label": "Cancel",
+          "kind": "reject_once"
+        }
+      ],
+      "run_id": "run_paused_01"
+    }
+  ],
+  "open_questions": [],
+  "active_runs": [
+    {
+      "run_id": "run_paused_01",
+      "trigger": "user",
+      "model": "reference-sim-v0",
+      "started_at": "2026-12-14T15:00:04.000Z"
+    }
+  ]
+}

@@ -399,6 +399,76 @@ function omitKey<T>(record: Record<string, T>, key: string): Record<string, T> {
   return next;
 }
 
+function stripDurableFields<T extends Record<string, unknown>>(record: T): Omit<T, "seq" | "ts"> {
+  const { seq: _seq, ts: _ts, ...rest } = record;
+  return rest;
+}
+
+function isUnreadMessage(data: Record<string, unknown>, readSeq: number): boolean {
+  return (
+    (data.seq as number) > readSeq &&
+    data.role !== "user" &&
+    Boolean(
+      (data.parts as ReadonlyArray<{ type?: string; text?: string }> | undefined)?.some(
+        (p) => (p.type === "text" && Boolean(p.text?.trim())) || p.type === "artifact",
+      ),
+    )
+  );
+}
+
+function syncSessionsFromStream(
+  backend: ReducibleBackendState,
+  sessionId: string,
+  thread: ThreadState,
+  pendingApprovals = backend.pendingApprovals,
+  openQuestions = backend.openQuestions,
+  durableEvent?: DurableEventEnvelope,
+): Record<string, SessionSummary> {
+  const existing = backend.sessions[sessionId];
+  if (!existing) return backend.sessions;
+  const runs = Object.values(thread.activeRuns);
+  const wait = runs.find((r) => r.wait)?.wait;
+  const count = (r: Record<string, { session_id: string }>) =>
+    Object.values(r).filter((x) => x.session_id === sessionId).length;
+  const next: SessionSummary = {
+    ...existing,
+    epoch: thread.epoch ?? existing.epoch,
+    last_seq: thread.lastSeq,
+    status: wait
+      ? "waiting"
+      : runs.length > 0
+        ? "working"
+        : (durableEvent?.event === "run.finished" &&
+              (durableEvent.data as { status?: string }).status === "failed") ||
+            existing.error ||
+            (existing.status === "error" &&
+              Boolean(durableEvent) &&
+              durableEvent?.event !== "run.finished")
+          ? "error"
+          : "idle",
+    pending_approvals: count(pendingApprovals),
+    open_questions: count(openQuestions),
+    unread_count: existing.archived
+      ? 0
+      : durableEvent?.event === "message.created" &&
+          isUnreadMessage(durableEvent.data, existing.read_seq)
+        ? existing.unread_count + 1
+        : durableEvent?.event === "message.deleted" &&
+            thread.events.some(
+              (ev) =>
+                ev.event === "message.created" &&
+                ev.data.message_id === durableEvent.data.message_id &&
+                isUnreadMessage(ev.data, existing.read_seq),
+            )
+          ? Math.max(0, existing.unread_count - 1)
+          : existing.unread_count,
+    updated_at: durableEvent ? durableEvent.data.ts : existing.updated_at,
+  };
+  if (wait) next.wait = wait;
+  else delete next.wait;
+  return { ...backend.sessions, [sessionId]: next };
+}
+
 function omitByRunId<T extends { run_id?: string }>(
   record: Record<string, T>,
   runId: string,
@@ -579,7 +649,7 @@ export function applyDurableEventToThread(
           [data.run_id]: {
             run_id: data.run_id,
             trigger: data.trigger,
-            model: "model" in data && typeof data.model === "string" ? data.model : undefined,
+            ...("model" in data && typeof data.model === "string" ? { model: data.model } : {}),
             started_at: data.ts,
           },
         };
@@ -927,14 +997,14 @@ function applySessionStreamEvent<T extends ReducibleBackendState>(
     if (event.event === "approval.requested") {
       pendingApprovals = {
         ...pendingApprovals,
-        [event.data.approval_id]: event.data,
+        [event.data.approval_id]: stripDurableFields(event.data) as ApprovalRequest,
       };
     } else if (event.event === "approval.resolved") {
       pendingApprovals = omitKey(pendingApprovals, event.data.approval_id);
     } else if (event.event === "question.requested") {
       openQuestions = {
         ...openQuestions,
-        [event.data.question_id]: event.data,
+        [event.data.question_id]: stripDurableFields(event.data) as QuestionRequest,
       };
     } else if (event.event === "question.resolved") {
       openQuestions = omitKey(openQuestions, event.data.question_id);
@@ -942,6 +1012,14 @@ function applySessionStreamEvent<T extends ReducibleBackendState>(
 
     const nextState: T = {
       ...backend,
+      sessions: syncSessionsFromStream(
+        backend,
+        sessionId,
+        nextThread,
+        pendingApprovals,
+        openQuestions,
+        { event: event.event, data: event.data } as DurableEventEnvelope,
+      ),
       threads: {
         ...backend.threads,
         [sessionId]: nextThread,
@@ -1125,14 +1203,16 @@ function applySessionStreamEvent<T extends ReducibleBackendState>(
       } else {
         return backend;
       }
+      const nextThread: ThreadState = {
+        ...existing,
+        activeRuns: nextActiveRuns,
+      };
       return {
         ...backend,
+        sessions: syncSessionsFromStream(backend, sessionId, nextThread),
         threads: {
           ...backend.threads,
-          [sessionId]: {
-            ...existing,
-            activeRuns: nextActiveRuns,
-          },
+          [sessionId]: nextThread,
         },
       };
     }
@@ -1427,7 +1507,7 @@ function applyBackendStreamEvent<T extends ReducibleBackendState>(
         ...backend,
         pendingApprovals: {
           ...backend.pendingApprovals,
-          [event.data.approval_id]: event.data,
+          [event.data.approval_id]: stripDurableFields(event.data) as ApprovalRequest,
         },
       };
       return {
@@ -1452,7 +1532,7 @@ function applyBackendStreamEvent<T extends ReducibleBackendState>(
         ...backend,
         openQuestions: {
           ...backend.openQuestions,
-          [event.data.question_id]: event.data,
+          [event.data.question_id]: stripDurableFields(event.data) as QuestionRequest,
         },
       };
       return {

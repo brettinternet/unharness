@@ -1,9 +1,14 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { readdirSync, readFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   type KnownSessionStreamEvent,
   type ParsedSessionStreamEvent,
   parseBackendStreamEvent,
+  parseEventId,
   parseSessionStreamEvent,
+  SessionSnapshotEventSchema,
   type SessionSummary,
   USP_BASE_PATH,
 } from "@unharness/protocol";
@@ -1104,4 +1109,138 @@ describe("BackendStreamManager resume and connection state transitions", () => {
     });
     expect(useAppStore.getState().backends[backendId]?.threads.main?.plan).toBeNull();
   });
+});
+
+describe("golden stream replay vs expected session.snapshot equivalence", () => {
+  const GOLDEN_DIR = resolve(
+    dirname(fileURLToPath(import.meta.url)),
+    "../../../../packages/protocol/golden",
+  );
+  const scenarios = readdirSync(GOLDEN_DIR)
+    .filter((name) => name.endsWith(".jsonl"))
+    .map((name) => name.slice(0, -".jsonl".length))
+    .sort();
+
+  expect(scenarios.length).toBeGreaterThan(0);
+
+  for (const scenario of scenarios) {
+    test(`${scenario}: replaying stream reaches the same state as applying session.snapshot alone`, () => {
+      const snapshotRaw = JSON.parse(
+        readFileSync(join(GOLDEN_DIR, `${scenario}.snapshot.json`), "utf8"),
+      ) as unknown;
+      const parsedSnapshot = SessionSnapshotEventSchema.safeParse(snapshotRaw);
+      expect(parsedSnapshot.success).toBe(true);
+      if (!parsedSnapshot.success) return;
+      const snapshot = parsedSnapshot.data;
+
+      // Seed only server-owned metadata on the initial SessionSummary; all event-derived fields
+      // start zeroed so replay must derive them to match snapshot.session.
+      const {
+        wait: _omittedWait,
+        epoch: _omittedEpoch,
+        last_seq: _omittedLastSeq,
+        status: _omittedStatus,
+        pending_approvals: _omittedPending,
+        open_questions: _omittedQuestions,
+        unread_count: _omittedUnread,
+        updated_at: _omittedUpdatedAt,
+        ...serverMetadata
+      } = snapshot.session;
+      const initialSession: SessionSummary = {
+        ...serverMetadata,
+        status: "idle",
+        unread_count: 0,
+        pending_approvals: 0,
+        open_questions: 0,
+        updated_at: "1970-01-01T00:00:00.000Z",
+        epoch: "",
+        last_seq: 0,
+      };
+
+      let replayed = makeBackendState({
+        sessions: { main: initialSession },
+      });
+      const lines = readFileSync(join(GOLDEN_DIR, `${scenario}.jsonl`), "utf8")
+        .trim()
+        .split("\n");
+      for (const line of lines) {
+        const frame = JSON.parse(line) as { id?: string; event: string; data: unknown };
+        const parsed = parseSessionStreamEvent(frame.event, frame.data);
+        expect(parsed.ok).toBe(true);
+        if (!parsed.ok) return;
+        const epoch = frame.id !== undefined ? (parseEventId(frame.id)?.epoch ?? null) : null;
+        replayed = reduceBackendEvent(replayed, {
+          stream: "session",
+          sessionId: "main",
+          event: parsed.value,
+          epoch,
+        });
+      }
+
+      let fromSnapshot = makeBackendState();
+      fromSnapshot = reduceBackendEvent(fromSnapshot, {
+        stream: "session",
+        sessionId: "main",
+        event: makeSessionEvent("session.snapshot", snapshot),
+      });
+      fromSnapshot = reduceBackendEvent(fromSnapshot, {
+        stream: "session",
+        sessionId: "main",
+        event: makeSessionEvent("replay.complete", { last_seq: snapshot.last_seq }),
+      });
+
+      const replayedThread = replayed.threads.main;
+      const snapshotThread = fromSnapshot.threads.main;
+      expect(replayedThread).toBeDefined();
+      expect(snapshotThread).toBeDefined();
+      if (!replayedThread || !snapshotThread) return;
+
+      // Cursor & replay state
+      expect(replayedThread.epoch).toBe(snapshot.epoch);
+      expect(snapshotThread.epoch).toBe(snapshot.epoch);
+      expect(replayedThread.lastSeq).toBe(snapshot.last_seq);
+      expect(snapshotThread.lastSeq).toBe(snapshot.last_seq);
+      expect(replayedThread.lastEventId).toBe(snapshotThread.lastEventId);
+      expect(replayedThread.replaying).toBe(false);
+      expect(snapshotThread.replaying).toBe(false);
+
+      // Durable event tail matches snapshot.events (full log when <= snapshot limit)
+      expect(replayedThread.events.slice(-snapshot.events.length)).toEqual(snapshotThread.events);
+      expect(snapshotThread.events).toEqual(snapshot.events);
+
+      // Pending approvals, open questions, active runs, plan, options
+      const expectedApprovals = Object.fromEntries(
+        snapshot.pending_approvals.map((appr) => [appr.approval_id, appr]),
+      );
+      const expectedQuestions = Object.fromEntries(
+        snapshot.open_questions.map((q) => [q.question_id, q]),
+      );
+      const expectedActiveRuns = Object.fromEntries(
+        snapshot.active_runs.map((run) => [run.run_id, run]),
+      );
+
+      expect(replayed.pendingApprovals).toEqual(expectedApprovals);
+      expect(fromSnapshot.pendingApprovals).toEqual(expectedApprovals);
+
+      expect(replayed.openQuestions).toEqual(expectedQuestions);
+      expect(fromSnapshot.openQuestions).toEqual(expectedQuestions);
+
+      expect(replayedThread.activeRuns).toEqual(expectedActiveRuns);
+      expect(snapshotThread.activeRuns).toEqual(expectedActiveRuns);
+
+      expect(replayedThread.plan).toEqual(snapshot.plan ?? null);
+      expect(snapshotThread.plan).toEqual(snapshot.plan ?? null);
+
+      expect(replayedThread.options).toEqual(snapshot.options);
+      expect(snapshotThread.options).toEqual(snapshot.options);
+
+      // Derived thread/dock state
+      expect(replayedThread.messageStatuses).toEqual(snapshotThread.messageStatuses);
+      expect(replayed.dockItems).toEqual(fromSnapshot.dockItems);
+
+      // Session summary fields match snapshot.session
+      expect(replayed.sessions.main).toEqual(snapshot.session);
+      expect(fromSnapshot.sessions.main).toEqual(snapshot.session);
+    });
+  }
 });

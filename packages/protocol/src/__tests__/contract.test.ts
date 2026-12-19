@@ -2,7 +2,12 @@ import { describe, expect, test } from "bun:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { checkContractDrift, writeContractFiles } from "../generate-contract";
+import {
+  checkContractDrift,
+  checkVectorDrift,
+  writeContractFiles,
+  writeVectorFiles,
+} from "../generate-contract";
 import {
   ALL_EVENT_SCHEMAS,
   generateOpenApiDocument,
@@ -34,6 +39,31 @@ describe("USP generated JSON Schema and OpenAPI 3.2 contract", () => {
       const withExtra = await checkContractDrift(tempDir);
       expect(withExtra.ok).toBe(false);
       expect(withExtra.diffs).toContain("unexpected: events/stale.schema.json");
+    } finally {
+      await rm(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  test("committed vectors/ directory has zero drift from vector generator", async () => {
+    const result = await checkVectorDrift();
+    expect(result).toEqual({ ok: true, diffs: [] });
+  });
+
+  test("vector drift checker detects modified, missing, and unexpected vector files", async () => {
+    const tempDir = await mkdtemp(join(tmpdir(), "unh-vectors-test-"));
+    try {
+      await writeVectorFiles(tempDir);
+      expect((await checkVectorDrift(tempDir)).ok).toBe(true);
+
+      await writeFile(join(tempDir, "jcs.json"), '{"drifted":true}\n', "utf8");
+      const drifted = await checkVectorDrift(tempDir);
+      expect(drifted.ok).toBe(false);
+      expect(drifted.diffs).toContain("drifted: jcs.json");
+
+      await writeFile(join(tempDir, "stale.json"), "{}\n", "utf8");
+      const withExtra = await checkVectorDrift(tempDir);
+      expect(withExtra.ok).toBe(false);
+      expect(withExtra.diffs).toContain("unexpected: stale.json");
     } finally {
       await rm(tempDir, { recursive: true, force: true });
     }

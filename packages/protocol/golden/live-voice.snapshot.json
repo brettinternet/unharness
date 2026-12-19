@@ -1,0 +1,186 @@
+{
+  "epoch": "ep_live_voice",
+  "last_seq": 10,
+  "session": {
+    "id": "main",
+    "title": "Live Voice Session",
+    "status": "idle",
+    "default": true,
+    "unread_count": 0,
+    "pending_approvals": 0,
+    "open_questions": 0,
+    "updated_at": "2026-12-14T15:00:54.000Z",
+    "epoch": "ep_live_voice",
+    "last_seq": 10,
+    "read_seq": 10
+  },
+  "events": [
+    {
+      "event": "message.created",
+      "data": {
+        "seq": 1,
+        "ts": "2026-12-14T15:00:01.000Z",
+        "message_id": "msg_lv_u_01",
+        "role": "user",
+        "origin": "user",
+        "channel": "live_voice",
+        "disposition": "steered",
+        "parts": [
+          {
+            "type": "text",
+            "text": "Draft the Q4 launch update email using the staged checklist and request approval before sending."
+          }
+        ]
+      }
+    },
+    {
+      "event": "run.started",
+      "data": {
+        "seq": 2,
+        "ts": "2026-12-14T15:00:02.000Z",
+        "run_id": "run_lv_01",
+        "trigger": "user",
+        "model": "reference-live-voice-v0"
+      }
+    },
+    {
+      "event": "tool.started",
+      "data": {
+        "seq": 3,
+        "ts": "2026-12-14T15:00:03.000Z",
+        "tool_call_id": "tool_lv_01",
+        "name": "email_send",
+        "label": "Prepare Q4 launch update email",
+        "args_preview": "{\"to\":\"team@example.com\",\"subject\":\"Q4 Launch Update\"}",
+        "run_id": "run_lv_01"
+      }
+    },
+    {
+      "event": "approval.requested",
+      "data": {
+        "session_id": "main",
+        "approval_id": "appr_lv_01",
+        "tool_name": "email_send",
+        "args": {
+          "to": "team@example.com",
+          "subject": "Q4 Launch Update",
+          "body": "All Q4 launch checklist items are verified and ready."
+        },
+        "action_hash": "sha256:5b4c26dd0a34928ea90a3f99c042910b13c82492ef29a19b5016e2a1db285fba",
+        "title": "Send Q4 Launch Update email",
+        "risk": "normal",
+        "warnings": [],
+        "expires_at": "2030-12-14T15:19:00.000Z",
+        "options": [
+          {
+            "id": "allow",
+            "label": "Send Email",
+            "kind": "allow_once"
+          },
+          {
+            "id": "deny",
+            "label": "Cancel",
+            "kind": "reject_once"
+          }
+        ],
+        "run_id": "run_lv_01",
+        "seq": 4,
+        "ts": "2026-12-14T15:00:03.000Z"
+      }
+    },
+    {
+      "event": "approval.resolved",
+      "data": {
+        "session_id": "main",
+        "approval_id": "appr_lv_01",
+        "option_id": "allow",
+        "status": "resolved",
+        "resolved_by": "dev_phone_lv",
+        "resolved_at": "2026-12-14T15:00:04.000Z",
+        "seq": 5,
+        "ts": "2026-12-14T15:00:04.000Z"
+      }
+    },
+    {
+      "event": "tool.completed",
+      "data": {
+        "seq": 6,
+        "ts": "2026-12-14T15:00:05.000Z",
+        "tool_call_id": "tool_lv_01",
+        "status": "ok",
+        "summary": "Sent Q4 Launch Update email to team@example.com",
+        "run_id": "run_lv_01",
+        "approval_id": "appr_lv_01"
+      }
+    },
+    {
+      "event": "message.created",
+      "data": {
+        "seq": 7,
+        "ts": "2026-12-14T15:00:06.000Z",
+        "message_id": "msg_lv_a_01",
+        "role": "assistant",
+        "origin": "user",
+        "parts": [
+          {
+            "type": "text",
+            "text": "Sent the Q4 Launch Update email to team@example.com after your on-screen approval."
+          }
+        ]
+      }
+    },
+    {
+      "event": "run.finished",
+      "data": {
+        "seq": 8,
+        "ts": "2026-12-14T15:00:07.000Z",
+        "run_id": "run_lv_01",
+        "status": "completed",
+        "usage": {
+          "input_tokens": 96,
+          "output_tokens": 48,
+          "cache_read_tokens": 32,
+          "cost_usd": 0.0018,
+          "duration_ms": 920,
+          "model_id": "reference-sim-v0",
+          "thinking_level": "low",
+          "tool_calls_count": 1,
+          "budget_remaining_usd": 4.9982
+        }
+      }
+    },
+    {
+      "event": "artifact.created",
+      "data": {
+        "artifact_id": "art_lv_tx_01",
+        "kind": "markdown",
+        "title": "Live Voice Transcript (30s)",
+        "mime_type": "text/markdown",
+        "byte_size": 378,
+        "inline_preview": "# Live Voice Transcript (30s)\n\n- **Call ID:** `call_lv_02`\n- **Transport:** `webrtc`\n- **Duration:** 30s\n- **Ended:** `ended`\n\n## Transcript\n\n- **User:** Draft the Q4 launch update email and ask me on screen before sending.\n- **Assistant:** On it. I delegated that to your agent with your Q4 launch checklist.\n- **User:** Great, that is all for now.\n- **Assistant:** Talk soon.\n",
+        "seq": 9,
+        "ts": "2026-12-14T15:00:53.000Z"
+      }
+    },
+    {
+      "event": "message.created",
+      "data": {
+        "seq": 10,
+        "ts": "2026-12-14T15:00:54.000Z",
+        "message_id": "msg_lv_sys_01",
+        "role": "system",
+        "origin": "user",
+        "channel": "live_voice",
+        "parts": [
+          {
+            "type": "artifact",
+            "artifact_id": "art_lv_tx_01"
+          }
+        ]
+      }
+    }
+  ],
+  "pending_approvals": [],
+  "open_questions": [],
+  "active_runs": []
+}

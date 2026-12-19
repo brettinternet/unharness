@@ -452,6 +452,45 @@ Message `parts[]` are `{"type": "text", "text": "..."}` (Markdown), `{"type": "t
 timeline order matches what happened. `channel` names the ingress for user messages that arrived
 another way (for example `telegram` during a cutover).
 
+### Client State Equivalence & Shared Fixtures
+
+Replaying a session stream from `Last-Event-ID: <epoch>:0` through `replay.complete` and applying
+`session.snapshot` as of `last_seq` MUST converge to the same client state:
+
+- **Attention sets:** `pending_approvals[]` and `open_questions[]` hold `ApprovalRequest` and
+  `QuestionRequest` objects **without** durable envelope fields (`seq`, `ts`). Clients stripping
+  `seq` and `ts` on `approval.requested` / `question.requested` and removing entries on
+  `approval.resolved` / `question.resolved` reach the exact same sets as `session.snapshot`.
+- **Active runs:** `active_runs[]` is populated on `run.started` (`started_at` from the event's
+  `ts`; `model` omitted when absent), updated in place on `run.wait.updated`, and removed on
+  `run.finished`.
+- **Plans and options:** `plan` is replaced by `plan.updated`, cleared by a matching `plan.removed`,
+  and auto-cleared on `run.finished` when `plan.run_id` matches. `options` is replaced by
+  `session.options.updated` and restored from `session.snapshot.options`.
+- **Bounded snapshot events and live resume frames:** `session.snapshot.events[]` carries a bounded
+  recent tail of durable events (omitting payloads superseded by `message.deleted`); when
+  `events[0].data.seq > 1`, older events page via `GET /sessions/:id/history`. Ephemeral progress
+  (`message.partial`, `tool.progress`, active `live.started` / `live.status`) is not embedded in
+  `session.snapshot`; the server emits those frames after `session.snapshot` (or durable replay) and
+  before `replay.complete`.
+- **Event-derived vs. server-owned `SessionSummary` fields:**
+    - _Event-derived:_ `epoch` (from SSE `id`), `last_seq` (latest durable `seq`), `pending_approvals`
+      and `open_questions` (per-session counts), `wait` (active run wait), `updated_at` (latest
+      durable `ts`, unless superseded by a metadata update), `status` with precedence `"waiting"`
+      (any active run has a non-null `wait`) > `"working"` (any active run exists) > `"error"`
+      (`session.error` is set or the last run finished `"failed"` with no active runs remaining) >
+      `"idle"`, and `unread_count` (count of non-user, non-deleted `message.created` events with
+      `seq > read_seq` and at least one visible part—non-whitespace `text` or `artifact`, excluding
+      thinking-only messages—forced to `0` when `archived: true`).
+    - _Server-owned metadata:_ `id`, `title`, `custom_title`, `default`, `durable`, `archived`,
+      `archived_at`, `agent`, `context`, `capabilities`, `commands`, `read_seq`, and `error` arrive
+      from `GET /sessions`, `sessions.snapshot`, `session.snapshot.session`, and `session.updated`.
+
+Language-neutral client fixtures live in `packages/protocol/golden/` (`<scenario>.jsonl` paired with
+its expected `<scenario>.snapshot.json`) and `packages/protocol/vectors/` (`jcs.json` and
+`action-hash.json`), verified against their generators by `task check:contract`. Every first-party
+client replays all golden streams against their expected snapshots and verifies all hash vectors.
+
 ## 4. Sending, Steering, and Stopping
 
 ### `POST /sessions/:id/messages`
@@ -740,6 +779,8 @@ history rows in the durable event log):
 
 - `action_hash` is `"sha256:" + hex(SHA-256(UTF8(tool_name) || 0x00 || UTF8(JCS(args))))`, where
   JCS is RFC 8785 JSON canonicalization. `args` is the complete bound payload (at most 256 KiB).
+  Shared language-neutral test vectors live in `packages/protocol/vectors/jcs.json` and
+  `packages/protocol/vectors/action-hash.json`.
 - The client MUST recompute the hash from the `tool_name` and `args` it renders, show the preview
   from those same `args`, and keep approve controls disabled on mismatch. Echoing the hash then
   proves the approving device displayed exactly what will run. This is integrity binding, not a

@@ -1,0 +1,1282 @@
+{
+  "epoch": "ep_long_thread",
+  "last_seq": 2000,
+  "session": {
+    "id": "main",
+    "title": "Long Thread (2,000 events)",
+    "status": "idle",
+    "default": true,
+    "unread_count": 1,
+    "pending_approvals": 0,
+    "open_questions": 0,
+    "updated_at": "2026-12-14T15:33:21.000Z",
+    "epoch": "ep_long_thread",
+    "last_seq": 2000,
+    "read_seq": 1995
+  },
+  "events": [
+    {
+      "event": "run.finished",
+      "data": {
+        "seq": 1901,
+        "ts": "2026-12-14T15:31:42.000Z",
+        "run_id": "run_lt_0380",
+        "status": "completed"
+      }
+    },
+    {
+      "event": "message.created",
+      "data": {
+        "seq": 1902,
+        "ts": "2026-12-14T15:31:43.000Z",
+        "message_id": "msg_lt_u_0381",
+        "role": "user",
+        "origin": "user",
+        "disposition": "started",
+        "parts": [
+          {
+            "type": "text",
+            "text": "Turn 381: check status item #381."
+          }
+        ]
+      }
+    },
+    {
+      "event": "run.started",
+      "data": {
+        "seq": 1903,
+        "ts": "2026-12-14T15:31:44.000Z",
+        "run_id": "run_lt_0381",
+        "trigger": "user",
+        "model": "reference-sim-v0"
+      }
+    },
+    {
+      "event": "tool.completed",
+      "data": {
+        "seq": 1904,
+        "ts": "2026-12-14T15:31:45.000Z",
+        "tool_call_id": "tool_lt_0381",
+        "status": "ok",
+        "summary": "Verified item #381",
+        "run_id": "run_lt_0381"
+      }
+    },
+    {
+      "event": "message.created",
+      "data": {
+        "seq": 1905,
+        "ts": "2026-12-14T15:31:46.000Z",
+        "message_id": "msg_lt_a_0381",
+        "role": "assistant",
+        "origin": "user",
+        "parts": [
+          {
+            "type": "text",
+            "text": "Item #381 is healthy and up to date."
+          }
+        ]
+      }
+    },
+    {
+      "event": "run.finished",
+      "data": {
+        "seq": 1906,
+        "ts": "2026-12-14T15:31:47.000Z",
+        "run_id": "run_lt_0381",
+        "status": "completed"
+      }
+    },
+    {
+      "event": "message.created",
+      "data": {
+        "seq": 1907,
+        "ts": "2026-12-14T15:31:48.000Z",
+        "message_id": "msg_lt_u_0382",
+        "role": "user",
+        "origin": "user",
+        "disposition": "started",
+        "parts": [
+          {
+            "type": "text",
+            "text": "Turn 382: check status item #382."
+          }
+        ]
+      }
+    },
+    {
+      "event": "run.started",
+      "data": {
+        "seq": 1908,
+        "ts": "2026-12-14T15:31:49.000Z",
+        "run_id": "run_lt_0382",
+        "trigger": "user",
+        "model": "reference-sim-v0"
+      }
+    },
+    {
+      "event": "tool.completed",
+      "data": {
+        "seq": 1909,
+        "ts": "2026-12-14T15:31:50.000Z",
+        "tool_call_id": "tool_lt_0382",
+        "status": "ok",
+        "summary": "Verified item #382",
+        "run_id": "run_lt_0382"
+      }
+    },
+    {
+      "event": "message.created",
+      "data": {
+        "seq": 1910,
+        "ts": "2026-12-14T15:31:51.000Z",
+        "message_id": "msg_lt_a_0382",
+        "role": "assistant",
+        "origin": "user",
+        "parts": [
+          {
+            "type": "text",
+            "text": "Item #382 is healthy and up to date."
+          }
+        ]
+      }
+    },
+    {
+      "event": "run.finished",
+      "data": {
+        "seq": 1911,
+        "ts": "2026-12-14T15:31:52.000Z",
+        "run_id": "run_lt_0382",
+        "status": "completed"
+      }
+    },
+    {
+      "event": "message.created",
+      "data": {
+        "seq": 1912,
+        "ts": "2026-12-14T15:31:53.000Z",
+        "message_id": "msg_lt_u_0383",
+        "role": "user",
+        "origin": "user",
+        "disposition": "started",
+        "parts": [
+          {
+            "type": "text",
+            "text": "Turn 383: check status item #383."
+          }
+        ]
+      }
+    },
+    {
+      "event": "run.started",
+      "data": {
+        "seq": 1913,
+        "ts": "2026-12-14T15:31:54.000Z",
+        "run_id": "run_lt_0383",
+        "trigger": "user",
+        "model": "reference-sim-v0"
+      }
+    },
+    {
+      "event": "tool.completed",
+      "data": {
+        "seq": 1914,
+        "ts": "2026-12-14T15:31:55.000Z",
+        "tool_call_id": "tool_lt_0383",
+        "status": "ok",
+        "summary": "Verified item #383",
+        "run_id": "run_lt_0383"
+      }
+    },
+    {
+      "event": "message.created",
+      "data": {
+        "seq": 1915,
+        "ts": "2026-12-14T15:31:56.000Z",
+        "message_id": "msg_lt_a_0383",
+        "role": "assistant",
+        "origin": "user",
+        "parts": [
+          {
+            "type": "text",
+            "text": "Item #383 is healthy and up to date."
+          }
+        ]
+      }
+    },
+    {
+      "event": "run.finished",
+      "data": {
+        "seq": 1916,
+        "ts": "2026-12-14T15:31:57.000Z",
+        "run_id": "run_lt_0383",
+        "status": "completed"
+      }
+    },
+    {
+      "event": "message.created",
+      "data": {
+        "seq": 1917,
+        "ts": "2026-12-14T15:31:58.000Z",
+        "message_id": "msg_lt_u_0384",
+        "role": "user",
+        "origin": "user",
+        "disposition": "started",
+        "parts": [
+          {
+            "type": "text",
+            "text": "Turn 384: check status item #384."
+          }
+        ]
+      }
+    },
+    {
+      "event": "run.started",
+      "data": {
+        "seq": 1918,
+        "ts": "2026-12-14T15:31:59.000Z",
+        "run_id": "run_lt_0384",
+        "trigger": "user",
+        "model": "reference-sim-v0"
+      }
+    },
+    {
+      "event": "tool.completed",
+      "data": {
+        "seq": 1919,
+        "ts": "2026-12-14T15:32:00.000Z",
+        "tool_call_id": "tool_lt_0384",
+        "status": "ok",
+        "summary": "Verified item #384",
+        "run_id": "run_lt_0384"
+      }
+    },
+    {
+      "event": "message.created",
+      "data": {
+        "seq": 1920,
+        "ts": "2026-12-14T15:32:01.000Z",
+        "message_id": "msg_lt_a_0384",
+        "role": "assistant",
+        "origin": "user",
+        "parts": [
+          {
+            "type": "text",
+            "text": "Item #384 is healthy and up to date."
+          }
+        ]
+      }
+    },
+    {
+      "event": "run.finished",
+      "data": {
+        "seq": 1921,
+        "ts": "2026-12-14T15:32:02.000Z",
+        "run_id": "run_lt_0384",
+        "status": "completed"
+      }
+    },
+    {
+      "event": "message.created",
+      "data": {
+        "seq": 1922,
+        "ts": "2026-12-14T15:32:03.000Z",
+        "message_id": "msg_lt_u_0385",
+        "role": "user",
+        "origin": "user",
+        "disposition": "started",
+        "parts": [
+          {
+            "type": "text",
+            "text": "Turn 385: check status item #385."
+          }
+        ]
+      }
+    },
+    {
+      "event": "run.started",
+      "data": {
+        "seq": 1923,
+        "ts": "2026-12-14T15:32:04.000Z",
+        "run_id": "run_lt_0385",
+        "trigger": "user",
+        "model": "reference-sim-v0"
+      }
+    },
+    {
+      "event": "tool.completed",
+      "data": {
+        "seq": 1924,
+        "ts": "2026-12-14T15:32:05.000Z",
+        "tool_call_id": "tool_lt_0385",
+        "status": "ok",
+        "summary": "Verified item #385",
+        "run_id": "run_lt_0385"
+      }
+    },
+    {
+      "event": "message.created",
+      "data": {
+        "seq": 1925,
+        "ts": "2026-12-14T15:32:06.000Z",
+        "message_id": "msg_lt_a_0385",
+        "role": "assistant",
+        "origin": "user",
+        "parts": [
+          {
+            "type": "text",
+            "text": "Item #385 is healthy and up to date."
+          }
+        ]
+      }
+    },
+    {
+      "event": "run.finished",
+      "data": {
+        "seq": 1926,
+        "ts": "2026-12-14T15:32:07.000Z",
+        "run_id": "run_lt_0385",
+        "status": "completed"
+      }
+    },
+    {
+      "event": "message.created",
+      "data": {
+        "seq": 1927,
+        "ts": "2026-12-14T15:32:08.000Z",
+        "message_id": "msg_lt_u_0386",
+        "role": "user",
+        "origin": "user",
+        "disposition": "started",
+        "parts": [
+          {
+            "type": "text",
+            "text": "Turn 386: check status item #386."
+          }
+        ]
+      }
+    },
+    {
+      "event": "run.started",
+      "data": {
+        "seq": 1928,
+        "ts": "2026-12-14T15:32:09.000Z",
+        "run_id": "run_lt_0386",
+        "trigger": "user",
+        "model": "reference-sim-v0"
+      }
+    },
+    {
+      "event": "tool.completed",
+      "data": {
+        "seq": 1929,
+        "ts": "2026-12-14T15:32:10.000Z",
+        "tool_call_id": "tool_lt_0386",
+        "status": "ok",
+        "summary": "Verified item #386",
+        "run_id": "run_lt_0386"
+      }
+    },
+    {
+      "event": "message.created",
+      "data": {
+        "seq": 1930,
+        "ts": "2026-12-14T15:32:11.000Z",
+        "message_id": "msg_lt_a_0386",
+        "role": "assistant",
+        "origin": "user",
+        "parts": [
+          {
+            "type": "text",
+            "text": "Item #386 is healthy and up to date."
+          }
+        ]
+      }
+    },
+    {
+      "event": "run.finished",
+      "data": {
+        "seq": 1931,
+        "ts": "2026-12-14T15:32:12.000Z",
+        "run_id": "run_lt_0386",
+        "status": "completed"
+      }
+    },
+    {
+      "event": "message.created",
+      "data": {
+        "seq": 1932,
+        "ts": "2026-12-14T15:32:13.000Z",
+        "message_id": "msg_lt_u_0387",
+        "role": "user",
+        "origin": "user",
+        "disposition": "started",
+        "parts": [
+          {
+            "type": "text",
+            "text": "Turn 387: check status item #387."
+          }
+        ]
+      }
+    },
+    {
+      "event": "run.started",
+      "data": {
+        "seq": 1933,
+        "ts": "2026-12-14T15:32:14.000Z",
+        "run_id": "run_lt_0387",
+        "trigger": "user",
+        "model": "reference-sim-v0"
+      }
+    },
+    {
+      "event": "tool.completed",
+      "data": {
+        "seq": 1934,
+        "ts": "2026-12-14T15:32:15.000Z",
+        "tool_call_id": "tool_lt_0387",
+        "status": "ok",
+        "summary": "Verified item #387",
+        "run_id": "run_lt_0387"
+      }
+    },
+    {
+      "event": "message.created",
+      "data": {
+        "seq": 1935,
+        "ts": "2026-12-14T15:32:16.000Z",
+        "message_id": "msg_lt_a_0387",
+        "role": "assistant",
+        "origin": "user",
+        "parts": [
+          {
+            "type": "text",
+            "text": "Item #387 is healthy and up to date."
+          }
+        ]
+      }
+    },
+    {
+      "event": "run.finished",
+      "data": {
+        "seq": 1936,
+        "ts": "2026-12-14T15:32:17.000Z",
+        "run_id": "run_lt_0387",
+        "status": "completed"
+      }
+    },
+    {
+      "event": "message.created",
+      "data": {
+        "seq": 1937,
+        "ts": "2026-12-14T15:32:18.000Z",
+        "message_id": "msg_lt_u_0388",
+        "role": "user",
+        "origin": "user",
+        "disposition": "started",
+        "parts": [
+          {
+            "type": "text",
+            "text": "Turn 388: check status item #388."
+          }
+        ]
+      }
+    },
+    {
+      "event": "run.started",
+      "data": {
+        "seq": 1938,
+        "ts": "2026-12-14T15:32:19.000Z",
+        "run_id": "run_lt_0388",
+        "trigger": "user",
+        "model": "reference-sim-v0"
+      }
+    },
+    {
+      "event": "tool.completed",
+      "data": {
+        "seq": 1939,
+        "ts": "2026-12-14T15:32:20.000Z",
+        "tool_call_id": "tool_lt_0388",
+        "status": "ok",
+        "summary": "Verified item #388",
+        "run_id": "run_lt_0388"
+      }
+    },
+    {
+      "event": "message.created",
+      "data": {
+        "seq": 1940,
+        "ts": "2026-12-14T15:32:21.000Z",
+        "message_id": "msg_lt_a_0388",
+        "role": "assistant",
+        "origin": "user",
+        "parts": [
+          {
+            "type": "text",
+            "text": "Item #388 is healthy and up to date."
+          }
+        ]
+      }
+    },
+    {
+      "event": "run.finished",
+      "data": {
+        "seq": 1941,
+        "ts": "2026-12-14T15:32:22.000Z",
+        "run_id": "run_lt_0388",
+        "status": "completed"
+      }
+    },
+    {
+      "event": "message.created",
+      "data": {
+        "seq": 1942,
+        "ts": "2026-12-14T15:32:23.000Z",
+        "message_id": "msg_lt_u_0389",
+        "role": "user",
+        "origin": "user",
+        "disposition": "started",
+        "parts": [
+          {
+            "type": "text",
+            "text": "Turn 389: check status item #389."
+          }
+        ]
+      }
+    },
+    {
+      "event": "run.started",
+      "data": {
+        "seq": 1943,
+        "ts": "2026-12-14T15:32:24.000Z",
+        "run_id": "run_lt_0389",
+        "trigger": "user",
+        "model": "reference-sim-v0"
+      }
+    },
+    {
+      "event": "tool.completed",
+      "data": {
+        "seq": 1944,
+        "ts": "2026-12-14T15:32:25.000Z",
+        "tool_call_id": "tool_lt_0389",
+        "status": "ok",
+        "summary": "Verified item #389",
+        "run_id": "run_lt_0389"
+      }
+    },
+    {
+      "event": "message.created",
+      "data": {
+        "seq": 1945,
+        "ts": "2026-12-14T15:32:26.000Z",
+        "message_id": "msg_lt_a_0389",
+        "role": "assistant",
+        "origin": "user",
+        "parts": [
+          {
+            "type": "text",
+            "text": "Item #389 is healthy and up to date."
+          }
+        ]
+      }
+    },
+    {
+      "event": "run.finished",
+      "data": {
+        "seq": 1946,
+        "ts": "2026-12-14T15:32:27.000Z",
+        "run_id": "run_lt_0389",
+        "status": "completed"
+      }
+    },
+    {
+      "event": "message.created",
+      "data": {
+        "seq": 1947,
+        "ts": "2026-12-14T15:32:28.000Z",
+        "message_id": "msg_lt_u_0390",
+        "role": "user",
+        "origin": "user",
+        "disposition": "started",
+        "parts": [
+          {
+            "type": "text",
+            "text": "Turn 390: check status item #390."
+          }
+        ]
+      }
+    },
+    {
+      "event": "run.started",
+      "data": {
+        "seq": 1948,
+        "ts": "2026-12-14T15:32:29.000Z",
+        "run_id": "run_lt_0390",
+        "trigger": "user",
+        "model": "reference-sim-v0"
+      }
+    },
+    {
+      "event": "tool.completed",
+      "data": {
+        "seq": 1949,
+        "ts": "2026-12-14T15:32:30.000Z",
+        "tool_call_id": "tool_lt_0390",
+        "status": "ok",
+        "summary": "Verified item #390",
+        "run_id": "run_lt_0390"
+      }
+    },
+    {
+      "event": "message.created",
+      "data": {
+        "seq": 1950,
+        "ts": "2026-12-14T15:32:31.000Z",
+        "message_id": "msg_lt_a_0390",
+        "role": "assistant",
+        "origin": "user",
+        "parts": [
+          {
+            "type": "text",
+            "text": "Item #390 is healthy and up to date."
+          }
+        ]
+      }
+    },
+    {
+      "event": "run.finished",
+      "data": {
+        "seq": 1951,
+        "ts": "2026-12-14T15:32:32.000Z",
+        "run_id": "run_lt_0390",
+        "status": "completed"
+      }
+    },
+    {
+      "event": "message.created",
+      "data": {
+        "seq": 1952,
+        "ts": "2026-12-14T15:32:33.000Z",
+        "message_id": "msg_lt_u_0391",
+        "role": "user",
+        "origin": "user",
+        "disposition": "started",
+        "parts": [
+          {
+            "type": "text",
+            "text": "Turn 391: check status item #391."
+          }
+        ]
+      }
+    },
+    {
+      "event": "run.started",
+      "data": {
+        "seq": 1953,
+        "ts": "2026-12-14T15:32:34.000Z",
+        "run_id": "run_lt_0391",
+        "trigger": "user",
+        "model": "reference-sim-v0"
+      }
+    },
+    {
+      "event": "tool.completed",
+      "data": {
+        "seq": 1954,
+        "ts": "2026-12-14T15:32:35.000Z",
+        "tool_call_id": "tool_lt_0391",
+        "status": "ok",
+        "summary": "Verified item #391",
+        "run_id": "run_lt_0391"
+      }
+    },
+    {
+      "event": "message.created",
+      "data": {
+        "seq": 1955,
+        "ts": "2026-12-14T15:32:36.000Z",
+        "message_id": "msg_lt_a_0391",
+        "role": "assistant",
+        "origin": "user",
+        "parts": [
+          {
+            "type": "text",
+            "text": "Item #391 is healthy and up to date."
+          }
+        ]
+      }
+    },
+    {
+      "event": "run.finished",
+      "data": {
+        "seq": 1956,
+        "ts": "2026-12-14T15:32:37.000Z",
+        "run_id": "run_lt_0391",
+        "status": "completed"
+      }
+    },
+    {
+      "event": "message.created",
+      "data": {
+        "seq": 1957,
+        "ts": "2026-12-14T15:32:38.000Z",
+        "message_id": "msg_lt_u_0392",
+        "role": "user",
+        "origin": "user",
+        "disposition": "started",
+        "parts": [
+          {
+            "type": "text",
+            "text": "Turn 392: check status item #392."
+          }
+        ]
+      }
+    },
+    {
+      "event": "run.started",
+      "data": {
+        "seq": 1958,
+        "ts": "2026-12-14T15:32:39.000Z",
+        "run_id": "run_lt_0392",
+        "trigger": "user",
+        "model": "reference-sim-v0"
+      }
+    },
+    {
+      "event": "tool.completed",
+      "data": {
+        "seq": 1959,
+        "ts": "2026-12-14T15:32:40.000Z",
+        "tool_call_id": "tool_lt_0392",
+        "status": "ok",
+        "summary": "Verified item #392",
+        "run_id": "run_lt_0392"
+      }
+    },
+    {
+      "event": "message.created",
+      "data": {
+        "seq": 1960,
+        "ts": "2026-12-14T15:32:41.000Z",
+        "message_id": "msg_lt_a_0392",
+        "role": "assistant",
+        "origin": "user",
+        "parts": [
+          {
+            "type": "text",
+            "text": "Item #392 is healthy and up to date."
+          }
+        ]
+      }
+    },
+    {
+      "event": "run.finished",
+      "data": {
+        "seq": 1961,
+        "ts": "2026-12-14T15:32:42.000Z",
+        "run_id": "run_lt_0392",
+        "status": "completed"
+      }
+    },
+    {
+      "event": "message.created",
+      "data": {
+        "seq": 1962,
+        "ts": "2026-12-14T15:32:43.000Z",
+        "message_id": "msg_lt_u_0393",
+        "role": "user",
+        "origin": "user",
+        "disposition": "started",
+        "parts": [
+          {
+            "type": "text",
+            "text": "Turn 393: check status item #393."
+          }
+        ]
+      }
+    },
+    {
+      "event": "run.started",
+      "data": {
+        "seq": 1963,
+        "ts": "2026-12-14T15:32:44.000Z",
+        "run_id": "run_lt_0393",
+        "trigger": "user",
+        "model": "reference-sim-v0"
+      }
+    },
+    {
+      "event": "tool.completed",
+      "data": {
+        "seq": 1964,
+        "ts": "2026-12-14T15:32:45.000Z",
+        "tool_call_id": "tool_lt_0393",
+        "status": "ok",
+        "summary": "Verified item #393",
+        "run_id": "run_lt_0393"
+      }
+    },
+    {
+      "event": "message.created",
+      "data": {
+        "seq": 1965,
+        "ts": "2026-12-14T15:32:46.000Z",
+        "message_id": "msg_lt_a_0393",
+        "role": "assistant",
+        "origin": "user",
+        "parts": [
+          {
+            "type": "text",
+            "text": "Item #393 is healthy and up to date."
+          }
+        ]
+      }
+    },
+    {
+      "event": "run.finished",
+      "data": {
+        "seq": 1966,
+        "ts": "2026-12-14T15:32:47.000Z",
+        "run_id": "run_lt_0393",
+        "status": "completed"
+      }
+    },
+    {
+      "event": "message.created",
+      "data": {
+        "seq": 1967,
+        "ts": "2026-12-14T15:32:48.000Z",
+        "message_id": "msg_lt_u_0394",
+        "role": "user",
+        "origin": "user",
+        "disposition": "started",
+        "parts": [
+          {
+            "type": "text",
+            "text": "Turn 394: check status item #394."
+          }
+        ]
+      }
+    },
+    {
+      "event": "run.started",
+      "data": {
+        "seq": 1968,
+        "ts": "2026-12-14T15:32:49.000Z",
+        "run_id": "run_lt_0394",
+        "trigger": "user",
+        "model": "reference-sim-v0"
+      }
+    },
+    {
+      "event": "tool.completed",
+      "data": {
+        "seq": 1969,
+        "ts": "2026-12-14T15:32:50.000Z",
+        "tool_call_id": "tool_lt_0394",
+        "status": "ok",
+        "summary": "Verified item #394",
+        "run_id": "run_lt_0394"
+      }
+    },
+    {
+      "event": "message.created",
+      "data": {
+        "seq": 1970,
+        "ts": "2026-12-14T15:32:51.000Z",
+        "message_id": "msg_lt_a_0394",
+        "role": "assistant",
+        "origin": "user",
+        "parts": [
+          {
+            "type": "text",
+            "text": "Item #394 is healthy and up to date."
+          }
+        ]
+      }
+    },
+    {
+      "event": "run.finished",
+      "data": {
+        "seq": 1971,
+        "ts": "2026-12-14T15:32:52.000Z",
+        "run_id": "run_lt_0394",
+        "status": "completed"
+      }
+    },
+    {
+      "event": "message.created",
+      "data": {
+        "seq": 1972,
+        "ts": "2026-12-14T15:32:53.000Z",
+        "message_id": "msg_lt_u_0395",
+        "role": "user",
+        "origin": "user",
+        "disposition": "started",
+        "parts": [
+          {
+            "type": "text",
+            "text": "Turn 395: check status item #395."
+          }
+        ]
+      }
+    },
+    {
+      "event": "run.started",
+      "data": {
+        "seq": 1973,
+        "ts": "2026-12-14T15:32:54.000Z",
+        "run_id": "run_lt_0395",
+        "trigger": "user",
+        "model": "reference-sim-v0"
+      }
+    },
+    {
+      "event": "tool.completed",
+      "data": {
+        "seq": 1974,
+        "ts": "2026-12-14T15:32:55.000Z",
+        "tool_call_id": "tool_lt_0395",
+        "status": "ok",
+        "summary": "Verified item #395",
+        "run_id": "run_lt_0395"
+      }
+    },
+    {
+      "event": "message.created",
+      "data": {
+        "seq": 1975,
+        "ts": "2026-12-14T15:32:56.000Z",
+        "message_id": "msg_lt_a_0395",
+        "role": "assistant",
+        "origin": "user",
+        "parts": [
+          {
+            "type": "text",
+            "text": "Item #395 is healthy and up to date."
+          }
+        ]
+      }
+    },
+    {
+      "event": "run.finished",
+      "data": {
+        "seq": 1976,
+        "ts": "2026-12-14T15:32:57.000Z",
+        "run_id": "run_lt_0395",
+        "status": "completed"
+      }
+    },
+    {
+      "event": "message.created",
+      "data": {
+        "seq": 1977,
+        "ts": "2026-12-14T15:32:58.000Z",
+        "message_id": "msg_lt_u_0396",
+        "role": "user",
+        "origin": "user",
+        "disposition": "started",
+        "parts": [
+          {
+            "type": "text",
+            "text": "Turn 396: check status item #396."
+          }
+        ]
+      }
+    },
+    {
+      "event": "run.started",
+      "data": {
+        "seq": 1978,
+        "ts": "2026-12-14T15:32:59.000Z",
+        "run_id": "run_lt_0396",
+        "trigger": "user",
+        "model": "reference-sim-v0"
+      }
+    },
+    {
+      "event": "tool.completed",
+      "data": {
+        "seq": 1979,
+        "ts": "2026-12-14T15:33:00.000Z",
+        "tool_call_id": "tool_lt_0396",
+        "status": "ok",
+        "summary": "Verified item #396",
+        "run_id": "run_lt_0396"
+      }
+    },
+    {
+      "event": "message.created",
+      "data": {
+        "seq": 1980,
+        "ts": "2026-12-14T15:33:01.000Z",
+        "message_id": "msg_lt_a_0396",
+        "role": "assistant",
+        "origin": "user",
+        "parts": [
+          {
+            "type": "text",
+            "text": "Item #396 is healthy and up to date."
+          }
+        ]
+      }
+    },
+    {
+      "event": "run.finished",
+      "data": {
+        "seq": 1981,
+        "ts": "2026-12-14T15:33:02.000Z",
+        "run_id": "run_lt_0396",
+        "status": "completed"
+      }
+    },
+    {
+      "event": "message.created",
+      "data": {
+        "seq": 1982,
+        "ts": "2026-12-14T15:33:03.000Z",
+        "message_id": "msg_lt_u_0397",
+        "role": "user",
+        "origin": "user",
+        "disposition": "started",
+        "parts": [
+          {
+            "type": "text",
+            "text": "Turn 397: check status item #397."
+          }
+        ]
+      }
+    },
+    {
+      "event": "run.started",
+      "data": {
+        "seq": 1983,
+        "ts": "2026-12-14T15:33:04.000Z",
+        "run_id": "run_lt_0397",
+        "trigger": "user",
+        "model": "reference-sim-v0"
+      }
+    },
+    {
+      "event": "tool.completed",
+      "data": {
+        "seq": 1984,
+        "ts": "2026-12-14T15:33:05.000Z",
+        "tool_call_id": "tool_lt_0397",
+        "status": "ok",
+        "summary": "Verified item #397",
+        "run_id": "run_lt_0397"
+      }
+    },
+    {
+      "event": "message.created",
+      "data": {
+        "seq": 1985,
+        "ts": "2026-12-14T15:33:06.000Z",
+        "message_id": "msg_lt_a_0397",
+        "role": "assistant",
+        "origin": "user",
+        "parts": [
+          {
+            "type": "text",
+            "text": "Item #397 is healthy and up to date."
+          }
+        ]
+      }
+    },
+    {
+      "event": "run.finished",
+      "data": {
+        "seq": 1986,
+        "ts": "2026-12-14T15:33:07.000Z",
+        "run_id": "run_lt_0397",
+        "status": "completed"
+      }
+    },
+    {
+      "event": "message.created",
+      "data": {
+        "seq": 1987,
+        "ts": "2026-12-14T15:33:08.000Z",
+        "message_id": "msg_lt_u_0398",
+        "role": "user",
+        "origin": "user",
+        "disposition": "started",
+        "parts": [
+          {
+            "type": "text",
+            "text": "Turn 398: check status item #398."
+          }
+        ]
+      }
+    },
+    {
+      "event": "run.started",
+      "data": {
+        "seq": 1988,
+        "ts": "2026-12-14T15:33:09.000Z",
+        "run_id": "run_lt_0398",
+        "trigger": "user",
+        "model": "reference-sim-v0"
+      }
+    },
+    {
+      "event": "tool.completed",
+      "data": {
+        "seq": 1989,
+        "ts": "2026-12-14T15:33:10.000Z",
+        "tool_call_id": "tool_lt_0398",
+        "status": "ok",
+        "summary": "Verified item #398",
+        "run_id": "run_lt_0398"
+      }
+    },
+    {
+      "event": "message.created",
+      "data": {
+        "seq": 1990,
+        "ts": "2026-12-14T15:33:11.000Z",
+        "message_id": "msg_lt_a_0398",
+        "role": "assistant",
+        "origin": "user",
+        "parts": [
+          {
+            "type": "text",
+            "text": "Item #398 is healthy and up to date."
+          }
+        ]
+      }
+    },
+    {
+      "event": "run.finished",
+      "data": {
+        "seq": 1991,
+        "ts": "2026-12-14T15:33:12.000Z",
+        "run_id": "run_lt_0398",
+        "status": "completed"
+      }
+    },
+    {
+      "event": "message.created",
+      "data": {
+        "seq": 1992,
+        "ts": "2026-12-14T15:33:13.000Z",
+        "message_id": "msg_lt_u_0399",
+        "role": "user",
+        "origin": "user",
+        "disposition": "started",
+        "parts": [
+          {
+            "type": "text",
+            "text": "Turn 399: check status item #399."
+          }
+        ]
+      }
+    },
+    {
+      "event": "run.started",
+      "data": {
+        "seq": 1993,
+        "ts": "2026-12-14T15:33:14.000Z",
+        "run_id": "run_lt_0399",
+        "trigger": "user",
+        "model": "reference-sim-v0"
+      }
+    },
+    {
+      "event": "tool.completed",
+      "data": {
+        "seq": 1994,
+        "ts": "2026-12-14T15:33:15.000Z",
+        "tool_call_id": "tool_lt_0399",
+        "status": "ok",
+        "summary": "Verified item #399",
+        "run_id": "run_lt_0399"
+      }
+    },
+    {
+      "event": "message.created",
+      "data": {
+        "seq": 1995,
+        "ts": "2026-12-14T15:33:16.000Z",
+        "message_id": "msg_lt_a_0399",
+        "role": "assistant",
+        "origin": "user",
+        "parts": [
+          {
+            "type": "text",
+            "text": "Completed turn 399. Digest attached."
+          },
+          {
+            "type": "artifact",
+            "artifact_id": "art_lt_0001"
+          }
+        ]
+      }
+    },
+    {
+      "event": "run.finished",
+      "data": {
+        "seq": 1996,
+        "ts": "2026-12-14T15:33:17.000Z",
+        "run_id": "run_lt_0399",
+        "status": "completed"
+      }
+    },
+    {
+      "event": "marker.created",
+      "data": {
+        "seq": 1997,
+        "ts": "2026-12-14T15:33:18.000Z",
+        "marker_id": "mrk_lt_final_reset",
+        "kind": "context_reset",
+        "label": "Fresh context window after 399 turns"
+      }
+    },
+    {
+      "event": "subagent.started",
+      "data": {
+        "seq": 1998,
+        "ts": "2026-12-14T15:33:19.000Z",
+        "run_id": "run_lt_0399",
+        "subagent_id": "sub_lt_final",
+        "label": "Archive indexer",
+        "tier": "deep",
+        "model": "reference-deep-v0"
+      }
+    },
+    {
+      "event": "subagent.completed",
+      "data": {
+        "seq": 1999,
+        "ts": "2026-12-14T15:33:20.000Z",
+        "run_id": "run_lt_0399",
+        "subagent_id": "sub_lt_final",
+        "status": "ok",
+        "summary": "Indexed 2,000 durable events",
+        "artifact_id": "art_lt_0001"
+      }
+    },
+    {
+      "event": "message.created",
+      "data": {
+        "seq": 2000,
+        "ts": "2026-12-14T15:33:21.000Z",
+        "message_id": "msg_lt_summary",
+        "role": "assistant",
+        "origin": "proactive",
+        "parts": [
+          {
+            "type": "text",
+            "text": "Long thread fixture ready with 2,000 durable events."
+          }
+        ]
+      }
+    }
+  ],
+  "pending_approvals": [],
+  "open_questions": [],
+  "active_runs": []
+}

@@ -1,7 +1,12 @@
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { formatEventId, parseSseStream, type RawSseFrame } from "@unharness/protocol";
+import {
+  formatEventId,
+  parseSseStream,
+  type RawSseFrame,
+  SessionSnapshotEventSchema,
+} from "@unharness/protocol";
 import { NAMED_SCENARIOS, type ScenarioName } from "./scenarios";
 import { startReferenceServer } from "./server";
 
@@ -11,14 +16,26 @@ export interface GoldenFrameRecord {
   data: unknown;
 }
 
+export interface CapturedScenarioGolden {
+  jsonl: string;
+  snapshotJson: string;
+}
+
 const THIS_DIR = dirname(fileURLToPath(import.meta.url));
 export const GOLDEN_DIR = resolve(THIS_DIR, "../../protocol/golden");
 
+function isGoldenFixtureFile(name: string): boolean {
+  return name.endsWith(".jsonl") || name.endsWith(".snapshot.json");
+}
+
 /**
- * Capture the deterministic SSE replay stream (`Last-Event-ID: <epoch>:0` through `replay.complete`)
- * for a named scenario's default session (`main`) as JSONL lines.
+ * Capture both the deterministic SSE replay stream (`Last-Event-ID: <epoch>:0` through
+ * `replay.complete`) and the cold-start `session.snapshot` as of `last_seq` for a named
+ * scenario's default session (`main`).
  */
-export async function captureScenarioGoldenJsonl(scenario: ScenarioName): Promise<string> {
+export async function captureScenarioGolden(
+  scenario: ScenarioName,
+): Promise<CapturedScenarioGolden> {
   const handle = await startReferenceServer({
     hostname: "127.0.0.1",
     port: 0,
@@ -48,7 +65,8 @@ export async function captureScenarioGoldenJsonl(scenario: ScenarioName): Promis
       throw new Error(`Scenario "${scenario}" did not seed default session "main"`);
     }
 
-    const controller = new AbortController();
+    // 1. Replay stream (`Last-Event-ID: <epoch>:0` -> `replay.complete`)
+    const replayController = new AbortController();
     const streamRes = await fetch(`${handle.url}/usp/v1/sessions/main/events`, {
       method: "GET",
       headers: {
@@ -56,7 +74,7 @@ export async function captureScenarioGoldenJsonl(scenario: ScenarioName): Promis
         Accept: "text/event-stream",
         "Last-Event-ID": formatEventId(main.getEpoch(), 0),
       },
-      signal: controller.signal,
+      signal: replayController.signal,
     });
     if (!streamRes.ok || streamRes.body === null) {
       throw new Error(
@@ -65,7 +83,7 @@ export async function captureScenarioGoldenJsonl(scenario: ScenarioName): Promis
     }
 
     const lines: string[] = [];
-    const onFrame = (frame: RawSseFrame): void => {
+    const onReplayFrame = (frame: RawSseFrame): void => {
       const record: GoldenFrameRecord = {
         ...(frame.id !== undefined ? { id: frame.id } : {}),
         event: frame.event,
@@ -73,27 +91,83 @@ export async function captureScenarioGoldenJsonl(scenario: ScenarioName): Promis
       };
       lines.push(JSON.stringify(record));
       if (frame.event === "replay.complete") {
-        controller.abort();
+        replayController.abort();
       }
     };
 
     try {
-      await parseSseStream(streamRes.body, onFrame, undefined, controller.signal);
+      await parseSseStream(streamRes.body, onReplayFrame, undefined, replayController.signal);
     } catch {
       // Expected abort immediately after replay.complete
     }
 
-    return `${lines.join("\n")}\n`;
+    // 2. Cold-start snapshot (no `Last-Event-ID` -> `session.snapshot` as of `last_seq`)
+    const snapshotController = new AbortController();
+    const snapshotRes = await fetch(`${handle.url}/usp/v1/sessions/main/events`, {
+      method: "GET",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: "text/event-stream",
+      },
+      signal: snapshotController.signal,
+    });
+    if (!snapshotRes.ok || snapshotRes.body === null) {
+      throw new Error(
+        `Failed to open cold snapshot stream for scenario "${scenario}": HTTP ${snapshotRes.status}`,
+      );
+    }
+
+    let rawSnapshot: unknown;
+    const onSnapshotFrame = (frame: RawSseFrame): void => {
+      if (frame.event === "session.snapshot") {
+        rawSnapshot = JSON.parse(frame.data) as unknown;
+      }
+      if (frame.event === "replay.complete") {
+        snapshotController.abort();
+      }
+    };
+
+    try {
+      await parseSseStream(snapshotRes.body, onSnapshotFrame, undefined, snapshotController.signal);
+    } catch {
+      // Expected abort immediately after replay.complete
+    }
+
+    if (rawSnapshot === undefined) {
+      throw new Error(`Scenario "${scenario}" cold stream did not emit session.snapshot`);
+    }
+
+    const validated = SessionSnapshotEventSchema.safeParse(rawSnapshot);
+    if (!validated.success) {
+      throw new Error(
+        `Scenario "${scenario}" emitted invalid session.snapshot: ${validated.error.message}`,
+      );
+    }
+
+    return {
+      jsonl: `${lines.join("\n")}\n`,
+      snapshotJson: `${JSON.stringify(validated.data, null, 2)}\n`,
+    };
   } finally {
     handle.stop();
   }
 }
 
+/**
+ * Capture the deterministic SSE replay stream (`Last-Event-ID: <epoch>:0` through `replay.complete`)
+ * for a named scenario's default session (`main`) as JSONL lines.
+ */
+export async function captureScenarioGoldenJsonl(scenario: ScenarioName): Promise<string> {
+  const captured = await captureScenarioGolden(scenario);
+  return captured.jsonl;
+}
+
 export async function generateAllGoldenStreams(): Promise<Map<string, string>> {
   const files = new Map<string, string>();
   for (const scenario of NAMED_SCENARIOS) {
-    const content = await captureScenarioGoldenJsonl(scenario);
-    files.set(`${scenario}.jsonl`, content);
+    const captured = await captureScenarioGolden(scenario);
+    files.set(`${scenario}.jsonl`, captured.jsonl);
+    files.set(`${scenario}.snapshot.json`, captured.snapshotJson);
   }
   return files;
 }
@@ -114,7 +188,7 @@ export async function checkGoldenStreams(
 
   let existingNames: string[] = [];
   try {
-    existingNames = (await readdir(targetDir)).filter((name) => name.endsWith(".jsonl"));
+    existingNames = (await readdir(targetDir)).filter(isGoldenFixtureFile);
   } catch {
     return {
       ok: false,
@@ -148,15 +222,19 @@ if (import.meta.main) {
   if (isCheck) {
     const result = await checkGoldenStreams();
     if (!result.ok) {
-      console.error("Golden JSONL stream drift detected:");
+      console.error("Golden fixture drift detected:");
       for (const item of result.mismatches) {
         console.error(`  - ${item}`);
       }
       process.exit(1);
     }
-    console.log(`Golden JSONL streams up to date (${NAMED_SCENARIOS.length} scenarios).`);
+    console.log(
+      `Golden fixtures up to date (${NAMED_SCENARIOS.length} scenarios: .jsonl + .snapshot.json).`,
+    );
   } else {
     await writeGoldenStreams();
-    console.log(`Generated ${NAMED_SCENARIOS.length} golden JSONL streams in ${GOLDEN_DIR}.`);
+    console.log(
+      `Generated ${NAMED_SCENARIOS.length} golden JSONL streams and expected snapshots in ${GOLDEN_DIR}.`,
+    );
   }
 }
