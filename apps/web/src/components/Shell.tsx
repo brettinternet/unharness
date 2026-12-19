@@ -41,7 +41,7 @@ import { resolveCreateSessionSpec, resolveSessionCapabilities } from "../lib/ses
 import { applyOptimisticOptionValue } from "../lib/session-options";
 import { savePersistedBackend, savePersistedDraft } from "../lib/storage";
 import { formatFullTimestamp, insertQuoteIntoDraft } from "../lib/thread-ergonomics";
-import { buildSettledTimeline } from "../lib/timeline";
+import { buildSettledTimeline, type RunTelemetry } from "../lib/timeline";
 import { focusComposerAtEnd, useArtifactCardActions } from "../lib/useArtifactCardActions";
 import { useArtifactNavigation } from "../lib/useArtifactNavigation";
 import {
@@ -77,6 +77,9 @@ const ArtifactViewer = lazy(() =>
 );
 const ArtifactIndexSheet = lazy(() =>
   import("./ArtifactIndexSheet").then((m) => ({ default: m.ArtifactIndexSheet })),
+);
+const RunInspectorSheet = lazy(() =>
+  import("./RunInspectorSheet").then((m) => ({ default: m.RunInspectorSheet })),
 );
 const Dock = lazy(() => import("./Dock").then((m) => ({ default: m.Dock })));
 const SettingsView = lazy(() =>
@@ -213,6 +216,15 @@ export function Shell({
   }
   const sidebarPresence = useAnimatedPresence(sidebarOpen);
   const palettePresence = useAnimatedPresence(paletteOpen);
+  const [inspectedRun, setInspectedRun] = useState<RunTelemetry | null>(null);
+  const lastInspectedRunRef = useRef<RunTelemetry | null>(null);
+  if (inspectedRun !== null) {
+    lastInspectedRunRef.current = inspectedRun;
+  }
+  const runInspectorPresence = useAnimatedPresence(inspectedRun !== null);
+  useEffect(() => {
+    setInspectedRun(null);
+  }, [backend.backendId, sessionId]);
   const [optionsOpen, setOptionsOpen] = useState(false);
   const seenOptionsUpdateIdRef = useRef<number>(0);
   const pendingLocalOptionPutRef = useRef<{
@@ -1736,6 +1748,7 @@ export function Shell({
                 onQuote={canSend ? handleQuoteText : undefined}
                 onDeleteMessage={canDeleteMessage ? handleDeleteMessage : undefined}
                 onFeedbackMessage={canFeedbackMessage ? handleFeedbackMessage : undefined}
+                onInspectRun={setInspectedRun}
                 onRetryWait={canRetryWait ? handleRetryWait : undefined}
                 onStopWait={canStop ? handleStopWait : undefined}
                 onBindQuestionToComposer={handleBindQuestionToComposer}
@@ -1892,6 +1905,22 @@ export function Shell({
             onOpenArtifact={artifacts.openArtifact}
             onJumpToRow={artifacts.jumpToRow}
             onClose={() => artifacts.setIndexOpen(false)}
+          />
+        </Suspense>
+      ) : null}
+
+      {runInspectorPresence.mounted && lastInspectedRunRef.current ? (
+        <Suspense fallback={null}>
+          <RunInspectorSheet
+            open={inspectedRun !== null}
+            visualState={inspectedRun !== null && runInspectorPresence.visible ? "open" : "closed"}
+            backendId={backend.backendId}
+            origin={backend.origin}
+            sessionId={sessionId}
+            run={lastInspectedRunRef.current}
+            runTracesSupported={backend.capabilities.run_traces === true}
+            onUnauthorized={onUnauthorized ? () => onUnauthorized(backend.backendId) : undefined}
+            onClose={() => setInspectedRun(null)}
           />
         </Suspense>
       ) : null}

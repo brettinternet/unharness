@@ -9,8 +9,10 @@ export const DARK_VARIANT_STORAGE_KEY = "unharness:dark-variant";
 export const TEXT_SIZE_STORAGE_KEY = "unharness:text-size";
 export const DENSITY_STORAGE_KEY = "unharness:density";
 export const THINKING_VISIBILITY_STORAGE_KEY = "unharness:thinking-visibility";
+export const RUN_TELEMETRY_STORAGE_KEY = "unharness:run-telemetry";
 
 const thinkingVisibilityListeners = new Set<() => void>();
+const runTelemetryListeners = new Set<() => void>();
 
 const THEME_COLORS = {
   light: "#ffffff",
@@ -91,6 +93,48 @@ export function subscribeThinkingVisibility(listener: () => void): () => void {
   window.addEventListener("storage", onStorage);
   return () => {
     thinkingVisibilityListeners.delete(listener);
+    window.removeEventListener("storage", onStorage);
+  };
+}
+
+export function getStoredRunTelemetry(): boolean {
+  try {
+    return localStorage.getItem(RUN_TELEMETRY_STORAGE_KEY) !== "off";
+  } catch {
+    return true;
+  }
+}
+
+export function setRunTelemetryPreference(enabled: boolean): void {
+  try {
+    if (enabled) {
+      localStorage.removeItem(RUN_TELEMETRY_STORAGE_KEY);
+    } else {
+      localStorage.setItem(RUN_TELEMETRY_STORAGE_KEY, "off");
+    }
+  } catch {
+    // Storage unavailable: listeners still receive the in-memory update.
+  }
+  for (const listener of runTelemetryListeners) {
+    listener();
+  }
+}
+
+export function subscribeRunTelemetry(listener: () => void): () => void {
+  runTelemetryListeners.add(listener);
+  if (typeof window === "undefined" || typeof window.addEventListener !== "function") {
+    return () => {
+      runTelemetryListeners.delete(listener);
+    };
+  }
+  const onStorage = (event: StorageEvent) => {
+    if (event.key === null || event.key === RUN_TELEMETRY_STORAGE_KEY) {
+      listener();
+    }
+  };
+  window.addEventListener("storage", onStorage);
+  return () => {
+    runTelemetryListeners.delete(listener);
     window.removeEventListener("storage", onStorage);
   };
 }

@@ -11,6 +11,8 @@ import {
   type MessageQueueStatus,
   type QuestionRequest,
   type QuestionResolutionStatus,
+  type RunFinishedStatus,
+  type RunUsage,
   type ToolCompletedStatus,
 } from "@unharness/protocol";
 import type { LiveDraft, LiveToolProgress } from "../state/reducer";
@@ -61,6 +63,14 @@ export interface ArtifactRef {
   draft?: ArtifactDraft;
 }
 
+export interface RunTelemetry {
+  runId: string;
+  status: RunFinishedStatus;
+  finishedAt?: string;
+  usage?: RunUsage;
+  diffArtifacts: ArtifactRef[];
+}
+
 export interface MessageRow {
   kind: "message";
   key: string;
@@ -78,6 +88,7 @@ export interface MessageRow {
   artifactRefs: ArtifactRef[];
   live?: boolean;
   feedback?: { rating: "up" | "down"; note?: string; updatedAt?: string };
+  runTelemetry?: RunTelemetry;
 }
 
 export interface MarkerRow {
@@ -339,6 +350,10 @@ interface TimelineBuilderState {
   deletedMessageIds: Set<string>;
   activeArtifactIds: Set<string>;
   deletedCandidateArtifactIds: Set<string>;
+  currentRunId: string | null;
+  lastAssistantMsgIdx: number | undefined;
+  runAssistantMsgIdx: Map<string, number>;
+  runDiffs: Map<string, ArtifactRef[]>;
   pending: PendingActivityBuilder | null;
 }
 
@@ -381,6 +396,10 @@ function cloneBuilderState(state: TimelineBuilderState): TimelineBuilderState {
     deletedMessageIds: new Set(state.deletedMessageIds),
     activeArtifactIds: new Set(state.activeArtifactIds),
     deletedCandidateArtifactIds: new Set(state.deletedCandidateArtifactIds),
+    currentRunId: state.currentRunId,
+    lastAssistantMsgIdx: state.lastAssistantMsgIdx,
+    runAssistantMsgIdx: new Map(state.runAssistantMsgIdx),
+    runDiffs: new Map(Array.from(state.runDiffs, ([k, v]) => [k, v.slice()])),
     pending: clonePendingActivity(state.pending),
   };
 }
@@ -428,8 +447,10 @@ function applyTimelineEvent(
   switch (env.event) {
     case "artifact.created": {
       state.artifactsById.set(env.data.artifact_id, env.data);
+      const isDeletedMsgArtifact =
+        env.data.message_id !== undefined && state.deletedMessageIds.has(env.data.message_id);
       if (incrementalTail) {
-        if (env.data.message_id && state.deletedMessageIds.has(env.data.message_id)) {
+        if (isDeletedMsgArtifact) {
           state.deletedCandidateArtifactIds.add(env.data.artifact_id);
         }
         if (
@@ -440,6 +461,16 @@ function applyTimelineEvent(
             ...state.artifacts,
             [env.data.artifact_id]: toArtifactRef(env.data.artifact_id, env.data),
           };
+        }
+      }
+      if (env.data.kind === "diff" && !isDeletedMsgArtifact) {
+        const linkedRunId = env.data.run_id ?? state.currentRunId;
+        if (linkedRunId) {
+          const list = state.runDiffs.get(linkedRunId) ?? [];
+          if (!list.some((item) => item.artifactId === env.data.artifact_id)) {
+            list.push(toArtifactRef(env.data.artifact_id, env.data));
+            state.runDiffs.set(linkedRunId, list);
+          }
         }
       }
       extendLastRowSeq(state, env.data.seq);
@@ -674,8 +705,15 @@ function applyTimelineEvent(
           timestamp: env.data.ts,
           artifactRefs,
         };
-        state.messageRowIndexById.set(env.data.message_id, state.rows.length);
+        const msgIdx = state.rows.length;
+        state.messageRowIndexById.set(env.data.message_id, msgIdx);
         state.rows.push(msgRow);
+        if (env.data.role === "assistant") {
+          state.lastAssistantMsgIdx = msgIdx;
+          if (state.currentRunId) {
+            state.runAssistantMsgIdx.set(state.currentRunId, msgIdx);
+          }
+        }
       } else {
         extendLastRowSeq(state, env.data.seq);
       }
@@ -823,8 +861,39 @@ function applyTimelineEvent(
       break;
     }
 
-    default: {
-      // run.started, run.finished, etc.
+    case "run.started": {
+      state.currentRunId = env.data.run_id;
+      extendLastRowSeq(state, env.data.seq);
+      break;
+    }
+
+    case "run.finished": {
+      const diffArtifacts = state.runDiffs.get(env.data.run_id) ?? [];
+      if (env.data.usage !== undefined || diffArtifacts.length > 0) {
+        const targetIdx =
+          state.runAssistantMsgIdx.get(env.data.run_id) ?? state.lastAssistantMsgIdx;
+        const target = targetIdx !== undefined ? state.rows[targetIdx] : undefined;
+        if (
+          targetIdx !== undefined &&
+          target?.kind === "message" &&
+          target.role === "assistant" &&
+          target.runTelemetry === undefined
+        ) {
+          state.rows[targetIdx] = {
+            ...target,
+            runTelemetry: {
+              runId: env.data.run_id,
+              status: env.data.status,
+              finishedAt: env.data.ts,
+              usage: env.data.usage,
+              diffArtifacts,
+            },
+          };
+        }
+      }
+      if (state.currentRunId === env.data.run_id) {
+        state.currentRunId = null;
+      }
       extendLastRowSeq(state, env.data.seq);
       break;
     }
@@ -952,6 +1021,10 @@ export function buildSettledTimeline(
     deletedMessageIds: new Set(),
     activeArtifactIds: new Set(),
     deletedCandidateArtifactIds: new Set(),
+    currentRunId: null,
+    lastAssistantMsgIdx: undefined,
+    runAssistantMsgIdx: new Map(),
+    runDiffs: new Map(),
     pending: null,
   };
   if (externalMessageStatuses) {

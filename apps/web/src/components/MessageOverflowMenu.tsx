@@ -1,4 +1,4 @@
-import { Fragment, type ReactNode, type RefObject, useEffect } from "react";
+import { Fragment, type ReactNode, type RefObject, useEffect, useState } from "react";
 import { canNativeShare, shareMessageText } from "../lib/markdown-export";
 import { CheckIcon, CopyIcon, MarkdownIcon, ShareIcon, TrashIcon } from "./Icons";
 
@@ -210,5 +210,61 @@ export function CompactMobileActionBar({
         </button>
       ) : null}
     </div>
+  );
+}
+
+export function MessageFeedbackNote({
+  initial,
+  onSubmit,
+  onClose,
+}: {
+  initial: string;
+  onSubmit: (note: string) => void;
+  onClose: () => void;
+}) {
+  const [value, setValue] = useState(initial);
+  return (
+    <form
+      data-testid="feedback-note-form"
+      className="flex items-center gap-2 text-xs"
+      onSubmit={(event) => {
+        event.preventDefault();
+        onSubmit(value.trim());
+      }}
+    >
+      <input
+        // biome-ignore lint/a11y/noAutofocus: the note field opens on explicit user action
+        autoFocus
+        data-testid="feedback-note-input"
+        aria-label="Feedback note"
+        placeholder="What went wrong?"
+        maxLength={500}
+        value={value}
+        onChange={(event) => setValue(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === "Escape") {
+            event.preventDefault();
+            event.stopPropagation();
+            onClose();
+          }
+        }}
+        className="min-w-0 flex-1 rounded-lg border border-[var(--border-subtle)] bg-transparent px-2 py-1 text-base text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
+      />
+      <button
+        type="submit"
+        data-testid="feedback-note-save"
+        className="state-transition rounded-lg px-1.5 py-1 text-[var(--text-primary)] hover:bg-[var(--surface-subtle)]"
+      >
+        Save
+      </button>
+      <button
+        type="button"
+        data-testid="feedback-note-cancel"
+        onClick={onClose}
+        className="state-transition rounded-lg px-1.5 py-1 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+      >
+        Cancel
+      </button>
+    </form>
   );
 }

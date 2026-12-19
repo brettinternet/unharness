@@ -1,5 +1,9 @@
 import { lazy, memo, Suspense, useEffect, useMemo, useRef, useState } from "react";
-import { formatJsonArtifact, parseDiffLines } from "../lib/artifact-helpers";
+import {
+  formatJsonArtifact,
+  getLocalArtifactBlobUrl,
+  parseDiffLines,
+} from "../lib/artifact-helpers";
 import { formatByteSize } from "../lib/format";
 import type { ArtifactRef } from "../lib/timeline";
 import { ArtifactChip } from "./ArtifactChip";
@@ -295,3 +299,174 @@ export const InlineArtifactPreview = memo(function InlineArtifactPreview(
       return <ArtifactChip artifact={artifact} onOpen={onOpen} />;
   }
 });
+
+const UserAttachmentThumbnail = memo(function UserAttachmentThumbnail({
+  backendId,
+  origin,
+  artifact,
+  onOpen,
+}: {
+  backendId: string;
+  origin: string;
+  artifact: ArtifactRef;
+  onOpen: OpenArtifactFn;
+}) {
+  const hostRef = useRef<HTMLButtonElement | null>(null);
+  const initialLocalUrl = getLocalArtifactBlobUrl(backendId, artifact.artifactId);
+  const [visible, setVisible] = useState(initialLocalUrl !== null);
+  const [blobUrl, setBlobUrl] = useState<string | null>(initialLocalUrl);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    const seeded = getLocalArtifactBlobUrl(backendId, artifact.artifactId);
+    if (seeded !== null) {
+      setBlobUrl(seeded);
+      setVisible(true);
+      setFailed(false);
+      return;
+    }
+    const host = hostRef.current;
+    if (typeof IntersectionObserver === "undefined" || !host) {
+      setVisible(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setVisible(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: "240px" },
+    );
+    observer.observe(host);
+    return () => observer.disconnect();
+  }, [backendId, artifact.artifactId]);
+
+  useEffect(() => {
+    if (!visible) return;
+    const seeded = getLocalArtifactBlobUrl(backendId, artifact.artifactId);
+    if (seeded !== null) {
+      setBlobUrl(seeded);
+      setFailed(false);
+      return;
+    }
+    const controller = new AbortController();
+    let objectUrl: string | null = null;
+    setFailed(false);
+    void import("../lib/artifacts")
+      .then(({ fetchArtifactBody, getSafeImageMimeType }) =>
+        fetchArtifactBody(origin, backendId, artifact.artifactId, {
+          signal: controller.signal,
+        }).then(({ entry }) => ({ entry, getSafeImageMimeType })),
+      )
+      .then(({ entry, getSafeImageMimeType }) => {
+        if (controller.signal.aborted) return;
+        const safeMime = getSafeImageMimeType(entry.mimeType || artifact.mimeType, artifact.kind);
+        if (safeMime === "application/octet-stream") {
+          setFailed(true);
+          return;
+        }
+        objectUrl = URL.createObjectURL(
+          new Blob([new Uint8Array(entry.bytes)], { type: safeMime }),
+        );
+        setBlobUrl(objectUrl);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setFailed(true);
+      });
+    return () => {
+      controller.abort();
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [visible, origin, backendId, artifact.artifactId, artifact.kind, artifact.mimeType]);
+
+  if (failed) {
+    return <ArtifactChip artifact={artifact} onOpen={(art) => onOpen(art)} />;
+  }
+
+  const isSvg = artifact.kind === "svg";
+  const imgMarker = isSvg
+    ? { "data-inline-artifact-svg": "img" }
+    : { "data-inline-artifact-image": "img" };
+
+  return (
+    <button
+      ref={hostRef}
+      type="button"
+      data-artifact-ref={artifact.artifactId}
+      data-artifact-kind={artifact.kind}
+      data-user-attachment-thumbnail="true"
+      aria-label={`View ${artifact.title} full screen`}
+      onClick={() => onOpen(artifact, { fullscreen: true })}
+      className="state-transition block h-28 w-28 shrink-0 cursor-zoom-in overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] hover:border-[var(--border-strong)]"
+    >
+      {blobUrl ? (
+        <img
+          src={blobUrl}
+          alt={artifact.title}
+          {...imgMarker}
+          className="block h-full w-full object-cover"
+        />
+      ) : (
+        <span
+          role="status"
+          aria-label="Loading image"
+          data-inline-artifact-loading="true"
+          className="block h-full w-full animate-pulse bg-[var(--surface-subtle)]"
+        />
+      )}
+    </button>
+  );
+});
+
+export function UserMessageAttachments({
+  refs,
+  backendId,
+  origin,
+  onOpenArtifact,
+}: {
+  refs: ArtifactRef[];
+  backendId: string;
+  origin: string;
+  onOpenArtifact?: OpenArtifactFn;
+}) {
+  if (refs.length === 0) return null;
+  const mediaRefs = refs.filter((ref) => ref.kind === "image" || ref.kind === "svg");
+  const fileRefs = refs.filter((ref) => ref.kind !== "image" && ref.kind !== "svg");
+  const open: OpenArtifactFn = (art, options) => {
+    const isMedia = art.kind === "image" || art.kind === "svg";
+    onOpenArtifact?.(art, {
+      ...options,
+      gallery: options?.gallery ?? (isMedia && mediaRefs.length > 1 ? mediaRefs : undefined),
+    });
+  };
+
+  return (
+    <div data-testid="user-attachments" className="flex max-w-[85%] flex-col items-end gap-1.5">
+      {mediaRefs.length > 0 ? (
+        <div
+          data-testid="user-attachment-thumbnails"
+          className="flex flex-wrap justify-end gap-1.5"
+        >
+          {mediaRefs.map((ref) => (
+            <UserAttachmentThumbnail
+              key={ref.artifactId}
+              backendId={backendId}
+              origin={origin}
+              artifact={ref}
+              onOpen={open}
+            />
+          ))}
+        </div>
+      ) : null}
+      {fileRefs.length > 0 ? (
+        <div data-testid="user-attachment-files" className="flex flex-wrap justify-end gap-1.5">
+          {fileRefs.map((ref) => (
+            <ArtifactChip key={ref.artifactId} artifact={ref} onOpen={(art) => open(art)} />
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
+}
