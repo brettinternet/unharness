@@ -5,10 +5,10 @@ status: todo
 priority: medium
 labels: [ops, clients]
 milestone: m8-public-release
-blocked_by: [UNH-76, UNH-83, UNH-97, UNH-98]
+blocked_by: [UNH-76, UNH-83, UNH-97, UNH-98, UNH-100, UNH-101, UNH-102, UNH-103]
 related: [UNH-93, UNH-94, UNH-16, UNH-84]
 created: 2026-12-19T22:12:47Z
-updated: 2026-12-19T22:13:08Z
+updated: 2026-12-20T17:52:59Z
 ---
 
 Client-readiness gate (`docs/architecture.md` §8, stage 8). The first public release waits for clients worth publicizing, not for a date. A second client built while `usp/1` can still change is also the contract's best test, so this gate sits before the freeze (UNH-84).

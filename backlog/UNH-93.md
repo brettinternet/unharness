@@ -1,19 +1,19 @@
 ---
 id: UNH-93
 title: Add UnharnessKit Swift package with schema-driven USP client and golden-stream conformance tests
-status: draft
+status: todo
 type: feature
 priority: medium
 labels: [apple, protocol]
 milestone: m9-apple-ambient
 blocked_by: [UNH-98]
 created: 2026-12-19T19:01:20Z
-updated: 2026-12-19T22:13:09Z
+updated: 2026-12-20T17:52:59Z
 ---
 
 Design reference: `docs/roadmap-2027.md` §1.1 and §5.1.
 
-Keep in `draft` until the Live Voice gate (UNH-76) or the call guide spike (UNH-97) records a decision to build a native client. It does not wait for the freeze: the release waits for clients worth publicizing (UNH-99), and a second client built while `usp/1` can still change is the contract's best test. Contract changes reach it through the shared fixtures (UNH-98), so drift fails its build. This is the first non-TypeScript client, so it also sets the pattern every later platform follows: one protocol kit and one app per platform under `apps/<platform>`, sharing the contract's artifacts and none of its code.
+Promoted ahead of the recorded decision: the call guide spike (UNH-97) already has a working native capture path, native clients are a stated goal, and the kit is useful to both the call guide and an iOS client. It does not wait for the freeze: the release waits for clients worth publicizing (UNH-99), and a second client built while `usp/1` can still change is the contract's best test. Contract changes reach it through the shared fixtures (UNH-98), so drift fails its build. This is the first non-TypeScript client, so it also sets the pattern every later platform follows: one protocol kit and one app per platform under `apps/<platform>`, sharing the contract's artifacts and none of its code.
 
 Scaffold `apps/apple`:
 
