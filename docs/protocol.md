@@ -900,8 +900,9 @@ A `handoff` artifact carries a portable thread-handoff JSON payload (`mime_type:
 `source_backend_id`, `source_session_id`, `title`, `goal`, `summary`, `constraints[]`, `files[]`
 of `{ path, note? }`, transcript `anchors[]` of `{ entry_id, preview? }`, optional `git`
 (`{ repo?, branch?, base_sha? }`), and `open_questions[]`). Because the client is the only party
-that can reach multiple paired backends, the client displays the full handoff payload before
-sending and forwards it to the chosen receiving backend via `POST /sessions` (`handoff`) when that
+that can reach multiple paired backends, the client displays the full handoff payload (including
+untruncated source identifiers) before sending and forwards only the exact rendered fields—stripping
+any unknown fields—to the chosen receiving backend via `POST /sessions` (`handoff`) when that
 backend advertises `capabilities.create_session.handoff: true`.
 
 `GET /artifacts/:id` serves the full body with `ETag`, `X-Content-Type-Options: nosniff`, and

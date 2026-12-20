@@ -116,9 +116,39 @@ describe("E2E: portable handoff artifact and Continue in… across two backends 
       await piTarget.waitFor({ state: "visible", timeout: 5000 });
       await claudeTarget.waitFor({ state: "visible", timeout: 5000 });
 
-      // 5. Click Pi on Dev Bridge -> creates seeded session and navigates to /b/dev-bridge/s/...
+      // 5. Click Pi on Dev Bridge -> capture POST /sessions body and verify it matches the visible card
+      let capturedCreateBody: Record<string, unknown> | null = null;
+      page.on("request", (req) => {
+        if (req.method() === "POST" && req.url().endsWith("/usp/v1/sessions")) {
+          const postData = req.postData();
+          if (postData) {
+            capturedCreateBody = JSON.parse(postData) as Record<string, unknown>;
+          }
+        }
+      });
+
       await piTarget.click({ timeout: 5000 });
       await page.waitForURL(/\/b\/dev-bridge\/s\/sess_/, { timeout: 10000 });
+
+      expect(capturedCreateBody).not.toBeNull();
+      const sentHandoff = (capturedCreateBody as { handoff?: Record<string, unknown> } | null)
+        ?.handoff;
+      expect(sentHandoff).toBeDefined();
+      const collectLeafValues = (value: unknown, key?: string): string[] => {
+        if (key === "version") return [];
+        if (typeof value === "string") return value.length > 0 ? [value] : [];
+        if (typeof value === "number" || typeof value === "boolean") return [String(value)];
+        if (Array.isArray(value)) return value.flatMap((item) => collectLeafValues(item));
+        if (value && typeof value === "object") {
+          return Object.entries(value as Record<string, unknown>).flatMap(([k, v]) =>
+            collectLeafValues(v, k),
+          );
+        }
+        return [];
+      };
+      for (const leaf of collectLeafValues(sentHandoff)) {
+        expect(cardText).toContain(leaf);
+      }
 
       // Verify the seeded thread on Dev Bridge contains the handoff context and assistant response
       const threadItems = page.locator('[data-testid="thread-items"]');

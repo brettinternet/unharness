@@ -4,6 +4,7 @@ import {
   type CardArtifact,
   type DurableEventEnvelope,
   type HandoffArtifact,
+  parseHandoffArtifact,
 } from "@unharness/protocol";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -12,7 +13,12 @@ import { ArtifactIndexSheet } from "../components/ArtifactIndexSheet";
 import { ArtifactBodyContent, DiffView, JsonArtifactView } from "../components/ArtifactViewer";
 import { CardArtifactView, InlineCardPreview } from "../components/CardArtifactView";
 import { DraftCard } from "../components/DraftCard";
-import { HandoffArtifactView, resolveHandoffTargets } from "../components/HandoffArtifactView";
+import {
+  buildHandoffCreateSessionRequest,
+  HandoffArtifactView,
+  resolveHandoffTargets,
+  sanitizeHandoffPayload,
+} from "../components/HandoffArtifactView";
 import { InlineArtifactPreview } from "../components/InlineArtifactPreview";
 import {
   buildSessionArtifactIndex,
@@ -60,6 +66,7 @@ import {
   shouldRenderDraftAsMarkdown,
 } from "../lib/artifacts";
 import { formatByteSize } from "../lib/format";
+import { createSession } from "../lib/session-actions";
 import { type ArtifactRef, buildSettledTimeline, type TimelineRow } from "../lib/timeline";
 
 afterEach(() => {
@@ -1552,5 +1559,156 @@ describe("Portable handoff card and target resolution (UNH-96)", () => {
     expect(html).toContain("Should dev mode warn or fail closed?");
     expect(html).toContain("Continue in…");
     expect(html).not.toContain("<script>alert(1)</script>");
+  });
+
+  test("strips unknown handoff fields before POST /sessions, shows full source IDs without truncation, and matches visible card payload to captured request body (UNH-102)", async () => {
+    const longBackendId = "personal-assistant-home-backend-01967890-abcdef-1234567890";
+    const longSessionId = "sess_01967890_abcdef_1234567890_full_source_identifier";
+    const rawJson = JSON.stringify({
+      version: 1,
+      source_backend_id: longBackendId,
+      source_session_id: longSessionId,
+      title: "Handoff payload parity check",
+      goal: "Send only what the user reviewed on the card",
+      summary: "   ",
+      constraints: ["Never forward hidden keys"],
+      files: [
+        {
+          path: "src/config.ts",
+          note: "Visible file note",
+          extra_note: "HIDDEN_FILE_EXTRA_NOTE",
+        },
+        {
+          path: "src/empty-note.ts",
+          note: "",
+          extra_flag: true,
+        },
+      ],
+      anchors: [
+        {
+          entry_id: 99,
+          preview: "Visible anchor preview",
+          hidden_anchor_field: "HIDDEN_ANCHOR_VALUE",
+        },
+      ],
+      git: {
+        repo: "acme/watch",
+        branch: "feat/handoff",
+        base_sha: "deadbeef",
+        secret_token: "HIDDEN_GIT_SECRET",
+      },
+      open_questions: ["Is the request body exact?"],
+      top_level_hidden: "HIDDEN_TOP_LEVEL_SECRET",
+    });
+
+    const parsed = parseHandoffArtifact(rawJson);
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+
+    // 1. Render card and confirm full source IDs are shown without CSS truncation,
+    //    and no unknown fields appear on screen.
+    const html = renderToStaticMarkup(
+      createElement(HandoffArtifactView, {
+        handoff: parsed.handoff,
+        targets: [
+          {
+            backendId: "dev-bridge",
+            displayName: "Dev Bridge",
+            spec: { handoff: true, allow_title: true, agents: [{ id: "pi", label: "Pi" }] },
+          },
+        ],
+        onContinue: () => {},
+      }),
+    );
+
+    const sourceIdParagraphMatch =
+      /<p[^>]*data-testid="handoff-source-ids"[^>]*>([\s\S]*?)<\/p>/.exec(html);
+    expect(sourceIdParagraphMatch).not.toBeNull();
+    expect(sourceIdParagraphMatch?.[0]).not.toContain("truncate");
+    expect(sourceIdParagraphMatch?.[0]).toContain("break-all");
+    expect(sourceIdParagraphMatch?.[1]).toContain(longBackendId);
+    expect(sourceIdParagraphMatch?.[1]).toContain(longSessionId);
+
+    // Strip HTML tags to get visible card text
+    const visibleText = html.replace(/<[^>]+>/g, " ");
+    expect(visibleText).not.toContain("HIDDEN_FILE_EXTRA_NOTE");
+    expect(visibleText).not.toContain("HIDDEN_ANCHOR_VALUE");
+    expect(visibleText).not.toContain("HIDDEN_GIT_SECRET");
+    expect(visibleText).not.toContain("HIDDEN_TOP_LEVEL_SECRET");
+
+    // 2. Capture the exact POST /sessions request body sent by Continue
+    let capturedBodyText: string | null = null;
+    const captureFetch = async (_input: RequestInfo | URL, init?: RequestInit) => {
+      capturedBodyText = typeof init?.body === "string" ? init.body : null;
+      return new Response(
+        JSON.stringify({
+          session: {
+            id: "sess_new_01",
+            title: parsed.handoff.title,
+            status: "idle",
+            epoch: "ep_1",
+            last_seq: 1,
+            read_seq: 0,
+            unread_count: 1,
+            pending_approvals: 0,
+            open_questions: 0,
+            updated_at: "2026-12-20T00:00:00Z",
+          },
+        }),
+        { status: 201, headers: { "Content-Type": "application/json" } },
+      );
+    };
+
+    const request = buildHandoffCreateSessionRequest(
+      {
+        backendId: "dev-bridge",
+        agentId: "pi",
+        handoff: sanitizeHandoffPayload(parsed.handoff),
+      },
+      true,
+    );
+    await createSession("http://127.0.0.1:4174", request, captureFetch);
+
+    expect(capturedBodyText).not.toBeNull();
+    const capturedBody = JSON.parse(capturedBodyText ?? "{}") as {
+      handoff: Record<string, unknown>;
+    };
+
+    // Unknown fields must not appear anywhere in the serialized request body
+    expect(capturedBodyText).not.toContain("extra_note");
+    expect(capturedBodyText).not.toContain("HIDDEN_FILE_EXTRA_NOTE");
+    expect(capturedBodyText).not.toContain("extra_flag");
+    expect(capturedBodyText).not.toContain("hidden_anchor_field");
+    expect(capturedBodyText).not.toContain("HIDDEN_ANCHOR_VALUE");
+    expect(capturedBodyText).not.toContain("secret_token");
+    expect(capturedBodyText).not.toContain("HIDDEN_GIT_SECRET");
+    expect(capturedBodyText).not.toContain("top_level_hidden");
+    expect(capturedBodyText).not.toContain("HIDDEN_TOP_LEVEL_SECRET");
+
+    // Whitespace-only summary and empty optional file.note are not smuggled across
+    expect(capturedBody.handoff.summary).toBe("");
+    expect((capturedBody.handoff.files as Array<Record<string, unknown>>)[1]).toEqual({
+      path: "src/empty-note.ts",
+    });
+
+    // Every non-empty leaf value in capturedBody.handoff (except schema version) must be visible on the card
+    const collectLeafValues = (value: unknown, key?: string): string[] => {
+      if (key === "version") return [];
+      if (typeof value === "string") return value.length > 0 ? [value] : [];
+      if (typeof value === "number" || typeof value === "boolean") return [String(value)];
+      if (Array.isArray(value)) return value.flatMap((item) => collectLeafValues(item));
+      if (value && typeof value === "object") {
+        return Object.entries(value as Record<string, unknown>).flatMap(([k, v]) =>
+          collectLeafValues(v, k),
+        );
+      }
+      return [];
+    };
+
+    const sentLeafValues = collectLeafValues(capturedBody.handoff);
+    expect(sentLeafValues.length).toBeGreaterThan(10);
+    for (const leaf of sentLeafValues) {
+      expect(visibleText).toContain(leaf);
+    }
   });
 });

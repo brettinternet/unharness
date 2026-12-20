@@ -235,10 +235,12 @@ briefing`) so unsolicited content is never mistaken for a reply. Messages that a
   (`send_message`), open only session-referenced artifacts (`open_artifact`), or link to validated
   `http:`/`https:` URLs with visible destination hosts (`open_url`). Portable `handoff` artifacts
   (`application/vnd.unharness.handoff+json`) render a lazy-loaded handoff card displaying the full
-  payload (`title`, `goal`, `summary`, `git`, `constraints`, `files`, `anchors`, and
-  `open_questions`) with a **Continue in…** action listing paired backends and adapters that
-  advertise `capabilities.create_session.handoff: true`, creating and navigating to the seeded
-  session in one tap. `html` artifacts never auto-render inline and remain tap-to-open chips into a
+  payload (including untruncated `source_backend_id` and `source_session_id`, `title`, `goal`,
+  `summary`, `git`, `constraints`, `files`, `anchors`, and `open_questions`) with a **Continue
+  in…** action listing paired backends and adapters that advertise
+  `capabilities.create_session.handoff: true`, posting only the exact rendered fields (stripping any
+  unknown fields before sending) and creating and navigating to the seeded session in one tap.
+  `html` artifacts never auto-render inline and remain tap-to-open chips into a
   scriptless opaque-origin sandboxed iframe. Nothing ever auto-opens a drawer or modal on session
   reopen.
 - **Draft cards:** Outbound drafts (messages, emails, PR replies) render as cards with a single

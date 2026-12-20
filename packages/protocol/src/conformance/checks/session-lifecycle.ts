@@ -1,4 +1,8 @@
-import { HistoryResponseSchema, SessionDeletedEventSchema } from "../../schemas/events";
+import {
+  HistoryResponseSchema,
+  MessageCreatedEventSchema,
+  SessionDeletedEventSchema,
+} from "../../schemas/events";
 import {
   ArchiveSessionResponseSchema,
   CreateSessionResponseSchema,
@@ -735,6 +739,153 @@ export async function runSessionLifecycleChecks(ctx: ConformanceContext): Promis
         return `Deleted ${targetId} with durable protection, session.deleted broadcast, and 404 post-delete`;
       } finally {
         backendStream.close();
+      }
+    },
+  );
+
+  // 5. create_session.handoff (positive path)
+  await ctx.recordCheck(
+    "sessions.handoff",
+    "POST /sessions with handoff validates payload, creates a session seeded from the handoff, broadcasts session.updated, and is idempotent",
+    async () => {
+      const cap = ctx.info?.capabilities.create_session;
+      const capObj = typeof cap === "object" && cap !== null ? cap : null;
+      if (capObj?.handoff !== true) {
+        throw new CheckSkipError("Backend does not advertise create_session.handoff capability");
+      }
+
+      const handoff = {
+        version: 1 as const,
+        source_backend_id: "conformance-source-backend",
+        source_session_id: "sess_conformance_handoff_source",
+        title: "Conformance Handoff Session",
+        goal: "Verify seeded session creation from a portable handoff payload",
+        summary: "Conformance handoff summary for receiving backend.",
+        constraints: ["Preserve deterministic behavior"],
+        files: [{ path: "src/conformance-handoff.ts", note: "Target module" }],
+        anchors: [{ entry_id: 7, preview: "Prior decision anchor" }],
+        git: { repo: "acme/conformance", branch: "main", base_sha: "abc1234" },
+        open_questions: ["Is the seeded transcript populated?"],
+      };
+
+      // Invalid handoff payload (unsupported version) -> 400 invalid_request
+      const invalidRes = await fetch(ctx.apiUrl("/sessions"), {
+        method: "POST",
+        headers: ctx.bearerHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({
+          idempotency_key: generateUuidV7(),
+          handoff: { ...handoff, version: 2 },
+        }),
+      });
+      await assertProblem(
+        invalidRes,
+        400,
+        "invalid_request",
+        "POST /sessions invalid handoff payload",
+      );
+
+      const backendStream = await openCollectedStream(
+        ctx.apiUrl("/events"),
+        ctx.bearerHeaders(),
+        ctx.timeoutMs,
+      );
+      let handoffSessionId: string | null = null;
+      try {
+        await backendStream.waitFor(
+          (f) => f.event === "sessions.snapshot",
+          "handoff backend sessions.snapshot",
+        );
+        const startCount = backendStream.frames.length;
+
+        const createPayload: Record<string, unknown> = {
+          idempotency_key: generateUuidV7(),
+          handoff,
+        };
+        if (capObj.agents?.[0] !== undefined) {
+          createPayload.agent_id = capObj.agents[0].id;
+        }
+        if (capObj.contexts?.[0] !== undefined) {
+          createPayload.context_id = capObj.contexts[0].id;
+        }
+
+        const createRes = await fetch(ctx.apiUrl("/sessions"), {
+          method: "POST",
+          headers: ctx.bearerHeaders({ "Content-Type": "application/json" }),
+          body: JSON.stringify(createPayload),
+        });
+        assert(
+          createRes.status === 201,
+          `POST /sessions (handoff) returned HTTP ${createRes.status}`,
+        );
+        const created = CreateSessionResponseSchema.parse(await createRes.json());
+        handoffSessionId = created.session.id;
+        assert(
+          created.session.title === handoff.title,
+          `Handoff session title "${created.session.title}" did not match handoff.title "${handoff.title}"`,
+        );
+
+        await backendStream.waitFor((f) => {
+          if (backendStream.frames.indexOf(f) < startCount || f.event !== "session.updated") {
+            return false;
+          }
+          const parsed = SessionSummarySchema.safeParse(parseFrameJson(f));
+          return parsed.success && parsed.data.id === handoffSessionId;
+        }, "handoff backend session.updated");
+
+        // Verify the created session transcript is seeded from the handoff payload
+        const encoded = encodeURIComponent(handoffSessionId);
+        const historyRes = await fetch(ctx.apiUrl(`/sessions/${encoded}/history?limit=20`), {
+          headers: ctx.bearerHeaders(),
+        });
+        assert(
+          historyRes.status === 200,
+          `GET /sessions/:id/history for handoff session returned HTTP ${historyRes.status}`,
+        );
+        const history = HistoryResponseSchema.parse(await historyRes.json());
+        const seededMessage = history.events.find((ev) => {
+          if (ev.event !== "message.created") return false;
+          const parsed = MessageCreatedEventSchema.safeParse(ev.data);
+          if (!parsed.success) return false;
+          const text = parsed.data.parts
+            .filter((part): part is { type: "text"; text: string } => part.type === "text")
+            .map((part) => part.text)
+            .join("\n");
+          return (
+            text.includes(handoff.goal) &&
+            text.includes(handoff.source_session_id) &&
+            text.includes("src/conformance-handoff.ts")
+          );
+        });
+        assert(
+          seededMessage !== undefined,
+          `Handoff session ${handoffSessionId} history did not contain a message seeded from the handoff payload`,
+        );
+
+        // Idempotent retry returns the same handoff session
+        const retryRes = await fetch(ctx.apiUrl("/sessions"), {
+          method: "POST",
+          headers: ctx.bearerHeaders({ "Content-Type": "application/json" }),
+          body: JSON.stringify(createPayload),
+        });
+        assert(
+          retryRes.status === 201,
+          `Idempotent POST /sessions (handoff) returned HTTP ${retryRes.status}`,
+        );
+        const retried = CreateSessionResponseSchema.parse(await retryRes.json());
+        assert(
+          retried.session.id === handoffSessionId,
+          `Idempotent handoff POST /sessions returned different session id (${retried.session.id} vs ${handoffSessionId})`,
+        );
+
+        return `Created and verified seeded handoff session ${handoffSessionId}`;
+      } finally {
+        backendStream.close();
+        if (handoffSessionId !== null && ctx.info?.capabilities.delete_session === true) {
+          await fetch(ctx.apiUrl(`/sessions/${encodeURIComponent(handoffSessionId)}`), {
+            method: "DELETE",
+            headers: ctx.bearerHeaders(),
+          }).catch(() => {});
+        }
       }
     },
   );

@@ -26,8 +26,68 @@ export interface HandoffTargetBackend {
 
 export interface HandoffContinueSelection {
   readonly backendId: string;
+  readonly handoff: HandoffArtifact;
   readonly agentId?: string;
   readonly contextId?: string;
+}
+
+/**
+ * Project a parsed handoff artifact to the exact known fields rendered on the card
+ * so unknown or unrendered fields never ride across a backend boundary on Continue.
+ */
+export function sanitizeHandoffPayload(handoff: HandoffArtifact): HandoffArtifact {
+  const git =
+    handoff.git && (handoff.git.repo || handoff.git.branch || handoff.git.base_sha)
+      ? {
+          ...(handoff.git.repo ? { repo: handoff.git.repo } : {}),
+          ...(handoff.git.branch ? { branch: handoff.git.branch } : {}),
+          ...(handoff.git.base_sha ? { base_sha: handoff.git.base_sha } : {}),
+        }
+      : undefined;
+
+  return {
+    version: handoff.version,
+    source_backend_id: handoff.source_backend_id,
+    source_session_id: handoff.source_session_id,
+    title: handoff.title,
+    goal: handoff.goal,
+    summary: handoff.summary.trim().length > 0 ? handoff.summary : "",
+    constraints: [...handoff.constraints],
+    files: handoff.files.map((file) => ({
+      path: file.path,
+      ...(file.note ? { note: file.note } : {}),
+    })),
+    anchors: handoff.anchors.map((anchor) => ({
+      entry_id: anchor.entry_id,
+      ...(anchor.preview ? { preview: anchor.preview } : {}),
+    })),
+    ...(git ? { git } : {}),
+    open_questions: [...handoff.open_questions],
+  };
+}
+
+/**
+ * Build the exact `POST /sessions` request body for a handoff Continue action.
+ */
+export function buildHandoffCreateSessionRequest(
+  selection: HandoffContinueSelection,
+  allowTitle: boolean,
+): CreateSessionRequest {
+  const sanitized = sanitizeHandoffPayload(selection.handoff);
+  const request: CreateSessionRequest = {
+    idempotency_key: generateUuidV7(),
+    handoff: sanitized,
+  };
+  if (allowTitle) {
+    request.title = sanitized.title;
+  }
+  if (selection.agentId) {
+    request.agent_id = selection.agentId;
+  }
+  if (selection.contextId) {
+    request.context_id = selection.contextId;
+  }
+  return request;
 }
 
 export interface HandoffArtifactViewProps {
@@ -81,13 +141,14 @@ export const HandoffArtifactView = memo(function HandoffArtifactView({
   onContinue,
   headerAccessory,
 }: HandoffArtifactViewProps) {
+  const payload = useMemo(() => sanitizeHandoffPayload(handoff), [handoff]);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [selectedContexts, setSelectedContexts] = useState<Record<string, string>>(() => {
     const initial: Record<string, string> = {};
     for (const target of targets) {
-      const ctxId = defaultContextIdForHandoff(target.spec, handoff);
+      const ctxId = defaultContextIdForHandoff(target.spec, payload);
       if (ctxId) initial[target.backendId] = ctxId;
     }
     return initial;
@@ -99,12 +160,13 @@ export const HandoffArtifactView = memo(function HandoffArtifactView({
     if (busyKey !== null || target.disabled) return;
     const key = `${target.backendId}:${agentId ?? ""}`;
     const contextId =
-      selectedContexts[target.backendId] ?? defaultContextIdForHandoff(target.spec, handoff);
+      selectedContexts[target.backendId] ?? defaultContextIdForHandoff(target.spec, payload);
     setBusyKey(key);
     setError(null);
     try {
       await onContinue({
         backendId: target.backendId,
+        handoff: payload,
         ...(agentId ? { agentId } : {}),
         ...(contextId ? { contextId } : {}),
       });
@@ -117,9 +179,9 @@ export const HandoffArtifactView = memo(function HandoffArtifactView({
   };
 
   const gitParts: string[] = [];
-  if (handoff.git?.repo) gitParts.push(handoff.git.repo);
-  if (handoff.git?.branch) gitParts.push(`@${handoff.git.branch}`);
-  if (handoff.git?.base_sha) gitParts.push(handoff.git.base_sha);
+  if (payload.git?.repo) gitParts.push(payload.git.repo);
+  if (payload.git?.branch) gitParts.push(`@${payload.git.branch}`);
+  if (payload.git?.base_sha) gitParts.push(payload.git.base_sha);
 
   return (
     <div
@@ -130,13 +192,16 @@ export const HandoffArtifactView = memo(function HandoffArtifactView({
       <div className="flex items-start justify-between gap-2 px-4 py-3">
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
-            <h3 className="text-sm font-semibold text-[var(--text-primary)]">{handoff.title}</h3>
+            <h3 className="text-sm font-semibold text-[var(--text-primary)]">{payload.title}</h3>
             <span className="shrink-0 rounded-md border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-1.5 py-0.5 text-xs font-medium text-[var(--text-secondary)]">
               Handoff
             </span>
           </div>
-          <p className="mt-0.5 truncate font-mono text-xs text-[var(--text-muted)]">
-            {handoff.source_backend_id} · {handoff.source_session_id}
+          <p
+            data-testid="handoff-source-ids"
+            className="mt-0.5 break-all font-mono text-xs text-[var(--text-muted)]"
+          >
+            {payload.source_backend_id} · {payload.source_session_id}
           </p>
         </div>
         {headerAccessory ? <div className="shrink-0">{headerAccessory}</div> : null}
@@ -147,15 +212,15 @@ export const HandoffArtifactView = memo(function HandoffArtifactView({
         <div>
           <div className="text-xs font-medium text-[var(--text-secondary)]">Goal</div>
           <p className="mt-0.5 whitespace-pre-wrap break-words leading-[var(--leading-prose)]">
-            {handoff.goal}
+            {payload.goal}
           </p>
         </div>
 
-        {handoff.summary.trim().length > 0 ? (
+        {payload.summary.length > 0 ? (
           <div>
             <div className="text-xs font-medium text-[var(--text-secondary)]">Summary</div>
             <p className="mt-0.5 whitespace-pre-wrap break-words leading-[var(--leading-prose)] text-[var(--text-secondary)]">
-              {handoff.summary}
+              {payload.summary}
             </p>
           </div>
         ) : null}
@@ -169,11 +234,11 @@ export const HandoffArtifactView = memo(function HandoffArtifactView({
           </div>
         ) : null}
 
-        {handoff.constraints.length > 0 ? (
+        {payload.constraints.length > 0 ? (
           <div>
             <div className="text-xs font-medium text-[var(--text-secondary)]">Constraints</div>
             <ul className="mt-1 flex flex-col gap-1">
-              {handoff.constraints.map((item, idx) => (
+              {payload.constraints.map((item, idx) => (
                 <li key={idx} className="flex gap-2 text-xs text-[var(--text-primary)]">
                   <span className="text-[var(--text-muted)]" aria-hidden="true">
                     •
@@ -185,11 +250,11 @@ export const HandoffArtifactView = memo(function HandoffArtifactView({
           </div>
         ) : null}
 
-        {handoff.files.length > 0 ? (
+        {payload.files.length > 0 ? (
           <div>
             <div className="text-xs font-medium text-[var(--text-secondary)]">Files</div>
             <ul className="mt-1 flex flex-col gap-1">
-              {handoff.files.map((file, idx) => (
+              {payload.files.map((file, idx) => (
                 <li key={idx} className="flex flex-wrap items-baseline gap-x-2 text-xs">
                   <code className="break-all rounded bg-[var(--surface-subtle)] px-1.5 py-0.5 font-mono text-[var(--text-primary)]">
                     {file.path}
@@ -203,11 +268,11 @@ export const HandoffArtifactView = memo(function HandoffArtifactView({
           </div>
         ) : null}
 
-        {handoff.anchors.length > 0 ? (
+        {payload.anchors.length > 0 ? (
           <div>
             <div className="text-xs font-medium text-[var(--text-secondary)]">Anchors</div>
             <ul className="mt-1 flex flex-col gap-1">
-              {handoff.anchors.map((anchor, idx) => (
+              {payload.anchors.map((anchor, idx) => (
                 <li key={idx} className="flex flex-wrap items-baseline gap-x-2 text-xs">
                   <span className="font-mono text-[var(--text-muted)]">
                     #{String(anchor.entry_id)}
@@ -221,11 +286,11 @@ export const HandoffArtifactView = memo(function HandoffArtifactView({
           </div>
         ) : null}
 
-        {handoff.open_questions.length > 0 ? (
+        {payload.open_questions.length > 0 ? (
           <div>
             <div className="text-xs font-medium text-[var(--text-secondary)]">Open questions</div>
             <ul className="mt-1 flex flex-col gap-1">
-              {handoff.open_questions.map((question, idx) => (
+              {payload.open_questions.map((question, idx) => (
                 <li key={idx} className="flex gap-2 text-xs text-[var(--text-primary)]">
                   <span className="text-[var(--text-muted)]" aria-hidden="true">
                     ?
@@ -277,7 +342,7 @@ export const HandoffArtifactView = memo(function HandoffArtifactView({
               const contexts = target.spec.contexts ?? [];
               const selectedContextId =
                 selectedContexts[target.backendId] ??
-                defaultContextIdForHandoff(target.spec, handoff) ??
+                defaultContextIdForHandoff(target.spec, payload) ??
                 "";
 
               return (
@@ -370,19 +435,10 @@ function useLiveHandoffAction(handoff: HandoffArtifact | null, onSuccess?: () =>
         throw new Error("Target backend is no longer connected");
       }
       const resolved = resolveCreateSessionSpec(targetBackend.capabilities.create_session);
-      const request: CreateSessionRequest = {
-        idempotency_key: generateUuidV7(),
-        handoff,
-      };
-      if (resolved.spec?.allow_title !== false) {
-        request.title = handoff.title;
-      }
-      if (selection.agentId) {
-        request.agent_id = selection.agentId;
-      }
-      if (selection.contextId) {
-        request.context_id = selection.contextId;
-      }
+      const request = buildHandoffCreateSessionRequest(
+        selection,
+        resolved.spec?.allow_title !== false,
+      );
 
       const { createSession } = await import("../lib/session-actions");
       const res = await createSession(targetBackend.origin, request);
