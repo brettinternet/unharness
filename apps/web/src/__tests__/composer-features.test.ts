@@ -24,6 +24,7 @@ import {
   parseDraftSegments,
 } from "../lib/composer-quotes";
 import { purgeBackendStorage } from "../lib/storage";
+import { stubProperty } from "./helpers/stub-property";
 
 function createMemoryStorage(): Storage {
   const map = new Map<string, string>();
@@ -49,22 +50,15 @@ function createMemoryStorage(): Storage {
   };
 }
 
-const originalLocalStorage = globalThis.localStorage;
+let restoreLocalStorage: (() => void) | null = null;
 
 beforeEach(() => {
-  Object.defineProperty(globalThis, "localStorage", {
-    value: createMemoryStorage(),
-    configurable: true,
-    writable: true,
-  });
+  restoreLocalStorage = stubProperty(globalThis, "localStorage", createMemoryStorage());
 });
 
 afterEach(() => {
-  Object.defineProperty(globalThis, "localStorage", {
-    value: originalLocalStorage,
-    configurable: true,
-    writable: true,
-  });
+  restoreLocalStorage?.();
+  restoreLocalStorage = null;
 });
 
 describe("composer long-paste folding", () => {

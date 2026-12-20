@@ -16,13 +16,10 @@ import {
   THINKING_VISIBILITY_STORAGE_KEY,
   transitionThemeChange,
 } from "../lib/theme";
+import { stubProperty } from "./helpers/stub-property";
 
 const g = globalThis as unknown as Record<string, unknown>;
-const saved = {
-  localStorage: g.localStorage,
-  document: g.document,
-  window: g.window,
-};
+let restoreGlobals: Array<() => void> = [];
 
 interface FakeDoc {
   documentElement: {
@@ -35,31 +32,34 @@ interface FakeDoc {
 
 beforeEach(() => {
   const store = new Map<string, string>();
-  g.localStorage = {
-    getItem: (k: string) => store.get(k) ?? null,
-    setItem: (k: string, v: string) => void store.set(k, v),
-    removeItem: (k: string) => void store.delete(k),
-  };
   const metas = [
     { media: "(prefers-color-scheme: light)", content: "#ffffff" },
     { media: "(prefers-color-scheme: dark)", content: "#0e1015" },
   ];
-  g.document = {
-    documentElement: { dataset: {} },
-    querySelectorAll: () => metas,
-    metas,
-  };
-  g.window = {
-    innerWidth: 1200,
-    innerHeight: 800,
-    matchMedia: () => ({ matches: false }),
-  };
+  restoreGlobals = [
+    stubProperty(globalThis, "localStorage", {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => void store.set(k, v),
+      removeItem: (k: string) => void store.delete(k),
+    }),
+    stubProperty(globalThis, "document", {
+      documentElement: { dataset: {} },
+      querySelectorAll: () => metas,
+      metas,
+    }),
+    stubProperty(globalThis, "window", {
+      innerWidth: 1200,
+      innerHeight: 800,
+      matchMedia: () => ({ matches: false }),
+    }),
+  ];
 });
 
 afterEach(() => {
-  g.localStorage = saved.localStorage;
-  g.document = saved.document;
-  g.window = saved.window;
+  for (const restore of restoreGlobals.reverse()) {
+    restore();
+  }
+  restoreGlobals = [];
 });
 
 describe("theme preference", () => {

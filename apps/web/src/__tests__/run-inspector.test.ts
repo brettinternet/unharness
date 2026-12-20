@@ -19,6 +19,7 @@ import {
   subscribeRunTelemetry,
 } from "../lib/theme";
 import { buildSettledTimeline, type MessageRow, type RunTelemetry } from "../lib/timeline";
+import { stubProperty } from "./helpers/stub-property";
 
 describe("run inspector helpers and timeline telemetry (UNH-91)", () => {
   test("buildSettledTimeline attaches run.finished usage and run-linked diff artifacts to the completed run's assistant message", () => {
@@ -264,14 +265,11 @@ describe("run inspector helpers and timeline telemetry (UNH-91)", () => {
 
   test("run telemetry preference defaults to enabled, persists off, and notifies subscribers", () => {
     const store = new Map<string, string>();
-    const prevStorage = globalThis.localStorage;
-    Object.defineProperty(globalThis, "localStorage", {
-      configurable: true,
-      value: {
-        getItem: (k: string) => store.get(k) ?? null,
-        setItem: (k: string, v: string) => store.set(k, v),
-        removeItem: (k: string) => store.delete(k),
-      },
+    const prevDescriptor = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+    const restoreStorage = stubProperty(globalThis, "localStorage", {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => store.set(k, v),
+      removeItem: (k: string) => store.delete(k),
     });
     try {
       let notifications = 0;
@@ -289,11 +287,9 @@ describe("run inspector helpers and timeline telemetry (UNH-91)", () => {
       expect(notifications).toBe(2);
       unsub();
     } finally {
-      Object.defineProperty(globalThis, "localStorage", {
-        configurable: true,
-        value: prevStorage,
-      });
+      restoreStorage();
     }
+    expect(Object.getOwnPropertyDescriptor(globalThis, "localStorage")).toEqual(prevDescriptor);
   });
 
   test("RunInspectorSheet renders tabs and Usage panel when traces are unsupported", () => {

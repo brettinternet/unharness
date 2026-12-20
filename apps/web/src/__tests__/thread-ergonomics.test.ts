@@ -20,6 +20,7 @@ import {
 } from "../lib/thread-ergonomics";
 import { buildLiveTail, buildSettledTimeline } from "../lib/timeline";
 import { applyDurableEventToThread, createEmptyThreadState } from "../state/reducer";
+import { stubProperty } from "./helpers/stub-property";
 
 describe("day dividers and full timestamps", () => {
   it("labels Today, Yesterday, same-year dates, and prior-year dates in local calendar time", () => {
@@ -135,9 +136,6 @@ describe("clean plain/rich-text copy and native Share", () => {
   it("writes text/plain and text/html via ClipboardItem when available and shares clean plain text", async () => {
     const written: unknown[] = [];
     const sharedPayloads: unknown[] = [];
-    const origClipboard = navigator.clipboard;
-    const origShare = navigator.share;
-    const origClipboardItem = globalThis.ClipboardItem;
 
     class MockClipboardItem {
       readonly types: string[];
@@ -148,24 +146,15 @@ describe("clean plain/rich-text copy and native Share", () => {
       }
     }
 
-    Object.defineProperty(globalThis, "ClipboardItem", {
-      value: MockClipboardItem,
-      configurable: true,
-    });
-    Object.defineProperty(navigator, "clipboard", {
-      value: {
-        write: async (items: unknown[]) => {
-          written.push(...items);
-        },
-        writeText: async () => {},
+    const restoreClipboardItem = stubProperty(globalThis, "ClipboardItem", MockClipboardItem);
+    const restoreClipboard = stubProperty(navigator, "clipboard", {
+      write: async (items: unknown[]) => {
+        written.push(...items);
       },
-      configurable: true,
+      writeText: async () => {},
     });
-    Object.defineProperty(navigator, "share", {
-      value: async (data: ShareData) => {
-        sharedPayloads.push(data);
-      },
-      configurable: true,
+    const restoreShare = stubProperty(navigator, "share", async (data: ShareData) => {
+      sharedPayloads.push(data);
     });
 
     try {
@@ -181,18 +170,9 @@ describe("clean plain/rich-text copy and native Share", () => {
       expect(shareResult).toBe("shared");
       expect(sharedPayloads).toEqual([{ text: "Hello world" }]);
     } finally {
-      Object.defineProperty(globalThis, "ClipboardItem", {
-        value: origClipboardItem,
-        configurable: true,
-      });
-      Object.defineProperty(navigator, "clipboard", {
-        value: origClipboard,
-        configurable: true,
-      });
-      Object.defineProperty(navigator, "share", {
-        value: origShare,
-        configurable: true,
-      });
+      restoreShare();
+      restoreClipboard();
+      restoreClipboardItem();
     }
   });
 });

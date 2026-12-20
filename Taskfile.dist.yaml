@@ -118,3 +118,7 @@ tasks:
       - task: check
       - task: test
       - task: e2e
+
+  ci:linux:
+    desc: Run the full CI gate inside an Ubuntu 24.04 Docker container matching GitHub Actions
+    cmd: ./scripts/ci-linux.sh {{.CLI_ARGS}}
