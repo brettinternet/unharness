@@ -268,8 +268,10 @@ Unharness is built for agents on both sides of the wire.
   `packages/protocol` and committed. The generated JSON Schema is the normative contract, so a
   schema diff is a protocol change and prose that disagrees with it is a documentation bug.
 - **Implementable without a human:** The conformance runner is one command against a base URL and a
-  pairing link, emits JSON results, and ships golden JSONL streams of each named scenario. A coding
-  agent can implement a backend from `docs/protocol.md` and iterate to green.
+  pairing link, emits JSON results, and ships shared fixtures in `packages/protocol/`: eleven golden
+  JSONL streams paired with expected snapshots (`golden/*.jsonl` and `*.snapshot.json`) plus RFC
+  8785 JCS and `action_hash` test vectors (`vectors/`). A coding agent can implement a backend or
+  client from `docs/protocol.md` and iterate to green.
 
 ## 8. Delivery Order
 
