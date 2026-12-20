@@ -22,6 +22,7 @@ import {
 } from "../lib/timeline";
 import {
   evaluateScrollPinState,
+  findFirstUnreadRowIndex,
   PIN_REENGAGE_THRESHOLD_PX,
   reduceUnreadDividerAfterSeq,
   UNPIN_THRESHOLD_PX,
@@ -1354,6 +1355,107 @@ describe("unread divider lifecycle", () => {
         isFocused: false,
       }),
     ).toBe(10);
+  });
+
+  test("ignores context markers, activity, user messages, and extended endSeq when finding the first unread row", () => {
+    const events: DurableEventEnvelope[] = [
+      {
+        id: "ep1:1",
+        event: "message.created",
+        data: {
+          seq: 1,
+          ts: "2026-04-01T10:53:00Z",
+          message_id: "m_read",
+          role: "assistant",
+          origin: "user",
+          parts: [{ type: "text", text: "Already read reply." }],
+        },
+      },
+      {
+        id: "ep1:2",
+        event: "run.finished",
+        data: {
+          seq: 2,
+          ts: "2026-04-01T10:53:01Z",
+          run_id: "run_1",
+          status: "completed",
+        },
+      },
+      {
+        id: "ep1:3",
+        event: "marker.created",
+        data: {
+          seq: 3,
+          ts: "2026-04-01T11:00:00Z",
+          marker_id: "mk_1",
+          kind: "context_reset",
+          label: "New context",
+        },
+      },
+      {
+        id: "ep1:4",
+        event: "message.created",
+        data: {
+          seq: 4,
+          ts: "2026-04-01T11:01:00Z",
+          message_id: "m_user",
+          role: "user",
+          origin: "user",
+          parts: [{ type: "text", text: "Follow up from another device" }],
+        },
+      },
+      {
+        id: "ep1:5",
+        event: "tool.started",
+        data: {
+          seq: 5,
+          ts: "2026-04-01T11:01:01Z",
+          run_id: "run_2",
+          tool_call_id: "tc_1",
+          name: "read_file",
+          args_preview: "notes.md",
+        },
+      },
+      {
+        id: "ep1:6",
+        event: "tool.completed",
+        data: {
+          seq: 6,
+          ts: "2026-04-01T11:01:02Z",
+          run_id: "run_2",
+          tool_call_id: "tc_1",
+          status: "ok",
+        },
+      },
+    ];
+
+    const timelineWithoutReply = buildSettledTimeline(events);
+    // read_seq=1: trailing run.finished (seq 2), New context marker (seq 3), user message (seq 4),
+    // and tool activity (seqs 5..6) must not trigger an Unread divider.
+    expect(findFirstUnreadRowIndex(timelineWithoutReply.rows, 1)).toBe(-1);
+
+    // Once an unread assistant message arrives after the marker, the divider targets that message.
+    const timelineWithReply = buildSettledTimeline([
+      ...events,
+      {
+        id: "ep1:7",
+        event: "message.created",
+        data: {
+          seq: 7,
+          ts: "2026-04-01T11:01:05Z",
+          message_id: "m_unread",
+          role: "assistant",
+          origin: "user",
+          parts: [{ type: "text", text: "New unread reply." }],
+        },
+      },
+    ]);
+    const idx = findFirstUnreadRowIndex(timelineWithReply.rows, 1);
+    expect(idx).toBeGreaterThan(-1);
+    expect(timelineWithReply.rows[idx]?.kind).toBe("message");
+    if (timelineWithReply.rows[idx]?.kind === "message") {
+      expect(timelineWithReply.rows[idx].messageId).toBe("m_unread");
+    }
   });
 });
 

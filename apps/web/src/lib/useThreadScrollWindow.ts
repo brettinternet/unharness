@@ -153,6 +153,33 @@ export function reduceUnreadDividerAfterSeq(
   }
 }
 
+export function isUnreadDividerCandidate(row: TimelineRow): boolean {
+  switch (row.kind) {
+    case "message":
+      return row.role !== "user";
+    case "approval":
+    case "question":
+      return true;
+    case "marker":
+    case "activity":
+      return false;
+  }
+}
+
+export function findFirstUnreadRowIndex(rows: readonly TimelineRow[], afterSeq: number): number {
+  return rows.findIndex((row) => isUnreadDividerCandidate(row) && row.startSeq > afterSeq);
+}
+
+function getLastUnreadCandidateSeq(rows: readonly TimelineRow[]): number {
+  for (let i = rows.length - 1; i >= 0; i -= 1) {
+    const row = rows[i];
+    if (row && isUnreadDividerCandidate(row)) {
+      return row.startSeq;
+    }
+  }
+  return 0;
+}
+
 function captureVisibleAnchor(container: HTMLElement): ScrollAnchor | null {
   const containerRect = container.getBoundingClientRect();
   const nodes = container.querySelectorAll<HTMLElement>("[data-row-key]");
@@ -267,8 +294,14 @@ export function useThreadScrollWindow({
 
   const sessionKey = `${backendId}:${sessionId}`;
   const effectiveLastSeq = session ? Math.max(session.last_seq, thread?.lastSeq ?? 0) : 0;
+  const lastUnreadCandidateSeq = useMemo(
+    () => getLastUnreadCandidateSeq(settledRows),
+    [settledRows],
+  );
   const sessionSeqRef = useRef<{ readSeq: number; lastSeq: number } | null>(null);
-  sessionSeqRef.current = session ? { readSeq: session.read_seq, lastSeq: effectiveLastSeq } : null;
+  sessionSeqRef.current = session
+    ? { readSeq: session.read_seq, lastSeq: lastUnreadCandidateSeq }
+    : null;
 
   // Track prepended history so windowRange shifts cleanly without jumping.
   const prevHistoryMetaRef = useRef<{ sessionKey: string; firstSeq: number; rowCount: number }>({
@@ -500,8 +533,8 @@ export function useThreadScrollWindow({
   // Locate the first unread row key for the unread divider.
   const unreadDividerRowKey = useMemo(() => {
     if (unreadDividerAfterSeq === null) return null;
-    const firstUnread = visibleSettledRows.find((r) => r.endSeq > unreadDividerAfterSeq);
-    return firstUnread?.key ?? null;
+    const firstUnreadIdx = findFirstUnreadRowIndex(visibleSettledRows, unreadDividerAfterSeq);
+    return firstUnreadIdx === -1 ? null : (visibleSettledRows[firstUnreadIdx]?.key ?? null);
   }, [visibleSettledRows, unreadDividerAfterSeq]);
 
   const hasVisibleContent =
@@ -701,13 +734,11 @@ export function useThreadScrollWindow({
     if (!session) return;
 
     landedSessionKeyRef.current = sessionKey;
-    prevLastSeqRef.current = effectiveLastSeq;
+    prevLastSeqRef.current = lastUnreadCandidateSeq;
     const container = scrollContainerRef.current;
 
     const hasUnread = session.read_seq < effectiveLastSeq;
-    const firstUnreadIdx = hasUnread
-      ? settledRows.findIndex((r) => r.endSeq > session.read_seq)
-      : -1;
+    const firstUnreadIdx = hasUnread ? findFirstUnreadRowIndex(settledRows, session.read_seq) : -1;
     const nextDividerAfterSeq = reduceUnreadDividerAfterSeq(null, {
       type: "session_land",
       readSeq: session.read_seq,
@@ -741,6 +772,7 @@ export function useThreadScrollWindow({
     clearUserScrollUp,
     effectiveLastSeq,
     hasVisibleContent,
+    lastUnreadCandidateSeq,
     pinContainerToBottom,
     scheduleReadCursorCheck,
     scrollContainerRef,
@@ -958,8 +990,8 @@ export function useThreadScrollWindow({
   useEffect(() => {
     if (landedSessionKeyRef.current !== sessionKey || !session) return;
     const prevLastSeq = prevLastSeqRef.current;
-    prevLastSeqRef.current = effectiveLastSeq;
-    if (prevLastSeq === null || effectiveLastSeq <= prevLastSeq) return;
+    prevLastSeqRef.current = lastUnreadCandidateSeq;
+    if (prevLastSeq === null || lastUnreadCandidateSeq <= prevLastSeq) return;
 
     const isFocused = typeof document === "undefined" ? true : isDocumentFocused(document);
     const effectiveReadSeq = Math.max(session.read_seq, lastSentReadSeqRef.current);
@@ -968,11 +1000,11 @@ export function useThreadScrollWindow({
         type: "events_arrived",
         readSeq: effectiveReadSeq,
         prevLastSeq,
-        nextLastSeq: effectiveLastSeq,
+        nextLastSeq: lastUnreadCandidateSeq,
         isFocused,
       }),
     );
-  }, [effectiveLastSeq, session, sessionKey]);
+  }, [lastUnreadCandidateSeq, session, sessionKey]);
 
   // Load older history from GET /usp/v1/sessions/:id/history when scrolling near top.
   const loadOlderHistory = useCallback(async () => {
