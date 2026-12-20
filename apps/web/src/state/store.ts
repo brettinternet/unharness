@@ -76,6 +76,7 @@ export interface BackendState {
   isHome: boolean;
   bearerToken?: string | null;
   displayName: string;
+  version?: string | null;
   deviceId: string | null;
   scopes: Scope[];
   capabilities: Capabilities;
@@ -353,6 +354,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         isHome: record.isHome,
         bearerToken: record.isHome ? null : (record.bearerToken ?? existing?.bearerToken ?? null),
         displayName: record.displayName,
+        version: record.version !== undefined ? record.version : (existing?.version ?? null),
         deviceId: record.deviceId,
         scopes: record.scopes,
         capabilities: record.capabilities,
@@ -435,6 +437,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       isHome: true,
       bearerToken: null,
       displayName: info.display_name,
+      version: info.version ?? null,
       deviceId: options?.deviceId ?? existing?.deviceId ?? null,
       scopes: info.scopes,
       capabilities: info.capabilities,
@@ -483,6 +486,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       isHome: false,
       bearerToken: options.bearerToken,
       displayName: info.display_name,
+      version: info.version ?? null,
       deviceId: options.deviceId ?? existing?.deviceId ?? null,
       scopes: info.scopes,
       capabilities: info.capabilities,
@@ -1164,6 +1168,7 @@ export function toPersistedBackendRecord(backend: BackendState): PersistedBacken
     isHome: backend.isHome,
     bearerToken: backend.isHome ? null : backend.bearerToken,
     displayName: backend.displayName,
+    version: backend.version ?? null,
     deviceId: backend.deviceId,
     scopes: backend.scopes,
     capabilities: backend.capabilities,

@@ -84,6 +84,7 @@ export function SecondaryBackendsSection({
               </div>
               <div className="truncate font-mono text-xs text-[var(--text-muted)]">
                 {secondary.origin}
+                {secondary.version ? ` · ${secondary.version}` : ""}
               </div>
             </div>
             <div className="flex shrink-0 items-center gap-1.5">

@@ -5179,6 +5179,10 @@
             "type": "string",
             "minLength": 1
           },
+          "version": {
+            "type": "string",
+            "minLength": 1
+          },
           "default_busy_mode": {
             "type": "string",
             "enum": [

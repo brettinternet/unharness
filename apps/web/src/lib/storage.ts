@@ -42,6 +42,7 @@ export interface PersistedBackendRecord {
   /** Bearer token for secondary cross-origin backends; stored exclusively in IndexedDB, never for home. */
   bearerToken?: string | null;
   displayName: string;
+  version?: string | null;
   deviceId: string | null;
   scopes: Scope[];
   capabilities: Capabilities;

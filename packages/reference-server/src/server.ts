@@ -171,6 +171,8 @@ export interface ReferenceServerOptions {
   reset?: boolean;
   backendId?: string;
   displayName?: string;
+  /** Optional opaque backend version string advertised in `GET /info`. */
+  version?: string;
   defaultBusyMode?: BusyMode;
   maxAttachmentBytes?: number;
   /** Optional list of accepted attachment MIME patterns advertised in `GET /info`. Absent means any type. */
@@ -410,6 +412,7 @@ export async function startReferenceServer(
     (options.scenario !== undefined ? ":memory:" : ".state/reference-server.sqlite");
   const backendId = options.backendId ?? DEFAULT_BACKEND_ID;
   const displayName = options.displayName ?? DEFAULT_DISPLAY_NAME;
+  const backendVersion = options.version?.trim() || undefined;
   const defaultBusyMode: BusyMode = options.defaultBusyMode ?? "steer";
   const maxAttachmentBytes = options.maxAttachmentBytes ?? DEFAULT_MAX_ATTACHMENT_BYTES;
   const acceptedAttachmentTypes =
@@ -816,6 +819,7 @@ export async function startReferenceServer(
         protocol: USP_PROTOCOL_VERSION,
         backend_id: backendId,
         display_name: displayName,
+        ...(backendVersion !== undefined ? { version: backendVersion } : {}),
         default_busy_mode: defaultBusyMode,
         max_attachment_bytes: maxAttachmentBytes,
         ...(acceptedAttachmentTypes !== undefined

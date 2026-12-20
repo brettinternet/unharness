@@ -117,6 +117,7 @@ Backends declare what they support; the client hides controls for anything absen
     "protocol": "usp/1",
     "backend_id": "acme-personal",
     "display_name": "Personal Assistant",
+    "version": "a1b2c3d",
     "default_busy_mode": "steer",
     "max_attachment_bytes": 10485760,
     "accepted_attachment_types": ["image/*", "application/pdf", "text/*"],
@@ -158,6 +159,8 @@ Backends declare what they support; the client hides controls for anything absen
 ```
 
 `scopes` are those of the calling credential (§2.1). `commands` are optional (§4).
+`version` is optional: an opaque human-readable backend version string (for example, a semver tag
+or short Git SHA) displayed in client settings; clients omit it when absent.
 `accepted_attachment_types` is optional: when present, it lists the MIME types or wildcard patterns
 (such as `image/*`, `application/pdf`, `text/*`, or `*/*`) that the backend accepts on message
 attachments; when absent, the backend accepts any type. An empty array `[]` indicates no

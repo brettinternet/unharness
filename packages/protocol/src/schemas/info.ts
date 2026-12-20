@@ -70,6 +70,7 @@ export const InfoResponseSchema = z.looseObject({
   protocol: z.literal(USP_PROTOCOL_VERSION),
   backend_id: NonEmptyStringSchema,
   display_name: NonEmptyStringSchema,
+  version: z.optional(NonEmptyStringSchema),
   default_busy_mode: z.optional(BusyModeSchema),
   max_attachment_bytes: z.optional(NonNegativeIntSchema),
   accepted_attachment_types: z.optional(z.array(MimeTypePatternSchema)),

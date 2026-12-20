@@ -754,11 +754,18 @@ export function SettingsView({
           </Section>
 
           <Section title="About">
-            <Row label="Version">
+            <Row label="Client">
               <span data-testid="settings-client-version" className="font-mono text-xs">
                 {CLIENT_VERSION}
               </span>
             </Row>
+            {backend.version ? (
+              <Row label="Backend">
+                <span data-testid="settings-backend-version" className="font-mono text-xs">
+                  {backend.version}
+                </span>
+              </Row>
+            ) : null}
           </Section>
 
           <Section title="Danger Zone">
