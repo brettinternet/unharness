@@ -225,10 +225,18 @@ async function runTurn(
     const out = { stopReason: "error", usage: { inputTokens: 10, outputTokens: 0 } };
     if (negotiatedVersion === 2) {
       sessionUpdate(session.id, {
+        sessionUpdate: "token_usage",
+        model: session.model,
+        usage: {
+          totalTokens: out.usage.inputTokens + out.usage.outputTokens,
+          inputTokens: out.usage.inputTokens,
+          outputTokens: out.usage.outputTokens,
+        },
+      });
+      sessionUpdate(session.id, {
         sessionUpdate: "state_update",
         state: "idle",
         stopReason: out.stopReason,
-        usage: out.usage,
       });
     }
     return out;
@@ -251,10 +259,18 @@ async function runTurn(
     const out = { stopReason: "cancelled", usage: { inputTokens: 10, outputTokens: 0 } };
     if (negotiatedVersion === 2) {
       sessionUpdate(session.id, {
+        sessionUpdate: "token_usage",
+        model: session.model,
+        usage: {
+          totalTokens: out.usage.inputTokens + out.usage.outputTokens,
+          inputTokens: out.usage.inputTokens,
+          outputTokens: out.usage.outputTokens,
+        },
+      });
+      sessionUpdate(session.id, {
         sessionUpdate: "state_update",
         state: "idle",
         stopReason: out.stopReason,
-        usage: out.usage,
       });
     }
     return out;
@@ -278,26 +294,49 @@ async function runTurn(
     const out = { stopReason: "end_turn", usage: { inputTokens: 12, outputTokens: 8 } };
     if (negotiatedVersion === 2) {
       sessionUpdate(session.id, {
+        sessionUpdate: "token_usage",
+        model: session.model,
+        usage: {
+          totalTokens: out.usage.inputTokens + out.usage.outputTokens,
+          inputTokens: out.usage.inputTokens,
+          outputTokens: out.usage.outputTokens,
+        },
+      });
+      sessionUpdate(session.id, {
         sessionUpdate: "state_update",
         state: "idle",
         stopReason: out.stopReason,
-        usage: out.usage,
       });
     }
     return out;
   }
 
   if (promptText.includes("[plan]")) {
-    sessionUpdate(session.id, {
-      sessionUpdate: "plan_update",
-      planId: "plan_fake_1",
-      title: "Implementation Plan",
-      entries: [
-        { id: "p1", content: "Inspect repository", status: "completed", priority: "high" },
-        { id: "p2", content: "Apply patch", status: "in_progress", priority: "high" },
-        { id: "p3", content: "Run tests", status: "pending", priority: "medium" },
-      ],
-    });
+    if (negotiatedVersion === 2) {
+      sessionUpdate(session.id, {
+        sessionUpdate: "plan_update",
+        plan: {
+          type: "items",
+          planId: "plan_fake_1",
+          entries: [
+            { content: "Inspect repository", status: "completed", priority: "high" },
+            { content: "Apply patch", status: "in_progress", priority: "high" },
+            { content: "Run tests", status: "pending", priority: "medium" },
+          ],
+        },
+      });
+    } else {
+      sessionUpdate(session.id, {
+        sessionUpdate: "plan_update",
+        planId: "plan_fake_1",
+        title: "Implementation Plan",
+        entries: [
+          { id: "p1", content: "Inspect repository", status: "completed", priority: "high" },
+          { id: "p2", content: "Apply patch", status: "in_progress", priority: "high" },
+          { id: "p3", content: "Run tests", status: "pending", priority: "medium" },
+        ],
+      });
+    }
     if (promptText.includes("[plan-remove]")) {
       await Bun.sleep(10);
       sessionUpdate(session.id, {
@@ -321,14 +360,12 @@ async function runTurn(
         sessionUpdate: "subagent_update",
         sessionId: "sub_1",
         state: { state: "idle", stopReason: "end_turn" },
-        summary: "Found 2 config files",
       });
       // Duplicate idle snapshot must be ignored idempotently per ACP v2
       sessionUpdate(session.id, {
         sessionUpdate: "subagent_update",
         sessionId: "sub_1",
         state: { state: "idle", stopReason: "end_turn" },
-        summary: "Found 2 config files",
       });
     } else {
       sessionUpdate(session.id, {
@@ -350,11 +387,20 @@ async function runTurn(
   }
 
   if (promptText.includes("[compaction]")) {
-    sessionUpdate(session.id, {
-      sessionUpdate: "compaction_update",
-      id: nextId("cmp"),
-      summary: "Compacted 12 earlier turns",
-    });
+    if (negotiatedVersion === 2) {
+      sessionUpdate(session.id, {
+        sessionUpdate: "compaction_update",
+        compactionId: nextId("cmp"),
+        status: "completed",
+        summary: [{ type: "text", text: "Compacted 12 earlier turns" }],
+      });
+    } else {
+      sessionUpdate(session.id, {
+        sessionUpdate: "compaction_update",
+        id: nextId("cmp"),
+        summary: "Compacted 12 earlier turns",
+      });
+    }
   }
 
   if (promptText.includes("[tool-diff]")) {
@@ -377,11 +423,21 @@ async function runTurn(
       status: "in_progress",
       rawInput: { path: "src/hello.ts", line: 1 },
     });
-    sessionUpdate(session.id, {
-      sessionUpdate: "terminal_output_chunk",
-      toolCallId: tcId,
-      output: "\x1b[32mApplied patch to src/hello.ts\x1b[0m\n",
-    });
+    if (negotiatedVersion === 2) {
+      sessionUpdate(session.id, {
+        sessionUpdate: "terminal_output_chunk",
+        terminalId: tcId,
+        data: Buffer.from("\x1b[32mApplied patch to src/hello.ts\x1b[0m\n", "utf8").toString(
+          "base64",
+        ),
+      });
+    } else {
+      sessionUpdate(session.id, {
+        sessionUpdate: "terminal_output_chunk",
+        toolCallId: tcId,
+        output: "\x1b[32mApplied patch to src/hello.ts\x1b[0m\n",
+      });
+    }
     const diffContent =
       negotiatedVersion === 2
         ? [
@@ -407,7 +463,9 @@ async function runTurn(
       toolCallId: tcId,
       status: "completed",
       content: diffContent,
-      summary: "Updated src/hello.ts",
+      ...(negotiatedVersion === 2
+        ? { rawOutput: "Updated src/hello.ts" }
+        : { summary: "Updated src/hello.ts" }),
     });
   }
 
@@ -432,7 +490,9 @@ async function runTurn(
           patch: null,
         },
       ],
-      summary: "Moved src/old.ts to src/new.ts",
+      ...(negotiatedVersion === 2
+        ? { rawOutput: "Moved src/old.ts to src/new.ts" }
+        : { summary: "Moved src/old.ts to src/new.ts" }),
     });
   }
 
@@ -443,7 +503,7 @@ async function runTurn(
     sessionUpdate(session.id, {
       sessionUpdate: "tool_call_update",
       toolCallId: tcId,
-      toolName: "bash",
+      ...(negotiatedVersion === 2 ? { name: "bash" } : { toolName: "bash" }),
       kind: "execute",
       title: "Run shell command",
       status: "pending",
@@ -456,22 +516,45 @@ async function runTurn(
       status: "pending",
       rawInput: { command: "bun test", cwd: session.cwd },
     });
-    const permRes = (await requestClient("session/request_permission", {
-      sessionId: session.id,
-      title: "Allow running bun test?",
-      toolCall: {
-        toolCallId: tcId,
-        toolName: "bash",
-        kind: "execute",
-        title: "Run bun test",
-      },
-      options: [
-        { optionId: "allow_once", name: "Allow once", kind: "allow_once" },
-        { optionId: "allow_always", name: "Always allow", kind: "allow_always" },
-        { optionId: "reject_once", name: "Deny", kind: "reject_once" },
-        { optionId: "reject_always", name: "Never allow", kind: "reject_always" },
-      ],
-    })) as { outcome?: { outcome?: string; optionId?: string } } | undefined;
+    const permRes = (await requestClient(
+      "session/request_permission",
+      negotiatedVersion === 2
+        ? {
+            sessionId: session.id,
+            title: "Allow running bun test?",
+            subject: {
+              type: "tool_call",
+              toolCall: {
+                toolCallId: tcId,
+                name: "bash",
+                kind: "execute",
+                title: "Run bun test",
+              },
+            },
+            options: [
+              { optionId: "allow_once", name: "Allow once", kind: "allow_once" },
+              { optionId: "allow_always", name: "Always allow", kind: "allow_always" },
+              { optionId: "reject_once", name: "Deny", kind: "reject_once" },
+              { optionId: "reject_always", name: "Never allow", kind: "reject_always" },
+            ],
+          }
+        : {
+            sessionId: session.id,
+            title: "Allow running bun test?",
+            toolCall: {
+              toolCallId: tcId,
+              toolName: "bash",
+              kind: "execute",
+              title: "Run bun test",
+            },
+            options: [
+              { optionId: "allow_once", name: "Allow once", kind: "allow_once" },
+              { optionId: "allow_always", name: "Always allow", kind: "allow_always" },
+              { optionId: "reject_once", name: "Deny", kind: "reject_once" },
+              { optionId: "reject_always", name: "Never allow", kind: "reject_always" },
+            ],
+          },
+    )) as { outcome?: { outcome?: string; optionId?: string } } | undefined;
 
     const chosen = permRes?.outcome?.optionId ?? permRes?.outcome?.outcome ?? "cancelled";
     approvalSummary = ` [permission:${chosen}]`;
@@ -479,7 +562,9 @@ async function runTurn(
       sessionUpdate: "tool_call_update",
       toolCallId: tcId,
       status: chosen.startsWith("allow") ? "completed" : "failed",
-      summary: `Permission outcome: ${chosen}`,
+      ...(negotiatedVersion === 2
+        ? { rawOutput: `Permission outcome: ${chosen}` }
+        : { summary: `Permission outcome: ${chosen}` }),
     });
   }
 
@@ -502,10 +587,18 @@ async function runTurn(
         const out = { stopReason: "cancelled", usage: { inputTokens: 15, outputTokens: 2 } };
         if (negotiatedVersion === 2) {
           sessionUpdate(session.id, {
+            sessionUpdate: "token_usage",
+            model: session.model,
+            usage: {
+              totalTokens: out.usage.inputTokens + out.usage.outputTokens,
+              inputTokens: out.usage.inputTokens,
+              outputTokens: out.usage.outputTokens,
+            },
+          });
+          sessionUpdate(session.id, {
             sessionUpdate: "state_update",
             state: "idle",
             stopReason: out.stopReason,
-            usage: out.usage,
           });
         }
         return out;
@@ -518,10 +611,18 @@ async function runTurn(
     const out = { stopReason: "cancelled", usage: { inputTokens: 15, outputTokens: 0 } };
     if (negotiatedVersion === 2) {
       sessionUpdate(session.id, {
+        sessionUpdate: "token_usage",
+        model: session.model,
+        usage: {
+          totalTokens: out.usage.inputTokens + out.usage.outputTokens,
+          inputTokens: out.usage.inputTokens,
+          outputTokens: out.usage.outputTokens,
+        },
+      });
+      sessionUpdate(session.id, {
         sessionUpdate: "state_update",
         state: "idle",
         stopReason: out.stopReason,
-        usage: out.usage,
       });
     }
     return out;
@@ -565,6 +666,17 @@ async function runTurn(
   };
   if (negotiatedVersion === 2) {
     sessionUpdate(session.id, {
+      sessionUpdate: "token_usage",
+      model: session.model,
+      usage: {
+        totalTokens: out.usage.inputTokens + out.usage.outputTokens,
+        inputTokens: out.usage.inputTokens,
+        outputTokens: out.usage.outputTokens,
+        cachedReadTokens: out.usage.cachedReadTokens,
+        cachedWriteTokens: out.usage.cachedWriteTokens,
+      },
+    });
+    sessionUpdate(session.id, {
       sessionUpdate: "usage_update",
       used: 40,
       size: 200000,
@@ -574,7 +686,6 @@ async function runTurn(
       sessionUpdate: "state_update",
       state: "idle",
       stopReason: out.stopReason,
-      usage: out.usage,
     });
   }
   return out;
@@ -680,11 +791,17 @@ async function handleRequest(
       }
 
       if (method === "session/resume") {
-        const lastMsg = session.messages[session.messages.length - 1];
-        sessionUpdate(sessionId, {
-          sessionUpdate: "replay_complete",
-          lastMessageId: lastMsg?.id,
-        });
+        if (negotiatedVersion === 2) {
+          sessionUpdate(sessionId, {
+            sessionUpdate: "replay_complete",
+          });
+        } else {
+          const lastMsg = session.messages[session.messages.length - 1];
+          sessionUpdate(sessionId, {
+            sessionUpdate: "replay_complete",
+            lastMessageId: lastMsg?.id,
+          });
+        }
       }
 
       sendResult(id, {
@@ -802,8 +919,6 @@ async function handleRequest(
           session.seenIdempotencyKeys[idempotencyKey] !== undefined
         ) {
           sendResult(id, {
-            accepted: true,
-            deduplicated: true,
             messageId: session.seenIdempotencyKeys[idempotencyKey],
           });
           return;
@@ -814,7 +929,7 @@ async function handleRequest(
           saveState();
         }
         // ACP v2 acknowledges immediately and streams state_update asynchronously
-        sendResult(id, { accepted: true, messageId });
+        sendResult(id, { messageId });
         void runTurn(session, text);
       } else {
         // ACP v1 blocks until turn finishes

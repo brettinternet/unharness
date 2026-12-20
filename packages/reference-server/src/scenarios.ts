@@ -777,6 +777,24 @@ async function seedPlanApproval(ctx: ScenarioSeedContext): Promise<void> {
     },
     "direct_host",
   );
+
+  // Seed an active session-level plan matching the 3-step release plan so the golden
+  // `plan-approval` stream and snapshot exercise non-null plan restoration.
+  ctx.simulator.setPlan(main, {
+    plan_id: "plan_release_01",
+    title: "Release v2.4.0",
+    entries: [
+      {
+        id: "step_1",
+        content: "Update CHANGELOG.md for v2.4.0",
+        status: "in_progress",
+        priority: "high",
+      },
+      { id: "step_2", content: "Tag v2.4.0 in git", status: "pending", priority: "high" },
+      { id: "step_3", content: "Notify #ops after tagging", status: "pending", priority: "medium" },
+    ],
+    updated_at: ctx.tick(),
+  });
 }
 
 /**

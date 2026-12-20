@@ -1918,7 +1918,7 @@ export function Shell({
             origin={backend.origin}
             sessionId={sessionId}
             run={lastInspectedRunRef.current}
-            runTracesSupported={backend.capabilities.run_traces === true}
+            runTracesSupported={activeSessionCaps.runTraces}
             onUnauthorized={onUnauthorized ? () => onUnauthorized(backend.backendId) : undefined}
             onClose={() => setInspectedRun(null)}
           />

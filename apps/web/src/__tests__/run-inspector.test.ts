@@ -12,6 +12,7 @@ import {
   formatDurationCompact,
   formatSpanKind,
 } from "../lib/run-inspector";
+import { resolveSessionCapabilities } from "../lib/session-capabilities";
 import {
   getStoredRunTelemetry,
   RUN_TELEMETRY_STORAGE_KEY,
@@ -339,5 +340,37 @@ describe("run inspector helpers and timeline telemetry (UNH-91)", () => {
     expect(html).toContain("$0.012");
     expect(html).toContain("claude-sonnet");
     expect(html).toContain("$4.99");
+  });
+
+  test("resolveSessionCapabilities honors session-level run_traces: false override", () => {
+    const baseSession = {
+      id: "sess_1",
+      title: "Session",
+      status: "idle" as const,
+      default: false,
+      unread_count: 0,
+      pending_approvals: 0,
+      open_questions: 0,
+      updated_at: "2026-12-19T10:00:00.000Z",
+      epoch: "ep_1",
+      last_seq: 1,
+      read_seq: 1,
+    };
+
+    expect(resolveSessionCapabilities({ run_traces: true }, "steer", baseSession).runTraces).toBe(
+      true,
+    );
+    expect(
+      resolveSessionCapabilities({ run_traces: true }, "steer", {
+        ...baseSession,
+        capabilities: { run_traces: false },
+      }).runTraces,
+    ).toBe(false);
+    expect(
+      resolveSessionCapabilities({ run_traces: false }, "steer", {
+        ...baseSession,
+        capabilities: { run_traces: true },
+      }).runTraces,
+    ).toBe(false);
   });
 });

@@ -1123,6 +1123,102 @@ describe("golden stream replay vs expected session.snapshot equivalence", () => 
 
   expect(scenarios.length).toBeGreaterThan(0);
 
+  test("at least one golden snapshot contains a non-null plan", () => {
+    const scenariosWithPlan = scenarios.filter((scenario) => {
+      const snapshotRaw = JSON.parse(
+        readFileSync(join(GOLDEN_DIR, `${scenario}.snapshot.json`), "utf8"),
+      ) as unknown;
+      const parsedSnapshot = SessionSnapshotEventSchema.safeParse(snapshotRaw);
+      return (
+        parsedSnapshot.success &&
+        parsedSnapshot.data.plan !== undefined &&
+        parsedSnapshot.data.plan !== null
+      );
+    });
+    expect(scenariosWithPlan.length).toBeGreaterThan(0);
+    expect(scenariosWithPlan).toContain("plan-approval");
+  });
+
+  test("proactive-briefing: resuming mid-stream after backend sessions.snapshot does not double-count unread", () => {
+    const snapshotRaw = JSON.parse(
+      readFileSync(join(GOLDEN_DIR, "proactive-briefing.snapshot.json"), "utf8"),
+    ) as unknown;
+    const parsedSnapshot = SessionSnapshotEventSchema.safeParse(snapshotRaw);
+    expect(parsedSnapshot.success).toBe(true);
+    if (!parsedSnapshot.success) return;
+    const snapshot = parsedSnapshot.data;
+    expect(snapshot.session.unread_count).toBe(1);
+
+    const lines = readFileSync(join(GOLDEN_DIR, "proactive-briefing.jsonl"), "utf8")
+      .trim()
+      .split("\n");
+    const frames = lines.map(
+      (line) => JSON.parse(line) as { id?: string; event: string; data: Record<string, unknown> },
+    );
+
+    // 1. Apply prefix through seq 6 (before seq 7 unread assistant message.created)
+    let resumed = makeBackendState({
+      sessions: {
+        main: {
+          ...snapshot.session,
+          status: "idle",
+          unread_count: 0,
+          pending_approvals: 0,
+          open_questions: 0,
+          updated_at: "1970-01-01T00:00:00.000Z",
+          epoch: "",
+          last_seq: 0,
+        },
+      },
+    });
+    const splitIndex = frames.findIndex((f) => f.id === `${snapshot.epoch}:6`);
+    expect(splitIndex).toBeGreaterThanOrEqual(0);
+    for (const frame of frames.slice(0, splitIndex + 1)) {
+      const parsed = parseSessionStreamEvent(frame.event, frame.data);
+      expect(parsed.ok).toBe(true);
+      if (!parsed.ok) return;
+      const epoch = frame.id !== undefined ? (parseEventId(frame.id)?.epoch ?? null) : null;
+      resumed = reduceBackendEvent(resumed, {
+        stream: "session",
+        sessionId: "main",
+        event: parsed.value,
+        epoch,
+      });
+    }
+    expect(resumed.threads.main?.lastSeq).toBe(6);
+
+    // 2. Backend stream delivers sessions.snapshot already counting seq 7..9 (unread_count: 1, last_seq: 9)
+    resumed = reduceBackendEvent(resumed, {
+      stream: "backend",
+      event: makeBackendEvent("sessions.snapshot", {
+        sessions: [snapshot.session],
+        pending_approvals: snapshot.pending_approvals,
+        open_questions: snapshot.open_questions,
+      }),
+    });
+    expect(resumed.sessions.main?.unread_count).toBe(1);
+    expect(resumed.sessions.main?.last_seq).toBe(9);
+
+    // 3. Session stream resumes from Last-Event-ID: <epoch>:6 and replays seq 7..9 + replay.complete
+    for (const frame of frames.slice(splitIndex + 1)) {
+      const parsed = parseSessionStreamEvent(frame.event, frame.data);
+      expect(parsed.ok).toBe(true);
+      if (!parsed.ok) return;
+      const epoch = frame.id !== undefined ? (parseEventId(frame.id)?.epoch ?? null) : null;
+      resumed = reduceBackendEvent(resumed, {
+        stream: "session",
+        sessionId: "main",
+        event: parsed.value,
+        epoch,
+      });
+    }
+
+    expect(resumed.sessions.main?.unread_count).toBe(1);
+    expect(resumed.sessions.main).toEqual(snapshot.session);
+    expect(resumed.threads.main?.lastSeq).toBe(snapshot.last_seq);
+    expect(resumed.threads.main?.events).toEqual(snapshot.events);
+  });
+
   for (const scenario of scenarios) {
     test(`${scenario}: replaying stream reaches the same state as applying session.snapshot alone`, () => {
       const snapshotRaw = JSON.parse(

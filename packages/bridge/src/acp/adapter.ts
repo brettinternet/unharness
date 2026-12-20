@@ -248,6 +248,7 @@ class AcpAdapterSession implements AdapterSession {
   private activeRunId: string | null = null;
   private activeRunStartedAtMs: number | null = null;
   private activeRunToolCallsCount = 0;
+  private activeRunUsage?: RunUsage;
   private sessionCumulativeCostUsd: number | undefined;
   private runStartCostUsd: number | undefined;
   private activeMessageId: string | null = null;
@@ -336,6 +337,7 @@ class AcpAdapterSession implements AdapterSession {
     this.activeRunId = null;
     this.activeRunStartedAtMs = null;
     this.activeRunToolCallsCount = 0;
+    this.activeRunUsage = undefined;
     this.runStartCostUsd = undefined;
   }
 
@@ -747,7 +749,7 @@ class AcpAdapterSession implements AdapterSession {
           typeof update.output === "string"
             ? update.output
             : typeof update.data === "string"
-              ? update.data
+              ? Buffer.from(update.data, "base64").toString("utf8")
               : typeof update.chunk === "string"
                 ? update.chunk
                 : "";
@@ -822,19 +824,55 @@ class AcpAdapterSession implements AdapterSession {
       }
 
       case "compaction_update": {
+        const summaryFromBlocks = Array.isArray(update.summary)
+          ? extractTextFromContent(update.summary).trim()
+          : "";
         const summary =
           typeof update.summary === "string" && update.summary.trim().length > 0
             ? update.summary.trim()
-            : "Context compacted";
+            : summaryFromBlocks.length > 0
+              ? summaryFromBlocks
+              : "Context compacted";
+        const compactionId =
+          typeof update.compactionId === "string"
+            ? update.compactionId
+            : typeof update.id === "string"
+              ? update.id
+              : undefined;
         this.queue.push({
           type: "compaction",
           summary,
-          nativeEventKey: computeNativeEventKey(
-            "compaction",
-            typeof update.id === "string" ? update.id : undefined,
-            [summary, this.replayOrdinal++],
-          ),
+          nativeEventKey: computeNativeEventKey("compaction", compactionId, [
+            summary,
+            this.replayOrdinal++,
+          ]),
         });
+        break;
+      }
+
+      case "token_usage": {
+        const mapped = mapAcpUsage(update.usage);
+        if (mapped !== undefined) {
+          const prev = this.activeRunUsage;
+          this.activeRunUsage = {
+            ...(prev ?? {}),
+            ...(mapped.input_tokens !== undefined
+              ? { input_tokens: (prev?.input_tokens ?? 0) + mapped.input_tokens }
+              : {}),
+            ...(mapped.output_tokens !== undefined
+              ? { output_tokens: (prev?.output_tokens ?? 0) + mapped.output_tokens }
+              : {}),
+            ...(mapped.cache_read_tokens !== undefined
+              ? { cache_read_tokens: (prev?.cache_read_tokens ?? 0) + mapped.cache_read_tokens }
+              : {}),
+            ...(mapped.cache_write_tokens !== undefined
+              ? { cache_write_tokens: (prev?.cache_write_tokens ?? 0) + mapped.cache_write_tokens }
+              : {}),
+            ...(typeof update.model === "string" && update.model.trim().length > 0
+              ? { model_id: update.model.trim() }
+              : {}),
+          };
+        }
         break;
       }
 
@@ -1018,6 +1056,7 @@ class AcpAdapterSession implements AdapterSession {
             this.activeRunId = `run_${randomBase64Url(10)}`;
             this.activeRunStartedAtMs = this.now();
             this.activeRunToolCallsCount = 0;
+            this.activeRunUsage = undefined;
             this.runStartCostUsd = this.sessionCumulativeCostUsd;
             const model = this.currentModelId();
             this.queue.push({
@@ -1030,7 +1069,7 @@ class AcpAdapterSession implements AdapterSession {
         } else if (state === "idle") {
           if (this.activeRunId !== null) {
             const runId = this.activeRunId;
-            const usage = this.enrichRunUsage(mapAcpUsage(update.usage));
+            const usage = this.enrichRunUsage(mapAcpUsage(update.usage) ?? this.activeRunUsage);
             this.flushActiveAssistantMessage();
             this.clearActiveRunState();
             const stopReason =
@@ -1097,12 +1136,18 @@ class AcpAdapterSession implements AdapterSession {
 
     if (method === "session/request_permission") {
       const requestId = `perm_${randomBase64Url(10)}`;
+      const subjectObj =
+        typeof rec.subject === "object" && rec.subject !== null
+          ? (rec.subject as Record<string, unknown>)
+          : null;
       const toolCallParam =
         typeof rec.toolCall === "object" && rec.toolCall !== null
           ? (rec.toolCall as Record<string, unknown>)
-          : typeof rec.subject === "object" && rec.subject !== null
-            ? (rec.subject as Record<string, unknown>)
-            : {};
+          : subjectObj !== null &&
+              typeof subjectObj.toolCall === "object" &&
+              subjectObj.toolCall !== null
+            ? (subjectObj.toolCall as Record<string, unknown>)
+            : (subjectObj ?? {});
 
       const toolCallId =
         typeof toolCallParam.toolCallId === "string" ? toolCallParam.toolCallId : undefined;

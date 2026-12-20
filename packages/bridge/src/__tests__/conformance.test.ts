@@ -147,6 +147,9 @@ describe("USP conformance suite against BridgeServer as home backend", () => {
           }, 25);
           return runId;
         },
+        seedRunTrace: async (sessionId, trace) => {
+          handle.store.saveRunTrace(sessionId, trace, new Date().toISOString());
+        },
       });
 
       const failures = report.checks.filter((c) => c.status === "fail");
@@ -241,6 +244,9 @@ describe("USP conformance suite against BridgeServer as home backend", () => {
         },
         setSessionError: async (sessionId, error) => {
           handle.hub.getSession(sessionId)?.setSessionError(error);
+        },
+        seedRunTrace: async (sessionId, trace) => {
+          handle.store.saveRunTrace(sessionId, trace, new Date().toISOString());
         },
       });
 
@@ -340,6 +346,9 @@ describe("USP conformance suite against BridgeServer as home backend", () => {
         },
         setSessionError: async (sessionId, error) => {
           handle.hub.getSession(sessionId)?.setSessionError(error);
+        },
+        seedRunTrace: async (sessionId, trace) => {
+          handle.store.saveRunTrace(sessionId, trace, new Date().toISOString());
         },
       });
 

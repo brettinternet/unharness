@@ -37,8 +37,28 @@ const THINKING_BY_PROVIDER: Record<string, string[]> = {
 };
 
 const COMMANDS = [
-  { name: "ping", description: "Instant handled extension command", source: "extension" },
-  { name: "review", description: "Review code changes", source: "prompt" },
+  {
+    name: "ping",
+    description: "Instant handled extension command",
+    source: "extension",
+    sourceInfo: {
+      path: "builtin:ping",
+      source: "builtin",
+      scope: "user",
+      origin: "top-level",
+    },
+  },
+  {
+    name: "review",
+    description: "Review code changes",
+    source: "prompt",
+    sourceInfo: {
+      path: "builtin:review",
+      source: "builtin",
+      scope: "project",
+      origin: "top-level",
+    },
+  },
 ];
 
 function parseCliArgs(argv: readonly string[]): {
@@ -349,7 +369,14 @@ async function executeTurn(promptText: string): Promise<void> {
     const thought = "Considering options carefully.";
     writeRecord({
       type: "message_update",
-      usage: { input: 10, output: 2, cacheRead: 0, cacheWrite: 0, totalTokens: 12 },
+      usage: {
+        input: 10,
+        output: 2,
+        cacheRead: 0,
+        cacheWrite: 0,
+        totalTokens: 12,
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+      },
       assistantMessageEvent: { type: "thinking_delta", contentIndex: 0, delta: thought },
     });
     contentBlocks.push({ type: "thinking", thinking: thought });
@@ -358,7 +385,14 @@ async function executeTurn(promptText: string): Promise<void> {
   const mid = Math.max(1, Math.floor(replyText.length / 2));
   writeRecord({
     type: "message_update",
-    usage: { input: 20, output: 5, cacheRead: 0, cacheWrite: 0, totalTokens: 25 },
+    usage: {
+      input: 20,
+      output: 5,
+      cacheRead: 0,
+      cacheWrite: 0,
+      totalTokens: 25,
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+    },
     assistantMessageEvent: {
       type: "text_delta",
       contentIndex: contentBlocks.length,
@@ -367,7 +401,14 @@ async function executeTurn(promptText: string): Promise<void> {
   });
   writeRecord({
     type: "message_update",
-    usage: { input: 20, output: 10, cacheRead: 0, cacheWrite: 0, totalTokens: 30 },
+    usage: {
+      input: 20,
+      output: 10,
+      cacheRead: 0,
+      cacheWrite: 0,
+      totalTokens: 30,
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+    },
     assistantMessageEvent: {
       type: "text_delta",
       contentIndex: contentBlocks.length,
@@ -456,7 +497,7 @@ function handleRecord(rec: Record<string, unknown>): void {
         isCompacting: false,
         steeringMode: "one-at-a-time",
         followUpMode: "one-at-a-time",
-        sessionFile: sessionFilePath,
+        ...(sessionFilePath !== null ? { sessionFile: sessionFilePath } : {}),
         sessionId,
         ...(sessionName !== undefined ? { sessionName } : {}),
         autoCompactionEnabled: true,
