@@ -18,6 +18,7 @@ import {
   type WakeLockSentinelLike,
 } from "../lib/voice";
 import { useAppStore } from "../state/store";
+import { stubProperty } from "./helpers/stub-property";
 
 afterEach(() => {
   useAppStore.getState().resetAll();
@@ -255,8 +256,6 @@ describe("wake lock lifecycle, Bluetooth start handoff, and download filenames",
   });
 
   it("waits for MediaRecorder onstart (Bluetooth HFP handoff), applies speech constraints, and cleans up on abort", async () => {
-    const origMediaDevices = navigator.mediaDevices;
-    const origMediaRecorder = globalThis.MediaRecorder;
     const constraintsSeen: Array<MediaStreamConstraints | undefined> = [];
     let stoppedTracks = 0;
     const startControl: { trigger: (() => void) | null } = { trigger: null };
@@ -286,30 +285,22 @@ describe("wake lock lifecycle, Bluetooth start handoff, and download filenames",
       }
     }
 
+    const restoreMediaRecorder = stubProperty(globalThis, "MediaRecorder", DelayedStartRecorder);
+    const restoreMediaDevices = stubProperty(navigator, "mediaDevices", {
+      getUserMedia: async (constraints?: MediaStreamConstraints) => {
+        constraintsSeen.push(constraints);
+        return {
+          getTracks: () => [
+            {
+              stop: () => {
+                stoppedTracks += 1;
+              },
+            },
+          ],
+        } as unknown as MediaStream;
+      },
+    });
     try {
-      Object.defineProperty(globalThis, "MediaRecorder", {
-        configurable: true,
-        writable: true,
-        value: DelayedStartRecorder,
-      });
-      Object.defineProperty(navigator, "mediaDevices", {
-        configurable: true,
-        value: {
-          getUserMedia: async (constraints?: MediaStreamConstraints) => {
-            constraintsSeen.push(constraints);
-            return {
-              getTracks: () => [
-                {
-                  stop: () => {
-                    stoppedTracks += 1;
-                  },
-                },
-              ],
-            } as unknown as MediaStream;
-          },
-        },
-      });
-
       // Recording promise stays pending until onstart fires (simulating Bluetooth HFP delay).
       let started = false;
       const sessionPromise = startVoiceRecording({}).then((session) => {
@@ -336,15 +327,8 @@ describe("wake lock lifecycle, Bluetooth start handoff, and download filenames",
       await expect(abortedPromise).rejects.toThrow("Recording canceled");
       expect(stoppedTracks).toBe(2);
     } finally {
-      Object.defineProperty(navigator, "mediaDevices", {
-        configurable: true,
-        value: origMediaDevices,
-      });
-      Object.defineProperty(globalThis, "MediaRecorder", {
-        configurable: true,
-        writable: true,
-        value: origMediaRecorder,
-      });
+      restoreMediaDevices();
+      restoreMediaRecorder();
     }
   });
 });

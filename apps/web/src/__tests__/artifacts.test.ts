@@ -68,6 +68,7 @@ import {
 import { formatByteSize } from "../lib/format";
 import { createSession } from "../lib/session-actions";
 import { type ArtifactRef, buildSettledTimeline, type TimelineRow } from "../lib/timeline";
+import { stubProperty } from "./helpers/stub-property";
 
 afterEach(() => {
   purgeArtifactCache();
@@ -621,14 +622,12 @@ describe("ArtifactViewer rich renderers (JSON tree, CSV/TSV table, enhanced diff
     expect(resolveDiffLayout("split", 400)).toBe("split");
 
     // Viewed state persists locally by diff hash.
-    const g = globalThis as unknown as Record<string, unknown>;
-    const prevStorage = g.localStorage;
     const store = new Map<string, string>();
-    g.localStorage = {
+    const restoreStorage = stubProperty(globalThis, "localStorage", {
       getItem: (k: string) => store.get(k) ?? null,
       setItem: (k: string, v: string) => void store.set(k, v),
       removeItem: (k: string) => void store.delete(k),
-    };
+    });
     try {
       const hash = computeDiffHash(multiFileDiff, "art_diff_1");
       expect(computeDiffHash(multiFileDiff, "art_diff_1")).toBe(hash);
@@ -639,7 +638,7 @@ describe("ArtifactViewer rich renderers (JSON tree, CSV/TSV table, enhanced diff
       saveViewedDiffFiles(hash, new Set());
       expect(loadViewedDiffFiles(hash).size).toBe(0);
     } finally {
-      g.localStorage = prevStorage;
+      restoreStorage();
     }
   });
 

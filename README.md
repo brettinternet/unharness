@@ -179,15 +179,16 @@ mise exec -- task init
 mise exec -- task ci
 ```
 
-| Command                                       | Runs                                                                      |
-| --------------------------------------------- | ------------------------------------------------------------------------- |
-| `bun run --cwd apps/web dev`                  | Vite dev server (proxies `/usp/v1` to `packages/reference-server`)        |
-| `bun run --cwd packages/reference-server dev` | Persistent SQLite reference backend on `127.0.0.1:4174`                   |
-| `task fix`                                    | Auto-format Biome (TS/JS/JSON) + Prettier (YAML/Markdown)                 |
-| `task check:web-bundle`                       | Build `apps/web` and enforce strict CSP + `< 150 KB` gzipped initial JS   |
-| `task test`                                   | Unit & contract tests across scripts and workspace packages               |
-| `task e2e`                                    | Playwright scenario, security, and performance-budget suite (`e2e/`)      |
-| `task ci`                                     | Full gate: Betterleaks, static checks, contract check, bundle, tests, E2E |
+| Command                                       | Runs                                                                            |
+| --------------------------------------------- | ------------------------------------------------------------------------------- |
+| `bun run --cwd apps/web dev`                  | Vite dev server (proxies `/usp/v1` to `packages/reference-server`)              |
+| `bun run --cwd packages/reference-server dev` | Persistent SQLite reference backend on `127.0.0.1:4174`                         |
+| `task fix`                                    | Auto-format Biome (TS/JS/JSON) + Prettier (YAML/Markdown)                       |
+| `task check:web-bundle`                       | Build `apps/web` and enforce strict CSP + `< 150 KB` gzipped initial JS         |
+| `task test`                                   | Unit & contract tests across scripts and workspace packages                     |
+| `task e2e`                                    | Playwright scenario, security, and performance-budget suite (`e2e/`)            |
+| `task ci`                                     | Full gate: Betterleaks, static checks, contract check, bundle, tests, E2E       |
+| `task ci:linux`                               | Full `task ci` gate inside an Ubuntu 24.04 Docker container (matches GitHub CI) |
 
 Commits follow [Conventional Commits](https://www.conventionalcommits.org/), enforced locally via
 Lefthook.

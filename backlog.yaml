@@ -36,6 +36,8 @@ defaults:
   source: tasks
   dod:
     - task ci passes on the final commit
+    - Linux CI passes on the final commit via task ci:linux or a green remote CI
+      run
     - Every checked acceptance criterion has --evidence naming the verification
       command and its result
     - No test was deleted, skipped, or weakened

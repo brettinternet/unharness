@@ -32,6 +32,7 @@ until an explicit public release freezes the contract.
 | Backlog integrity                       | `task check:backlog` |
 | Tests                                   | `task test`          |
 | Full local and CI gate                  | `task ci`            |
+| Full CI gate on Ubuntu 24.04 (Docker)   | `task ci:linux`      |
 
 - Format with `task fix`. Never run Prettier from a subdirectory (it resolves `.prettierignore`
   relative to cwd).
