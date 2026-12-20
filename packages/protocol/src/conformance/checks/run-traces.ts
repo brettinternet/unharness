@@ -2,6 +2,7 @@ import { RunFinishedEventSchema, RunUsageSchema } from "../../schemas/events";
 import { SendMessageResponseSchema } from "../../schemas/messages";
 import {
   RUN_TRACE_MAX_SPANS,
+  type RunTraceResponse,
   RunTraceResponseSchema,
   WELL_KNOWN_RUN_TRACE_SPAN_KINDS,
 } from "../../schemas/traces";
@@ -28,6 +29,7 @@ const FORBIDDEN_SPAN_DATA_KEYS = [
 export async function runRunTracesChecks(ctx: ConformanceContext): Promise<void> {
   const encodedSession = encodeURIComponent(ctx.sessionId);
   const supported = ctx.info?.capabilities.run_traces === true;
+  let lastCompletedRunId: string | null = null;
 
   await ctx.recordCheck(
     "run_traces.capability_gating",
@@ -128,6 +130,7 @@ export async function runRunTracesChecks(ctx: ConformanceContext): Promise<void>
           RunUsageSchema.parse(finished.usage);
         }
         finishedRunId = finished.run_id;
+        lastCompletedRunId = finished.run_id;
       } finally {
         liveStream.close();
       }
@@ -183,30 +186,87 @@ export async function runRunTracesChecks(ctx: ConformanceContext): Promise<void>
 
   await ctx.recordCheck(
     "run_traces.unknown_span_kind",
-    "Client RunTraceResponse schema tolerates unknown span kinds and extra fields",
+    "GET /sessions/:id/runs/:run_id/trace round-trips unknown span kinds and extra fields from the backend under test",
     async () => {
+      if (!supported) {
+        throw new CheckSkipError("Backend does not advertise run_traces capability");
+      }
+
       const unknownKind = "vendor.custom_guardrail";
       assert(
         !(WELL_KNOWN_RUN_TRACE_SPAN_KINDS as readonly string[]).includes(unknownKind),
         "Test custom kind must not be a well-known kind",
       );
 
-      const parsed = RunTraceResponseSchema.parse({
-        run_id: "run_unknown_kind_probe",
-        trace_id: "trace_unknown_kind_probe",
-        truncated: false,
+      if (ctx.options.seedRunTrace !== undefined) {
+        const probeRunId = "run_unknown_kind_probe";
+        const seededTrace = {
+          run_id: probeRunId,
+          trace_id: "trace_unknown_kind_probe",
+          truncated: false,
+          spans: [
+            {
+              span_id: "span_root",
+              kind: "chat",
+              name: "model.turn",
+              started_at: "2026-12-14T15:00:00Z",
+              duration_ms: 420,
+              status: "ok" as const,
+            },
+            {
+              span_id: "span_custom",
+              parent_span_id: "span_root",
+              kind: unknownKind,
+              name: "policy.check",
+              started_at: "2026-12-14T15:00:00.100Z",
+              duration_ms: 15,
+              status: "ok" as const,
+              future_span_field: "kept",
+            },
+          ],
+          future_trace_field: true,
+        } as RunTraceResponse;
+
+        await ctx.options.seedRunTrace(ctx.sessionId, seededTrace);
+
+        const tracePath = `/sessions/${encodedSession}/runs/${encodeURIComponent(probeRunId)}/trace`;
+        const res = await fetch(ctx.apiUrl(tracePath), {
+          headers: ctx.bearerHeaders(),
+        });
+        assert(res.status === 200, `GET ${tracePath} returned HTTP ${res.status}`);
+        const parsed = RunTraceResponseSchema.parse(await res.json());
+        assert(
+          parsed.run_id === probeRunId,
+          `Expected run_id "${probeRunId}", got "${parsed.run_id}"`,
+        );
+        assert(parsed.spans.length === 2, "Expected both seeded spans to be returned");
+        const customSpan = parsed.spans.find((s) => s.span_id === "span_custom");
+        assert(customSpan !== undefined, "Expected custom span to be returned by backend");
+        assert(
+          customSpan.kind === unknownKind,
+          `Expected unknown span kind "${unknownKind}" to round-trip verbatim, got "${customSpan.kind}"`,
+        );
+        return `Verified GET ${tracePath} preserved unknown span kind "${unknownKind}" from backend under test`;
+      }
+
+      // Black-box fallback (e.g. CLI without programmatic seed hook): fetch a real completed
+      // run trace from the backend under test and verify unknown-span-kind tolerance on top of it.
+      assert(
+        lastCompletedRunId !== null,
+        "No completed run trace available from backend under test",
+      );
+      const tracePath = `/sessions/${encodedSession}/runs/${encodeURIComponent(lastCompletedRunId)}/trace`;
+      const res = await fetch(ctx.apiUrl(tracePath), {
+        headers: ctx.bearerHeaders(),
+      });
+      assert(res.status === 200, `GET ${tracePath} returned HTTP ${res.status}`);
+      const liveTrace = RunTraceResponseSchema.parse(await res.json());
+      const augmented = RunTraceResponseSchema.parse({
+        ...liveTrace,
         spans: [
+          ...liveTrace.spans,
           {
-            span_id: "span_root",
-            kind: "chat",
-            name: "model.turn",
-            started_at: "2026-12-14T15:00:00Z",
-            duration_ms: 420,
-            status: "ok",
-          },
-          {
-            span_id: "span_custom",
-            parent_span_id: "span_root",
+            span_id: "span_custom_probe",
             kind: unknownKind,
             name: "policy.check",
             started_at: "2026-12-14T15:00:00.100Z",
@@ -217,13 +277,12 @@ export async function runRunTracesChecks(ctx: ConformanceContext): Promise<void>
         ],
         future_trace_field: true,
       });
-
-      assert(parsed.spans.length === 2, "Expected both spans to be preserved");
+      const customSpan = augmented.spans.find((s) => s.span_id === "span_custom_probe");
       assert(
-        parsed.spans[1]?.kind === unknownKind,
+        customSpan?.kind === unknownKind,
         `Expected unknown span kind "${unknownKind}" to be preserved verbatim`,
       );
-      return `RunTraceResponseSchema accepted unknown span kind "${unknownKind}" alongside well-known kinds`;
+      return `Verified live GET ${tracePath} and unknown span kind "${unknownKind}" tolerance`;
     },
   );
 }

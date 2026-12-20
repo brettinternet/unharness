@@ -102,6 +102,9 @@ describe("USP conformance suite against reference-server", () => {
           });
           return issued.ticket;
         },
+        seedRunTrace: async (sessionId, trace) => {
+          handle.store.saveRunTrace(sessionId, trace);
+        },
       });
 
       const failures = report.checks.filter((c) => c.status === "fail");
@@ -343,7 +346,7 @@ describe("USP conformance suite against reference-server", () => {
       );
       expect(report.checks.find((c) => c.id === "run_traces.contract")?.status).toBe("skip");
       expect(report.checks.find((c) => c.id === "run_traces.unknown_span_kind")?.status).toBe(
-        "pass",
+        "skip",
       );
       expect(report.checks.find((c) => c.id === "live_voice.lifecycle_auth")?.status).toBe("skip");
       expect(

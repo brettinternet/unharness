@@ -5,6 +5,7 @@ import type {
   SessionError,
   SessionPlan,
 } from "../schemas/session-model";
+import type { RunTraceResponse } from "../schemas/traces";
 
 export type ConformanceCheckStatus = "pass" | "fail" | "skip";
 
@@ -90,6 +91,8 @@ export interface ConformanceRunnerOptions {
     callId: string;
     deviceId: string;
   }) => Promise<string>;
+  /** Optional programmatic helper to seed a `RunTraceResponse` (e.g. with custom/unknown span kinds) on the backend under test. */
+  seedRunTrace?: (sessionId: string, trace: RunTraceResponse) => Promise<void>;
   /** Optional explicit session ID to test (defaults to the `default: true` session or first session). */
   sessionId?: string;
   /** Per-request / stream wait timeout in milliseconds (default: 5_000). */

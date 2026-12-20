@@ -350,7 +350,11 @@ export function mapAcpPlan(
   runId: string | undefined,
   nowMs: number,
 ): SessionPlan {
-  const rawEntries = Array.isArray(raw.entries) ? raw.entries : [];
+  // ACP v2 (schema-v2.0.0-beta.8) nests `{ plan: { type: "items", planId, entries } }`;
+  // ACP v1 / legacy places `planId`, `title`, and `entries` at the top level.
+  const source =
+    typeof raw.plan === "object" && raw.plan !== null ? (raw.plan as Record<string, unknown>) : raw;
+  const rawEntries = Array.isArray(source.entries) ? source.entries : [];
   const entries: PlanEntry[] = [];
   for (const item of rawEntries) {
     if (typeof item !== "object" || item === null) {
@@ -370,13 +374,17 @@ export function mapAcpPlan(
     });
   }
   const planId =
-    typeof raw.planId === "string" && raw.planId.length > 0
-      ? raw.planId
-      : typeof raw.id === "string" && raw.id.length > 0
-        ? raw.id
+    typeof source.planId === "string" && source.planId.length > 0
+      ? source.planId
+      : typeof source.id === "string" && source.id.length > 0
+        ? source.id
         : "plan_current";
   const title =
-    typeof raw.title === "string" && raw.title.trim().length > 0 ? raw.title.trim() : undefined;
+    typeof source.title === "string" && source.title.trim().length > 0
+      ? source.title.trim()
+      : typeof raw.title === "string" && raw.title.trim().length > 0
+        ? raw.title.trim()
+        : undefined;
 
   return {
     plan_id: planId,

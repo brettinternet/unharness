@@ -430,10 +430,14 @@ function syncSessionsFromStream(
   const wait = runs.find((r) => r.wait)?.wait;
   const count = (r: Record<string, { session_id: string }>) =>
     Object.values(r).filter((x) => x.session_id === sessionId).length;
+  const nextEpoch = thread.epoch ?? existing.epoch;
+  const sameEpoch = existing.epoch !== "" && existing.epoch === nextEpoch;
+  const alreadyCounted =
+    sameEpoch && durableEvent !== undefined && durableEvent.data.seq <= existing.last_seq;
   const next: SessionSummary = {
     ...existing,
-    epoch: thread.epoch ?? existing.epoch,
-    last_seq: thread.lastSeq,
+    epoch: nextEpoch,
+    last_seq: sameEpoch ? Math.max(existing.last_seq, thread.lastSeq) : thread.lastSeq,
     status: wait
       ? "waiting"
       : runs.length > 0
@@ -450,19 +454,21 @@ function syncSessionsFromStream(
     open_questions: count(openQuestions),
     unread_count: existing.archived
       ? 0
-      : durableEvent?.event === "message.created" &&
-          isUnreadMessage(durableEvent.data, existing.read_seq)
-        ? existing.unread_count + 1
-        : durableEvent?.event === "message.deleted" &&
-            thread.events.some(
-              (ev) =>
-                ev.event === "message.created" &&
-                ev.data.message_id === durableEvent.data.message_id &&
-                isUnreadMessage(ev.data, existing.read_seq),
-            )
-          ? Math.max(0, existing.unread_count - 1)
-          : existing.unread_count,
-    updated_at: durableEvent ? durableEvent.data.ts : existing.updated_at,
+      : alreadyCounted
+        ? existing.unread_count
+        : durableEvent?.event === "message.created" &&
+            isUnreadMessage(durableEvent.data, existing.read_seq)
+          ? existing.unread_count + 1
+          : durableEvent?.event === "message.deleted" &&
+              thread.events.some(
+                (ev) =>
+                  ev.event === "message.created" &&
+                  ev.data.message_id === durableEvent.data.message_id &&
+                  isUnreadMessage(ev.data, existing.read_seq),
+              )
+            ? Math.max(0, existing.unread_count - 1)
+            : existing.unread_count,
+    updated_at: durableEvent && !alreadyCounted ? durableEvent.data.ts : existing.updated_at,
   };
   if (wait) next.wait = wait;
   else delete next.wait;

@@ -21,6 +21,7 @@ export interface ResolvedSessionCapabilities {
   deleteMessage: boolean;
   messageFeedback: boolean;
   plans: boolean;
+  runTraces: boolean;
   sessionOptions: boolean;
   renameSession: boolean;
   archiveSession: boolean;
@@ -66,6 +67,7 @@ export function resolveSessionCapabilities(
     deleteMessage: pickBool(override?.delete_message, backendCaps.delete_message, false),
     messageFeedback: pickBool(override?.message_feedback, backendCaps.message_feedback, false),
     plans: pickBool(override?.plans, backendCaps.plans, false),
+    runTraces: backendCaps.run_traces === true && override?.run_traces !== false,
     sessionOptions: pickBool(override?.session_options, backendCaps.session_options, false),
     renameSession: pickBool(override?.rename_session, backendCaps.rename_session, false),
     archiveSession: pickBool(override?.archive_session, backendCaps.archive_session, false),
