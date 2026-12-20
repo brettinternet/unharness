@@ -189,6 +189,7 @@ mise exec -- task ci
 | `task e2e`                                    | Playwright scenario, security, and performance-budget suite (`e2e/`)            |
 | `task ci`                                     | Full gate: Betterleaks, static checks, contract check, bundle, tests, E2E       |
 | `task ci:linux`                               | Full `task ci` gate inside an Ubuntu 24.04 Docker container (matches GitHub CI) |
+| `task ci:apple`                               | Swift 6 `UnharnessKit` tests (macOS) + iOS/iPadOS compilation (`apps/apple`)    |
 
 Commits follow [Conventional Commits](https://www.conventionalcommits.org/), enforced locally via
 Lefthook.

@@ -1,0 +1,47 @@
+---
+name: Apple CI
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "apps/apple/**"
+      - "packages/protocol/schemas/**"
+      - "packages/protocol/golden/**"
+      - "packages/protocol/vectors/**"
+      - ".github/workflows/ci-apple.yaml"
+      - "Taskfile.dist.yaml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "apps/apple/**"
+      - "packages/protocol/schemas/**"
+      - "packages/protocol/golden/**"
+      - "packages/protocol/vectors/**"
+      - ".github/workflows/ci-apple.yaml"
+      - "Taskfile.dist.yaml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-apple-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  apple:
+    name: UnharnessKit (Swift 6, macOS + iOS/iPadOS)
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install task runner
+        uses: jdx/mise-action@236a21c3b91f5db6d4e174b348674a0f0caac06d # v5.2.9
+        with:
+          install_args: task
+
+      - name: Run Apple CI gate
+        run: task ci:apple

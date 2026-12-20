@@ -122,3 +122,11 @@ tasks:
   ci:linux:
     desc: Run the full CI gate inside an Ubuntu 24.04 Docker container matching GitHub Actions
     cmd: ./scripts/ci-linux.sh {{.CLI_ARGS}}
+
+  ci:apple:
+    desc: Build and test apps/apple UnharnessKit under Swift 6 for macOS, iOS, and iPadOS
+    dir: apps/apple/Packages/UnharnessKit
+    cmds:
+      - swift test
+      - xcodebuild build -scheme UnharnessKit -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO -quiet
+      - xcodebuild build -scheme UnharnessKit -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO -quiet

@@ -1,0 +1,6 @@
+// Copy this file to apps/apple/Config/Local.xcconfig (gitignored) and fill in
+// your local Apple Developer signing identifiers. Never commit Local.xcconfig.
+
+DEVELOPMENT_TEAM = YOUR_TEAM_ID
+UNHARNESS_BUNDLE_ID_PREFIX = com.example.unharness
+// PROVISIONING_PROFILE_SPECIFIER =

@@ -34,5 +34,12 @@ AGENTS.local.md
 # Dependencies
 node_modules/
 
+# Apple / SwiftPM
+apps/apple/Config/Local.xcconfig
+apps/apple/**/*.local.xcconfig
+apps/apple/**/.build/
+apps/apple/**/.swiftpm/
+apps/apple/**/xcuserdata/
+
 # System
 .DS_Store

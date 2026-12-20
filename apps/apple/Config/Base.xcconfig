@@ -1,0 +1,10 @@
+// Shared placeholder signing settings for apps/apple.
+// Real signing identifiers (DEVELOPMENT_TEAM, bundle prefix, provisioning)
+// MUST live only in the gitignored Local.xcconfig beside this file.
+
+CODE_SIGN_STYLE = Automatic
+DEVELOPMENT_TEAM =
+UNHARNESS_BUNDLE_ID_PREFIX = dev.unharness.placeholder
+PROVISIONING_PROFILE_SPECIFIER =
+
+#include? "Local.xcconfig"
