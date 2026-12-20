@@ -47,10 +47,7 @@ export const CollapsedApprovalRow = memo(function CollapsedApprovalRow({
   const untrustedProvenance = isUntrustedProvenance(row.approval);
   const isHighRisk = requiresHighRiskConfirmation(row.approval);
   const fields = useMemo(
-    () =>
-      isPlan && planParse?.valid
-        ? planParse.extraFields
-        : extractBoundArgsFields(row.approval.args),
+    () => (isPlan && planParse?.valid ? [] : extractBoundArgsFields(row.approval.args)),
     [isPlan, planParse, row.approval.args],
   );
   const formattedResolvedAt = resolution?.resolvedAt
@@ -173,54 +170,64 @@ export const CollapsedApprovalRow = memo(function CollapsedApprovalRow({
               {/* Bound args */}
               <div
                 data-testid="approval-expanded-args"
-                className="flex flex-col gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-2.5"
+                className="flex min-w-0 flex-col gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-2.5"
               >
                 {isPlan && planParse?.valid ? (
-                  <ol className="flex flex-col gap-2">
-                    {planParse.steps.map((step) => {
-                      const stepFields = [...step.fields, ...step.extraFields];
-                      return (
+                  <>
+                    <ol className="flex min-w-0 flex-col gap-2">
+                      {planParse.steps.map((step) => (
                         <li
                           key={`${step.index}:${step.toolName}`}
-                          className="flex flex-col gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--surface-canvas)] p-2"
+                          className="flex min-w-0 flex-col gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--surface-canvas)] p-2"
                         >
-                          <div className="flex items-center gap-1.5 font-mono text-xs font-semibold text-[var(--text-primary)]">
-                            <span className="text-[var(--text-muted)]">{step.index + 1}.</span>
-                            <span>{step.toolName}</span>
+                          <div className="flex min-w-0 items-center gap-1.5 font-mono text-xs font-semibold text-[var(--text-primary)]">
+                            <span className="shrink-0 text-[var(--text-muted)]">
+                              {step.index + 1}.
+                            </span>
+                            <span className="min-w-0 [overflow-wrap:anywhere]">
+                              {step.toolName}
+                            </span>
                           </div>
-                          {stepFields.length > 0 ? (
-                            <dl className="flex flex-col gap-1">
-                              {stepFields.map((field) => (
-                                <div key={field.key} className="flex flex-col gap-0.5">
-                                  <dt className="font-mono text-xs text-[var(--text-muted)]">
-                                    {field.label}
-                                  </dt>
-                                  <dd className="whitespace-pre-wrap break-words font-mono text-xs leading-[1.5] text-[var(--text-primary)]">
-                                    {field.value}
-                                  </dd>
-                                </div>
-                              ))}
-                            </dl>
-                          ) : (
-                            <div className="font-mono text-xs text-[var(--text-muted)]">{"{}"}</div>
-                          )}
+                          <pre className="min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere] font-mono text-xs leading-[1.5] text-[var(--text-primary)]">
+                            {step.argsJson}
+                          </pre>
+                          {step.extrasJson !== null ? (
+                            <div className="mt-1 min-w-0 border-t border-[var(--border-subtle)] pt-1">
+                              <div className="mb-0.5 font-mono text-[11px] font-medium text-[var(--text-muted)]">
+                                step fields
+                              </div>
+                              <pre className="min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere] font-mono text-xs leading-[1.5] text-[var(--text-primary)]">
+                                {step.extrasJson}
+                              </pre>
+                            </div>
+                          ) : null}
                         </li>
-                      );
-                    })}
-                  </ol>
+                      ))}
+                    </ol>
+                    {planParse.extrasJson !== null ? (
+                      <div className="min-w-0 rounded-md border border-[var(--border-subtle)] bg-[var(--surface-canvas)] p-2">
+                        <div className="mb-0.5 font-mono text-[11px] font-medium text-[var(--text-muted)]">
+                          plan fields
+                        </div>
+                        <pre className="min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere] font-mono text-xs leading-[1.5] text-[var(--text-primary)]">
+                          {planParse.extrasJson}
+                        </pre>
+                      </div>
+                    ) : null}
+                  </>
                 ) : null}
                 {fields.length > 0 ? (
-                  <dl className="flex flex-col gap-1.5">
+                  <dl className="flex min-w-0 flex-col gap-1.5">
                     {fields.map((field) => (
                       <div
                         key={field.key}
                         data-arg-field={field.key}
-                        className="flex flex-col gap-0.5 border-t border-[var(--border-subtle)] pt-1.5 first:border-t-0 first:pt-0"
+                        className="flex min-w-0 flex-col gap-0.5 border-t border-[var(--border-subtle)] pt-1.5 first:border-t-0 first:pt-0"
                       >
-                        <dt className="font-mono text-xs text-[var(--text-muted)]">
+                        <dt className="min-w-0 [overflow-wrap:anywhere] font-mono text-xs text-[var(--text-muted)]">
                           {field.label}
                         </dt>
-                        <dd className="whitespace-pre-wrap break-words font-mono text-xs leading-[1.5] text-[var(--text-primary)]">
+                        <dd className="min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere] font-mono text-xs leading-[1.5] text-[var(--text-primary)]">
                           {field.value}
                         </dd>
                       </div>

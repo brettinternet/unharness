@@ -85,16 +85,33 @@ describe("E2E: Plan approvals (propose_plan) and untrusted provenance banners", 
           expect(stepSummary).toHaveLength(3);
           expect(stepSummary.map((s) => s.tool)).toEqual(["file_write", "git_tag", "slack_post"]);
           expect(stepSummary.every((s) => s.expanded === "true")).toBe(true);
-          expect(stepSummary[0]?.argsText).toContain("CHANGELOG.md");
+          expect(stepSummary[0]?.argsText).toContain('"path": "CHANGELOG.md"');
           expect(stepSummary[0]?.argsText).toContain("v2.4.0");
-          expect(stepSummary[1]?.argsText).toContain("Release v2.4.0");
-          expect(stepSummary[2]?.argsText).toContain("#ops");
+          expect(stepSummary[1]?.argsText).toContain('"message": "Release v2.4.0"');
+          expect(stepSummary[2]?.argsText).toContain('"channel": "#ops"');
 
-          // Approve the valid plan -> resolves and collapses into the thread.
+          // Hiding any step disarms plan approval; re-expanding re-arms it.
           const approveBtn = card.locator(
             '[data-testid="approval-option-button"][data-option-id="approve_plan"]',
           );
+          const cancelBtn = card.locator(
+            '[data-testid="approval-option-button"][data-option-id="deny"]',
+          );
           expect(await approveBtn.isEnabled()).toBe(true);
+
+          const firstStepToggle = card.locator(
+            '[data-testid="approval-plan-step"][data-step-index="0"] [data-testid="approval-plan-step-toggle"]',
+          );
+          await firstStepToggle.click();
+          expect(await card.getAttribute("data-all-steps-shown")).toBe("false");
+          expect(await approveBtn.isDisabled()).toBe(true);
+          expect(await cancelBtn.isEnabled()).toBe(true);
+
+          await firstStepToggle.click();
+          expect(await card.getAttribute("data-all-steps-shown")).toBe("true");
+          expect(await approveBtn.isEnabled()).toBe(true);
+
+          // Approve the valid plan -> resolves and collapses into the thread.
           await approveBtn.click();
 
           await row.waitFor({ state: "detached", timeout: 10000 });
@@ -194,6 +211,122 @@ describe("E2E: Plan approvals (propose_plan) and untrusted provenance banners", 
               .locator('[data-testid="approval-option-button"][data-option-id="approve_plan"]')
               .isDisabled(),
           ).toBe(true);
+
+          // Close malformed plan card before checking long-key wrapping and Approve all exclusion.
+          await malformedCard.locator('button[aria-label="Close approval card"]').click();
+          await malformedCard.waitFor({ state: "detached", timeout: 5000 });
+
+          // Inject a valid plan with a 500-char key + array value, plus two normal approvals.
+          // Unopened plans must never be counted in Approve all, and a 500-char key must stay inside the card.
+          const longKey = "k".repeat(500);
+          await server.simulator.requestApproval(
+            {
+              session_id: "main",
+              approval_id: "appr_plan_long_key",
+              tool_name: "propose_plan",
+              args: {
+                steps: [
+                  {
+                    tool_name: "issue_label",
+                    args: {
+                      [longKey]: "v",
+                      labels: ["alpha", "beta"],
+                    },
+                  },
+                ],
+              },
+              title: "Plan with long key",
+              risk: "normal",
+              warnings: [],
+              expires_at: "2030-12-14T15:19:00.000Z",
+              options: [
+                { id: "approve_plan", label: "Approve plan", kind: "allow_once" },
+                { id: "deny", label: "Cancel", kind: "reject_once" },
+              ],
+            },
+            "direct_host",
+          );
+          await server.simulator.requestApproval(
+            {
+              session_id: "main",
+              approval_id: "appr_batch_norm_1",
+              tool_name: "calendar_block",
+              args: { title: "Focus 1", duration_minutes: 15 },
+              title: "Normal approval 1",
+              risk: "normal",
+              warnings: [],
+              expires_at: "2030-12-14T15:19:00.000Z",
+              options: [{ id: "allow", label: "Allow once", kind: "allow_once" }],
+            },
+            "direct_host",
+          );
+          await server.simulator.requestApproval(
+            {
+              session_id: "main",
+              approval_id: "appr_batch_norm_2",
+              tool_name: "calendar_block",
+              args: { title: "Focus 2", duration_minutes: 15 },
+              title: "Normal approval 2",
+              risk: "normal",
+              warnings: [],
+              expires_at: "2030-12-14T15:19:00.000Z",
+              options: [{ id: "allow", label: "Allow once", kind: "allow_once" }],
+            },
+            "direct_host",
+          );
+
+          // Approve all must only count the 2 normal approvals, never the unopened plan.
+          const batchBtn = page.locator(
+            '[data-region="dock"] [data-testid="batch-approve-button"]',
+          );
+          await batchBtn.waitFor({ state: "visible", timeout: 10000 });
+          expect(await batchBtn.textContent()).toBe("Approve all (2)");
+
+          // Open the long-key plan card (via overflow sheet if needed on small stacks) and verify wrapping.
+          const overflowBtn = page.locator(
+            '[data-region="dock"] [data-testid="dock-overflow-button"]',
+          );
+          if (await overflowBtn.isVisible()) {
+            await overflowBtn.click();
+          }
+          const longKeyCard = page.locator(
+            '[data-testid="approval-card"][data-approval-surface="dock"][data-approval-id="appr_plan_long_key"]',
+          );
+          if (!(await longKeyCard.isVisible())) {
+            const longKeyRow = page.locator(
+              '[data-testid="dock-approval-row"][data-approval-id="appr_plan_long_key"]',
+            );
+            await longKeyRow.waitFor({ state: "visible", timeout: 5000 });
+            await longKeyRow.click();
+          }
+          await longKeyCard.waitFor({ state: "visible", timeout: 5000 });
+
+          const layoutCheck = await longKeyCard.evaluate((el, key) => {
+            const cardRect = el.getBoundingClientRect();
+            const pre = el.querySelector<HTMLElement>(
+              '[data-testid="approval-plan-step-args-json"]',
+            );
+            const step = el.querySelector<HTMLElement>('[data-testid="approval-plan-step"]');
+            const preRect = pre?.getBoundingClientRect();
+            const stepRect = step?.getBoundingClientRect();
+            return {
+              text: pre?.textContent ?? "",
+              containsFullKey: (pre?.textContent ?? "").includes(`"${key}"`),
+              cardOverflowX: el.scrollWidth > el.clientWidth + 1,
+              preOverflowX: pre ? pre.scrollWidth > pre.clientWidth + 1 : true,
+              preRightWithinCard: preRect ? preRect.right <= cardRect.right + 1 : false,
+              stepRightWithinCard: stepRect ? stepRect.right <= cardRect.right + 1 : false,
+              docOverflowX: document.documentElement.scrollWidth > window.innerWidth + 1,
+            };
+          }, longKey);
+
+          expect(layoutCheck.containsFullKey).toBe(true);
+          expect(layoutCheck.text).toContain('"labels": [\n    "alpha",\n    "beta"\n  ]');
+          expect(layoutCheck.cardOverflowX).toBe(false);
+          expect(layoutCheck.preOverflowX).toBe(false);
+          expect(layoutCheck.preRightWithinCard).toBe(true);
+          expect(layoutCheck.stepRightWithinCard).toBe(true);
+          expect(layoutCheck.docOverflowX).toBe(false);
         },
       );
     }, 45000);

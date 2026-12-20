@@ -758,6 +758,113 @@ describe("reference-server simulation features", () => {
     expect(resumeTool?.run_id).toBe("run_paused_01");
   });
 
+  test("POST /approvals/resolve rejects multi-item batches containing an untrusted approval without consuming either item", async () => {
+    const handle = trackServer(
+      await startReferenceServer({
+        port: 0,
+        scenario: "proactive-briefing",
+        stepDelayMs: 5,
+      }),
+    );
+    const dev = await pairBearer(handle, "Phone");
+    const sessionId = "main";
+
+    const trusted = await handle.simulator.requestApproval(
+      {
+        session_id: sessionId,
+        approval_id: "appr_trusted_batch_1",
+        tool_name: "calendar_block",
+        args: { title: "Focus", duration_minutes: 30 },
+        title: "Block calendar",
+        risk: "normal",
+        warnings: [],
+        expires_at: "2030-12-14T15:19:00.000Z",
+        options: [{ id: "allow", label: "Allow once", kind: "allow_once" }],
+      },
+      "direct_host",
+    );
+    const untrusted = await handle.simulator.requestApproval(
+      {
+        session_id: sessionId,
+        approval_id: "appr_untrusted_batch_1",
+        tool_name: "calendar_block",
+        args: { title: "External invite", duration_minutes: 15 },
+        title: "Add invite from email",
+        risk: "normal",
+        warnings: [],
+        provenance: {
+          integrity: "untrusted",
+          sources: ["mail:vendor@external.example.com"],
+        },
+        expires_at: "2030-12-14T15:19:00.000Z",
+        options: [{ id: "allow", label: "Allow once", kind: "allow_once" }],
+      },
+      "direct_host",
+    );
+
+    const batchRes = await fetch(`${handle.url}${USP_BASE_PATH}/approvals/resolve`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${dev.token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        idempotency_key: nextUuidV7(),
+        resolutions: [
+          {
+            approval_id: trusted.approval_id,
+            option_id: "allow",
+            action_hash: trusted.action_hash,
+          },
+          {
+            approval_id: untrusted.approval_id,
+            option_id: "allow",
+            action_hash: untrusted.action_hash,
+          },
+        ],
+      }),
+    });
+    expect(batchRes.status).toBe(400);
+    const problem = (await batchRes.json()) as { code: string };
+    expect(problem.code).toBe("invalid_request");
+
+    // Neither approval was consumed.
+    const attnRes = await fetch(`${handle.url}${USP_BASE_PATH}/attention`, {
+      headers: { Authorization: `Bearer ${dev.token}` },
+    });
+    expect(attnRes.status).toBe(200);
+    const attn = (await attnRes.json()) as {
+      pending_approvals: Array<{ approval_id: string }>;
+    };
+    expect(attn.pending_approvals.map((a) => a.approval_id).sort()).toEqual([
+      "appr_trusted_batch_1",
+      "appr_untrusted_batch_1",
+    ]);
+
+    // Single-item resolution of the untrusted approval succeeds individually.
+    const singleRes = await fetch(`${handle.url}${USP_BASE_PATH}/approvals/resolve`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${dev.token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        idempotency_key: nextUuidV7(),
+        resolutions: [
+          {
+            approval_id: untrusted.approval_id,
+            option_id: "allow",
+            action_hash: untrusted.action_hash,
+          },
+        ],
+      }),
+    });
+    expect(singleRes.status).toBe(200);
+    expect(await singleRes.json()).toEqual({
+      results: [{ approval_id: untrusted.approval_id, status: "resolved" }],
+    });
+  });
+
   test("handles cross-device question resolution and 409 question_closed on second answer", async () => {
     const handle = trackServer(
       await startReferenceServer({

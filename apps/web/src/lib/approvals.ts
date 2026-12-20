@@ -3,6 +3,7 @@ import {
   type ApprovalOptionKind,
   type ApprovalRequest,
   type ApprovalResolveResultStatus,
+  canonicalJson,
   type ResolveApprovalsRequest,
   type ResolveApprovalsResponse,
   ResolveApprovalsResponseSchema,
@@ -74,12 +75,19 @@ export interface PlanApprovalStep {
   index: number;
   toolName: string;
   args: Record<string, unknown>;
+  argsJson: string;
+  extrasJson: string | null;
   fields: BoundArgField[];
   extraFields: BoundArgField[];
 }
 
 export type PlanApprovalParseResult =
-  | { valid: true; steps: PlanApprovalStep[]; extraFields: BoundArgField[] }
+  | {
+      valid: true;
+      steps: PlanApprovalStep[];
+      extrasJson: string | null;
+      extraFields: BoundArgField[];
+    }
   | { valid: false; reason: string };
 
 export interface ExpiryCountdown {
@@ -111,14 +119,98 @@ export function requiresHighRiskConfirmation(
   return approval.risk === "high" || isUntrustedProvenance(approval);
 }
 
+const STEP_CORE_KEYS = new Set(["tool_name", "args"]);
+const PLAN_CORE_KEYS = new Set(["steps"]);
+
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+function collectOwnExtraKeys(
+  record: Record<string, unknown>,
+  excludedKeys: ReadonlySet<string>,
+): Record<string, unknown> | null {
+  const extra = Object.create(null) as Record<string, unknown>;
+  let hasAny = false;
+  for (const key of Object.keys(record)) {
+    if (excludedKeys.has(key)) continue;
+    const value = record[key];
+    if (value === undefined) continue;
+    extra[key] = value;
+    hasAny = true;
+  }
+  return hasAny ? extra : null;
+}
+
+/**
+ * Format a JSON value as exact, deterministic, pretty-printed JSON aligned with JCS
+ * (`canonicalJson`): preserves exact keys (including own `__proto__`), types, and nesting.
+ */
+export function formatExactJson(value: unknown, depth = 0): string {
+  if (value === null) return "null";
+  switch (typeof value) {
+    case "boolean":
+      return value ? "true" : "false";
+    case "number":
+      if (!Number.isFinite(value)) {
+        return "null";
+      }
+      return Object.is(value, -0) ? "0" : JSON.stringify(value);
+    case "string":
+      return JSON.stringify(value);
+    case "object": {
+      const nextIndent = "  ".repeat(depth + 1);
+      const closingIndent = "  ".repeat(depth);
+      if (Array.isArray(value)) {
+        if (value.length === 0) return "[]";
+        const items = value.map(
+          (item) =>
+            `${nextIndent}${item === undefined ? "null" : formatExactJson(item, depth + 1)}`,
+        );
+        return `[\n${items.join(",\n")}\n${closingIndent}]`;
+      }
+      const record = value as Record<string, unknown>;
+      const keys = Object.keys(record).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+      const parts: string[] = [];
+      for (const key of keys) {
+        const prop = record[key];
+        if (prop === undefined) continue;
+        parts.push(`${nextIndent}${JSON.stringify(key)}: ${formatExactJson(prop, depth + 1)}`);
+      }
+      if (parts.length === 0) return "{}";
+      return `{\n${parts.join(",\n")}\n${closingIndent}}`;
+    }
+    default:
+      return JSON.stringify(String(value));
+  }
+}
+
+/**
+ * Build a collision-free verification key bound to both `backendId` and the exact
+ * approval request (`approval_id`, `tool_name`, `action_hash`, and canonical `args`).
+ */
+export function getApprovalVerificationKey(
+  backendId: string,
+  approval: Pick<ApprovalRequest, "approval_id" | "tool_name" | "args" | "action_hash">,
+): string | null {
+  try {
+    return JSON.stringify([
+      backendId,
+      approval.approval_id,
+      approval.tool_name,
+      approval.action_hash,
+      canonicalJson(approval.args),
+    ]);
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Parse and validate `propose_plan` `args` (`{ steps: [{ tool_name, args }] }`).
- * Every hashed field on each step and at the top level is extracted so nothing bound
- * by `action_hash` is ever omitted from the UI.
+ * Every hashed field on each step and at the top level is extracted as exact JSON
+ * (preserving keys, types, nesting, and own `__proto__`) so nothing bound by
+ * `action_hash` is ever omitted or conflated in the UI.
  */
 export function parsePlanApprovalArgs(args: Record<string, unknown>): PlanApprovalParseResult {
   const rawSteps = args.steps;
@@ -141,33 +233,26 @@ export function parsePlanApprovalArgs(args: Record<string, unknown>): PlanApprov
       return { valid: false, reason: `Step ${i + 1} (${toolName}) is missing an args object.` };
     }
 
-    const extraStepObj: Record<string, unknown> = {};
-    for (const key of Object.keys(rawStep)) {
-      if (key !== "tool_name" && key !== "args") {
-        extraStepObj[key] = rawStep[key];
-      }
-    }
+    const extraStepObj = collectOwnExtraKeys(rawStep, STEP_CORE_KEYS);
 
     steps.push({
       index: i,
       toolName,
       args: stepArgs,
+      argsJson: formatExactJson(stepArgs),
+      extrasJson: extraStepObj ? formatExactJson(extraStepObj) : null,
       fields: extractBoundArgsFields(stepArgs),
-      extraFields: extractBoundArgsFields(extraStepObj),
+      extraFields: extraStepObj ? extractBoundArgsFields(extraStepObj) : [],
     });
   }
 
-  const extraTopObj: Record<string, unknown> = {};
-  for (const key of Object.keys(args)) {
-    if (key !== "steps") {
-      extraTopObj[key] = args[key];
-    }
-  }
+  const extraTopObj = collectOwnExtraKeys(args, PLAN_CORE_KEYS);
 
   return {
     valid: true,
     steps,
-    extraFields: extractBoundArgsFields(extraTopObj),
+    extrasJson: extraTopObj ? formatExactJson(extraTopObj) : null,
+    extraFields: extraTopObj ? extractBoundArgsFields(extraTopObj) : [],
   };
 }
 
@@ -263,14 +348,16 @@ export function formatExpiryCountdown(
 
 /**
  * Select approvals eligible for batch approval (`docs/protocol.md` §5, `docs/security.md` §4):
- * - Local `action_hash` MUST be verified.
+ * - Local `action_hash` MUST be verified for this exact `(backendId, approval)` request.
  * - Approval MUST NOT be expired.
+ * - Untrusted provenance and multi-step `propose_plan` approvals are strictly excluded.
  * - Unreviewed `risk: "high"` approvals are strictly excluded.
  * - Only options with `kind: "allow_once"` (never `allow_always`) are selected.
  */
 export function getBatchApprovableItems(
   approvals: readonly ApprovalRequest[],
   options: {
+    backendId: string;
     verifiedHashes: Readonly<Record<string, boolean>>;
     reviewedHighRiskIds?: ReadonlySet<string>;
     nowMs?: number;
@@ -281,7 +368,8 @@ export function getBatchApprovableItems(
   const eligible: BatchApprovableItem[] = [];
 
   for (const approval of approvals) {
-    if (options.verifiedHashes[approval.approval_id] !== true) {
+    const verificationKey = getApprovalVerificationKey(options.backendId, approval);
+    if (verificationKey === null || options.verifiedHashes[verificationKey] !== true) {
       continue;
     }
     if (formatExpiryCountdown(approval.expires_at, nowMs).expired) {
@@ -290,10 +378,10 @@ export function getBatchApprovableItems(
     if (isUntrustedProvenance(approval)) {
       continue;
     }
-    if (isPlanApproval(approval) && !parsePlanApprovalArgs(approval.args).valid) {
+    if (isPlanApproval(approval)) {
       continue;
     }
-    if (approval.risk === "high" && !reviewed?.has(approval.approval_id)) {
+    if (approval.risk === "high" && !reviewed?.has(verificationKey)) {
       continue;
     }
     const allowOnce = approval.options.find((opt) => opt.kind === "allow_once");

@@ -338,7 +338,26 @@ describe("content-bound approval manager", () => {
       sources: ["mail:vendor@external.example.com"],
     });
 
-    const batch = await manager.resolveBatch(
+    // Multi-item batch with an untrusted approval is rejected unconditionally even without policy flags.
+    const defaultOptionsBatch = await manager.resolveBatch({
+      idempotency_key: IDEM_KEY,
+      resolutions: [
+        { approval_id: "appr_plain", option_id: "allow", action_hash: plain.action_hash },
+        {
+          approval_id: "appr_untrusted",
+          option_id: "allow",
+          action_hash: withProvenance.action_hash,
+        },
+      ],
+    });
+    expect(defaultOptionsBatch.ok).toBe(false);
+    if (!defaultOptionsBatch.ok) {
+      expect(defaultOptionsBatch.status).toBe(400);
+      expect(defaultOptionsBatch.problem.code).toBe("invalid_request");
+    }
+    expect(manager.listPendingApprovals("main")).toHaveLength(2);
+
+    const flaggedBatch = await manager.resolveBatch(
       {
         idempotency_key: IDEM_KEY,
         resolutions: [
@@ -352,10 +371,29 @@ describe("content-bound approval manager", () => {
       },
       { rejectHighRiskInBatch: true },
     );
-    expect(batch.ok).toBe(false);
-    if (!batch.ok) {
-      expect(batch.status).toBe(400);
-      expect(batch.problem.code).toBe("invalid_request");
+    expect(flaggedBatch.ok).toBe(false);
+    if (!flaggedBatch.ok) {
+      expect(flaggedBatch.status).toBe(400);
+      expect(flaggedBatch.problem.code).toBe("invalid_request");
+    }
+    expect(manager.listPendingApprovals("main")).toHaveLength(2);
+
+    // Single-item resolution of the untrusted approval still succeeds individually.
+    const singleUntrusted = await manager.resolveBatch({
+      idempotency_key: IDEM_KEY,
+      resolutions: [
+        {
+          approval_id: "appr_untrusted",
+          option_id: "allow",
+          action_hash: withProvenance.action_hash,
+        },
+      ],
+    });
+    expect(singleUntrusted.ok).toBe(true);
+    if (singleUntrusted.ok) {
+      expect(singleUntrusted.results).toEqual([
+        { approval_id: "appr_untrusted", status: "resolved" },
+      ]);
     }
   });
 });

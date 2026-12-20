@@ -795,7 +795,8 @@ history rows in the durable event log):
   before its approve control arms. A hash over text the user never saw binds nothing.
 - Option `kind` uses ACP's values: `allow_once | allow_always | reject_once | reject_always`. Batch
   approval ("Approve all") selects only options with `kind: "allow_once"` (never `allow_always`) and
-  MUST NOT sweep unreviewed `risk: "high"` or `provenance.integrity: "untrusted"` approvals.
+  MUST NOT sweep unreviewed `risk: "high"`, `provenance.integrity: "untrusted"`, or `propose_plan`
+  approvals.
 - **Optional `provenance` metadata:** An approval request may include
   `provenance: { "integrity": "trusted" | "untrusted", "confidentiality"?: "public" | "private" | "restricted", "sources"?: string[] }`.
   Like `warnings`, `provenance` is display metadata outside `action_hash`. When
@@ -808,10 +809,12 @@ history rows in the durable event log):
   computed over `"propose_plan"` and the full `args` object with the existing
   `SHA-256(tool_name || 0x00 || JCS(args))` rule, one hash binds every step and its exact arguments
   without a second hash rule or schema change. Clients MUST render `args.steps` as an ordered list
-  with every step's tool badge and exact arguments expanded by default (never collapsed before
-  approval, never replaced by a server summary) and disable approval on malformed plan payloads or
-  hash mismatch. A plan is an ordered batch, not a transaction: backends execute steps in order,
-  stop at the first failure, and report what completed.
+  with every step's tool badge and exact arguments (plus any step-level or top-level extra fields)
+  expanded by default as exact, wrapping JSON preserving keys, types, and nesting (never flattened,
+  never replaced by a server summary). Clients MUST disarm approval whenever any step is hidden,
+  exclude `propose_plan` approvals from batch "Approve all", and disable approval on malformed plan
+  payloads or hash mismatch. A plan is an ordered batch, not a transaction: backends execute steps
+  in order, stop at the first failure, and report what completed.
 
 ### `POST /approvals/resolve`
 
@@ -828,9 +831,12 @@ history rows in the durable event log):
 }
 ```
 
-- More than one resolution requires `batch_approvals`. Each is verified and consumed atomically and
-  independently. The response is `200` with one result per item: `status` is `resolved`,
-  `action_hash_mismatch`, `already_resolved`, `expired`, `not_found`, or `invalid_option`.
+- More than one resolution requires `batch_approvals`. Multi-item batches containing any pending
+  approval with `provenance.integrity: "untrusted"` are rejected unconditionally with
+  `400 invalid_request` before any item is consumed. Otherwise, each item is verified and consumed
+  atomically and independently. The response is `200` with one result per item: `status` is
+  `resolved`, `action_hash_mismatch`, `already_resolved`, `expired`, `not_found`, or
+  `invalid_option`.
 - First valid resolution wins and is broadcast as `approval.resolved` on both the session stream and
   `GET /events` so every device collapses the card.
 - `POST /approvals/resolve` returns `200` promptly after atomic state transition and broadcast;
