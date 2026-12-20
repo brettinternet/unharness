@@ -108,12 +108,13 @@ describe("USP conformance suite against reference-server", () => {
       expect(failures).toEqual([]);
       expect(report.ok).toBe(true);
       expect(report.summary.failed).toBe(0);
-      // Every check passes except the https-only TLS probe and session_options.contract (only advertised on multi-agent)
+      // Every check passes except the https-only TLS probe, session_options.contract, and sessions.handoff (only advertised on multi-agent/handoff)
       const unexpectedSkipped = report.checks.filter(
         (c) =>
           c.status === "skip" &&
           c.id !== "transport.tls_x25519mlkem768" &&
-          c.id !== "session_options.contract",
+          c.id !== "session_options.contract" &&
+          c.id !== "sessions.handoff",
       );
       expect(unexpectedSkipped).toEqual([]);
       expect(report.checks.find((c) => c.id === "messages.delete_message")?.status).toBe("pass");
@@ -164,6 +165,7 @@ describe("USP conformance suite against reference-server", () => {
         report.checks.find((c) => c.id === "live_voice.transfer_reconnect_and_trace")?.status,
       ).toBe("pass");
       expect(report.checks.find((c) => c.id === "sessions.delete_session")?.status).toBe("pass");
+      expect(report.checks.find((c) => c.id === "sessions.handoff")?.status).toBe("skip");
       expect(report.summary.passed).toBe(41);
     } finally {
       handle.stop();
@@ -395,6 +397,7 @@ describe("USP conformance suite against reference-server", () => {
       expect(report.ok).toBe(true);
       expect(report.summary.failed).toBe(0);
       expect(report.checks.find((c) => c.id === "sessions.create_session")?.status).toBe("pass");
+      expect(report.checks.find((c) => c.id === "sessions.handoff")?.status).toBe("pass");
       expect(report.checks.find((c) => c.id === "sessions.rename_session")?.status).toBe("pass");
       expect(report.checks.find((c) => c.id === "sessions.archive_session")?.status).toBe("pass");
       expect(report.checks.find((c) => c.id === "session_options.capability_gating")?.status).toBe(

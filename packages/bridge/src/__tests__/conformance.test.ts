@@ -154,6 +154,7 @@ describe("USP conformance suite against BridgeServer as home backend", () => {
       expect(report.ok).toBe(true);
       expect(report.summary.failed).toBe(0);
       expect(report.checks.find((c) => c.id === "sessions.create_session")?.status).toBe("pass");
+      expect(report.checks.find((c) => c.id === "sessions.handoff")?.status).toBe("pass");
       expect(report.checks.find((c) => c.id === "sessions.rename_session")?.status).toBe("pass");
       expect(report.checks.find((c) => c.id === "sessions.archive_session")?.status).toBe("pass");
       expect(report.checks.find((c) => c.id === "session_options.contract")?.status).toBe("pass");
@@ -251,6 +252,7 @@ describe("USP conformance suite against BridgeServer as home backend", () => {
       ).toBe("pass");
       expect(report.checks.find((c) => c.id === "session_options.contract")?.status).toBe("pass");
       expect(report.checks.find((c) => c.id === "sessions.create_session")?.status).toBe("pass");
+      expect(report.checks.find((c) => c.id === "sessions.handoff")?.status).toBe("pass");
       expect(report.checks.find((c) => c.id === "wait_status.wait_lifecycle")?.status).toBe("pass");
       expect(report.checks.find((c) => c.id === "run_traces.capability_gating")?.status).toBe(
         "pass",
@@ -345,6 +347,7 @@ describe("USP conformance suite against BridgeServer as home backend", () => {
       expect(failures).toEqual([]);
       expect(report.ok).toBe(true);
       expect(report.checks.find((c) => c.id === "sessions.create_session")?.status).toBe("pass");
+      expect(report.checks.find((c) => c.id === "sessions.handoff")?.status).toBe("pass");
       expect(report.checks.find((c) => c.id === "sessions.rename_session")?.status).toBe("pass");
       expect(report.checks.find((c) => c.id === "sessions.archive_session")?.status).toBe("pass");
       expect(report.checks.find((c) => c.id === "wait_status.wait_lifecycle")?.status).toBe("pass");
