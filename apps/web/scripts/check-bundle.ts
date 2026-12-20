@@ -119,13 +119,7 @@ console.log(
   `Initial JS bundle: ${(totalGzipBytes / 1024).toFixed(2)} KB gzip (${totalGzipBytes} B / budget ${MAX_INITIAL_JS_GZIP_BYTES} B, ${(totalRawBytes / 1024).toFixed(2)} KB raw)`,
 );
 
-if (totalGzipBytes >= MAX_INITIAL_JS_GZIP_BYTES) {
-  fail(
-    `Initial gzipped JS bundle ${(totalGzipBytes / 1024).toFixed(2)} KB exceeds 150 KB budget (${MAX_INITIAL_JS_GZIP_BYTES} B)`,
-  );
-}
-
-// 4. Verify syntax highlighter, MathML, and Mermaid are emitted as lazy-loaded async chunks (not in initial JS).
+// 4. Verify syntax highlighter, MathML, Mermaid, QR encoder, and Run Inspector are emitted as lazy-loaded async chunks (not in initial JS).
 const assetsDir = resolve(distDir, "assets");
 const assetFiles = existsSync(assetsDir) ? readdirSync(assetsDir) : [];
 
@@ -150,6 +144,11 @@ const requiredLazyChunks: Array<{ label: string; pattern: RegExp; glob: string }
     pattern: /^qr-[A-Za-z0-9_-]+\.js$/,
     glob: "dist/assets/qr-*.js",
   },
+  {
+    label: "Run Inspector",
+    pattern: /^RunInspectorSheet-[A-Za-z0-9_-]+\.js$/,
+    glob: "dist/assets/RunInspectorSheet-*.js",
+  },
 ];
 
 for (const { label, pattern, glob } of requiredLazyChunks) {
@@ -168,6 +167,12 @@ for (const { label, pattern, glob } of requiredLazyChunks) {
       `Lazy ${label} chunk: ${chunkUrl}: ${(chunkRaw.byteLength / 1024).toFixed(2)} KB raw / ${(chunkGzip.byteLength / 1024).toFixed(2)} KB gzip`,
     );
   }
+}
+
+if (totalGzipBytes >= MAX_INITIAL_JS_GZIP_BYTES) {
+  fail(
+    `Initial gzipped JS bundle ${(totalGzipBytes / 1024).toFixed(2)} KB exceeds 150 KB budget (${MAX_INITIAL_JS_GZIP_BYTES} B)`,
+  );
 }
 
 // 5. Verify zero bundled font files exist in dist/assets (native MathML + system fonts only).

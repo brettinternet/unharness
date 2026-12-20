@@ -143,8 +143,9 @@ bun run --cwd packages/protocol conformance \
   --pair 'https://agent.example.com/#pair=<code>'
 ```
 
-Deterministic golden JSONL streams for all five scenarios live in `packages/protocol/golden/` for
-adapter authors in any language.
+Shared client and adapter fixtures live in `packages/protocol/`: eleven golden JSONL streams paired
+with expected snapshots (`packages/protocol/golden/*.jsonl` and `*.snapshot.json`) plus RFC 8785
+JCS and `action_hash` test vectors (`packages/protocol/vectors/`).
 
 ## Examples
 
