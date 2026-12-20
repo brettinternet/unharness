@@ -1457,6 +1457,93 @@ describe("unread divider lifecycle", () => {
       expect(timelineWithReply.rows[idx].messageId).toBe("m_unread");
     }
   });
+
+  test("coalesces sequential context markers into a single row across full builds and incremental appends", () => {
+    const initial: DurableEventEnvelope[] = [
+      {
+        id: "ep1:1",
+        event: "message.created",
+        data: {
+          seq: 1,
+          ts: "2026-04-01T11:00:00Z",
+          message_id: "m_1",
+          role: "assistant",
+          origin: "user",
+          parts: [{ type: "text", text: "Earlier turn." }],
+        },
+      },
+      {
+        id: "ep1:2",
+        event: "marker.created",
+        data: {
+          seq: 2,
+          ts: "2026-04-01T11:01:00Z",
+          marker_id: "mk_1",
+          kind: "context_compacted",
+        },
+      },
+      {
+        id: "ep1:3",
+        event: "run.finished",
+        data: {
+          seq: 3,
+          ts: "2026-04-01T11:01:01Z",
+          run_id: "run_1",
+          status: "completed",
+        },
+      },
+      {
+        id: "ep1:4",
+        event: "marker.created",
+        data: {
+          seq: 4,
+          ts: "2026-04-01T11:02:00Z",
+          marker_id: "mk_2",
+          kind: "context_reset",
+        },
+      },
+    ];
+
+    const full = buildSettledTimeline(initial);
+    const fullMarkers = full.rows.filter((row) => row.kind === "marker");
+    expect(fullMarkers).toHaveLength(1);
+    expect(fullMarkers[0]).toMatchObject({
+      kind: "marker",
+      key: "marker:mk_1:2",
+      startSeq: 2,
+      endSeq: 4,
+      markerKind: "context_reset",
+      label: "New context",
+      timestamp: "2026-04-01T11:02:00Z",
+    });
+
+    // Incremental tail append of another marker keeps the single coalesced row and advances endSeq.
+    const appended: DurableEventEnvelope[] = [
+      ...initial,
+      {
+        id: "ep1:5",
+        event: "marker.created",
+        data: {
+          seq: 5,
+          ts: "2026-04-01T11:03:00Z",
+          marker_id: "mk_3",
+          kind: "context_reset",
+        },
+      },
+    ];
+    const incremental = buildSettledTimeline(appended);
+    const incrementalMarkers = incremental.rows.filter((row) => row.kind === "marker");
+    expect(incrementalMarkers).toHaveLength(1);
+    expect(incrementalMarkers[0]).toMatchObject({
+      kind: "marker",
+      key: "marker:mk_1:2",
+      startSeq: 2,
+      endSeq: 5,
+      markerKind: "context_reset",
+      label: "New context",
+      timestamp: "2026-04-01T11:03:00Z",
+    });
+  });
 });
 
 describe("thread scroll pinning hysteresis", () => {

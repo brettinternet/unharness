@@ -764,15 +764,28 @@ function applyTimelineEvent(
 
     case "marker.created": {
       flushPending(state);
-      state.rows.push({
-        kind: "marker",
-        key: `marker:${env.data.marker_id}:${env.data.seq}`,
-        startSeq: env.data.seq,
-        endSeq: env.data.seq,
-        markerKind: env.data.kind,
-        label: env.data.label && env.data.label.trim().length > 0 ? env.data.label : "New context",
-        timestamp: env.data.ts,
-      });
+      const label =
+        env.data.label && env.data.label.trim().length > 0 ? env.data.label.trim() : "New context";
+      const prevRow = state.rows[state.rows.length - 1];
+      if (prevRow?.kind === "marker") {
+        state.rows[state.rows.length - 1] = {
+          ...prevRow,
+          endSeq: Math.max(prevRow.endSeq, env.data.seq),
+          markerKind: env.data.kind,
+          label,
+          timestamp: env.data.ts,
+        };
+      } else {
+        state.rows.push({
+          kind: "marker",
+          key: `marker:${env.data.marker_id}:${env.data.seq}`,
+          startSeq: env.data.seq,
+          endSeq: env.data.seq,
+          markerKind: env.data.kind,
+          label,
+          timestamp: env.data.ts,
+        });
+      }
       break;
     }
 
