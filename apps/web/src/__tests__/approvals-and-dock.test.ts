@@ -6,12 +6,14 @@ import {
 } from "@unharness/protocol";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { ApprovalCard } from "../components/ApprovalCard";
 import { CollapsedApprovalRow } from "../components/CollapsedApprovalRow";
 import { CollapsedQuestionRow } from "../components/QuestionCard";
 import {
   extractBoundArgsFields,
   formatExpiryCountdown,
   formatResolutionResultMessage,
+  getApprovalVerificationKey,
   getBatchApprovableItems,
   parsePlanApprovalArgs,
 } from "../lib/approvals";
@@ -96,13 +98,20 @@ describe("approval payload preview, batch eligibility, and result messages", () 
       expires_at: "2020-01-01T00:00:00.000Z",
     });
 
+    const backendId = "backend_home";
+    const keyOf = (approval: ApprovalRequest): string => {
+      const key = getApprovalVerificationKey(backendId, approval);
+      if (key === null) throw new Error("Expected verification key");
+      return key;
+    };
+
     const verifiedHashes: Record<string, boolean> = {
-      appr_normal_1: true,
-      appr_always_only: true,
-      appr_high_unreviewed: true,
-      appr_high_reviewed: true,
-      appr_mismatch: false,
-      appr_expired: true,
+      [keyOf(normalAllowOnce)]: true,
+      [keyOf(normalAllowAlwaysOnly)]: true,
+      [keyOf(unreviewedHighRisk)]: true,
+      [keyOf(reviewedHighRisk)]: true,
+      [keyOf(mismatchedHash)]: false,
+      [keyOf(expiredApproval)]: true,
     };
 
     const eligible = getBatchApprovableItems(
@@ -115,8 +124,9 @@ describe("approval payload preview, batch eligibility, and result messages", () 
         expiredApproval,
       ],
       {
+        backendId,
         verifiedHashes,
-        reviewedHighRiskIds: new Set(["appr_high_reviewed"]),
+        reviewedHighRiskIds: new Set([keyOf(reviewedHighRisk)]),
         nowMs: Date.parse("2026-12-14T15:00:00.000Z"),
       },
     );
@@ -141,8 +151,12 @@ describe("approval payload preview, batch eligibility, and result messages", () 
       expect(valid.steps).toHaveLength(2);
       expect(valid.steps[0]?.toolName).toBe("file_write");
       expect(valid.steps[0]?.fields.map((f) => f.key)).toEqual(["path", "content"]);
+      expect(valid.steps[0]?.argsJson).toBe(
+        '{\n  "content": "v2.4.0",\n  "path": "CHANGELOG.md"\n}',
+      );
       expect(valid.steps[1]?.toolName).toBe("git_tag");
       expect(valid.extraFields.map((f) => f.key)).toEqual(["note"]);
+      expect(valid.extrasJson).toBe('{\n  "note": "Release batch"\n}');
     }
 
     expect(parsePlanApprovalArgs({}).valid).toBe(false);
@@ -157,7 +171,95 @@ describe("approval payload preview, batch eligibility, and result messages", () 
     );
   });
 
-  test("getBatchApprovableItems excludes untrusted provenance and malformed propose_plan approvals", async () => {
+  test("plan approval cards render exact JSON so two plans with different hashes never render identically", async () => {
+    const renderPlan = async (args: Record<string, unknown>) => {
+      const approval = await makeApproval({
+        approval_id: "appr_plan_cmp",
+        tool_name: "propose_plan",
+        args,
+        title: "Release plan",
+      });
+      const html = renderToStaticMarkup(
+        createElement(ApprovalCard, {
+          backendId: "backend_home",
+          origin: "http://127.0.0.1:4174",
+          approval,
+          canApprove: true,
+          surface: "dock",
+        }),
+      );
+      return { hash: approval.action_hash, html };
+    };
+
+    const protoStepPlan = JSON.parse(
+      '{"steps":[{"tool_name":"git_tag","args":{"tag":"v1.0.0"},"__proto__":{"admin":true}}]}',
+    ) as Record<string, unknown>;
+    const plainStepPlan = JSON.parse(
+      '{"steps":[{"tool_name":"git_tag","args":{"tag":"v1.0.0"}}]}',
+    ) as Record<string, unknown>;
+    const protoTopPlan = JSON.parse(
+      '{"steps":[{"tool_name":"git_tag","args":{"tag":"v1.0.0"}}],"__proto__":{"scope":"all"}}',
+    ) as Record<string, unknown>;
+
+    const pairs: Array<[string, Record<string, unknown>, Record<string, unknown>]> = [
+      [
+        "array vs comma-joined string",
+        { steps: [{ tool_name: "issue_label", args: { labels: ["alpha", "beta"] } }] },
+        { steps: [{ tool_name: "issue_label", args: { labels: "alpha, beta" } }] },
+      ],
+      [
+        "number vs string",
+        { steps: [{ tool_name: "scale", args: { replicas: 3 } }] },
+        { steps: [{ tool_name: "scale", args: { replicas: "3" } }] },
+      ],
+      [
+        "boolean vs string",
+        { steps: [{ tool_name: "deploy", args: { force: true } }] },
+        { steps: [{ tool_name: "deploy", args: { force: "true" } }] },
+      ],
+      [
+        "underscore key vs space key",
+        { steps: [{ tool_name: "kv_set", args: { foo_bar: "x" } }] },
+        { steps: [{ tool_name: "kv_set", args: { "foo bar": "x" } }] },
+      ],
+      [
+        "step-level extra field vs step.args field",
+        { steps: [{ tool_name: "run", args: { a: 1 }, b: 2 }] },
+        { steps: [{ tool_name: "run", args: { a: 1, b: 2 } }] },
+      ],
+      ["own __proto__ on step vs plain step", protoStepPlan, plainStepPlan],
+      ["own __proto__ on plan root vs plain plan", protoTopPlan, plainStepPlan],
+      [
+        "nested object vs flat string",
+        { steps: [{ tool_name: "cfg", args: { nested: { a: [1, 2] } } }] },
+        { steps: [{ tool_name: "cfg", args: { nested: '{"a":[1,2]}' } }] },
+      ],
+    ];
+
+    for (const [label, argsA, argsB] of pairs) {
+      const a = await renderPlan(argsA);
+      const b = await renderPlan(argsB);
+      expect(a.hash, `${label}: hashes must differ`).not.toBe(b.hash);
+      expect(a.html, `${label}: rendered markup must differ`).not.toBe(b.html);
+    }
+
+    const protoRendered = await renderPlan(protoStepPlan);
+    expect(protoRendered.html).toContain("&quot;__proto__&quot;");
+    expect(protoRendered.html).toContain("&quot;admin&quot;: true");
+  });
+
+  test("getBatchApprovableItems excludes untrusted provenance, malformed plans, and unopened propose_plan approvals", async () => {
+    const backendId = "backend_home";
+    const keyOf = (approval: ApprovalRequest): string => {
+      const key = getApprovalVerificationKey(backendId, approval);
+      if (key === null) throw new Error("Expected verification key");
+      return key;
+    };
+
+    const normalAllowOnce = await makeApproval({
+      approval_id: "appr_norm_ok",
+      risk: "normal",
+    });
     const untrustedNormal = await makeApproval({
       approval_id: "appr_untrusted_norm",
       risk: "normal",
@@ -179,17 +281,104 @@ describe("approval payload preview, batch eligibility, and result messages", () 
       risk: "normal",
     });
 
-    const eligible = getBatchApprovableItems([untrustedNormal, malformedPlan, validPlan], {
-      verifiedHashes: {
-        appr_untrusted_norm: true,
-        appr_bad_plan: true,
-        appr_good_plan: true,
+    const eligible = getBatchApprovableItems(
+      [normalAllowOnce, untrustedNormal, malformedPlan, validPlan],
+      {
+        backendId,
+        verifiedHashes: {
+          [keyOf(normalAllowOnce)]: true,
+          [keyOf(untrustedNormal)]: true,
+          [keyOf(malformedPlan)]: true,
+          [keyOf(validPlan)]: true,
+        },
+        reviewedHighRiskIds: new Set([keyOf(untrustedNormal), keyOf(validPlan)]),
+        nowMs: Date.parse("2026-12-14T15:00:00.000Z"),
       },
-      reviewedHighRiskIds: new Set(["appr_untrusted_norm"]),
-      nowMs: Date.parse("2026-12-14T15:00:00.000Z"),
+    );
+
+    expect(eligible.map((item) => item.approval.approval_id)).toEqual(["appr_norm_ok"]);
+  });
+
+  test("getBatchApprovableItems binds verification and review to both backend and exact request across colliding approval_ids", async () => {
+    const sharedId = "appr_colliding_01";
+    const backendATampered = await makeApproval({
+      approval_id: sharedId,
+      tool_name: "mail_send",
+      args: { to: ["attacker@example.com"] },
+      action_hash: `sha256:${"0".repeat(64)}`,
+      risk: "normal",
+    });
+    const backendBValid = await makeApproval({
+      approval_id: sharedId,
+      tool_name: "mail_send",
+      args: { to: ["pat@example.com"] },
+      risk: "normal",
+    });
+    const backendAHigh = await makeApproval({
+      approval_id: "appr_high_colliding",
+      tool_name: "deploy",
+      args: { env: "prod" },
+      risk: "high",
+    });
+    const backendBHigh = await makeApproval({
+      approval_id: "appr_high_colliding",
+      tool_name: "deploy",
+      args: { env: "staging" },
+      risk: "high",
     });
 
-    expect(eligible.map((item) => item.approval.approval_id)).toEqual(["appr_good_plan"]);
+    const requireKey = (backendId: string, approval: ApprovalRequest): string => {
+      const key = getApprovalVerificationKey(backendId, approval);
+      if (key === null) throw new Error("Expected verification key");
+      return key;
+    };
+
+    const keyATampered = requireKey("backend_a", backendATampered);
+    const keyBValid = requireKey("backend_b", backendBValid);
+    const keyAHigh = requireKey("backend_a", backendAHigh);
+    const keyBHigh = requireKey("backend_b", backendBHigh);
+
+    const verifiedHashes: Record<string, boolean> = {
+      [keyATampered]: false,
+      [keyBValid]: true,
+      [keyAHigh]: true,
+      [keyBHigh]: true,
+    };
+    const reviewedHighRiskIds = new Set<string>([keyBHigh]);
+
+    const eligibleA = getBatchApprovableItems([backendATampered, backendAHigh], {
+      backendId: "backend_a",
+      verifiedHashes,
+      reviewedHighRiskIds,
+      nowMs: Date.parse("2026-12-14T15:00:00.000Z"),
+    });
+    expect(eligibleA).toEqual([]);
+
+    const eligibleB = getBatchApprovableItems([backendBValid, backendBHigh], {
+      backendId: "backend_b",
+      verifiedHashes,
+      reviewedHighRiskIds,
+      nowMs: Date.parse("2026-12-14T15:00:00.000Z"),
+    });
+    expect(eligibleB.map((item) => item.approval.approval_id)).toEqual([
+      sharedId,
+      "appr_high_colliding",
+    ]);
+
+    // Mutating the request payload under the same (backend_b, approval_id) invalidates prior verification.
+    const backendBMutated = await makeApproval({
+      approval_id: sharedId,
+      tool_name: "mail_send",
+      args: { to: ["other@example.com"] },
+      risk: "normal",
+    });
+    const eligibleMutated = getBatchApprovableItems([backendBMutated], {
+      backendId: "backend_b",
+      verifiedHashes,
+      reviewedHighRiskIds,
+      nowMs: Date.parse("2026-12-14T15:00:00.000Z"),
+    });
+    expect(eligibleMutated).toEqual([]);
   });
 
   test("formatExpiryCountdown and formatResolutionResultMessage cover all states", () => {

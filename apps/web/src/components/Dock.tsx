@@ -20,6 +20,7 @@ import { UspApiError } from "../lib/api-error";
 import {
   formatExpiryCountdown,
   formatResolutionResultMessage,
+  getApprovalVerificationKey,
   getBatchApprovableItems,
   isUntrustedProvenance,
   requiresHighRiskConfirmation,
@@ -314,17 +315,24 @@ export const Dock = memo(function Dock({
     return () => clearInterval(id);
   }, [approvals.length]);
 
-  // Verify action_hash for all pending approvals so batch approve eligibility is exact.
+  // Verify action_hash for all pending approvals keyed by (backendId, exact request)
+  // so colliding approval_ids across backends or mutated payloads never share verification state.
   useEffect(() => {
     let cancelled = false;
-    const currentIds = new Set(approvals.map((a) => a.approval_id));
+    const currentKeys = new Set<string>();
+    for (const { ownerBackend, approval } of approvalsWithOwner) {
+      const key = getApprovalVerificationKey(ownerBackend.backendId, approval);
+      if (key !== null) {
+        currentKeys.add(key);
+      }
+    }
 
     setVerifiedHashes((prev) => {
       let pruned = false;
       const next: Record<string, boolean> = {};
-      for (const [id, ok] of Object.entries(prev)) {
-        if (currentIds.has(id)) {
-          next[id] = ok;
+      for (const [key, ok] of Object.entries(prev)) {
+        if (currentKeys.has(key)) {
+          next[key] = ok;
         } else {
           pruned = true;
         }
@@ -332,42 +340,52 @@ export const Dock = memo(function Dock({
       return pruned ? next : prev;
     });
 
-    for (const approval of approvals) {
+    setReviewedHighRiskIds((prev) => {
+      let pruned = false;
+      for (const key of prev) {
+        if (!currentKeys.has(key)) {
+          pruned = true;
+          break;
+        }
+      }
+      if (!pruned) return prev;
+      const next = new Set<string>();
+      for (const key of prev) {
+        if (currentKeys.has(key)) next.add(key);
+      }
+      return next;
+    });
+
+    for (const { ownerBackend, approval } of approvalsWithOwner) {
+      const key = getApprovalVerificationKey(ownerBackend.backendId, approval);
+      if (key === null) continue;
       void verifyActionHash(approval.tool_name, approval.args, approval.action_hash)
         .then((valid) => {
           if (cancelled) return;
-          setVerifiedHashes((prev) =>
-            prev[approval.approval_id] === valid
-              ? prev
-              : { ...prev, [approval.approval_id]: valid },
-          );
+          setVerifiedHashes((prev) => (prev[key] === valid ? prev : { ...prev, [key]: valid }));
         })
         .catch(() => {
           if (cancelled) return;
-          setVerifiedHashes((prev) =>
-            prev[approval.approval_id] === false
-              ? prev
-              : { ...prev, [approval.approval_id]: false },
-          );
+          setVerifiedHashes((prev) => (prev[key] === false ? prev : { ...prev, [key]: false }));
         });
     }
 
     return () => {
       cancelled = true;
     };
-  }, [approvals]);
+  }, [approvalsWithOwner]);
 
-  const handleHashStatusChange = useCallback((approvalId: string, verified: boolean) => {
+  const handleHashStatusChange = useCallback((verificationKey: string, verified: boolean) => {
     setVerifiedHashes((prev) =>
-      prev[approvalId] === verified ? prev : { ...prev, [approvalId]: verified },
+      prev[verificationKey] === verified ? prev : { ...prev, [verificationKey]: verified },
     );
   }, []);
 
-  const handleHighRiskReviewed = useCallback((approvalId: string) => {
+  const handleHighRiskReviewed = useCallback((verificationKey: string) => {
     setReviewedHighRiskIds((prev) => {
-      if (prev.has(approvalId)) return prev;
+      if (prev.has(verificationKey)) return prev;
       const next = new Set(prev);
-      next.add(approvalId);
+      next.add(verificationKey);
       return next;
     });
   }, []);
@@ -375,11 +393,12 @@ export const Dock = memo(function Dock({
   const batchEligible = useMemo(() => {
     const activeApprovals = Object.values(backend.pendingApprovals);
     return getBatchApprovableItems(activeApprovals, {
+      backendId: backend.backendId,
       verifiedHashes,
       reviewedHighRiskIds,
       nowMs,
     });
-  }, [backend.pendingApprovals, nowMs, reviewedHighRiskIds, verifiedHashes]);
+  }, [backend.backendId, backend.pendingApprovals, nowMs, reviewedHighRiskIds, verifiedHashes]);
 
   const handleBatchApprove = useCallback(() => {
     if (!canBatchApprove || batchBusy || batchEligible.length === 0) return;
@@ -407,7 +426,7 @@ export const Dock = memo(function Dock({
         const failures: BatchFailureBannerItem[] = [];
         for (const item of res.results) {
           if (item.status !== "resolved") {
-            nextResults[item.approval_id] = item.status;
+            nextResults[`${backend.backendId}:${item.approval_id}`] = item.status;
             failures.push({
               approvalId: item.approval_id,
               title: titleById.get(item.approval_id) ?? item.approval_id,
@@ -428,7 +447,14 @@ export const Dock = memo(function Dock({
       .finally(() => {
         setBatchBusy(false);
       });
-  }, [backend.origin, batchBusy, batchEligible, canBatchApprove, onUnauthorized]);
+  }, [
+    backend.backendId,
+    backend.origin,
+    batchBusy,
+    batchEligible,
+    canBatchApprove,
+    onUnauthorized,
+  ]);
 
   const handleStopTarget = useCallback(
     (targetId: string) => {
@@ -688,7 +714,8 @@ export const Dock = memo(function Dock({
     const countdown = formatExpiryCountdown(approval.expires_at, nowMs);
     const isExpandedDesktop = !isMobile && expandedApprovalId === approval.approval_id;
     const isExpandedInline = insideSheet || isExpandedDesktop;
-    const hashMismatch = verifiedHashes[approval.approval_id] === false;
+    const verificationKey = getApprovalVerificationKey(owner.backendId, approval);
+    const hashMismatch = verificationKey === null || verifiedHashes[verificationKey] === false;
 
     return (
       <div
@@ -760,12 +787,13 @@ export const Dock = memo(function Dock({
         {isExpandedInline ? (
           <Suspense fallback={null}>
             <ApprovalCard
+              backendId={owner.backendId}
               origin={owner.origin}
               approval={approval}
               canApprove={ownerCanApprove}
               sessionTitle={sessionTitle}
               surface="dock"
-              externalResult={batchResults[approval.approval_id] ?? null}
+              externalResult={batchResults[`${owner.backendId}:${approval.approval_id}`] ?? null}
               onHashStatusChange={handleHashStatusChange}
               onHighRiskReviewed={handleHighRiskReviewed}
               onUnauthorized={onUnauthorized}
@@ -1052,6 +1080,7 @@ export const Dock = memo(function Dock({
               content:
                 renderedApproval && renderedApprovalEntry ? (
                   <ApprovalCard
+                    backendId={renderedApprovalEntry.ownerBackend.backendId}
                     origin={renderedApprovalEntry.ownerBackend.origin}
                     approval={renderedApproval}
                     canApprove={
@@ -1064,7 +1093,11 @@ export const Dock = memo(function Dock({
                     }
                     sessionTitle={renderedApprovalEntry.sessionTitle}
                     surface="dock"
-                    externalResult={batchResults[renderedApproval.approval_id] ?? null}
+                    externalResult={
+                      batchResults[
+                        `${renderedApprovalEntry.ownerBackend.backendId}:${renderedApproval.approval_id}`
+                      ] ?? null
+                    }
                     onHashStatusChange={handleHashStatusChange}
                     onHighRiskReviewed={handleHighRiskReviewed}
                     onUnauthorized={onUnauthorized}

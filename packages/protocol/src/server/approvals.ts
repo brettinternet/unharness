@@ -297,10 +297,17 @@ export class ApprovalManager {
         if (record === undefined || record.state !== "pending") {
           continue;
         }
-        if (
-          options.rejectHighRiskInBatch === true &&
-          (record.request.risk === "high" || record.request.provenance?.integrity === "untrusted")
-        ) {
+        if (record.request.provenance?.integrity === "untrusted") {
+          return {
+            ok: false,
+            status: 400,
+            problem: problemDetails(400, "invalid_request", {
+              title: "Untrusted Approval Cannot Be Batch-Resolved",
+              detail: `Approval "${item.approval_id}" has untrusted provenance and must be reviewed and resolved individually`,
+            }),
+          };
+        }
+        if (options.rejectHighRiskInBatch === true && record.request.risk === "high") {
           return {
             ok: false,
             status: 400,

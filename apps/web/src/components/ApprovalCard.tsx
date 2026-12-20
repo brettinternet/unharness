@@ -21,6 +21,7 @@ import {
   extractBoundArgsFields,
   formatExpiryCountdown,
   formatResolutionResultMessage,
+  getApprovalVerificationKey,
   HOLD_TO_APPROVE_MS,
   isApproveOptionKind,
   isPlanApproval,
@@ -34,6 +35,7 @@ import { ChevronDownIcon, ChevronRightIcon, CloseIcon } from "./Icons";
 export type HashVerificationState = "verifying" | "verified" | "mismatch";
 
 export interface ApprovalCardProps {
+  backendId?: string;
   origin: string;
   approval: ApprovalRequest;
   canApprove: boolean;
@@ -42,8 +44,8 @@ export interface ApprovalCardProps {
   surface: "dock" | "thread";
   /** Optional external per-item result (e.g. from batch approve). */
   externalResult?: ApprovalResolveResultStatus | null;
-  onHashStatusChange?: (approvalId: string, verified: boolean) => void;
-  onHighRiskReviewed?: (approvalId: string) => void;
+  onHashStatusChange?: (verificationKey: string, verified: boolean) => void;
+  onHighRiskReviewed?: (verificationKey: string) => void;
   onUnauthorized?: () => void;
   onClose?: () => void;
 }
@@ -223,6 +225,7 @@ function HoldOptionButton({ option, disabled, onConfirm }: HoldOptionButtonProps
 }
 
 export const ApprovalCard = memo(function ApprovalCard({
+  backendId,
   origin,
   approval,
   canApprove,
@@ -249,9 +252,12 @@ export const ApprovalCard = memo(function ApprovalCard({
   );
   const isValidPlan = !isPlan || Boolean(planParse?.valid);
   const fields = useMemo(
-    () =>
-      isPlan && planParse?.valid ? planParse.extraFields : extractBoundArgsFields(approval.args),
+    () => (isPlan && planParse?.valid ? [] : extractBoundArgsFields(approval.args)),
     [approval.args, isPlan, planParse],
+  );
+  const verificationKey = useMemo(
+    () => (backendId ? getApprovalVerificationKey(backendId, approval) : null),
+    [approval, backendId],
   );
   const untrustedProvenance = isUntrustedProvenance(approval);
   const isHighRisk = requiresHighRiskConfirmation(approval);
@@ -274,12 +280,16 @@ export const ApprovalCard = memo(function ApprovalCard({
       .then((valid) => {
         if (cancelled) return;
         setHashStatus(valid ? "verified" : "mismatch");
-        onHashStatusChange?.(approval.approval_id, valid);
+        if (verificationKey !== null) {
+          onHashStatusChange?.(verificationKey, valid);
+        }
       })
       .catch(() => {
         if (cancelled) return;
         setHashStatus("mismatch");
-        onHashStatusChange?.(approval.approval_id, false);
+        if (verificationKey !== null) {
+          onHashStatusChange?.(verificationKey, false);
+        }
       });
 
     return () => {
@@ -291,6 +301,7 @@ export const ApprovalCard = memo(function ApprovalCard({
     approval.args,
     approval.action_hash,
     onHashStatusChange,
+    verificationKey,
   ]);
 
   // Live expiry countdown.
@@ -310,18 +321,30 @@ export const ApprovalCard = memo(function ApprovalCard({
   const longFields = useMemo(() => fields.filter((f) => f.isLong), [fields]);
   const allFieldsShown =
     !isHighRisk || longFields.every((field) => expandedKeys[field.key] === true);
+  const allStepsShown =
+    !isPlan ||
+    !planParse?.valid ||
+    planParse.steps.every((step) => collapsedSteps[step.index] !== true);
 
   useEffect(() => {
-    if (isHighRisk && allFieldsShown && hashStatus === "verified" && isValidPlan) {
-      onHighRiskReviewed?.(approval.approval_id);
+    if (
+      isHighRisk &&
+      allFieldsShown &&
+      allStepsShown &&
+      hashStatus === "verified" &&
+      isValidPlan &&
+      verificationKey !== null
+    ) {
+      onHighRiskReviewed?.(verificationKey);
     }
   }, [
     allFieldsShown,
-    approval.approval_id,
+    allStepsShown,
     hashStatus,
     isHighRisk,
     isValidPlan,
     onHighRiskReviewed,
+    verificationKey,
   ]);
 
   const togglePlanStep = useCallback((index: number) => {
@@ -348,7 +371,11 @@ export const ApprovalCard = memo(function ApprovalCard({
       const isApprove = isApproveOptionKind(option.kind);
       if (
         isApprove &&
-        (hashStatus !== "verified" || countdown.expired || !allFieldsShown || !isValidPlan)
+        (hashStatus !== "verified" ||
+          countdown.expired ||
+          !allFieldsShown ||
+          !allStepsShown ||
+          !isValidPlan)
       ) {
         return;
       }
@@ -386,6 +413,7 @@ export const ApprovalCard = memo(function ApprovalCard({
     },
     [
       allFieldsShown,
+      allStepsShown,
       approval.action_hash,
       approval.approval_id,
       busy,
@@ -405,6 +433,7 @@ export const ApprovalCard = memo(function ApprovalCard({
     hashStatus === "verified" &&
     !countdown.expired &&
     allFieldsShown &&
+    allStepsShown &&
     isValidPlan;
 
   return (
@@ -415,9 +444,10 @@ export const ApprovalCard = memo(function ApprovalCard({
       data-approval-surface={surface}
       data-hash-status={hashStatus}
       data-all-fields-shown={allFieldsShown ? "true" : "false"}
+      data-all-steps-shown={isPlan ? (allStepsShown ? "true" : "false") : undefined}
       data-provenance-integrity={approval.provenance?.integrity}
       data-plan-valid={isPlan ? (isValidPlan ? "true" : "false") : undefined}
-      className="flex flex-col gap-3 rounded-2xl border border-[var(--attention-border)] bg-[var(--surface-canvas)] p-3.5 text-[var(--text-primary)]"
+      className="flex min-w-0 flex-col gap-3 rounded-2xl border border-[var(--attention-border)] bg-[var(--surface-canvas)] p-3.5 text-[var(--text-primary)]"
     >
       {/* Header: title, session origin (if cross-session), countdown, close */}
       <div className="flex items-start justify-between gap-2">
@@ -532,87 +562,99 @@ export const ApprovalCard = memo(function ApprovalCard({
       {/* On-device payload preview derived from bound args */}
       <div
         data-testid="approval-args"
-        className="flex flex-col gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-2.5 text-sm"
+        className="flex min-w-0 flex-col gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-2.5 text-sm"
       >
         <div
           data-testid="approval-tool-name"
-          className="font-mono text-xs font-medium text-[var(--text-muted)]"
+          className="min-w-0 [overflow-wrap:anywhere] font-mono text-xs font-medium text-[var(--text-muted)]"
         >
           {approval.tool_name}
         </div>
         {isPlan && planParse?.valid ? (
-          <ol data-testid="approval-plan-steps" className="flex flex-col gap-2">
-            {planParse.steps.map((step) => {
-              const isStepCollapsed = collapsedSteps[step.index] === true;
-              const stepAllFields = [...step.fields, ...step.extraFields];
-              return (
-                <li
-                  key={`${step.index}:${step.toolName}`}
-                  data-testid="approval-plan-step"
-                  data-step-index={step.index}
-                  data-step-tool={step.toolName}
-                  data-step-expanded={isStepCollapsed ? "false" : "true"}
-                  className="flex flex-col overflow-hidden rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-canvas)]"
-                >
-                  <button
-                    type="button"
-                    aria-expanded={!isStepCollapsed}
-                    data-testid="approval-plan-step-toggle"
-                    onClick={() => togglePlanStep(step.index)}
-                    className="touch-target state-transition flex w-full items-center gap-2 px-2.5 py-1.5 text-left hover:bg-[var(--surface-subtle)]"
+          <>
+            <ol data-testid="approval-plan-steps" className="flex min-w-0 flex-col gap-2">
+              {planParse.steps.map((step) => {
+                const isStepCollapsed = collapsedSteps[step.index] === true;
+                return (
+                  <li
+                    key={`${step.index}:${step.toolName}`}
+                    data-testid="approval-plan-step"
+                    data-step-index={step.index}
+                    data-step-tool={step.toolName}
+                    data-step-expanded={isStepCollapsed ? "false" : "true"}
+                    className="flex min-w-0 flex-col overflow-hidden rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-canvas)]"
                   >
-                    <span aria-hidden="true" className="shrink-0 text-[var(--text-muted)]">
-                      {isStepCollapsed ? (
-                        <ChevronRightIcon size={12} />
-                      ) : (
-                        <ChevronDownIcon size={12} />
-                      )}
-                    </span>
-                    <span className="shrink-0 font-mono text-xs font-semibold text-[var(--text-muted)]">
-                      {step.index + 1}.
-                    </span>
-                    <span
-                      data-testid="approval-plan-step-tool"
-                      className="rounded-md border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-1.5 py-0.5 font-mono text-xs font-semibold text-[var(--text-primary)]"
+                    <button
+                      type="button"
+                      aria-expanded={!isStepCollapsed}
+                      data-testid="approval-plan-step-toggle"
+                      onClick={() => togglePlanStep(step.index)}
+                      className="touch-target state-transition flex min-w-0 w-full items-center gap-2 px-2.5 py-1.5 text-left hover:bg-[var(--surface-subtle)]"
                     >
-                      {step.toolName}
-                    </span>
-                  </button>
-                  {isStepCollapsed ? null : (
-                    <div
-                      data-testid="approval-plan-step-args"
-                      className="border-t border-[var(--border-subtle)] px-2.5 py-2"
-                    >
-                      {stepAllFields.length > 0 ? (
-                        <dl className="flex flex-col gap-1.5">
-                          {stepAllFields.map((field) => (
-                            <div
-                              key={field.key}
-                              data-arg-field={field.key}
-                              data-field-expanded="true"
-                              className="flex flex-col gap-0.5 border-t border-[var(--border-subtle)] pt-1.5 first:border-t-0 first:pt-0"
-                            >
-                              <dt className="font-mono text-xs text-[var(--text-muted)]">
-                                {field.label}
-                              </dt>
-                              <dd className="whitespace-pre-wrap break-words font-mono text-xs leading-[1.5] text-[var(--text-primary)]">
-                                {field.value}
-                              </dd>
+                      <span aria-hidden="true" className="shrink-0 text-[var(--text-muted)]">
+                        {isStepCollapsed ? (
+                          <ChevronRightIcon size={12} />
+                        ) : (
+                          <ChevronDownIcon size={12} />
+                        )}
+                      </span>
+                      <span className="shrink-0 font-mono text-xs font-semibold text-[var(--text-muted)]">
+                        {step.index + 1}.
+                      </span>
+                      <span
+                        data-testid="approval-plan-step-tool"
+                        className="min-w-0 [overflow-wrap:anywhere] rounded-md border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-1.5 py-0.5 font-mono text-xs font-semibold text-[var(--text-primary)]"
+                      >
+                        {step.toolName}
+                      </span>
+                    </button>
+                    {isStepCollapsed ? null : (
+                      <div
+                        data-testid="approval-plan-step-args"
+                        className="min-w-0 border-t border-[var(--border-subtle)] px-2.5 py-2"
+                      >
+                        <pre
+                          data-testid="approval-plan-step-args-json"
+                          className="min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere] font-mono text-xs leading-[1.5] text-[var(--text-primary)]"
+                        >
+                          {step.argsJson}
+                        </pre>
+                        {step.extrasJson !== null ? (
+                          <div
+                            data-testid="approval-plan-step-extras"
+                            className="mt-2 min-w-0 border-t border-[var(--border-subtle)] pt-2"
+                          >
+                            <div className="mb-1 font-mono text-[11px] font-medium text-[var(--text-muted)]">
+                              step fields
                             </div>
-                          ))}
-                        </dl>
-                      ) : (
-                        <div className="font-mono text-xs text-[var(--text-muted)]">{"{}"}</div>
-                      )}
-                    </div>
-                  )}
-                </li>
-              );
-            })}
-          </ol>
+                            <pre className="min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere] font-mono text-xs leading-[1.5] text-[var(--text-primary)]">
+                              {step.extrasJson}
+                            </pre>
+                          </div>
+                        ) : null}
+                      </div>
+                    )}
+                  </li>
+                );
+              })}
+            </ol>
+            {planParse.extrasJson !== null ? (
+              <div
+                data-testid="approval-plan-extras"
+                className="min-w-0 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-2.5 py-2"
+              >
+                <div className="mb-1 font-mono text-[11px] font-medium text-[var(--text-muted)]">
+                  plan fields
+                </div>
+                <pre className="min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere] font-mono text-xs leading-[1.5] text-[var(--text-primary)]">
+                  {planParse.extrasJson}
+                </pre>
+              </div>
+            ) : null}
+          </>
         ) : null}
         {fields.length > 0 ? (
-          <dl className="flex flex-col gap-1.5">
+          <dl className="flex min-w-0 flex-col gap-1.5">
             {fields.map((field) => {
               const isCollapsed = isHighRisk && field.isLong && !expandedKeys[field.key];
               return (
@@ -620,10 +662,12 @@ export const ApprovalCard = memo(function ApprovalCard({
                   key={field.key}
                   data-arg-field={field.key}
                   data-field-expanded={isCollapsed ? "false" : "true"}
-                  className="flex flex-col gap-0.5 border-t border-[var(--border-subtle)] pt-1.5 first:border-t-0 first:pt-0"
+                  className="flex min-w-0 flex-col gap-0.5 border-t border-[var(--border-subtle)] pt-1.5 first:border-t-0 first:pt-0"
                 >
-                  <dt className="font-mono text-xs text-[var(--text-muted)]">{field.label}</dt>
-                  <dd className="whitespace-pre-wrap break-words font-mono text-xs leading-[1.5] text-[var(--text-primary)]">
+                  <dt className="min-w-0 [overflow-wrap:anywhere] font-mono text-xs text-[var(--text-muted)]">
+                    {field.label}
+                  </dt>
+                  <dd className="min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere] font-mono text-xs leading-[1.5] text-[var(--text-primary)]">
                     {isCollapsed ? field.preview : field.value}
                   </dd>
                   {isCollapsed ? (
