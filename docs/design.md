@@ -120,10 +120,11 @@ Mobile                               Desktop (>1 session + artifact open)
 ## 3. Thread
 
 - **Prose first:** Assistant responses take visual priority and run full-width without a bubble,
-  with a lean action row underneath: quiet clean-copy (plain + rich text), quote-reply, an anchored
-  `⋯` overflow menu (`Copy as Markdown`, native `Share` when supported, and destructive-tinted
-  `Remove from thread` when the backend advertises `delete_message`), and timestamp (artifact-only
-  assistant messages omit Copy/Quote and still expose `⋯` and timestamp). When the backend advertises
+  with a lean action row underneath: quiet clean-copy (plain + rich text), an anchored `⋯` overflow
+  menu (`Quote in reply`, `Copy as Markdown`, native `Share` when supported, `Inspect run` when run
+  telemetry is present, and destructive-tinted `Remove from thread` when the backend advertises
+  `delete_message`), and timestamp (artifact-only assistant messages omit Copy and still expose `⋯`
+  and timestamp). When the backend advertises
   `message_feedback` (and the credential holds `read` + `send`), settled `proactive` and `schedule`
   assistant messages, including artifact-only cards, also show quiet thumbs-up / thumbs-down buttons
   (`aria-pressed` for the active rating; tapping the active one clears it). Thumbs-down submits in
@@ -185,12 +186,16 @@ Mobile                               Desktop (>1 session + artifact open)
   one line between paragraphs, not ten pills.
 - **Quiet per-turn telemetry & Run Inspector Sheet:** Completed runs with `run.finished` usage or
   run-linked `diff` artifacts show a single quiet metadata trigger beside the assistant message
-  actions (`3.8s · 88% cache · $0.012 · 2 diffs`, toggleable via Settings → Appearance → Run
-  telemetry). Tapping it opens a lazy-loaded **Run Inspector Sheet** with three tabs: **Trace**
-  (on-demand `GET /usp/v1/sessions/:id/runs/:run_id/trace` nested parent/child span waterfall with
-  latency, status badges, and generic rendering for unknown span kinds), **Usage** (prompt-cache
-  hit ratio bar, USD cost, model, thinking level, remaining budget, and token breakdown), and
-  **Diffs** (multi-file switcher reusing `DiffView` across all `diff` artifacts linked to the run).
+  timestamp (`3.8s · $0.012 · 2 diffs`, matching the timestamp's sans-serif `tabular-nums` style,
+  with full `% cache` detail in the hover tooltip and toggleable via Settings → Appearance → Run
+  telemetry while remaining reachable via `⋯` → `Inspect run`). Tapping it opens a lazy-loaded
+  **Run Inspector Sheet** (bottom sheet on mobile, top-anchored fixed-height modal on desktop
+  matching the Artifacts & Links index) with three tabs: **Trace** (on-demand
+  `GET /usp/v1/sessions/:id/runs/:run_id/trace` nested parent/child span waterfall with run and
+  per-span cache hit ratios, latency, status badges, and generic rendering for unknown span kinds),
+  **Usage** (prompt-cache hit ratio bar, USD cost, model, thinking level, remaining budget, and
+  token breakdown), and **Diffs** (multi-file switcher reusing `DiffView` across all `diff`
+  artifacts linked to the run).
 - **Provider waits & actionable session errors:** When an active run pauses for a provider rate
   limit, subscription quota reset, or automatic retry backoff (`run.wait.updated`), the thread live
   line renders a calm status row (`Waiting for <provider> limit · resets HH:MM` with live countdown

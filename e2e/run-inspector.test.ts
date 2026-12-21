@@ -148,12 +148,16 @@ describe("E2E: Run Inspector Sheet (Trace, Usage, Diffs)", () => {
             '[data-testid="run-telemetry-trigger"][data-run-id="run_pb_01"]',
           );
           await pbTrigger.waitFor({ state: "visible", timeout: 10000 });
-          expect((await pbTrigger.textContent())?.trim()).toBe("2.8s · 40% cache · $0.0032");
+          expect((await pbTrigger.textContent())?.trim()).toBe("2.8s · $0.0032");
+          expect(await pbTrigger.getAttribute("title")).toBe("2.8s · 40% cache · $0.0032");
           await pbTrigger.click();
 
           const sheet = page.locator('[data-testid="run-inspector-sheet"]');
           await sheet.waitFor({ state: "visible", timeout: 10000 });
           await sheet.locator('[data-testid="trace-waterfall"]').waitFor({ state: "visible" });
+          expect(
+            (await sheet.locator('[data-testid="trace-cache-ratio"]').textContent())?.trim(),
+          ).toBe("40% cache");
 
           const unknownMemorySpan = sheet.locator(
             '[data-testid="trace-span-row"][data-span-id="span_pb_01_memory"]',
@@ -171,13 +175,17 @@ describe("E2E: Run Inspector Sheet (Trace, Usage, Diffs)", () => {
             `[data-testid="run-telemetry-trigger"][data-run-id="${runId}"]`,
           );
           await diffRunTrigger.waitFor({ state: "visible", timeout: 10000 });
-          expect((await diffRunTrigger.textContent())?.trim()).toBe(
+          expect((await diffRunTrigger.textContent())?.trim()).toBe("3.8s · $0.012 · 2 diffs");
+          expect(await diffRunTrigger.getAttribute("title")).toBe(
             "3.8s · 88% cache · $0.012 · 2 diffs",
           );
           await diffRunTrigger.click();
 
           await sheet.waitFor({ state: "visible", timeout: 10000 });
           await sheet.locator('[data-testid="trace-waterfall"]').waitFor({ state: "visible" });
+          expect(
+            (await sheet.locator('[data-testid="trace-cache-ratio"]').textContent())?.trim(),
+          ).toBe("88% cache");
 
           // Verify 3-level nested waterfall + status badge + unknown kind row.
           expect(
@@ -283,6 +291,19 @@ describe("E2E: Run Inspector Sheet (Trace, Usage, Diffs)", () => {
           await page.locator('[data-region="settings"]').waitFor({ state: "hidden" });
 
           expect(await page.locator('[data-testid="run-telemetry-trigger"]').count()).toBe(0);
+
+          // Even when inline Run telemetry is hidden, Inspect run stays reachable from the ⋯ menu.
+          const hiddenRunOverflow = page
+            .locator('[data-row-kind="message"][data-role="assistant"]')
+            .last()
+            .locator('[data-testid="message-overflow-button"]');
+          await hiddenRunOverflow.click();
+          await page
+            .locator('[data-testid="message-overflow-menu"] [data-testid="inspect-run-menu-item"]')
+            .click();
+          await sheet.waitFor({ state: "visible", timeout: 10000 });
+          await page.keyboard.press("Escape");
+          await sheet.waitFor({ state: "hidden", timeout: 5000 });
 
           // Re-enable Run telemetry in Settings.
           await openSettings();

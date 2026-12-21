@@ -1136,7 +1136,7 @@ describe("timeline builder and activity line collapsing", () => {
     );
   });
 
-  test("ThreadView declutters assistant actions into Copy, Quote, overflow (⋯), timestamp and exposes overflow trigger on artifact-only, user, and system rows", () => {
+  test("ThreadView declutters assistant actions into Copy, overflow (⋯), timestamp and exposes overflow trigger on artifact-only, user, and system rows", () => {
     const events: DurableEventEnvelope[] = [
       {
         event: "artifact.created",
@@ -1214,9 +1214,9 @@ describe("timeline builder and activity line collapsing", () => {
       }),
     );
 
-    // Inline assistant row keeps Copy, Quote, and overflow trigger; Copy MD & Share are tucked into overflow.
+    // Inline assistant row keeps Copy and overflow trigger; Quote, Copy MD & Share are tucked into overflow.
     expect(html).toContain('data-testid="copy-message-button"');
-    expect(html).toContain('data-testid="quote-message-button"');
+    expect(html).not.toContain('data-testid="quote-message-button"');
     expect(html).toContain('data-testid="message-overflow-button"');
     expect(html).not.toContain('data-testid="copy-markdown-button"');
     expect(html).not.toContain('data-testid="share-message-button"');

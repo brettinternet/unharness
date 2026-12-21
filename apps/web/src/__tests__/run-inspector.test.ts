@@ -124,7 +124,9 @@ describe("run inspector helpers and timeline telemetry (UNH-91)", () => {
       }),
     );
     expect(html).toContain('data-testid="run-telemetry-trigger"');
-    expect(html).toContain("2.8s · 40% cache · $0.0032 · 2 diffs");
+    expect(html).toContain("2.8s · $0.0032 · 2 diffs");
+    expect(html).toContain('title="2.8s · 40% cache · $0.0032 · 2 diffs"');
+    expect(html).not.toContain(">2.8s · 40% cache");
   });
 
   test("buildSpanWaterfall nests parent/child spans, promotes orphans, breaks cycles, and handles unknown span kinds", () => {
@@ -333,6 +335,8 @@ describe("run inspector helpers and timeline telemetry (UNH-91)", () => {
     );
 
     expect(html).toContain('data-testid="run-inspector-sheet"');
+    expect(html).toContain("responsive-sheet-panel");
+    expect(html).not.toContain('class="sheet-panel ');
     expect(html).toContain('data-testid="run-inspector-tab-trace"');
     expect(html).toContain('data-testid="run-inspector-tab-usage"');
     expect(html).toContain('data-testid="run-inspector-tab-diffs"');

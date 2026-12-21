@@ -212,3 +212,8 @@ export const SlidersIcon = (p: IconProps) => (
     <circle cx="11" cy="18" r="2" fill="var(--surface-composer)" />
   </Svg>
 );
+export const ActivityIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M3 12h4l2.5-6 4 12 2.5-6H21" />
+  </Svg>
+);

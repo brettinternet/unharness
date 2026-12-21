@@ -578,11 +578,14 @@ describe("E2E: modern composer, + menu, and mobile keyboard pinning", () => {
         await selectionQuoteBtn.waitFor({ state: "visible", timeout: 5000 });
         await selectionQuoteBtn.click();
 
-        const msg2QuoteBtn = page.locator(
-          '[data-message-id="msg_quote_asst_2"] [data-testid="quote-message-button"]',
+        const msg2OverflowBtn = page.locator(
+          '[data-message-id="msg_quote_asst_2"] [data-testid="message-overflow-button"]',
         );
-        await msg2QuoteBtn.scrollIntoViewIfNeeded();
-        await msg2QuoteBtn.click();
+        await msg2OverflowBtn.scrollIntoViewIfNeeded();
+        await msg2OverflowBtn.click();
+        await page
+          .locator('[data-testid="message-overflow-menu"] [data-testid="quote-message-button"]')
+          .click();
 
         const quoteBlocks = page.locator('[data-testid="composer-quote-block"]');
         await quoteBlocks.nth(1).waitFor({ state: "visible", timeout: 5000 });

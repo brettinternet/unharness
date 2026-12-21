@@ -75,12 +75,14 @@ const TraceTabPanel = memo(function TraceTabPanel({
   origin,
   sessionId,
   runId,
+  usage,
   runTracesSupported,
   onUnauthorized,
 }: {
   origin: string;
   sessionId: string;
   runId: string;
+  usage?: RunUsage;
   runTracesSupported: boolean;
   onUnauthorized?: () => void;
 }) {
@@ -192,12 +194,22 @@ const TraceTabPanel = memo(function TraceTabPanel({
     );
   }
 
+  const runCacheRatio = computeCacheHitRatio(usage);
+  const runCachePct = runCacheRatio !== null ? Math.round(runCacheRatio * 100) : null;
+
   return (
     <div data-testid="trace-waterfall" className="flex flex-col gap-1.5 p-3 sm:p-4">
-      <div className="flex items-center justify-between gap-2 pb-1 text-xs text-[var(--text-muted)]">
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-1 text-xs text-[var(--text-muted)]">
         <span className="tabular-nums">
           {waterfall.nodes.length} {waterfall.nodes.length === 1 ? "span" : "spans"} ·{" "}
           {formatDurationCompact(waterfall.totalDurationMs)}
+          {runCachePct !== null ? (
+            <>
+              {" "}
+              · <span data-testid="trace-cache-ratio">{runCachePct}% cache</span>
+            </>
+          ) : null}
+          {usage?.cost_usd !== undefined ? ` · ${formatCostUsd(usage.cost_usd)}` : null}
         </span>
         {trace.truncated ? (
           <span
@@ -214,6 +226,8 @@ const TraceTabPanel = memo(function TraceTabPanel({
         const indentPx = Math.min(node.depth, 6) * 16;
         const spanTokens =
           (node.span.usage?.input_tokens ?? 0) + (node.span.usage?.output_tokens ?? 0);
+        const spanCacheRatio = computeCacheHitRatio(node.span.usage);
+        const spanCachePct = spanCacheRatio !== null ? Math.round(spanCacheRatio * 100) : null;
 
         return (
           <div
@@ -257,6 +271,9 @@ const TraceTabPanel = memo(function TraceTabPanel({
                   ) : null}
                 </div>
                 <div className="flex shrink-0 items-center gap-2 text-xs tabular-nums text-[var(--text-muted)]">
+                  {spanCachePct !== null ? (
+                    <span data-testid="trace-span-cache">{spanCachePct}% cache</span>
+                  ) : null}
                   {spanTokens > 0 ? <span>{formatTokenCount(spanTokens)} tok</span> : null}
                   {node.span.usage?.cost_usd !== undefined ? (
                     <span>{formatCostUsd(node.span.usage.cost_usd)}</span>
@@ -640,7 +657,7 @@ export const RunInspectorSheet = memo(function RunInspectorSheet({
       data-testid="run-inspector-sheet"
       data-run-id={run.runId}
       data-state={effectiveVisualState}
-      className={`fixed inset-0 z-50 flex items-end justify-center md:items-center md:p-6 ${
+      className={`fixed inset-0 z-50 flex items-end justify-center overflow-clip sm:items-start sm:px-4 sm:pt-[10vh] ${
         open ? "" : "pointer-events-none"
       }`}
     >
@@ -657,7 +674,7 @@ export const RunInspectorSheet = memo(function RunInspectorSheet({
         ref={containerRef}
         tabIndex={-1}
         data-state={effectiveVisualState}
-        className="sheet-panel relative z-10 flex max-h-[85dvh] w-full max-w-full flex-col overflow-hidden rounded-t-2xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] shadow-2xl pb-[env(safe-area-inset-bottom)] md:max-h-[82vh] md:max-w-2xl md:rounded-2xl md:pb-0"
+        className="responsive-sheet-panel relative z-10 flex max-h-[85dvh] w-full max-w-full flex-col overflow-hidden rounded-t-2xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] shadow-2xl pb-[env(safe-area-inset-bottom)] sm:h-[min(74dvh,38rem)] sm:max-h-[80dvh] sm:max-w-2xl sm:rounded-2xl sm:pb-0"
       >
         <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-4 py-2.5">
           <div
@@ -712,6 +729,7 @@ export const RunInspectorSheet = memo(function RunInspectorSheet({
               origin={origin}
               sessionId={sessionId}
               runId={run.runId}
+              usage={run.usage}
               runTracesSupported={runTracesSupported}
               onUnauthorized={onUnauthorized}
             />

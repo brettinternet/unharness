@@ -142,6 +142,7 @@ const SettledRowList = memo(function SettledRowList({
   onQuote,
   onDeleteMessage,
   onFeedbackMessage,
+  showRunTelemetry,
   onInspectRun,
   onBindQuestionToComposer,
   onUnauthorized,
@@ -164,6 +165,7 @@ const SettledRowList = memo(function SettledRowList({
   onQuote?: (text: string) => void;
   onDeleteMessage?: (messageId: string) => Promise<void> | void;
   onFeedbackMessage?: (messageId: string, body: MessageFeedbackRequest) => Promise<void> | void;
+  showRunTelemetry?: boolean;
   onInspectRun?: (run: RunTelemetry) => void;
   onBindQuestionToComposer?: (question: QuestionRequest) => void;
   onUnauthorized?: () => void;
@@ -313,6 +315,7 @@ const SettledRowList = memo(function SettledRowList({
                 onQuote={onQuote}
                 onDeleteMessage={onDeleteMessage}
                 onFeedbackMessage={onFeedbackMessage}
+                showRunTelemetry={showRunTelemetry}
                 onInspectRun={onInspectRun}
               />
             )}
@@ -721,7 +724,8 @@ export const ThreadView = memo(function ThreadView({
         onQuote={onQuote}
         onDeleteMessage={onDeleteMessage}
         onFeedbackMessage={onFeedbackMessage}
-        onInspectRun={showRunTelemetry ? onInspectRun : undefined}
+        showRunTelemetry={showRunTelemetry}
+        onInspectRun={onInspectRun}
         onBindQuestionToComposer={onBindQuestionToComposer}
         onUnauthorized={onUnauthorized}
       />

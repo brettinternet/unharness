@@ -20,14 +20,7 @@ import {
 import type { ArtifactRef, MessageRow, RunTelemetry } from "../lib/timeline";
 import { useCopyFeedback } from "../lib/useCopyFeedback";
 import type { CardActionHandlers } from "./CardArtifactView";
-import {
-  CheckIcon,
-  CopyIcon,
-  MoreHorizontalIcon,
-  QuoteIcon,
-  ThumbsDownIcon,
-  ThumbsUpIcon,
-} from "./Icons";
+import { CheckIcon, CopyIcon, MoreHorizontalIcon, ThumbsDownIcon, ThumbsUpIcon } from "./Icons";
 import type { OpenArtifactFn } from "./InlineArtifactPreview";
 import { MarkdownContent } from "./MarkdownContent";
 
@@ -167,8 +160,10 @@ function MessageOverflowTrigger({
   mode,
   align,
   text,
+  onQuote,
   onCopyPlain,
   onCopyMarkdown,
+  onInspectRun,
   onRemove,
   deleting = false,
   copied = false,
@@ -178,8 +173,10 @@ function MessageOverflowTrigger({
   mode: "assistant" | "compact";
   align: "start" | "end";
   text: string;
+  onQuote?: () => void;
   onCopyPlain?: () => void;
   onCopyMarkdown?: () => void;
+  onInspectRun?: () => void;
   onRemove?: () => void;
   deleting?: boolean;
   copied?: boolean;
@@ -187,7 +184,6 @@ function MessageOverflowTrigger({
   onOpenChange?: (open: boolean) => void;
 }) {
   const [open, setOpen] = useState(false);
-  const [openUpward, setOpenUpward] = useState(false);
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
 
@@ -216,13 +212,7 @@ function MessageOverflowTrigger({
         aria-haspopup="menu"
         aria-expanded={open}
         title="More"
-        onClick={() => {
-          if (!open && triggerRef.current && typeof window !== "undefined") {
-            const rect = triggerRef.current.getBoundingClientRect();
-            setOpenUpward(window.innerHeight - rect.bottom < 180);
-          }
-          setMenuOpen(!open);
-        }}
+        onClick={() => setMenuOpen(!open)}
         className={`state-transition flex items-center justify-center hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)] ${triggerClassName}`}
       >
         {copied ? <CheckIcon size={14} /> : <MoreHorizontalIcon size={14} />}
@@ -232,15 +222,17 @@ function MessageOverflowTrigger({
           <MessageOverflowPopover
             mode={mode}
             align={align}
-            openUpward={openUpward}
             text={text}
+            onQuote={onQuote}
             onCopyPlain={onCopyPlain}
             onCopyMarkdown={onCopyMarkdown}
+            onInspectRun={onInspectRun}
             onRemove={onRemove}
             deleting={deleting}
             onClose={handleClose}
             onEscapeClose={handleEscapeClose}
             wrapRef={wrapRef}
+            triggerRef={triggerRef}
           />
         </Suspense>
       ) : null}
@@ -250,7 +242,7 @@ function MessageOverflowTrigger({
 
 type FeedbackChange = (body: MessageFeedbackRequest) => Promise<void> | void;
 
-function formatRunTelemetryLabel(telemetry: RunTelemetry): string {
+function formatRunTelemetryLabel(telemetry: RunTelemetry, includeCache = false): string {
   const parts: string[] = [];
   const u = telemetry.usage;
   if (u?.duration_ms !== undefined && Number.isFinite(u.duration_ms)) {
@@ -263,10 +255,14 @@ function formatRunTelemetryLabel(telemetry: RunTelemetry): string {
           : `${Math.floor(ms / 60_000)}m ${Math.round((ms % 60_000) / 1000)}s`,
     );
   }
+  let cacheLabel: string | null = null;
   if (u?.cache_read_tokens !== undefined) {
     const denom = (u.input_tokens ?? 0) + u.cache_read_tokens;
     if (denom > 0) {
-      parts.push(`${Math.round((u.cache_read_tokens / denom) * 100)}% cache`);
+      cacheLabel = `${Math.round((u.cache_read_tokens / denom) * 100)}% cache`;
+      if (includeCache) {
+        parts.push(cacheLabel);
+      }
     }
   }
   if (u?.cost_usd !== undefined && Number.isFinite(u.cost_usd)) {
@@ -286,8 +282,12 @@ function formatRunTelemetryLabel(telemetry: RunTelemetry): string {
     parts.push(`${n} ${n === 1 ? "diff" : "diffs"}`);
   }
   if (parts.length === 0) {
-    const tok = (u?.input_tokens ?? 0) + (u?.output_tokens ?? 0);
-    parts.push(tok > 0 ? `${tok} tok` : "Inspect");
+    if (cacheLabel) {
+      parts.push(cacheLabel);
+    } else {
+      const tok = (u?.input_tokens ?? 0) + (u?.output_tokens ?? 0);
+      parts.push(tok > 0 ? `${tok} tok` : "Inspect");
+    }
   }
   return parts.join(" · ");
 }
@@ -301,6 +301,7 @@ function MessageActions({
   feedback,
   onFeedback,
   runTelemetry,
+  showRunTelemetry = true,
   onInspectRun,
 }: {
   text: string;
@@ -312,6 +313,7 @@ function MessageActions({
   feedback?: MessageRow["feedback"];
   onFeedback?: FeedbackChange;
   runTelemetry?: RunTelemetry;
+  showRunTelemetry?: boolean;
   onInspectRun?: (run: RunTelemetry) => void;
 }) {
   const [editingNote, setEditingNote] = useState(false);
@@ -321,7 +323,8 @@ function MessageActions({
   const [copiedClean, setCopiedClean] = useState(false);
   const cleanTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const hasText = text.length > 0;
-  const hasOverflow = hasText || onRemove !== undefined;
+  const canInspectRun = runTelemetry !== undefined && onInspectRun !== undefined;
+  const hasOverflow = hasText || onRemove !== undefined || canInspectRun;
 
   useEffect(() => () => clearTimeout(cleanTimerRef.current), []);
 
@@ -339,9 +342,9 @@ function MessageActions({
   const btnCls =
     "touch-target state-transition flex items-center justify-center rounded-xl hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]";
 
-  const showTelemetry = runTelemetry !== undefined && onInspectRun !== undefined;
+  const showInlineTelemetry = showRunTelemetry && canInspectRun;
 
-  if (!hasText && !hasOverflow && !time && !onFeedback && !showTelemetry) {
+  if (!hasText && !hasOverflow && !time && !onFeedback && !showInlineTelemetry) {
     return null;
   }
 
@@ -356,6 +359,13 @@ function MessageActions({
     void onFeedback({ rating: next });
     setEditingNote(next === "down");
   };
+
+  const inlineTelemetryLabel = showInlineTelemetry
+    ? formatRunTelemetryLabel(runTelemetry, false)
+    : null;
+  const fullTelemetryLabel = showInlineTelemetry
+    ? formatRunTelemetryLabel(runTelemetry, true)
+    : null;
 
   return (
     <>
@@ -373,19 +383,6 @@ function MessageActions({
             className={`${btnCls} -ml-2.5`}
           >
             {copiedClean ? <CheckIcon size={14} /> : <CopyIcon size={14} />}
-          </button>
-        ) : null}
-        {hasText && onQuote ? (
-          <button
-            type="button"
-            data-testid="quote-message-button"
-            aria-label="Quote message"
-            title="Quote in reply"
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={onQuote}
-            className={btnCls}
-          >
-            <QuoteIcon size={14} />
           </button>
         ) : null}
         {onFeedback ? (
@@ -419,7 +416,9 @@ function MessageActions({
             mode="assistant"
             align="start"
             text={text}
+            onQuote={hasText ? onQuote : undefined}
             onCopyMarkdown={copyMarkdown}
+            onInspectRun={canInspectRun ? () => onInspectRun(runTelemetry) : undefined}
             onRemove={onRemove}
             deleting={deleting}
             copied={copiedMarkdown}
@@ -427,22 +426,32 @@ function MessageActions({
           />
         ) : null}
         {time ? (
-          <time dateTime={timestamp} title={fullTime ?? undefined} className="ml-1">
+          <time dateTime={timestamp} title={fullTime ?? undefined} className="ml-1 tabular-nums">
             <span aria-hidden={fullTime ? "true" : undefined}>{time}</span>
             {fullTime ? <span className="sr-only">{fullTime}</span> : null}
           </time>
         ) : null}
-        {showTelemetry ? (
-          <button
-            type="button"
-            data-testid="run-telemetry-trigger"
-            data-run-id={runTelemetry.runId}
-            aria-label={`Inspect run: ${formatRunTelemetryLabel(runTelemetry)}`}
-            onClick={() => onInspectRun(runTelemetry)}
-            className="state-transition ml-1.5 inline-flex min-h-7 items-center rounded-lg px-1.5 font-mono text-[11px] tabular-nums text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
-          >
-            {formatRunTelemetryLabel(runTelemetry)}
-          </button>
+        {showInlineTelemetry && inlineTelemetryLabel && fullTelemetryLabel ? (
+          <>
+            {time ? (
+              <span aria-hidden="true" className="ml-1 opacity-55">
+                ·
+              </span>
+            ) : null}
+            <button
+              type="button"
+              data-testid="run-telemetry-trigger"
+              data-run-id={runTelemetry.runId}
+              title={fullTelemetryLabel}
+              aria-label={`Inspect run: ${fullTelemetryLabel}`}
+              onClick={() => onInspectRun(runTelemetry)}
+              className={`state-transition inline-flex min-h-7 items-center rounded-lg px-1.5 text-xs tabular-nums text-[var(--text-muted)]/85 hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)] ${
+                time ? "ml-0.5" : "ml-1"
+              }`}
+            >
+              {inlineTelemetryLabel}
+            </button>
+          </>
         ) : null}
       </div>
       {onFeedback && rating === "down" && editingNote ? (
@@ -736,6 +745,7 @@ export const MessageRowView = memo(function MessageRowView({
   onQuote,
   onDeleteMessage,
   onFeedbackMessage,
+  showRunTelemetry = true,
   onInspectRun,
 }: {
   row: MessageRow;
@@ -749,6 +759,7 @@ export const MessageRowView = memo(function MessageRowView({
   onQuote?: (text: string) => void;
   onDeleteMessage?: (messageId: string) => Promise<void> | void;
   onFeedbackMessage?: (messageId: string, body: MessageFeedbackRequest) => Promise<void> | void;
+  showRunTelemetry?: boolean;
   onInspectRun?: (run: RunTelemetry) => void;
 }) {
   const articleRef = useRef<HTMLElement | null>(null);
@@ -864,6 +875,7 @@ export const MessageRowView = memo(function MessageRowView({
           feedback={canRate ? row.feedback : undefined}
           onFeedback={canRate ? (body) => onFeedbackMessage?.(row.messageId, body) : undefined}
           runTelemetry={row.runTelemetry}
+          showRunTelemetry={showRunTelemetry}
           onInspectRun={onInspectRun}
         />
       ) : null}

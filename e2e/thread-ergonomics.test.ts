@@ -191,10 +191,13 @@ describe("E2E: thread reading and steering ergonomics (UNH-36)", () => {
         expect(await composerInput.inputValue()).toBe("> post-quantum\n\n");
         expect(await page.evaluate(() => document.activeElement?.id)).toBe("composer-input");
 
-        // Clear and test the quiet Quote action button in MessageActions.
+        // Clear and test Quote in reply inside the ⋯ overflow menu.
         await composerInput.fill("");
         await page
-          .locator('[data-message-id="msg_yest_asst"] [data-testid="quote-message-button"]')
+          .locator('[data-message-id="msg_yest_asst"] [data-testid="message-overflow-button"]')
+          .click();
+        await page
+          .locator('[data-testid="message-overflow-menu"] [data-testid="quote-message-button"]')
           .click();
         expect(await composerInput.inputValue()).toBe(
           "> Yesterday review: **telemetry** stays zero-outbound.\n\n",
@@ -202,21 +205,46 @@ describe("E2E: thread reading and steering ergonomics (UNH-36)", () => {
         expect(await page.evaluate(() => document.activeElement?.id)).toBe("composer-input");
         await composerInput.fill("");
 
-        // 3. Clean plain/rich-text copy inline, and raw Markdown copy + native Share inside overflow (⋯).
+        // 3. Clean plain/rich-text copy inline, and raw Markdown copy + native Share inside portaled overflow (⋯) without clipping behind the composer.
         await page
           .locator('[data-message-id="msg_today_asst"] [data-testid="copy-message-button"]')
           .click();
         await page
           .locator('[data-message-id="msg_today_asst"] [data-testid="message-overflow-button"]')
           .click();
-        await page
-          .locator('[data-message-id="msg_today_asst"] [data-testid="copy-markdown-button"]')
-          .click();
+        const overflowMenu = page.locator('[data-testid="message-overflow-menu"]');
+        await overflowMenu.waitFor({ state: "visible", timeout: 5000 });
+        const menuGeometry = await page.evaluate(() => {
+          const menu = document.querySelector('[data-testid="message-overflow-menu"]');
+          const thread = document.querySelector('[data-region="thread"]');
+          if (!menu || !thread) return null;
+          const menuRect = menu.getBoundingClientRect();
+          const threadRect = thread.getBoundingClientRect();
+          return {
+            top: menuRect.top,
+            bottom: menuRect.bottom,
+            left: menuRect.left,
+            right: menuRect.right,
+            viewportWidth: window.innerWidth,
+            viewportHeight: window.innerHeight,
+            threadBottom: threadRect.bottom,
+          };
+        });
+        if (!menuGeometry) {
+          throw new Error("Expected overflow menu geometry");
+        }
+        expect(menuGeometry.top).toBeGreaterThanOrEqual(0);
+        expect(menuGeometry.bottom).toBeLessThanOrEqual(menuGeometry.viewportHeight);
+        expect(menuGeometry.bottom).toBeLessThanOrEqual(menuGeometry.threadBottom + 2);
+        expect(menuGeometry.left).toBeGreaterThanOrEqual(0);
+        expect(menuGeometry.right).toBeLessThanOrEqual(menuGeometry.viewportWidth);
+
+        await overflowMenu.locator('[data-testid="copy-markdown-button"]').click();
         await page
           .locator('[data-message-id="msg_today_asst"] [data-testid="message-overflow-button"]')
           .click();
         await page
-          .locator('[data-message-id="msg_today_asst"] [data-testid="share-message-button"]')
+          .locator('[data-testid="message-overflow-menu"] [data-testid="share-message-button"]')
           .click();
 
         const clipboardAndShare = await page.evaluate(() => {
@@ -405,19 +433,25 @@ describe("E2E: thread reading and steering ergonomics (UNH-36)", () => {
 
         // Remove assistant message from its ⋯ overflow menu.
         await asstRow.locator('[data-testid="message-overflow-button"]').click();
-        await asstRow.locator('[data-testid="remove-message-button"]').click();
+        await page
+          .locator('[data-testid="message-overflow-menu"] [data-testid="remove-message-button"]')
+          .click();
         await asstRow.waitFor({ state: "detached", timeout: 5000 });
 
         // Remove user message via desktop hover ⋯ overflow menu.
         await userRow.hover();
         await userRow.locator('[data-testid="message-overflow-button"]').click();
-        await userRow.locator('[data-testid="remove-message-button"]').click();
+        await page
+          .locator('[data-testid="message-overflow-menu"] [data-testid="remove-message-button"]')
+          .click();
         await userRow.waitFor({ state: "detached", timeout: 5000 });
 
         // Remove system message via desktop hover ⋯ overflow menu.
         await sysRow.hover();
         await sysRow.locator('[data-testid="message-overflow-button"]').click();
-        await sysRow.locator('[data-testid="remove-message-button"]').click();
+        await page
+          .locator('[data-testid="message-overflow-menu"] [data-testid="remove-message-button"]')
+          .click();
         await sysRow.waitFor({ state: "detached", timeout: 5000 });
 
         // Exclusively referenced artifact/link dropped from index and search no longer matches.

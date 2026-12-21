@@ -1,19 +1,38 @@
-import { Fragment, type ReactNode, type RefObject, useEffect, useState } from "react";
+import {
+  Fragment,
+  type ReactNode,
+  type RefObject,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
+import { createPortal } from "react-dom";
 import { canNativeShare, shareMessageText } from "../lib/markdown-export";
-import { CheckIcon, CopyIcon, MarkdownIcon, ShareIcon, TrashIcon } from "./Icons";
+import {
+  ActivityIcon,
+  CheckIcon,
+  CopyIcon,
+  MarkdownIcon,
+  QuoteIcon,
+  ShareIcon,
+  TrashIcon,
+} from "./Icons";
 
 export interface MessageOverflowPopoverProps {
   mode: "assistant" | "compact";
   align: "start" | "end";
-  openUpward: boolean;
   text: string;
+  onQuote?: () => void;
   onCopyPlain?: () => void;
   onCopyMarkdown?: () => void;
+  onInspectRun?: () => void;
   onRemove?: () => void;
   deleting?: boolean;
   onClose: () => void;
   onEscapeClose: () => void;
   wrapRef: RefObject<HTMLDivElement | null>;
+  triggerRef: RefObject<HTMLButtonElement | null>;
 }
 
 interface MenuEntry {
@@ -23,27 +42,42 @@ interface MenuEntry {
   icon: ReactNode;
   destructive?: boolean;
   disabled?: boolean;
+  preserveSelection?: boolean;
   onSelect: () => void;
 }
+
+const MENU_GAP_PX = 6;
+const VIEWPORT_MARGIN_PX = 8;
 
 export function MessageOverflowPopover({
   mode,
   align,
-  openUpward,
   text,
+  onQuote,
   onCopyPlain,
   onCopyMarkdown,
+  onInspectRun,
   onRemove,
   deleting = false,
   onClose,
   onEscapeClose,
   wrapRef,
+  triggerRef,
 }: MessageOverflowPopoverProps) {
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  const [coords, setCoords] = useState<{
+    top: number;
+    left: number;
+    placement: "up" | "down";
+  } | null>(null);
+
   useEffect(() => {
     const onPointerDown = (event: PointerEvent) => {
-      if (wrapRef.current && !wrapRef.current.contains(event.target as Node)) {
-        onClose();
+      const target = event.target as Node | null;
+      if (target && (wrapRef.current?.contains(target) || menuRef.current?.contains(target))) {
+        return;
       }
+      onClose();
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
@@ -63,6 +97,16 @@ export function MessageOverflowPopover({
   const items: MenuEntry[] = [];
 
   if (mode === "assistant") {
+    if (hasText && onQuote) {
+      items.push({
+        id: "quote",
+        label: "Quote in reply",
+        testId: "quote-message-button",
+        icon: <QuoteIcon size={15} />,
+        preserveSelection: true,
+        onSelect: onQuote,
+      });
+    }
     if (hasText && onCopyMarkdown) {
       items.push({
         id: "copy-markdown",
@@ -81,6 +125,15 @@ export function MessageOverflowPopover({
         onSelect: () => {
           void shareMessageText(text);
         },
+      });
+    }
+    if (onInspectRun) {
+      items.push({
+        id: "inspect-run",
+        label: "Inspect run",
+        testId: "inspect-run-menu-item",
+        icon: <ActivityIcon size={15} />,
+        onSelect: onInspectRun,
       });
     }
   } else if (hasText && onCopyPlain) {
@@ -105,19 +158,98 @@ export function MessageOverflowPopover({
     });
   }
 
-  if (items.length === 0) return null;
+  const itemCount = items.length;
+
+  useLayoutEffect(() => {
+    if (itemCount === 0 || typeof window === "undefined") return;
+
+    const updatePosition = (closeIfOutOfView: boolean) => {
+      const triggerEl = triggerRef.current;
+      const menuEl = menuRef.current;
+      if (!triggerEl || !menuEl) return;
+
+      const triggerRect = triggerEl.getBoundingClientRect();
+      const menuRect = menuEl.getBoundingClientRect();
+      const scrollContainer = triggerEl.closest<HTMLElement>('[data-region="thread"]');
+      const containerRect = scrollContainer?.getBoundingClientRect();
+      const boundsTop = containerRect
+        ? Math.max(containerRect.top, VIEWPORT_MARGIN_PX)
+        : VIEWPORT_MARGIN_PX;
+      const boundsBottom = containerRect
+        ? Math.min(containerRect.bottom, window.innerHeight - VIEWPORT_MARGIN_PX)
+        : window.innerHeight - VIEWPORT_MARGIN_PX;
+
+      if (closeIfOutOfView && (triggerRect.bottom < boundsTop || triggerRect.top > boundsBottom)) {
+        onClose();
+        return;
+      }
+
+      const spaceBelow = boundsBottom - triggerRect.bottom - MENU_GAP_PX;
+      const spaceAbove = triggerRect.top - boundsTop - MENU_GAP_PX;
+
+      let placement: "up" | "down" = "down";
+      let rawTop = triggerRect.bottom + MENU_GAP_PX;
+      if (spaceBelow < menuRect.height && spaceAbove >= spaceBelow) {
+        placement = "up";
+        rawTop = triggerRect.top - MENU_GAP_PX - menuRect.height;
+      }
+
+      const maxTop = Math.max(
+        VIEWPORT_MARGIN_PX,
+        window.innerHeight - menuRect.height - VIEWPORT_MARGIN_PX,
+      );
+      const top = Math.min(Math.max(VIEWPORT_MARGIN_PX, rawTop), maxTop);
+
+      const rawLeft = align === "end" ? triggerRect.right - menuRect.width : triggerRect.left;
+      const maxLeft = Math.max(
+        VIEWPORT_MARGIN_PX,
+        window.innerWidth - menuRect.width - VIEWPORT_MARGIN_PX,
+      );
+      const left = Math.min(Math.max(VIEWPORT_MARGIN_PX, rawLeft), maxLeft);
+
+      setCoords((prev) =>
+        prev && prev.top === top && prev.left === left && prev.placement === placement
+          ? prev
+          : { top, left, placement },
+      );
+    };
+
+    updatePosition(false);
+
+    const onScroll = (event: Event) => {
+      if (event.target instanceof Node && menuRef.current?.contains(event.target)) {
+        return;
+      }
+      updatePosition(true);
+    };
+    const onResize = () => updatePosition(false);
+
+    window.addEventListener("scroll", onScroll, true);
+    window.addEventListener("resize", onResize);
+    return () => {
+      window.removeEventListener("scroll", onScroll, true);
+      window.removeEventListener("resize", onResize);
+    };
+  }, [align, itemCount, onClose, triggerRef]);
+
+  if (itemCount === 0) return null;
 
   const firstDestructiveIdx = items.findIndex((item) => item.destructive);
   const showDivider = firstDestructiveIdx > 0;
 
-  return (
+  const menu = (
     <div
+      ref={menuRef}
       role="menu"
       aria-label="Message actions"
       data-testid="message-overflow-menu"
-      className={`absolute z-30 w-52 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-composer)] p-1.5 [box-shadow:var(--shadow-float)] ${
-        align === "end" ? "right-0" : "left-0"
-      } ${openUpward ? "bottom-full mb-1.5" : "top-full mt-1.5"}`}
+      data-placement={coords?.placement}
+      style={
+        coords
+          ? { top: `${coords.top}px`, left: `${coords.left}px` }
+          : { top: 0, left: 0, visibility: "hidden" }
+      }
+      className="fixed z-50 w-52 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-composer)] p-1.5 [box-shadow:var(--shadow-float)]"
     >
       {items.map((item, idx) => (
         <Fragment key={item.id}>
@@ -129,6 +261,7 @@ export function MessageOverflowPopover({
             role="menuitem"
             data-testid={item.testId}
             disabled={item.disabled}
+            onMouseDown={item.preserveSelection ? (event) => event.preventDefault() : undefined}
             onClick={() => {
               onClose();
               item.onSelect();
@@ -144,6 +277,11 @@ export function MessageOverflowPopover({
       ))}
     </div>
   );
+
+  if (typeof document !== "undefined" && document.body) {
+    return createPortal(menu, document.body);
+  }
+  return menu;
 }
 
 export interface CompactMobileActionBarProps {
