@@ -1543,6 +1543,16 @@ describe("unread divider lifecycle", () => {
       label: "New context",
       timestamp: "2026-04-01T11:03:00Z",
     });
+
+    // Unlabeled context_compacted markers default to "Context compacted" rather than "New context".
+    const compactedOnly = buildSettledTimeline(initial.slice(1, 2));
+    const compactedMarkers = compactedOnly.rows.filter((row) => row.kind === "marker");
+    expect(compactedMarkers).toHaveLength(1);
+    expect(compactedMarkers[0]).toMatchObject({
+      kind: "marker",
+      markerKind: "context_compacted",
+      label: "Context compacted",
+    });
   });
 });
 

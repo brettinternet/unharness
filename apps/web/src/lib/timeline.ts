@@ -764,8 +764,10 @@ function applyTimelineEvent(
 
     case "marker.created": {
       flushPending(state);
+      const defaultLabel =
+        env.data.kind === "context_compacted" ? "Context compacted" : "New context";
       const label =
-        env.data.label && env.data.label.trim().length > 0 ? env.data.label.trim() : "New context";
+        env.data.label && env.data.label.trim().length > 0 ? env.data.label.trim() : defaultLabel;
       const prevRow = state.rows[state.rows.length - 1];
       if (prevRow?.kind === "marker") {
         state.rows[state.rows.length - 1] = {
