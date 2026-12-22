@@ -30,6 +30,11 @@ export const CloseIcon = (p: IconProps) => (
     <path d="M6 6l12 12M18 6L6 18" />
   </Svg>
 );
+export const MinimizeIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M6 18h12" />
+  </Svg>
+);
 export const ChevronRightIcon = (p: IconProps) => (
   <Svg {...p}>
     <path d="M9 5l7 7-7 7" />

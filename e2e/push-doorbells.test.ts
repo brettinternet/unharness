@@ -277,7 +277,7 @@ describe("E2E: push doorbells, sealed preview key lifecycle, #open= tap-through,
         await page.waitForFunction(() => window.location.hash === "", { timeout: 10000 });
         await page
           .locator(
-            `[data-region="dock"] [data-testid="approval-card"][data-approval-id="${targetApproval.approval_id}"]`,
+            `[data-testid="approval-card"][data-approval-surface="dock"][data-approval-id="${targetApproval.approval_id}"]`,
           )
           .waitFor({ state: "visible", timeout: 10000 });
       },

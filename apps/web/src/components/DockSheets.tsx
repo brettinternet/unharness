@@ -35,7 +35,7 @@ export interface DockSheetsProps {
   };
 }
 
-/** Mobile bottom sheets, lazily loaded so `@base-ui/react/dialog` stays out of initial JS. */
+/** Dock dialogs (bottom sheets on mobile), lazily loaded so `@base-ui/react/dialog` stays out of initial JS. */
 export default function DockSheets({ approvalSheet, overflowSheet, planSheet }: DockSheetsProps) {
   const approvalPopupRef = useRef<HTMLDivElement | null>(null);
   const approvalBackdropRef = useRef<HTMLDivElement | null>(null);
@@ -56,7 +56,10 @@ export default function DockSheets({ approvalSheet, overflowSheet, planSheet }: 
     approvalPopupGuardCleanupRef.current = null;
     approvalPopupRef.current = node;
     if (node) {
-      approvalPopupGuardCleanupRef.current = attachScrollableSheetDragGuard(node);
+      approvalPopupGuardCleanupRef.current = attachScrollableSheetDragGuard(
+        node,
+        () => !window.matchMedia("(min-width: 768px)").matches,
+      );
     }
   }, []);
 
@@ -147,7 +150,8 @@ export default function DockSheets({ approvalSheet, overflowSheet, planSheet }: 
         axis: "y",
         direction: "positive",
         minFlickDistance: 64,
-        canStart: (event) => event.currentTarget.scrollTop <= 0,
+        canStart: (event) =>
+          !window.matchMedia("(min-width: 768px)").matches && event.currentTarget.scrollTop <= 0,
         getElement: () => approvalPopupRef.current,
         getMaxDistance: () => approvalPopupRef.current?.getBoundingClientRect().height || 360,
         onDragStart: (offsetPx, progress) => {
@@ -211,7 +215,7 @@ export default function DockSheets({ approvalSheet, overflowSheet, planSheet }: 
 
   return (
     <>
-      {/* Mobile bottom sheet for an approval card (`docs/design.md` §4) */}
+      {/* Approval card: bottom sheet on mobile, centered dialog on desktop (`docs/design.md` §4) */}
       <Dialog.Root
         open={approvalSheet.open}
         onOpenChange={(nextOpen) => {
@@ -231,9 +235,12 @@ export default function DockSheets({ approvalSheet, overflowSheet, planSheet }: 
             data-testid="approval-bottom-sheet"
             style={SHEET_SAFE_AREA_STYLE}
             {...approvalSwipe}
-            className="dialog-sheet-panel fixed inset-x-0 bottom-0 z-50 max-h-[85dvh] w-full max-w-full overflow-y-auto overflow-x-hidden overscroll-contain rounded-t-2xl border-t border-[var(--border-subtle)] bg-[var(--surface-canvas)] p-4 shadow-xl"
+            className="dialog-sheet-panel dialog-sheet-panel--centered fixed inset-x-0 bottom-0 z-50 max-h-[85dvh] w-full max-w-full overflow-y-auto overflow-x-hidden overscroll-contain rounded-t-2xl border-t border-[var(--border-subtle)] bg-[var(--surface-canvas)] p-4 shadow-xl md:left-1/2 md:top-1/2 md:bottom-auto md:w-[min(42rem,calc(100vw-2rem))] md:rounded-2xl md:border"
           >
-            <div className="mb-3 flex touch-none select-none justify-center" aria-hidden="true">
+            <div
+              className="mb-3 flex touch-none select-none justify-center md:hidden"
+              aria-hidden="true"
+            >
               <span className="h-1 w-9 rounded-full bg-[var(--border-strong)]" />
             </div>
             <Dialog.Title className="sr-only">{approvalSheet.title}</Dialog.Title>

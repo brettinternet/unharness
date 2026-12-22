@@ -568,14 +568,11 @@ export const Dock = memo(function Dock({
     ],
   );
 
-  // `↑` / `↓` moves through Needs You items when the dock has focus; `Esc` closes expanded card.
+  // `↑` / `↓` moves through Needs You items when the dock has focus; `Esc` collapses the plan.
   const handleDockKeyDown = useCallback(
     (event: KeyboardEvent<HTMLElement>) => {
       if (event.key === "Escape") {
-        if (expandedApprovalId !== null) {
-          event.preventDefault();
-          setExpandedApprovalId(null);
-        } else if (planExpanded) {
+        if (planExpanded) {
           event.preventDefault();
           setPlanExpanded(false);
         }
@@ -600,7 +597,7 @@ export const Dock = memo(function Dock({
       const nextIdx = (currentIdx + delta + navItems.length) % navItems.length;
       navItems[nextIdx]?.focus();
     },
-    [expandedApprovalId, planExpanded],
+    [planExpanded],
   );
 
   const hasDockContent =
@@ -617,24 +614,22 @@ export const Dock = memo(function Dock({
     : needsYouEntries;
   const hiddenNeedsYouCount = needsYouEntries.length - visibleNeedsYou.length;
 
-  const mobileSheetApprovalEntry =
-    isMobile && expandedApprovalId
-      ? (needsYouEntries.find(
-          (entry): entry is Extract<NeedsYouEntry, { kind: "approval" }> =>
-            entry.kind === "approval" && entry.approval.approval_id === expandedApprovalId,
-        ) ?? null)
-      : null;
-  const mobileSheetApproval = mobileSheetApprovalEntry?.approval ?? null;
+  const sheetApprovalEntry = expandedApprovalId
+    ? (needsYouEntries.find(
+        (entry): entry is Extract<NeedsYouEntry, { kind: "approval" }> =>
+          entry.kind === "approval" && entry.approval.approval_id === expandedApprovalId,
+      ) ?? null)
+    : null;
+  const sheetApproval = sheetApprovalEntry?.approval ?? null;
   const mobileSheetPlan = isMobile && planExpanded && activePlan && planSummary ? activePlan : null;
-  const anyDockSheetOpen =
-    mobileSheetApproval !== null || overflowSheetOpen || mobileSheetPlan !== null;
+  const anyDockSheetOpen = sheetApproval !== null || overflowSheetOpen || mobileSheetPlan !== null;
   const dockSheetsPresence = useAnimatedPresence(anyDockSheetOpen, STATE_DURATION_MS + 50);
 
-  const lastMobileApprovalEntryRef = useRef(mobileSheetApprovalEntry);
-  if (mobileSheetApprovalEntry !== null) {
-    lastMobileApprovalEntryRef.current = mobileSheetApprovalEntry;
+  const lastSheetApprovalEntryRef = useRef(sheetApprovalEntry);
+  if (sheetApprovalEntry !== null) {
+    lastSheetApprovalEntryRef.current = sheetApprovalEntry;
   } else if (!dockSheetsPresence.mounted) {
-    lastMobileApprovalEntryRef.current = null;
+    lastSheetApprovalEntryRef.current = null;
   }
 
   const lastMobilePlanRef = useRef<{
@@ -652,8 +647,7 @@ export const Dock = memo(function Dock({
   }
 
   const renderedApprovalEntry =
-    mobileSheetApprovalEntry ??
-    (dockSheetsPresence.mounted ? lastMobileApprovalEntryRef.current : null);
+    sheetApprovalEntry ?? (dockSheetsPresence.mounted ? lastSheetApprovalEntryRef.current : null);
   const renderedApproval = renderedApprovalEntry?.approval ?? null;
   const renderedPlanState =
     mobileSheetPlan !== null && planSummary !== null
@@ -712,8 +706,6 @@ export const Dock = memo(function Dock({
 
     const { approval, sessionTitle } = entry;
     const countdown = formatExpiryCountdown(approval.expires_at, nowMs);
-    const isExpandedDesktop = !isMobile && expandedApprovalId === approval.approval_id;
-    const isExpandedInline = insideSheet || isExpandedDesktop;
     const verificationKey = getApprovalVerificationKey(owner.backendId, approval);
     const hashMismatch = verificationKey === null || verifiedHashes[verificationKey] === false;
 
@@ -730,12 +722,11 @@ export const Dock = memo(function Dock({
           data-testid="dock-approval-row"
           data-dock-nav-item="true"
           data-approval-id={approval.approval_id}
-          aria-expanded={isExpandedInline}
+          aria-haspopup={insideSheet ? undefined : "dialog"}
+          aria-expanded={insideSheet || expandedApprovalId === approval.approval_id}
           onClick={() => {
             if (insideSheet) return;
-            setExpandedApprovalId((prev) =>
-              prev === approval.approval_id ? null : approval.approval_id,
-            );
+            setExpandedApprovalId(approval.approval_id);
           }}
           className="touch-target state-transition flex w-full flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--attention-border)] bg-[var(--attention-subtle)] px-3 py-1.5 text-left text-sm text-[var(--attention-fg)] hover:opacity-95"
         >
@@ -784,7 +775,7 @@ export const Dock = memo(function Dock({
           </span>
         </button>
 
-        {isExpandedInline ? (
+        {insideSheet ? (
           <Suspense fallback={null}>
             <ApprovalCard
               backendId={owner.backendId}
@@ -797,7 +788,6 @@ export const Dock = memo(function Dock({
               onHashStatusChange={handleHashStatusChange}
               onHighRiskReviewed={handleHighRiskReviewed}
               onUnauthorized={onUnauthorized}
-              onClose={insideSheet ? undefined : () => setExpandedApprovalId(null)}
             />
           </Suspense>
         ) : null}
@@ -1074,7 +1064,7 @@ export const Dock = memo(function Dock({
         <Suspense fallback={null}>
           <DockSheets
             approvalSheet={{
-              open: mobileSheetApproval !== null,
+              open: sheetApproval !== null,
               title: renderedApproval?.title ?? "Approval",
               onClose: () => setExpandedApprovalId(null),
               content:

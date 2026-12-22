@@ -170,7 +170,7 @@ describe("E2E: Plan approvals (propose_plan) and untrusted provenance banners", 
           ).toBe(true);
 
           // Close mismatch card before opening malformed plan card.
-          await mismatchCard.locator('button[aria-label="Close approval card"]').click();
+          await mismatchCard.locator('button[aria-label="Minimize approval"]').click();
           await mismatchCard.waitFor({ state: "detached", timeout: 5000 });
 
           // Inject a malformed propose_plan (valid hash, empty steps) -> must lock out approval.
@@ -213,7 +213,7 @@ describe("E2E: Plan approvals (propose_plan) and untrusted provenance banners", 
           ).toBe(true);
 
           // Close malformed plan card before checking long-key wrapping and Approve all exclusion.
-          await malformedCard.locator('button[aria-label="Close approval card"]').click();
+          await malformedCard.locator('button[aria-label="Minimize approval"]').click();
           await malformedCard.waitFor({ state: "detached", timeout: 5000 });
 
           // Inject a valid plan with a 500-char key + array value, plus two normal approvals.

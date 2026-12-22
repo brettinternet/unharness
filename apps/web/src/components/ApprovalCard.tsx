@@ -30,7 +30,7 @@ import {
   requiresHighRiskConfirmation,
   resolveApprovals,
 } from "../lib/approvals";
-import { ChevronDownIcon, ChevronRightIcon, CloseIcon } from "./Icons";
+import { ChevronDownIcon, ChevronRightIcon, CloseIcon, MinimizeIcon } from "./Icons";
 
 export type HashVerificationState = "verifying" | "verified" | "mismatch";
 
@@ -481,11 +481,12 @@ export const ApprovalCard = memo(function ApprovalCard({
           {onClose ? (
             <button
               type="button"
-              aria-label="Close approval card"
+              aria-label="Minimize approval"
               onClick={onClose}
               className="touch-target state-transition flex items-center justify-center rounded-xl px-2 text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)]"
             >
-              <CloseIcon />
+              <CloseIcon className="md:hidden" />
+              <MinimizeIcon className="hidden md:block" />
             </button>
           ) : null}
         </div>

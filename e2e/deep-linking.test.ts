@@ -182,7 +182,7 @@ describe("E2E: path-based deep linking (/s/<id>, /s/<id>/<target>, /s/<id>/artif
 
         await page
           .locator(
-            `[data-region="dock"] [data-testid="approval-card"][data-approval-id="${targetApproval.approval_id}"]`,
+            `[data-testid="approval-card"][data-approval-surface="dock"][data-approval-id="${targetApproval.approval_id}"]`,
           )
           .waitFor({ state: "visible", timeout: 10000 });
 

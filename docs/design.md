@@ -282,10 +282,12 @@ It holds, in this order:
 
 1. **Needs You:** Pending approvals and open questions from every session of the backend. An
    approval is one line (title, risk, time left) that opens its card (§6): a bottom sheet on a
-   phone, in place on desktop. A question shows its options as quick-reply buttons in place; when it
-   allows free text, a dismissible "Answering: …" bar binds the composer to it, and dismissing the
-   bar sends an unrelated message without closing the question. Items from another session show
-   that session's title and resolve without switching threads.
+   phone, a centered dialog on desktop. Closing the card minimizes it back to its line without
+   resolving it, and a new approval never opens its card on its own. A question shows its options as
+   quick-reply buttons in place; when it allows free text, a dismissible "Answering: …" bar binds
+   the composer to it, and dismissing the bar sends an unrelated message without closing the
+   question. Items from another session show that session's title and resolve without switching
+   threads.
 2. **Background work:** The active session's current agent plan and any subagents or deep workers
    still running after their turn ended (each with its own stop control). The plan is one collapsed
    line (`Plan · 3 of 7`, with the current step when there is room) that expands to a labeled list

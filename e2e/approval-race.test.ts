@@ -51,7 +51,7 @@ describe("E2E: Needs You dock, content-bound approvals, and question quick repli
             .click();
 
           const grantCardA = deviceA.locator(
-            '[data-region="dock"] [data-testid="approval-card"][data-approval-id="appr_grant_01"]',
+            '[data-testid="approval-card"][data-approval-surface="dock"][data-approval-id="appr_grant_01"]',
           );
           await grantCardA.waitFor({ state: "visible", timeout: 5000 });
 
@@ -60,7 +60,7 @@ describe("E2E: Needs You dock, content-bound approvals, and question quick repli
             () =>
               document
                 .querySelector(
-                  '[data-region="dock"] [data-testid="approval-card"][data-approval-id="appr_grant_01"]',
+                  '[data-testid="approval-card"][data-approval-surface="dock"][data-approval-id="appr_grant_01"]',
                 )
                 ?.getAttribute("data-hash-status") === "verified",
             { timeout: 5000 },
@@ -135,12 +135,12 @@ describe("E2E: Needs You dock, content-bound approvals, and question quick repli
             )
             .click();
           const directAllowBtnB = deviceB.locator(
-            '[data-region="dock"] [data-testid="approval-card"][data-approval-id="appr_direct_01"] [data-option-id="allow"]',
+            '[data-testid="approval-card"][data-approval-surface="dock"][data-approval-id="appr_direct_01"] [data-option-id="allow"]',
           );
           await deviceB.waitForFunction(
             () =>
               !document.querySelector<HTMLButtonElement>(
-                '[data-region="dock"] [data-testid="approval-card"][data-approval-id="appr_direct_01"] [data-option-id="allow"]',
+                '[data-testid="approval-card"][data-approval-surface="dock"][data-approval-id="appr_direct_01"] [data-option-id="allow"]',
               )?.disabled,
             { timeout: 5000 },
           );
@@ -192,13 +192,13 @@ describe("E2E: Needs You dock, content-bound approvals, and question quick repli
             )
             .click();
           const longCard = deviceA.locator(
-            '[data-region="dock"] [data-testid="approval-card"][data-approval-id="appr_high_long_01"]',
+            '[data-testid="approval-card"][data-approval-surface="dock"][data-approval-id="appr_high_long_01"]',
           );
           await deviceA.waitForFunction(
             () =>
               document
                 .querySelector(
-                  '[data-region="dock"] [data-testid="approval-card"][data-approval-id="appr_high_long_01"]',
+                  '[data-testid="approval-card"][data-approval-surface="dock"][data-approval-id="appr_high_long_01"]',
                 )
                 ?.getAttribute("data-hash-status") === "verified",
             { timeout: 5000 },
@@ -247,13 +247,13 @@ describe("E2E: Needs You dock, content-bound approvals, and question quick repli
           await tamperedRow.click();
 
           const tamperedCard = deviceA.locator(
-            '[data-region="dock"] [data-testid="approval-card"][data-approval-id="appr_tampered_01"]',
+            '[data-testid="approval-card"][data-approval-surface="dock"][data-approval-id="appr_tampered_01"]',
           );
           await deviceA.waitForFunction(
             () =>
               document
                 .querySelector(
-                  '[data-region="dock"] [data-testid="approval-card"][data-approval-id="appr_tampered_01"]',
+                  '[data-testid="approval-card"][data-approval-surface="dock"][data-approval-id="appr_tampered_01"]',
                 )
                 ?.getAttribute("data-hash-status") === "mismatch",
             { timeout: 5000 },
@@ -364,7 +364,7 @@ describe("E2E: Needs You dock, content-bound approvals, and question quick repli
             .click();
           await deviceA
             .locator(
-              '[data-region="dock"] [data-testid="approval-card"][data-approval-id="appr_resume_01"] [data-option-id="deny"]',
+              '[data-testid="approval-card"][data-approval-surface="dock"][data-approval-id="appr_resume_01"] [data-option-id="deny"]',
             )
             .click();
 
@@ -528,13 +528,13 @@ describe("E2E: Needs You dock, content-bound approvals, and question quick repli
         await reducedRow.click();
 
         const reducedCard = page.locator(
-          '[data-region="dock"] [data-testid="approval-card"][data-approval-id="appr_a11y_reduced_01"]',
+          '[data-testid="approval-card"][data-approval-surface="dock"][data-approval-id="appr_a11y_reduced_01"]',
         );
         await page.waitForFunction(
           () =>
             document
               .querySelector(
-                '[data-region="dock"] [data-testid="approval-card"][data-approval-id="appr_a11y_reduced_01"]',
+                '[data-testid="approval-card"][data-approval-surface="dock"][data-approval-id="appr_a11y_reduced_01"]',
               )
               ?.getAttribute("data-hash-status") === "verified",
           { timeout: 5000 },
@@ -600,13 +600,13 @@ describe("E2E: Needs You dock, content-bound approvals, and question quick repli
         await kbdRow.click();
 
         const kbdCard = page.locator(
-          '[data-region="dock"] [data-testid="approval-card"][data-approval-id="appr_a11y_kbd_01"]',
+          '[data-testid="approval-card"][data-approval-surface="dock"][data-approval-id="appr_a11y_kbd_01"]',
         );
         await page.waitForFunction(
           () =>
             document
               .querySelector(
-                '[data-region="dock"] [data-testid="approval-card"][data-approval-id="appr_a11y_kbd_01"]',
+                '[data-testid="approval-card"][data-approval-surface="dock"][data-approval-id="appr_a11y_kbd_01"]',
               )
               ?.getAttribute("data-hash-status") === "verified",
           { timeout: 5000 },
