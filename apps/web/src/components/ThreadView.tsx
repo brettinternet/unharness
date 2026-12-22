@@ -114,6 +114,7 @@ export interface ThreadViewProps {
   onQuote?: (text: string) => void;
   onDeleteMessage?: (messageId: string) => Promise<void> | void;
   onFeedbackMessage?: (messageId: string, body: MessageFeedbackRequest) => Promise<void> | void;
+  onResolveMessage?: (messageId: string, body: { state: "done" | null }) => Promise<void> | void;
   onInspectRun?: (run: RunTelemetry) => void;
   onRetryWait?: (runId?: string) => Promise<void> | void;
   onStopWait?: (runId?: string) => Promise<void> | void;
@@ -147,6 +148,7 @@ const SettledRowList = memo(function SettledRowList({
   onQuote,
   onDeleteMessage,
   onFeedbackMessage,
+  onResolveMessage,
   showRunTelemetry,
   onInspectRun,
   onBindQuestionToComposer,
@@ -171,6 +173,7 @@ const SettledRowList = memo(function SettledRowList({
   onQuote?: (text: string) => void;
   onDeleteMessage?: (messageId: string) => Promise<void> | void;
   onFeedbackMessage?: (messageId: string, body: MessageFeedbackRequest) => Promise<void> | void;
+  onResolveMessage?: (messageId: string, body: { state: "done" | null }) => Promise<void> | void;
   showRunTelemetry?: boolean;
   onInspectRun?: (run: RunTelemetry) => void;
   onBindQuestionToComposer?: (question: QuestionRequest) => void;
@@ -342,6 +345,7 @@ const SettledRowList = memo(function SettledRowList({
                 onQuote={onQuote}
                 onDeleteMessage={onDeleteMessage}
                 onFeedbackMessage={onFeedbackMessage}
+                onResolveMessage={onResolveMessage}
                 showRunTelemetry={showRunTelemetry}
                 onInspectRun={onInspectRun}
               />
@@ -378,6 +382,7 @@ export const ThreadView = memo(function ThreadView({
   onQuote,
   onDeleteMessage,
   onFeedbackMessage,
+  onResolveMessage,
   onInspectRun,
   onRetryWait,
   onStopWait,
@@ -752,6 +757,7 @@ export const ThreadView = memo(function ThreadView({
         onQuote={onQuote}
         onDeleteMessage={onDeleteMessage}
         onFeedbackMessage={onFeedbackMessage}
+        onResolveMessage={onResolveMessage}
         showRunTelemetry={showRunTelemetry}
         onInspectRun={onInspectRun}
         onBindQuestionToComposer={onBindQuestionToComposer}

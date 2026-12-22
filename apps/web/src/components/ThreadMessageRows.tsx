@@ -106,6 +106,8 @@ function MessageArtifacts({
   onOpenArtifact,
   onReviseDraft,
   cardActions,
+  resolution,
+  onResolve,
   align,
 }: {
   refs: ArtifactRef[];
@@ -114,6 +116,8 @@ function MessageArtifacts({
   onOpenArtifact?: OpenArtifactFn;
   onReviseDraft?: (artifact: ArtifactRef) => void;
   cardActions?: CardActionHandlers;
+  resolution?: MessageRow["resolution"];
+  onResolve?: (state: "done" | null) => Promise<void> | void;
   align?: "end";
 }) {
   if (refs.length === 0) return null;
@@ -137,6 +141,8 @@ function MessageArtifacts({
               artifact={ref}
               onOpen={open}
               cardActions={cardActions}
+              resolution={resolution}
+              onResolve={onResolve}
             />
           </Suspense>
         ))}
@@ -745,6 +751,7 @@ export const MessageRowView = memo(function MessageRowView({
   onQuote,
   onDeleteMessage,
   onFeedbackMessage,
+  onResolveMessage,
   showRunTelemetry = true,
   onInspectRun,
 }: {
@@ -759,6 +766,7 @@ export const MessageRowView = memo(function MessageRowView({
   onQuote?: (text: string) => void;
   onDeleteMessage?: (messageId: string) => Promise<void> | void;
   onFeedbackMessage?: (messageId: string, body: MessageFeedbackRequest) => Promise<void> | void;
+  onResolveMessage?: (messageId: string, body: { state: "done" | null }) => Promise<void> | void;
   showRunTelemetry?: boolean;
   onInspectRun?: (run: RunTelemetry) => void;
 }) {
@@ -803,6 +811,10 @@ export const MessageRowView = memo(function MessageRowView({
 
   const canRate =
     onFeedbackMessage !== undefined &&
+    !row.live &&
+    (row.origin === "proactive" || row.origin === "schedule");
+  const canResolve =
+    onResolveMessage !== undefined &&
     !row.live &&
     (row.origin === "proactive" || row.origin === "schedule");
   const seqEnd = Number.isFinite(row.endSeq) ? row.endSeq : undefined;
@@ -864,6 +876,8 @@ export const MessageRowView = memo(function MessageRowView({
         onOpenArtifact={onOpenArtifact}
         onReviseDraft={onReviseDraft}
         cardActions={cardActions}
+        resolution={row.resolution}
+        onResolve={canResolve ? (state) => onResolveMessage?.(row.messageId, { state }) : undefined}
       />
       {!row.live && (row.text.length > 0 || row.artifactRefs.length > 0 || row.runTelemetry) ? (
         <MessageActions

@@ -128,11 +128,15 @@ export const CardCodeBlockSchema = z.strictObject({
 });
 export type CardCodeBlock = z.infer<typeof CardCodeBlockSchema>;
 
+export const CardActionPlacementSchema = z.enum(["primary", "overflow"]);
+export type CardActionPlacement = z.infer<typeof CardActionPlacementSchema>;
+
 export const CardSendMessageActionSchema = z.strictObject({
   action: z.literal("send_message"),
   label: NonEmptyStringSchema,
   text: NonEmptyStringSchema,
   confirm: z.optional(z.boolean()),
+  placement: z.optional(CardActionPlacementSchema),
 });
 export type CardSendMessageAction = z.infer<typeof CardSendMessageActionSchema>;
 
@@ -140,6 +144,7 @@ export const CardOpenArtifactActionSchema = z.strictObject({
   action: z.literal("open_artifact"),
   label: NonEmptyStringSchema,
   artifact_id: NonEmptyStringSchema,
+  placement: z.optional(CardActionPlacementSchema),
 });
 export type CardOpenArtifactAction = z.infer<typeof CardOpenArtifactActionSchema>;
 
@@ -147,6 +152,7 @@ export const CardOpenUrlActionSchema = z.strictObject({
   action: z.literal("open_url"),
   label: NonEmptyStringSchema,
   url: CardHttpUrlSchema,
+  placement: z.optional(CardActionPlacementSchema),
 });
 export type CardOpenUrlAction = z.infer<typeof CardOpenUrlActionSchema>;
 

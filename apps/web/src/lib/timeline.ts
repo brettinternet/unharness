@@ -88,6 +88,7 @@ export interface MessageRow {
   artifactRefs: ArtifactRef[];
   live?: boolean;
   feedback?: { rating: "up" | "down"; note?: string; updatedAt?: string };
+  resolution?: { state: "done"; updatedAt?: string };
   runTelemetry?: RunTelemetry;
 }
 
@@ -754,6 +755,26 @@ function applyTimelineEvent(
                 feedback: {
                   rating: env.data.rating,
                   ...(env.data.note ? { note: env.data.note } : {}),
+                  updatedAt: env.data.ts,
+                },
+              };
+      }
+      extendLastRowSeq(state, env.data.seq);
+      break;
+    }
+
+    case "message.resolution": {
+      const existingIdx = state.messageRowIndexById.get(env.data.message_id);
+      const prev = existingIdx === undefined ? undefined : state.rows[existingIdx];
+      if (existingIdx !== undefined && prev?.kind === "message") {
+        const { resolution: _previous, ...rest } = prev;
+        state.rows[existingIdx] =
+          env.data.state === null
+            ? rest
+            : {
+                ...rest,
+                resolution: {
+                  state: env.data.state,
                   updatedAt: env.data.ts,
                 },
               };

@@ -1623,6 +1623,25 @@
                       ],
                       "properties": {
                         "event": {
+                          "const": "message.resolution"
+                        },
+                        "data": {
+                          "$ref": "#/components/schemas/MessageResolutionEvent"
+                        },
+                        "id": {
+                          "type": "string",
+                          "pattern": "^[^:\\s]+:[0-9]+$"
+                        }
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "required": [
+                        "event",
+                        "data"
+                      ],
+                      "properties": {
+                        "event": {
                           "const": "message.updated"
                         },
                         "data": {
@@ -2464,6 +2483,116 @@
           },
           "501": {
             "description": "message_feedback capability unsupported",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/sessions/{id}/messages/{message_id}/resolution": {
+      "put": {
+        "operationId": "setMessageResolution",
+        "summary": "Mark a settled assistant message done (or clear its resolution state)",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Opaque session identifier",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "message_id",
+            "in": "path",
+            "required": true,
+            "description": "Opaque identifier of the assistant message being resolved",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MessageResolutionRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Resolution state recorded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageResolutionResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid resolution payload",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden (missing required scope)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Session or message not found, or message deleted",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Target is not an assistant message",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "message_resolution capability unsupported",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -4079,6 +4208,9 @@
           "message_feedback": {
             "type": "boolean"
           },
+          "message_resolution": {
+            "type": "boolean"
+          },
           "device_admin": {
             "type": "boolean"
           },
@@ -4509,6 +4641,9 @@
             "type": "boolean"
           },
           "message_feedback": {
+            "type": "boolean"
+          },
+          "message_resolution": {
             "type": "boolean"
           },
           "search": {
@@ -5558,6 +5693,9 @@
               "message_feedback": {
                 "type": "boolean"
               },
+              "message_resolution": {
+                "type": "boolean"
+              },
               "device_admin": {
                 "type": "boolean"
               },
@@ -6419,6 +6557,9 @@
               "message_feedback": {
                 "type": "boolean"
               },
+              "message_resolution": {
+                "type": "boolean"
+              },
               "search": {
                 "type": "boolean"
               },
@@ -6789,6 +6930,9 @@
                       "type": "boolean"
                     },
                     "message_feedback": {
+                      "type": "boolean"
+                    },
+                    "message_resolution": {
                       "type": "boolean"
                     },
                     "search": {
@@ -7332,6 +7476,9 @@
                   "message_feedback": {
                     "type": "boolean"
                   },
+                  "message_resolution": {
+                    "type": "boolean"
+                  },
                   "search": {
                     "type": "boolean"
                   },
@@ -7729,6 +7876,9 @@
                   "message_feedback": {
                     "type": "boolean"
                   },
+                  "message_resolution": {
+                    "type": "boolean"
+                  },
                   "search": {
                     "type": "boolean"
                   },
@@ -8103,6 +8253,9 @@
                     "type": "boolean"
                   },
                   "message_feedback": {
+                    "type": "boolean"
+                  },
+                  "message_resolution": {
                     "type": "boolean"
                   },
                   "search": {
@@ -8895,6 +9048,63 @@
                             "ts",
                             "message_id",
                             "rating"
+                          ],
+                          "additionalProperties": {}
+                        }
+                      },
+                      "required": [
+                        "event",
+                        "data"
+                      ],
+                      "additionalProperties": {}
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "event": {
+                          "type": "string",
+                          "const": "message.resolution"
+                        },
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "seq": {
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 9007199254740991
+                            },
+                            "ts": {
+                              "type": "string",
+                              "format": "date-time",
+                              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                            },
+                            "message_id": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "state": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "enum": [
+                                    "done"
+                                  ]
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "updated_by": {
+                              "type": "string",
+                              "minLength": 1
+                            }
+                          },
+                          "required": [
+                            "seq",
+                            "ts",
+                            "message_id",
+                            "state"
                           ],
                           "additionalProperties": {}
                         }
@@ -10341,6 +10551,61 @@
         ],
         "additionalProperties": {}
       },
+      "MessageResolutionRequest": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "done"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "additionalProperties": {}
+      },
+      "MessageResolutionResponse": {
+        "type": "object",
+        "properties": {
+          "message_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "state": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "done"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+          }
+        },
+        "required": [
+          "message_id",
+          "state",
+          "updated_at"
+        ],
+        "additionalProperties": {}
+      },
       "StopRequest": {
         "type": "object",
         "properties": {
@@ -11206,6 +11471,13 @@
                               },
                               "confirm": {
                                 "type": "boolean"
+                              },
+                              "placement": {
+                                "type": "string",
+                                "enum": [
+                                  "primary",
+                                  "overflow"
+                                ]
                               }
                             },
                             "required": [
@@ -11229,6 +11501,13 @@
                               "artifact_id": {
                                 "type": "string",
                                 "minLength": 1
+                              },
+                              "placement": {
+                                "type": "string",
+                                "enum": [
+                                  "primary",
+                                  "overflow"
+                                ]
                               }
                             },
                             "required": [
@@ -11252,6 +11531,13 @@
                               "url": {
                                 "type": "string",
                                 "minLength": 1
+                              },
+                              "placement": {
+                                "type": "string",
+                                "enum": [
+                                  "primary",
+                                  "overflow"
+                                ]
                               }
                             },
                             "required": [
@@ -11595,6 +11881,13 @@
                                         },
                                         "confirm": {
                                           "type": "boolean"
+                                        },
+                                        "placement": {
+                                          "type": "string",
+                                          "enum": [
+                                            "primary",
+                                            "overflow"
+                                          ]
                                         }
                                       },
                                       "required": [
@@ -11618,6 +11911,13 @@
                                         "artifact_id": {
                                           "type": "string",
                                           "minLength": 1
+                                        },
+                                        "placement": {
+                                          "type": "string",
+                                          "enum": [
+                                            "primary",
+                                            "overflow"
+                                          ]
                                         }
                                       },
                                       "required": [
@@ -11641,6 +11941,13 @@
                                         "url": {
                                           "type": "string",
                                           "minLength": 1
+                                        },
+                                        "placement": {
+                                          "type": "string",
+                                          "enum": [
+                                            "primary",
+                                            "overflow"
+                                          ]
                                         }
                                       },
                                       "required": [
@@ -11984,6 +12291,13 @@
                                                   },
                                                   "confirm": {
                                                     "type": "boolean"
+                                                  },
+                                                  "placement": {
+                                                    "type": "string",
+                                                    "enum": [
+                                                      "primary",
+                                                      "overflow"
+                                                    ]
                                                   }
                                                 },
                                                 "required": [
@@ -12007,6 +12321,13 @@
                                                   "artifact_id": {
                                                     "type": "string",
                                                     "minLength": 1
+                                                  },
+                                                  "placement": {
+                                                    "type": "string",
+                                                    "enum": [
+                                                      "primary",
+                                                      "overflow"
+                                                    ]
                                                   }
                                                 },
                                                 "required": [
@@ -12030,6 +12351,13 @@
                                                   "url": {
                                                     "type": "string",
                                                     "minLength": 1
+                                                  },
+                                                  "placement": {
+                                                    "type": "string",
+                                                    "enum": [
+                                                      "primary",
+                                                      "overflow"
+                                                    ]
                                                   }
                                                 },
                                                 "required": [
@@ -12373,6 +12701,13 @@
                                                             },
                                                             "confirm": {
                                                               "type": "boolean"
+                                                            },
+                                                            "placement": {
+                                                              "type": "string",
+                                                              "enum": [
+                                                                "primary",
+                                                                "overflow"
+                                                              ]
                                                             }
                                                           },
                                                           "required": [
@@ -12396,6 +12731,13 @@
                                                             "artifact_id": {
                                                               "type": "string",
                                                               "minLength": 1
+                                                            },
+                                                            "placement": {
+                                                              "type": "string",
+                                                              "enum": [
+                                                                "primary",
+                                                                "overflow"
+                                                              ]
                                                             }
                                                           },
                                                           "required": [
@@ -12419,6 +12761,13 @@
                                                             "url": {
                                                               "type": "string",
                                                               "minLength": 1
+                                                            },
+                                                            "placement": {
+                                                              "type": "string",
+                                                              "enum": [
+                                                                "primary",
+                                                                "overflow"
+                                                              ]
                                                             }
                                                           },
                                                           "required": [
@@ -13712,6 +14061,63 @@
                       "ts",
                       "message_id",
                       "rating"
+                    ],
+                    "additionalProperties": {}
+                  }
+                },
+                "required": [
+                  "event",
+                  "data"
+                ],
+                "additionalProperties": {}
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "event": {
+                    "type": "string",
+                    "const": "message.resolution"
+                  },
+                  "data": {
+                    "type": "object",
+                    "properties": {
+                      "seq": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 9007199254740991
+                      },
+                      "ts": {
+                        "type": "string",
+                        "format": "date-time",
+                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                      },
+                      "message_id": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "state": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "enum": [
+                              "done"
+                            ]
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "updated_by": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "seq",
+                      "ts",
+                      "message_id",
+                      "state"
                     ],
                     "additionalProperties": {}
                   }
@@ -15473,6 +15879,49 @@
         ],
         "additionalProperties": {}
       },
+      "MessageResolutionEvent": {
+        "type": "object",
+        "properties": {
+          "seq": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "ts": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+          },
+          "message_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "state": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "done"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "updated_by": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "seq",
+          "ts",
+          "message_id",
+          "state"
+        ],
+        "additionalProperties": {}
+      },
       "MessageUpdatedEvent": {
         "type": "object",
         "properties": {
@@ -16199,6 +16648,9 @@
                   "message_feedback": {
                     "type": "boolean"
                   },
+                  "message_resolution": {
+                    "type": "boolean"
+                  },
                   "search": {
                     "type": "boolean"
                   },
@@ -16746,6 +17198,63 @@
                             "ts",
                             "message_id",
                             "rating"
+                          ],
+                          "additionalProperties": {}
+                        }
+                      },
+                      "required": [
+                        "event",
+                        "data"
+                      ],
+                      "additionalProperties": {}
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "event": {
+                          "type": "string",
+                          "const": "message.resolution"
+                        },
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "seq": {
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 9007199254740991
+                            },
+                            "ts": {
+                              "type": "string",
+                              "format": "date-time",
+                              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                            },
+                            "message_id": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "state": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "enum": [
+                                    "done"
+                                  ]
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "updated_by": {
+                              "type": "string",
+                              "minLength": 1
+                            }
+                          },
+                          "required": [
+                            "seq",
+                            "ts",
+                            "message_id",
+                            "state"
                           ],
                           "additionalProperties": {}
                         }
@@ -18326,6 +18835,9 @@
               "message_feedback": {
                 "type": "boolean"
               },
+              "message_resolution": {
+                "type": "boolean"
+              },
               "search": {
                 "type": "boolean"
               },
@@ -18696,6 +19208,9 @@
                       "type": "boolean"
                     },
                     "message_feedback": {
+                      "type": "boolean"
+                    },
+                    "message_resolution": {
                       "type": "boolean"
                     },
                     "search": {

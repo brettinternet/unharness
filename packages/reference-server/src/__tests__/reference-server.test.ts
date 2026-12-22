@@ -1579,6 +1579,143 @@ describe("DELETE /sessions/:id/messages/:message_id (UNH-55)", () => {
     );
   });
 
+  test("enforces message_resolution capability, scopes, validation, assistant-only target, deleted 404, live sync, snapshot/history, and SQLite restart persistence", async () => {
+    const dbPath = makeTempDbPath("message-resolution.sqlite");
+    const handle = trackServer(
+      await startReferenceServer({ port: 0, dbPath, stepDelayMs: 5, webDistDir: false }),
+    );
+
+    const fullUser = await pairBearer(handle, "Phone", ["read", "send", "approve"]);
+    const secondDevice = await pairBearer(handle, "Laptop", ["read", "send"]);
+    const sendOnly = await pairBearer(handle, "Shortcut", ["send"]);
+    const readOnly = await pairBearer(handle, "Monitor", ["read"]);
+
+    const infoRes = await fetch(`${handle.url}${USP_BASE_PATH}/info`, {
+      headers: { Authorization: `Bearer ${fullUser.token}` },
+    });
+    expect(((await infoRes.json()) as InfoResponse).capabilities.message_resolution).toBe(true);
+
+    const session = handle.hub.getSession("main");
+    if (!session) throw new Error("Expected default main session");
+    handle.simulator.appendDurable(session, "message.created", {
+      message_id: "msg_res_asst",
+      role: "assistant",
+      origin: "proactive",
+      parts: [{ type: "text", text: "Alert card" }],
+    });
+    handle.simulator.appendDurable(session, "message.created", {
+      message_id: "msg_res_user",
+      role: "user",
+      origin: "user",
+      parts: [{ type: "text", text: "hello" }],
+    });
+    handle.simulator.appendDurable(session, "message.created", {
+      message_id: "msg_res_gone",
+      role: "assistant",
+      origin: "proactive",
+      parts: [{ type: "text", text: "removed" }],
+    });
+    handle.simulator.appendDurable(session, "message.deleted", { message_id: "msg_res_gone" });
+    const baselineSeq = session.getLastSeq();
+    const epoch = session.getEpoch();
+
+    const put = (baseUrl: string, token: string | null, id: string, body: unknown, sid = "main") =>
+      fetch(`${baseUrl}${USP_BASE_PATH}/sessions/${sid}/messages/${id}/resolution`, {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+          ...(token === null ? {} : { Authorization: `Bearer ${token}` }),
+        },
+        body: typeof body === "string" ? body : JSON.stringify(body),
+      });
+
+    expect((await put(handle.url, null, "msg_res_asst", { state: "done" })).status).toBe(401);
+    for (const token of [sendOnly.token, readOnly.token]) {
+      const res = await put(handle.url, token, "msg_res_asst", { state: "done" });
+      expect(res.status).toBe(403);
+      expect(((await res.json()) as { code: string }).code).toBe("forbidden");
+    }
+    for (const bad of [{ state: "archived" }, {}, "{"]) {
+      const res = await put(handle.url, fullUser.token, "msg_res_asst", bad);
+      expect(res.status).toBe(400);
+      expect(((await res.json()) as { code: string }).code).toBe("invalid_request");
+    }
+    expect((await put(handle.url, fullUser.token, "msg_res_user", { state: "done" })).status).toBe(
+      409,
+    );
+    expect((await put(handle.url, fullUser.token, "msg_res_gone", { state: "done" })).status).toBe(
+      404,
+    );
+    expect((await put(handle.url, fullUser.token, "msg_missing", { state: "done" })).status).toBe(
+      404,
+    );
+
+    const streamB = collectSseUntil(
+      `${handle.url}${USP_BASE_PATH}/sessions/main/events`,
+      {
+        Authorization: `Bearer ${secondDevice.token}`,
+        "Last-Event-ID": `${epoch}:${baselineSeq}`,
+      },
+      (fs) => fs.filter((f) => f.event === "message.resolution").length >= 2,
+    );
+
+    const doneRes = await put(handle.url, fullUser.token, "msg_res_asst", { state: "done" });
+    expect(doneRes.status).toBe(200);
+    expect(await doneRes.json()).toMatchObject({ message_id: "msg_res_asst", state: "done" });
+
+    const reopenRes = await put(handle.url, fullUser.token, "msg_res_asst", { state: null });
+    expect(reopenRes.status).toBe(200);
+    expect(await reopenRes.json()).toMatchObject({ message_id: "msg_res_asst", state: null });
+
+    const framesB = (await streamB).filter((f) => f.event === "message.resolution");
+    expect(framesB).toHaveLength(2);
+    expect(JSON.parse(framesB[0]?.data ?? "{}")).toMatchObject({
+      message_id: "msg_res_asst",
+      state: "done",
+    });
+    expect(JSON.parse(framesB[1]?.data ?? "{}")).toMatchObject({
+      message_id: "msg_res_asst",
+      state: null,
+    });
+
+    // Mark done again and verify SQLite restart persistence + 501 when disabled.
+    expect((await put(handle.url, fullUser.token, "msg_res_asst", { state: "done" })).status).toBe(
+      200,
+    );
+    handle.stop();
+
+    const restarted = trackServer(
+      await startReferenceServer({ port: 0, dbPath, stepDelayMs: 5, webDistDir: false }),
+    );
+    const frames = await collectSseUntil(
+      `${restarted.url}${USP_BASE_PATH}/sessions/main/events`,
+      { Authorization: `Bearer ${fullUser.token}` },
+      (fs) => fs.some((f) => f.event === "replay.complete"),
+    );
+    const snap = JSON.parse(frames.find((f) => f.event === "session.snapshot")?.data ?? "{}") as {
+      events: Array<{ event: string; data: { message_id?: string; state?: string | null } }>;
+    };
+    const persisted = snap.events.filter((e) => e.event === "message.resolution");
+    expect(persisted).toHaveLength(3);
+    expect(persisted[2]?.data).toMatchObject({ message_id: "msg_res_asst", state: "done" });
+
+    const disabledHandle = trackServer(
+      await startReferenceServer({
+        port: 0,
+        dbPath: ":memory:",
+        stepDelayMs: 5,
+        webDistDir: false,
+        capabilities: { message_resolution: false },
+      }),
+    );
+    const disabledUser = await pairBearer(disabledHandle, "Phone", ["read", "send"]);
+    const disabledRes = await put(disabledHandle.url, disabledUser.token, "msg_any", {
+      state: "done",
+    });
+    expect(disabledRes.status).toBe(501);
+    expect(((await disabledRes.json()) as { code: string }).code).toBe("capability_unsupported");
+  });
+
   test("SQLite FTS5 history search indexes messages, artifact titles, and activity summaries, scopes per session, handles punctuation, excludes deleted messages, and respects search: false", async () => {
     const handle = trackServer(
       await startReferenceServer({

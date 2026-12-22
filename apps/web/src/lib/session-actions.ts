@@ -10,6 +10,9 @@ import {
   type MessageFeedbackRequest,
   type MessageFeedbackResponse,
   MessageFeedbackResponseSchema,
+  type MessageResolutionRequest,
+  type MessageResolutionResponse,
+  MessageResolutionResponseSchema,
   type RetryWaitRequest,
   type RetryWaitResponse,
   RetryWaitResponseSchema,
@@ -147,6 +150,46 @@ export async function setMessageFeedback(
   const parsed = MessageFeedbackResponseSchema.safeParse(await response.json());
   if (!parsed.success) {
     throw new UspApiError(502, "invalid_response", "Invalid feedback payload from backend");
+  }
+  return parsed.data;
+}
+
+export async function setMessageResolution(
+  origin: string,
+  sessionId: string,
+  messageId: string,
+  request: MessageResolutionRequest,
+  fetchFn: FetchLike = fetch,
+  auth?: UspAuth,
+): Promise<MessageResolutionResponse> {
+  const url = buildHomeEndpoint(
+    origin,
+    `/sessions/${encodeURIComponent(sessionId)}/messages/${encodeURIComponent(messageId)}/resolution`,
+  );
+  const { credentials, headers } = buildAuthRequestInit(resolveRequestAuth(origin, auth), {
+    "Content-Type": "application/json",
+    Accept: "application/json",
+  });
+  const response = await fetchFn(url, {
+    method: "PUT",
+    credentials,
+    headers,
+    body: JSON.stringify(request),
+  });
+
+  if (!response.ok) {
+    const problem = await readProblem(response);
+    throw new UspApiError(
+      response.status,
+      problem?.code ?? "message_resolution_failed",
+      problem?.detail ?? problem?.title ?? `Message resolution failed (HTTP ${response.status})`,
+      problem,
+    );
+  }
+
+  const parsed = MessageResolutionResponseSchema.safeParse(await response.json());
+  if (!parsed.success) {
+    throw new UspApiError(502, "invalid_response", "Invalid resolution payload from backend");
   }
   return parsed.data;
 }

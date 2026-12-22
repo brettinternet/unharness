@@ -375,7 +375,8 @@ export class SessionEventLog {
     if (
       envelope.event === "message.created" ||
       envelope.event === "message.updated" ||
-      envelope.event === "message.feedback"
+      envelope.event === "message.feedback" ||
+      envelope.event === "message.resolution"
     ) {
       return this.deletedMessageIds.has(envelope.data.message_id);
     }

@@ -31,6 +31,8 @@ export interface InlineArtifactPreviewProps {
   artifact: ArtifactRef;
   onOpen: OpenArtifactFn;
   cardActions?: CardActionHandlers;
+  resolution?: { state: "done"; updatedAt?: string };
+  onResolve?: (state: "done" | null) => Promise<void> | void;
 }
 
 const FRAME_CLASS =
@@ -275,7 +277,7 @@ const InlineTextCard = memo(function InlineTextCard({
 export const InlineArtifactPreview = memo(function InlineArtifactPreview(
   props: InlineArtifactPreviewProps,
 ) {
-  const { artifact, onOpen, cardActions } = props;
+  const { artifact, onOpen, cardActions, resolution, onResolve } = props;
 
   switch (artifact.kind) {
     case "image":
@@ -285,7 +287,13 @@ export const InlineArtifactPreview = memo(function InlineArtifactPreview(
       if (artifact.inlinePreview) {
         return (
           <Suspense fallback={<ArtifactChip artifact={artifact} onOpen={onOpen} />}>
-            <LazyInlineCardPreview artifact={artifact} onOpen={onOpen} cardActions={cardActions} />
+            <LazyInlineCardPreview
+              artifact={artifact}
+              onOpen={onOpen}
+              cardActions={cardActions}
+              resolution={resolution}
+              onResolve={onResolve}
+            />
           </Suspense>
         );
       }

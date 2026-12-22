@@ -30,6 +30,7 @@ import {
   type LiveVoiceTransport,
   type LiveVoiceVoice,
   MessageFeedbackRequestSchema,
+  MessageResolutionRequestSchema,
   PairRequestSchema,
   type PairResponse,
   PushSubscriptionRequestSchema,
@@ -157,6 +158,7 @@ export interface ReferenceServerCapabilitiesOverride {
   voice_stt?: boolean;
   delete_message?: boolean;
   message_feedback?: boolean;
+  message_resolution?: boolean;
   run_traces?: boolean;
 }
 
@@ -845,6 +847,7 @@ export async function startReferenceServer(
           voice_stt: options.capabilities?.voice_stt ?? true,
           delete_message: options.capabilities?.delete_message ?? true,
           message_feedback: options.capabilities?.message_feedback ?? true,
+          message_resolution: options.capabilities?.message_resolution ?? true,
           device_admin: deviceAdminEnabled,
           search: searchEnabled,
           run_traces: runTracesCap,
@@ -2110,6 +2113,57 @@ export async function startReferenceServer(
         { message_id: messageId, rating, ...(note ? { note } : {}), updated_at: result.data.ts },
         200,
       );
+    }
+
+    // PUT /usp/v1/sessions/:id/messages/:message_id/resolution (scopes: read + send)
+    const resolutionMatch = /^\/sessions\/([^/]+)\/messages\/([^/]+)\/resolution$/.exec(subPath);
+    if (
+      method === "PUT" &&
+      resolutionMatch?.[1] !== undefined &&
+      resolutionMatch[2] !== undefined
+    ) {
+      const auth = await registry.authenticateRequest(request, {
+        requiredScopes: ["read", "send"],
+        allowedOrigins: getAllowedOrigins(),
+      });
+      if (!auth.ok) {
+        return auth.response();
+      }
+      if (options.capabilities?.message_resolution === false) {
+        return problemResponse(501, "capability_unsupported", {
+          detail: "message_resolution capability is disabled",
+        });
+      }
+      const bodyResult = await readBoundedJsonBody(request, 4 * 1024);
+      if (!bodyResult.ok) {
+        return bodyResult.response;
+      }
+      const parsed = MessageResolutionRequestSchema.safeParse(bodyResult.data);
+      if (!parsed.success) {
+        return problemResponse(400, "invalid_request", { detail: parsed.error.message });
+      }
+      const sessionId = decodeURIComponent(resolutionMatch[1]);
+      const messageId = decodeURIComponent(resolutionMatch[2]);
+      const session = hub.getSession(sessionId);
+      if (session === null) {
+        return problemResponse(404, "not_found", { detail: `Session "${sessionId}" not found` });
+      }
+      if (!session.hasMessage(messageId) || session.isMessageDeleted(messageId)) {
+        return problemResponse(404, "not_found", { detail: `Message "${messageId}" not found` });
+      }
+      if (session.getMessageRole(messageId) !== "assistant") {
+        return problemResponse(409, "invalid_request", {
+          title: "Not An Assistant Message",
+          detail: `Message "${messageId}" is not an assistant message`,
+        });
+      }
+      const { state } = parsed.data;
+      const result = simulator.appendDurable(session, "message.resolution", {
+        message_id: messageId,
+        state,
+        updated_by: auth.device.device_id,
+      });
+      return jsonResponse({ message_id: messageId, state, updated_at: result.data.ts }, 200);
     }
 
     // DELETE /usp/v1/sessions/:id/messages/:message_id (scopes: read + send)

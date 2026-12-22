@@ -20,6 +20,7 @@ export interface ResolvedSessionCapabilities {
   liveVoice: LiveVoiceCapability | null;
   deleteMessage: boolean;
   messageFeedback: boolean;
+  messageResolution: boolean;
   plans: boolean;
   runTraces: boolean;
   sessionOptions: boolean;
@@ -66,6 +67,11 @@ export function resolveSessionCapabilities(
         : null,
     deleteMessage: pickBool(override?.delete_message, backendCaps.delete_message, false),
     messageFeedback: pickBool(override?.message_feedback, backendCaps.message_feedback, false),
+    messageResolution: pickBool(
+      override?.message_resolution,
+      backendCaps.message_resolution,
+      false,
+    ),
     plans: pickBool(override?.plans, backendCaps.plans, false),
     runTraces: backendCaps.run_traces === true && override?.run_traces !== false,
     sessionOptions: pickBool(override?.session_options, backendCaps.session_options, false),

@@ -58,6 +58,7 @@ export const CapabilitiesSchema = z.looseObject({
   voice_stt: z.optional(z.boolean()),
   delete_message: z.optional(z.boolean()),
   message_feedback: z.optional(z.boolean()),
+  message_resolution: z.optional(z.boolean()),
   device_admin: z.optional(z.boolean()),
   search: z.optional(z.boolean()),
   run_traces: z.optional(z.boolean()),
