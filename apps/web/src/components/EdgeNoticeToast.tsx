@@ -30,7 +30,7 @@ export const EdgeNoticeToast = memo(function EdgeNoticeToast({
       data-region="edge-notices"
       aria-live="polite"
       aria-relevant="additions text"
-      className={`pointer-events-none absolute inset-x-3 z-20 flex flex-col items-center gap-2 sm:bottom-3 sm:left-auto sm:right-4 sm:items-end ${
+      className={`pointer-events-none absolute inset-x-3 z-20 flex flex-col items-center gap-2 sm:top-2 sm:bottom-auto sm:left-auto sm:right-4 sm:items-end ${
         offsetForJumpPill ? "bottom-16" : "bottom-3"
       }`}
     >
@@ -50,15 +50,15 @@ export const EdgeNoticeToast = memo(function EdgeNoticeToast({
               onFocusChange(notice.id, false);
             }
           }}
-          className="animate-pill-in pointer-events-auto flex w-full max-w-sm items-center gap-2 rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-elevated)] py-1.5 pl-3.5 pr-1.5 text-sm text-[var(--text-primary)] [box-shadow:var(--shadow-float)] sm:w-auto"
+          className="animate-pill-in pointer-events-auto flex w-full max-w-sm items-center gap-1 rounded-[1.375rem] border border-[var(--border-strong)] bg-[var(--surface-elevated)] py-0.5 pl-3.5 pr-1 text-sm text-[var(--text-primary)] [box-shadow:var(--shadow-float)] sm:w-auto"
         >
-          <span className="min-w-0 flex-1 break-words">{notice.message}</span>
+          <span className="min-w-0 flex-1 break-words pr-1">{notice.message}</span>
           {notice.action ? (
             <button
               type="button"
               data-testid="edge-notice-action"
               onClick={() => onTriggerAction(notice.id)}
-              className="touch-target state-transition shrink-0 rounded-xl px-2.5 text-xs font-semibold text-[var(--accent)] hover:bg-[var(--accent-subtle)]"
+              className="touch-target state-transition shrink-0 rounded-full px-2.5 text-xs font-semibold text-[var(--accent)] hover:bg-[var(--accent-subtle)] sm:text-sm"
             >
               {notice.action.label}
             </button>
@@ -68,7 +68,7 @@ export const EdgeNoticeToast = memo(function EdgeNoticeToast({
             data-testid="edge-notice-dismiss"
             aria-label="Dismiss notice"
             onClick={() => onDismiss(notice.id)}
-            className="touch-target state-transition flex shrink-0 items-center justify-center rounded-xl text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
+            className="touch-target state-transition flex shrink-0 items-center justify-center rounded-full text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
           >
             <CloseIcon size={14} />
           </button>
