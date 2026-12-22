@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
-import { type Browser, type BrowserContext, chromium, type Page } from "playwright";
+import { type Browser, type BrowserContext, chromium, type Locator, type Page } from "playwright";
 import type { ScenarioName } from "../packages/reference-server/src/scenarios";
 import {
   type ReferenceServerHandle,
@@ -122,6 +122,47 @@ export async function withScenario<T>(
 interface TraceEvent {
   name?: string;
   dur?: number;
+}
+
+/**
+ * Open a pending approval of the active session the way a user does and return its card: the thread
+ * card on desktop (via its dock line when off screen), or the dock's bottom sheet on a phone.
+ */
+export async function openApproval(page: Page, approvalId: string): Promise<Locator> {
+  const desktop = (page.viewportSize()?.width ?? 0) >= 768;
+  const row = page.locator(
+    `[data-region="dock"] [data-testid="dock-approval-row"][data-approval-id="${approvalId}"]`,
+  );
+  const card = page.locator(
+    `[data-testid="approval-card"][data-approval-surface="${desktop ? "thread" : "dock"}"][data-approval-id="${approvalId}"]`,
+  );
+  if (desktop) {
+    await card.waitFor({ state: "visible", timeout: 15000 });
+    // The dock line is hidden once the card is fully on screen, or folded into the overflow count.
+    await Bun.sleep(150);
+    if (await row.isVisible()) await row.click();
+  } else {
+    await row.waitFor({ state: "visible", timeout: 15000 });
+    await row.click();
+    await card.waitFor({ state: "visible", timeout: 5000 });
+  }
+  return card;
+}
+
+/** Wait until an approval of the active session has collapsed into its resolved thread row. */
+export async function waitForResolvedApproval(page: Page, approvalId: string): Promise<void> {
+  await page
+    .locator(
+      `[data-region="thread"] [data-row-kind="approval"][data-approval-id="${approvalId}"][data-approval-status="resolved"]`,
+    )
+    .waitFor({ state: "visible", timeout: 10000 });
+}
+
+export async function waitForHashStatus(
+  card: Locator,
+  status: "verified" | "mismatch",
+): Promise<void> {
+  await card.and(card.page().locator(`[data-hash-status="${status}"]`)).waitFor({ timeout: 5000 });
 }
 
 /**

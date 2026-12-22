@@ -20,6 +20,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { focusNeedsYouDock } from "../lib/a11y";
 import { UspApiError } from "../lib/api-error";
 import { clearClearedThroughSeq, getClearedThroughSeq, setClearedThroughSeq } from "../lib/clear";
 import {
@@ -568,13 +569,18 @@ export function Shell({
   );
 
   const handleFocusNeedsYou = useCallback(() => {
-    const target = document.querySelector<HTMLElement>(
-      '[data-region="dock"] [data-dock-nav-item="true"]',
-    );
-    if (target) {
-      target.focus();
-      target.scrollIntoView?.({ block: "nearest" });
-    }
+    focusNeedsYouDock();
+  }, []);
+
+  const [approvalsInView, setApprovalsInView] = useState<ReadonlySet<string>>(() => new Set());
+  const handleApprovalInViewChange = useCallback((approvalId: string, inView: boolean) => {
+    setApprovalsInView((prev) => {
+      if (prev.has(approvalId) === inView) return prev;
+      const next = new Set(prev);
+      if (inView) next.add(approvalId);
+      else next.delete(approvalId);
+      return next;
+    });
   }, []);
 
   const totalNeedsYouCount = useMemo(
@@ -1752,6 +1758,7 @@ export function Shell({
                 onRetryWait={canRetryWait ? handleRetryWait : undefined}
                 onStopWait={canStop ? handleStopWait : undefined}
                 onBindQuestionToComposer={handleBindQuestionToComposer}
+                onApprovalInViewChange={handleApprovalInViewChange}
                 onJumpToLatestChange={handleJumpToLatestChange}
                 onUnauthorized={onUnauthorized}
               />
@@ -1778,6 +1785,7 @@ export function Shell({
               backend={backend}
               allBackends={allBackendsList}
               sessionId={sessionId}
+              approvalsInView={approvalsInView}
               replyTargetQuestionId={replyTarget?.question_id ?? null}
               onBindQuestionToComposer={handleBindQuestionToComposer}
               onMessageSent={handleMessageSent}

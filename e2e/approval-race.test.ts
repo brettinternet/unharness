@@ -1,6 +1,12 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { Browser } from "playwright";
-import { launchE2EBrowser, withScenario } from "./helpers";
+import {
+  launchE2EBrowser,
+  openApproval,
+  waitForHashStatus,
+  waitForResolvedApproval,
+  withScenario,
+} from "./helpers";
 
 let browser: Browser;
 
@@ -43,28 +49,9 @@ describe("E2E: Needs You dock, content-bound approvals, and question quick repli
             )
             .waitFor({ state: "visible", timeout: 15000 });
 
-          // Open `appr_grant_01` (risk: high, host_badge: work, CROSS-HOST WARNING) in the dock on Device A.
-          await deviceA
-            .locator(
-              '[data-region="dock"] [data-testid="dock-approval-row"][data-approval-id="appr_grant_01"]',
-            )
-            .click();
-
-          const grantCardA = deviceA.locator(
-            '[data-testid="approval-card"][data-approval-surface="dock"][data-approval-id="appr_grant_01"]',
-          );
-          await grantCardA.waitFor({ state: "visible", timeout: 5000 });
-
-          // Local WebCrypto action_hash recomputation completes and verifies.
-          await deviceA.waitForFunction(
-            () =>
-              document
-                .querySelector(
-                  '[data-testid="approval-card"][data-approval-surface="dock"][data-approval-id="appr_grant_01"]',
-                )
-                ?.getAttribute("data-hash-status") === "verified",
-            { timeout: 5000 },
-          );
+          // Open `appr_grant_01` (risk: high, host_badge: work, CROSS-HOST WARNING) on Device A.
+          const grantCardA = await openApproval(deviceA, "appr_grant_01");
+          await waitForHashStatus(grantCardA, "verified");
 
           // Host and cross-host warning badges render distinctly and are not truncated/obscured.
           const badgeCheck = await grantCardA.evaluate((card) => {
@@ -129,21 +116,9 @@ describe("E2E: Needs You dock, content-bound approvals, and question quick repli
             .waitFor({ state: "visible", timeout: 10000 });
 
           // Device B resolves `appr_direct_01` -> collapses on Device A via SSE (`approval-race`).
-          await deviceB
-            .locator(
-              '[data-region="dock"] [data-testid="dock-approval-row"][data-approval-id="appr_direct_01"]',
-            )
-            .click();
-          const directAllowBtnB = deviceB.locator(
-            '[data-testid="approval-card"][data-approval-surface="dock"][data-approval-id="appr_direct_01"] [data-option-id="allow"]',
-          );
-          await deviceB.waitForFunction(
-            () =>
-              !document.querySelector<HTMLButtonElement>(
-                '[data-testid="approval-card"][data-approval-surface="dock"][data-approval-id="appr_direct_01"] [data-option-id="allow"]',
-              )?.disabled,
-            { timeout: 5000 },
-          );
+          const directCardB = await openApproval(deviceB, "appr_direct_01");
+          await waitForHashStatus(directCardB, "verified");
+          const directAllowBtnB = directCardB.locator('[data-option-id="allow"]');
           await directAllowBtnB.click();
 
           await deviceA
@@ -186,23 +161,8 @@ describe("E2E: Needs You dock, content-bound approvals, and question quick repli
             "direct_host",
           );
 
-          await deviceA
-            .locator(
-              '[data-region="dock"] [data-testid="dock-approval-row"][data-approval-id="appr_high_long_01"]',
-            )
-            .click();
-          const longCard = deviceA.locator(
-            '[data-testid="approval-card"][data-approval-surface="dock"][data-approval-id="appr_high_long_01"]',
-          );
-          await deviceA.waitForFunction(
-            () =>
-              document
-                .querySelector(
-                  '[data-testid="approval-card"][data-approval-surface="dock"][data-approval-id="appr_high_long_01"]',
-                )
-                ?.getAttribute("data-hash-status") === "verified",
-            { timeout: 5000 },
-          );
+          const longCard = await openApproval(deviceA, "appr_high_long_01");
+          await waitForHashStatus(longCard, "verified");
 
           const longHoldBtn = longCard.locator('[data-option-id="run"]');
           expect(await longCard.getAttribute("data-all-fields-shown")).toBe("false");
@@ -217,11 +177,7 @@ describe("E2E: Needs You dock, content-bound approvals, and question quick repli
 
           // Deny `appr_high_long_01` so it collapses cleanly.
           await longCard.locator('[data-option-id="deny"]').click();
-          await deviceA
-            .locator(
-              '[data-region="dock"] [data-testid="dock-approval-row"][data-approval-id="appr_high_long_01"]',
-            )
-            .waitFor({ state: "detached", timeout: 10000 });
+          await waitForResolvedApproval(deviceA, "appr_high_long_01");
 
           // Inject a tampered approval (bad action_hash) and prove approve stays disabled.
           server.simulator.appendDurable(mainSession, "approval.requested", {
@@ -240,24 +196,8 @@ describe("E2E: Needs You dock, content-bound approvals, and question quick repli
             ],
           });
 
-          const tamperedRow = deviceA.locator(
-            '[data-region="dock"] [data-testid="dock-approval-row"][data-approval-id="appr_tampered_01"]',
-          );
-          await tamperedRow.waitFor({ state: "visible", timeout: 10000 });
-          await tamperedRow.click();
-
-          const tamperedCard = deviceA.locator(
-            '[data-testid="approval-card"][data-approval-surface="dock"][data-approval-id="appr_tampered_01"]',
-          );
-          await deviceA.waitForFunction(
-            () =>
-              document
-                .querySelector(
-                  '[data-testid="approval-card"][data-approval-surface="dock"][data-approval-id="appr_tampered_01"]',
-                )
-                ?.getAttribute("data-hash-status") === "mismatch",
-            { timeout: 5000 },
-          );
+          const tamperedCard = await openApproval(deviceA, "appr_tampered_01");
+          await waitForHashStatus(tamperedCard, "mismatch");
           expect(
             await tamperedCard.locator('[data-testid="approval-hash-mismatch"]').isVisible(),
           ).toBe(true);
@@ -270,7 +210,7 @@ describe("E2E: Needs You dock, content-bound approvals, and question quick repli
             status: "withdrawn",
             resolved_at: new Date().toISOString(),
           });
-          await tamperedRow.waitFor({ state: "detached", timeout: 10000 });
+          await tamperedCard.waitFor({ state: "detached", timeout: 10000 });
 
           // Cross-session + batch approve test:
           // Add a secondary session with a normal allow_once approval AND a second normal allow_once
@@ -343,30 +283,12 @@ describe("E2E: Needs You dock, content-bound approvals, and question quick repli
           // Both normal approvals resolve (including the cross-session one without switching threads),
           // while unreviewed high-risk `appr_resume_01` remains pending!
           await opsRow.waitFor({ state: "detached", timeout: 10000 });
-          await deviceA
-            .locator(
-              '[data-region="dock"] [data-testid="dock-approval-row"][data-approval-id="appr_batch_main_02"]',
-            )
-            .waitFor({ state: "detached", timeout: 10000 });
-          expect(
-            await deviceA
-              .locator(
-                '[data-region="dock"] [data-testid="dock-approval-row"][data-approval-id="appr_resume_01"]',
-              )
-              .isVisible(),
-          ).toBe(true);
+          await waitForResolvedApproval(deviceA, "appr_batch_main_02");
+          const resumeCard = await openApproval(deviceA, "appr_resume_01");
+          expect(await resumeCard.isVisible()).toBe(true);
 
           // Finally deny `appr_resume_01` and verify the dock disappears completely when empty.
-          await deviceA
-            .locator(
-              '[data-region="dock"] [data-testid="dock-approval-row"][data-approval-id="appr_resume_01"]',
-            )
-            .click();
-          await deviceA
-            .locator(
-              '[data-testid="approval-card"][data-approval-surface="dock"][data-approval-id="appr_resume_01"] [data-option-id="deny"]',
-            )
-            .click();
+          await resumeCard.locator('[data-option-id="deny"]').click();
 
           await deviceA.waitForFunction(
             () => document.querySelectorAll('[data-region="dock"]').length === 0,
@@ -379,6 +301,94 @@ describe("E2E: Needs You dock, content-bound approvals, and question quick repli
         } finally {
           await contextB.close();
         }
+      },
+    );
+  }, 45000);
+
+  test("desktop dock line reveals the thread card without a dialog, hides while the card is on screen, and opens a dialog only for other sessions", async () => {
+    await withScenario(
+      browser,
+      { scenario: "untrusted-provenance", viewport: { width: 1280, height: 800 } },
+      async ({ server, page }) => {
+        const line = (id: string) =>
+          page.locator(
+            `[data-region="dock"] [data-testid="dock-approval-row"][data-approval-id="${id}"]`,
+          );
+        const threadCard = page.locator(
+          '[data-testid="approval-card"][data-approval-surface="thread"][data-approval-id="appr_untrusted_01"]',
+        );
+        const dialog = page.locator('[data-testid="approval-bottom-sheet"]');
+        const cardFocused = () => threadCard.evaluate((el) => el === document.activeElement);
+
+        // Card fully on screen: no duplicate dock line, and the shortcut goes to the card itself.
+        await threadCard.waitFor({ state: "visible", timeout: 15000 });
+        await line("appr_untrusted_01").waitFor({ state: "detached", timeout: 5000 });
+        await page.keyboard.press("Control+Shift+Y");
+        expect(await cardFocused()).toBe(true);
+
+        // Conversation pushes the card off screen: the dock line takes over.
+        const main = server.hub.getSession("main");
+        expect(main).toBeDefined();
+        if (!main) return;
+        for (let i = 0; i < 14; i += 1) {
+          server.simulator.appendDurable(main, "message.created", {
+            message_id: `msg_discuss_${i}`,
+            role: i % 2 === 0 ? "user" : "assistant",
+            origin: "user",
+            parts: [{ type: "text", text: `Discussion ${i}. ${"More detail. ".repeat(20)}` }],
+          });
+        }
+        await page.locator('[data-message-id="msg_discuss_13"]').waitFor({ state: "attached" });
+        await page
+          .locator('[data-region="thread"]')
+          .evaluate((el) => el.scrollTo({ top: el.scrollHeight }));
+        await line("appr_untrusted_01").waitFor({ state: "visible", timeout: 5000 });
+
+        // Clicking it reveals the same card in the thread; nothing covers the composer.
+        await page.locator("#composer-input").fill("Why this account?");
+        await line("appr_untrusted_01").click();
+        await line("appr_untrusted_01").waitFor({ state: "detached", timeout: 5000 });
+        expect(await cardFocused()).toBe(true);
+        expect(await dialog.count()).toBe(0);
+        await page.locator("#composer-input").click();
+        expect(await page.locator("#composer-input").inputValue()).toBe("Why this account?");
+
+        // Another session's approval has no card in this thread, so it opens in the dialog, and
+        // minimizing returns to its line without resolving it.
+        const ops = server.hub.createSession({ id: "ops", title: "Ops Cluster", epoch: "ep_ops" });
+        const summary = ops.getSummary();
+        server.store.saveSession({
+          id: summary.id,
+          title: summary.title,
+          status: summary.status,
+          is_default: false,
+          epoch: summary.epoch,
+          last_seq: summary.last_seq,
+          read_seq: summary.read_seq,
+          updated_at: summary.updated_at,
+        });
+        await server.simulator.requestApproval(
+          {
+            session_id: ops.id,
+            approval_id: "appr_ops_dialog",
+            tool_name: "cache_flush",
+            args: { region: "us-west" },
+            title: "Flush staging cache",
+            risk: "normal",
+            warnings: [],
+            expires_at: "2030-12-14T15:19:00.000Z",
+            options: [
+              { id: "allow", label: "Allow once", kind: "allow_once" },
+              { id: "deny", label: "Deny", kind: "reject_once" },
+            ],
+          },
+          "direct_host",
+        );
+        await line("appr_ops_dialog").click();
+        await dialog.waitFor({ state: "visible", timeout: 5000 });
+        await page.getByRole("button", { name: "Minimize approval" }).click();
+        await dialog.waitFor({ state: "detached", timeout: 5000 });
+        expect(await line("appr_ops_dialog").isVisible()).toBe(true);
       },
     );
   }, 45000);
@@ -521,24 +531,8 @@ describe("E2E: Needs You dock, content-bound approvals, and question quick repli
           "direct_host",
         );
 
-        const reducedRow = page.locator(
-          '[data-region="dock"] [data-testid="dock-approval-row"][data-approval-id="appr_a11y_reduced_01"]',
-        );
-        await reducedRow.waitFor({ state: "visible", timeout: 10000 });
-        await reducedRow.click();
-
-        const reducedCard = page.locator(
-          '[data-testid="approval-card"][data-approval-surface="dock"][data-approval-id="appr_a11y_reduced_01"]',
-        );
-        await page.waitForFunction(
-          () =>
-            document
-              .querySelector(
-                '[data-testid="approval-card"][data-approval-surface="dock"][data-approval-id="appr_a11y_reduced_01"]',
-              )
-              ?.getAttribute("data-hash-status") === "verified",
-          { timeout: 5000 },
-        );
+        const reducedCard = await openApproval(page, "appr_a11y_reduced_01");
+        await waitForHashStatus(reducedCard, "verified");
 
         const armBtn = reducedCard.locator(
           '[data-testid="approval-option-button"][data-option-id="run"]',
@@ -570,7 +564,7 @@ describe("E2E: Needs You dock, content-bound approvals, and question quick repli
         // Re-arm and explicitly click Confirm -> resolves and collapses.
         await armBtn.click();
         await confirmBtn.click();
-        await reducedRow.waitFor({ state: "detached", timeout: 10000 });
+        await waitForResolvedApproval(page, "appr_a11y_reduced_01");
 
         // 2. Normal motion + keyboard access: Enter on Hold button arms two-step confirm,
         //    Esc disarms back to Hold button, Space -> Tab -> Enter confirms.
@@ -593,24 +587,8 @@ describe("E2E: Needs You dock, content-bound approvals, and question quick repli
           "direct_host",
         );
 
-        const kbdRow = page.locator(
-          '[data-region="dock"] [data-testid="dock-approval-row"][data-approval-id="appr_a11y_kbd_01"]',
-        );
-        await kbdRow.waitFor({ state: "visible", timeout: 10000 });
-        await kbdRow.click();
-
-        const kbdCard = page.locator(
-          '[data-testid="approval-card"][data-approval-surface="dock"][data-approval-id="appr_a11y_kbd_01"]',
-        );
-        await page.waitForFunction(
-          () =>
-            document
-              .querySelector(
-                '[data-testid="approval-card"][data-approval-surface="dock"][data-approval-id="appr_a11y_kbd_01"]',
-              )
-              ?.getAttribute("data-hash-status") === "verified",
-          { timeout: 5000 },
-        );
+        const kbdCard = await openApproval(page, "appr_a11y_kbd_01");
+        await waitForHashStatus(kbdCard, "verified");
 
         const holdBtn = kbdCard.locator(
           '[data-testid="approval-option-button"][data-option-id="send"]',
@@ -641,7 +619,7 @@ describe("E2E: Needs You dock, content-bound approvals, and question quick repli
           "approval-confirm-button",
         );
         await page.keyboard.press("Enter");
-        await kbdRow.waitFor({ state: "detached", timeout: 10000 });
+        await waitForResolvedApproval(page, "appr_a11y_kbd_01");
       },
     );
   }, 45000);

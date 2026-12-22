@@ -118,10 +118,15 @@ export interface ThreadViewProps {
   onRetryWait?: (runId?: string) => Promise<void> | void;
   onStopWait?: (runId?: string) => Promise<void> | void;
   onBindQuestionToComposer?: (question: QuestionRequest) => void;
+  /** Reports when a pending approval card becomes fully visible in, or leaves, the thread viewport. */
+  onApprovalInViewChange?: (approvalId: string, inView: boolean) => void;
   /** Reports the jump-to-latest action while it applies, null otherwise (Shell renders the floating button). */
   onJumpToLatestChange?: (jump: (() => void) | null) => void;
   onUnauthorized?: () => void;
 }
+
+/** Just under 1 so subpixel layout never hides a card that is fully on screen. */
+const CARD_IN_VIEW_RATIO = 0.98;
 
 const SettledRowList = memo(function SettledRowList({
   rows,
@@ -145,6 +150,7 @@ const SettledRowList = memo(function SettledRowList({
   showRunTelemetry,
   onInspectRun,
   onBindQuestionToComposer,
+  onApprovalInViewChange,
   onUnauthorized,
 }: {
   rows: readonly TimelineRow[];
@@ -168,10 +174,30 @@ const SettledRowList = memo(function SettledRowList({
   showRunTelemetry?: boolean;
   onInspectRun?: (run: RunTelemetry) => void;
   onBindQuestionToComposer?: (question: QuestionRequest) => void;
+  onApprovalInViewChange?: (approvalId: string, inView: boolean) => void;
   onUnauthorized?: () => void;
 }) {
   let prevDayKey: string | null = null;
   const seenOpenCardKeysRef = useRef<Set<string>>(new Set());
+  const observeApprovalRow = useCallback(
+    (row: HTMLDivElement) => {
+      const approvalId = row.dataset.approvalId;
+      if (!approvalId || !onApprovalInViewChange) return;
+      const observer = new IntersectionObserver(
+        (entries) => {
+          const ratio = entries.at(-1)?.intersectionRatio ?? 0;
+          onApprovalInViewChange(approvalId, ratio >= CARD_IN_VIEW_RATIO);
+        },
+        { root: row.closest('[data-region="thread"]'), threshold: [0, CARD_IN_VIEW_RATIO] },
+      );
+      observer.observe(row);
+      return () => {
+        observer.disconnect();
+        onApprovalInViewChange(approvalId, false);
+      };
+    },
+    [onApprovalInViewChange],
+  );
 
   return (
     <>
@@ -250,6 +276,7 @@ const SettledRowList = memo(function SettledRowList({
                 </div>
               ) : (
                 <div
+                  ref={observeApprovalRow}
                   data-row-kind="approval"
                   data-row-key={row.key}
                   data-approval-id={row.approval.approval_id}
@@ -355,6 +382,7 @@ export const ThreadView = memo(function ThreadView({
   onRetryWait,
   onStopWait,
   onBindQuestionToComposer,
+  onApprovalInViewChange,
   onJumpToLatestChange,
   onUnauthorized,
 }: ThreadViewProps) {
@@ -727,6 +755,7 @@ export const ThreadView = memo(function ThreadView({
         showRunTelemetry={showRunTelemetry}
         onInspectRun={onInspectRun}
         onBindQuestionToComposer={onBindQuestionToComposer}
+        onApprovalInViewChange={onApprovalInViewChange}
         onUnauthorized={onUnauthorized}
       />
 

@@ -281,9 +281,12 @@ running stays one thumb-reach away however far the thread has scrolled.
 It holds, in this order:
 
 1. **Needs You:** Pending approvals and open questions from every session of the backend. An
-   approval is one line (title, risk, time left) that opens its card (§6): a bottom sheet on a
-   phone, a centered dialog on desktop. Closing the card minimizes it back to its line without
-   resolving it, and a new approval never opens its card on its own. A question shows its options as
+   approval is one line (title, risk, time left) that opens its card (§6). On a phone that is a
+   bottom sheet. On desktop the line scrolls to and focuses the card already in the thread, so the
+   conversation and composer stay usable, and it is hidden while that card is fully on screen; an
+   approval from another session, or not loaded in the thread, opens in a centered dialog instead.
+   Closing a sheet or dialog minimizes it back to its line without resolving it, and a new approval
+   never opens its card on its own. A question shows its options as
    quick-reply buttons in place; when it allows free text, a dismissible "Answering: …" bar binds
    the composer to it, and dismissing the bar sends an unrelated message without closing the
    question. Items from another session show that session's title and resolve without switching

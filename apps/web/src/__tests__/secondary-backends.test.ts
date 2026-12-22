@@ -457,6 +457,7 @@ describe("secondary cross-origin backends with bearer credentials (UNH-25)", () 
         backend: homeState,
         allBackends,
         sessionId: homeState.activeSessionId,
+        approvalsInView: new Set<string>(),
         replyTargetQuestionId: null,
         onBindQuestionToComposer: () => {},
       }),

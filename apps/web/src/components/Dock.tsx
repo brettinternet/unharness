@@ -16,6 +16,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { revealThreadApproval } from "../lib/a11y";
 import { UspApiError } from "../lib/api-error";
 import {
   formatExpiryCountdown,
@@ -50,6 +51,8 @@ export interface DockProps {
   /** All connected backends (defaults to `[backend]`); Needs You items merge across all of them. */
   allBackends?: readonly BackendState[];
   sessionId: string;
+  /** Approvals of the active session whose thread card is fully on screen. */
+  approvalsInView: ReadonlySet<string>;
   replyTargetQuestionId: string | null;
   onBindQuestionToComposer: (question: QuestionRequest) => void;
   onMessageSent?: () => void;
@@ -101,6 +104,7 @@ export const Dock = memo(function Dock({
   backend,
   allBackends,
   sessionId,
+  approvalsInView,
   replyTargetQuestionId,
   onBindQuestionToComposer,
   onMessageSent,
@@ -217,6 +221,22 @@ export const Dock = memo(function Dock({
   }, [approvalsWithOwner, backend.backendId, hasMultipleBackends, questionsWithOwner, sessionId]);
 
   const needsYouCount = needsYouEntries.length;
+
+  const isActiveThreadApproval = (
+    entry: NeedsYouEntry,
+  ): entry is Extract<NeedsYouEntry, { kind: "approval" }> =>
+    entry.kind === "approval" &&
+    entry.ownerBackend.backendId === backend.backendId &&
+    entry.approval.session_id === sessionId;
+
+  // On desktop the dock points at what is off screen; a card fully visible in the thread needs no
+  // second line. Phones keep every line within thumb reach.
+  const dockEntries = isMobile
+    ? needsYouEntries
+    : needsYouEntries.filter(
+        (entry) =>
+          !(isActiveThreadApproval(entry) && approvalsInView.has(entry.approval.approval_id)),
+      );
 
   // Collapse expanded card automatically if its approval is resolved via SSE.
   useEffect(() => {
@@ -600,19 +620,21 @@ export const Dock = memo(function Dock({
     [planExpanded],
   );
 
+  const showBatchApprove = canBatchApprove && batchEligible.length >= 2;
   const hasDockContent =
-    needsYouCount > 0 ||
+    dockEntries.length > 0 ||
+    showBatchApprove ||
     activePlan !== null ||
     backgroundItems.length > 0 ||
     queuedItems.length > 0 ||
     batchFailures.length > 0 ||
     batchError !== null;
 
-  const hasOverflow = needsYouEntries.length > MAX_INLINE_NEEDS_YOU;
+  const hasOverflow = dockEntries.length > MAX_INLINE_NEEDS_YOU;
   const visibleNeedsYou = hasOverflow
-    ? needsYouEntries.slice(0, MAX_INLINE_NEEDS_YOU - 1)
-    : needsYouEntries;
-  const hiddenNeedsYouCount = needsYouEntries.length - visibleNeedsYou.length;
+    ? dockEntries.slice(0, MAX_INLINE_NEEDS_YOU - 1)
+    : dockEntries;
+  const hiddenNeedsYouCount = dockEntries.length - visibleNeedsYou.length;
 
   const sheetApprovalEntry = expandedApprovalId
     ? (needsYouEntries.find(
@@ -708,6 +730,7 @@ export const Dock = memo(function Dock({
     const countdown = formatExpiryCountdown(approval.expires_at, nowMs);
     const verificationKey = getApprovalVerificationKey(owner.backendId, approval);
     const hashMismatch = verificationKey === null || verifiedHashes[verificationKey] === false;
+    const opensThreadCard = !isMobile && isActiveThreadApproval(entry);
 
     return (
       <div
@@ -722,10 +745,14 @@ export const Dock = memo(function Dock({
           data-testid="dock-approval-row"
           data-dock-nav-item="true"
           data-approval-id={approval.approval_id}
-          aria-haspopup={insideSheet ? undefined : "dialog"}
-          aria-expanded={insideSheet || expandedApprovalId === approval.approval_id}
+          aria-haspopup={insideSheet || opensThreadCard ? undefined : "dialog"}
+          aria-expanded={
+            insideSheet ||
+            (opensThreadCard ? undefined : expandedApprovalId === approval.approval_id)
+          }
           onClick={() => {
             if (insideSheet) return;
+            if (opensThreadCard && revealThreadApproval(approval.approval_id)) return;
             setExpandedApprovalId(approval.approval_id);
           }}
           className="touch-target state-transition flex w-full flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--attention-border)] bg-[var(--attention-subtle)] px-3 py-1.5 text-left text-sm text-[var(--attention-fg)] hover:opacity-95"
@@ -808,7 +835,7 @@ export const Dock = memo(function Dock({
           <div className="mx-auto w-full max-w-[var(--column-max-width)] px-3 py-2 sm:px-4 md:pb-0.5 md:pt-1">
             <div className="flex flex-col gap-1.5 md:rounded-2xl md:border md:border-[var(--border-strong)] md:bg-[var(--surface-elevated)] md:p-2">
               {/* Batch approve control (capability-gated, allow_once only, excluding unreviewed high risk) */}
-              {canBatchApprove && batchEligible.length >= 2 ? (
+              {showBatchApprove ? (
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-medium text-[var(--text-secondary)]">
                     Needs you ({needsYouCount})
@@ -1099,8 +1126,7 @@ export const Dock = memo(function Dock({
               open: overflowSheetOpen,
               onOpenChange: setOverflowSheetOpen,
               needsYouCount,
-              batchApproveCount:
-                canBatchApprove && batchEligible.length >= 2 ? batchEligible.length : 0,
+              batchApproveCount: showBatchApprove ? batchEligible.length : 0,
               batchBusy,
               onBatchApprove: handleBatchApprove,
               content: needsYouEntries.map((entry) => renderNeedsYouEntry(entry, true)),

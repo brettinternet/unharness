@@ -185,11 +185,46 @@ export function useFocusTrap(
   }, [active, containerRef, focusKey, initialFocus, paused]);
 }
 
-/** Focus the first navigable Needs You item in the dock for ArrowUp/ArrowDown traversal. */
-export function focusNeedsYouDock(root: Document | HTMLElement = document): boolean {
-  const target = root.querySelector<HTMLElement>(
-    '[data-region="dock"] [data-dock-nav-item="true"]',
+const PENDING_APPROVAL_ROW =
+  '[data-region="thread"] [data-row-kind="approval"][data-approval-status="pending"]';
+
+/**
+ * Scroll a pending approval's thread card into view and move focus to it.
+ * Returns false when the card is not rendered in the thread.
+ */
+export function revealThreadApproval(approvalId: string): boolean {
+  const card = document.querySelector<HTMLElement>(
+    `${PENDING_APPROVAL_ROW}[data-approval-id="${CSS.escape(approvalId)}"] [data-testid="approval-card"]`,
   );
+  if (!card) return false;
+  const cardRect = card.getBoundingClientRect();
+  const threadRect = card.closest('[data-region="thread"]')?.getBoundingClientRect() ?? cardRect;
+  // Leave the reading position alone when the whole card is already on screen.
+  if (cardRect.top < threadRect.top || cardRect.bottom > threadRect.bottom) {
+    card.scrollIntoView({ block: cardRect.height > threadRect.height ? "start" : "center" });
+  }
+  // Focusable only while revealed, so ordinary clicks on the card never draw a focus ring.
+  card.tabIndex = -1;
+  card.focus({ preventScroll: true });
+  card.addEventListener("blur", () => card.removeAttribute("tabindex"), { once: true });
+  return true;
+}
+
+/**
+ * Focus the first Needs You item: its dock line, else the pending approval already on screen in the
+ * thread (which has no dock line on desktop), else any other dock item.
+ */
+export function focusNeedsYouDock(root: Document | HTMLElement = document): boolean {
+  const needsYou = '[data-region="dock"] [data-dock-group="needs_you"]';
+  const dockLine = root.querySelector<HTMLElement>(
+    `${needsYou}[data-dock-nav-item="true"], ${needsYou} [data-dock-nav-item="true"]`,
+  );
+  if (!dockLine) {
+    const approvalId = root.querySelector<HTMLElement>(PENDING_APPROVAL_ROW)?.dataset.approvalId;
+    if (approvalId && revealThreadApproval(approvalId)) return true;
+  }
+  const target =
+    dockLine ?? root.querySelector<HTMLElement>('[data-region="dock"] [data-dock-nav-item="true"]');
   if (!target) return false;
   target.focus();
   target.scrollIntoView?.({ block: "nearest" });

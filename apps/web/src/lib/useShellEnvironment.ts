@@ -1,6 +1,7 @@
 import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { DrawerDragHandle } from "../components/SessionDrawer";
 import { useAppStore } from "../state/store";
+import { focusNeedsYouDock } from "./a11y";
 import {
   enqueueAttachmentWork,
   extractFilesFromDataTransfer,
@@ -455,14 +456,7 @@ export function useShellKeyboardShortcuts({
         return;
       }
       if (mod && event.shiftKey && !event.altKey && key === "y") {
-        const target = document.querySelector<HTMLElement>(
-          '[data-region="dock"] [data-dock-nav-item="true"]',
-        );
-        if (target) {
-          target.focus();
-          target.scrollIntoView?.({ block: "nearest" });
-          event.preventDefault();
-        }
+        if (focusNeedsYouDock()) event.preventDefault();
         return;
       }
       if (

@@ -1,6 +1,12 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import type { Browser, Page } from "playwright";
-import { launchE2EBrowser, withScenario } from "./helpers";
+import type { Browser, Locator, Page } from "playwright";
+import {
+  launchE2EBrowser,
+  openApproval,
+  waitForHashStatus,
+  waitForResolvedApproval,
+  withScenario,
+} from "./helpers";
 
 let browser: Browser;
 
@@ -17,22 +23,7 @@ const VIEWPORTS = [
   { name: "mobile", viewport: { width: 390, height: 844 } },
 ] as const;
 
-async function openDockApproval(page: Page, approvalId: string) {
-  const row = page.locator(
-    `[data-region="dock"] [data-testid="dock-approval-row"][data-approval-id="${approvalId}"]`,
-  );
-  await row.waitFor({ state: "visible", timeout: 15000 });
-  await row.click();
-
-  const card = page.locator(
-    `[data-testid="approval-card"][data-approval-surface="dock"][data-approval-id="${approvalId}"]`,
-  );
-  await card.waitFor({ state: "visible", timeout: 5000 });
-  return { row, card };
-}
-
-async function holdButton(page: Page, selector: string, durationMs = 1000) {
-  const button = page.locator(selector);
+async function holdButton(page: Page, button: Locator, durationMs = 1000) {
   await button.scrollIntoViewIfNeeded();
   const box = await button.boundingBox();
   expect(box).not.toBeNull();
@@ -53,18 +44,10 @@ describe("E2E: Plan approvals (propose_plan) and untrusted provenance banners", 
           viewport,
         },
         async ({ server, page }) => {
-          const { row, card } = await openDockApproval(page, "appr_plan_01");
+          const card = await openApproval(page, "appr_plan_01");
 
           // Action hash verifies over the full propose_plan args.
-          await page.waitForFunction(
-            () =>
-              document
-                .querySelector(
-                  '[data-testid="approval-card"][data-approval-surface="dock"][data-approval-id="appr_plan_01"]',
-                )
-                ?.getAttribute("data-hash-status") === "verified",
-            { timeout: 5000 },
-          );
+          await waitForHashStatus(card, "verified");
 
           // All 3 steps render in order with every step expanded by default showing exact arguments.
           const stepSummary = await card.evaluate((el) => {
@@ -114,12 +97,7 @@ describe("E2E: Plan approvals (propose_plan) and untrusted provenance banners", 
           // Approve the valid plan -> resolves and collapses into the thread.
           await approveBtn.click();
 
-          await row.waitFor({ state: "detached", timeout: 10000 });
-          await page
-            .locator(
-              '[data-region="thread"] [data-row-kind="approval"][data-approval-id="appr_plan_01"][data-approval-status="resolved"]',
-            )
-            .waitFor({ state: "visible", timeout: 10000 });
+          await waitForResolvedApproval(page, "appr_plan_01");
 
           // Inject a hash-mismatched propose_plan approval -> must lock out approval.
           const mainSession = server.hub.getSession("main");
@@ -144,16 +122,8 @@ describe("E2E: Plan approvals (propose_plan) and untrusted provenance banners", 
             ],
           });
 
-          const { card: mismatchCard } = await openDockApproval(page, "appr_plan_mismatch");
-          await page.waitForFunction(
-            () =>
-              document
-                .querySelector(
-                  '[data-testid="approval-card"][data-approval-surface="dock"][data-approval-id="appr_plan_mismatch"]',
-                )
-                ?.getAttribute("data-hash-status") === "mismatch",
-            { timeout: 5000 },
-          );
+          const mismatchCard = await openApproval(page, "appr_plan_mismatch");
+          await waitForHashStatus(mismatchCard, "mismatch");
 
           await mismatchCard
             .locator('[data-testid="approval-hash-mismatch"]')
@@ -170,8 +140,10 @@ describe("E2E: Plan approvals (propose_plan) and untrusted provenance banners", 
           ).toBe(true);
 
           // Close mismatch card before opening malformed plan card.
-          await mismatchCard.locator('button[aria-label="Minimize approval"]').click();
-          await mismatchCard.waitFor({ state: "detached", timeout: 5000 });
+          if (name === "mobile") {
+            await mismatchCard.locator('button[aria-label="Minimize approval"]').click();
+            await mismatchCard.waitFor({ state: "detached", timeout: 5000 });
+          }
 
           // Inject a malformed propose_plan (valid hash, empty steps) -> must lock out approval.
           await server.simulator.requestApproval(
@@ -192,16 +164,8 @@ describe("E2E: Plan approvals (propose_plan) and untrusted provenance banners", 
             "direct_host",
           );
 
-          const { card: malformedCard } = await openDockApproval(page, "appr_plan_malformed");
-          await page.waitForFunction(
-            () =>
-              document
-                .querySelector(
-                  '[data-testid="approval-card"][data-approval-surface="dock"][data-approval-id="appr_plan_malformed"]',
-                )
-                ?.getAttribute("data-hash-status") === "verified",
-            { timeout: 5000 },
-          );
+          const malformedCard = await openApproval(page, "appr_plan_malformed");
+          await waitForHashStatus(malformedCard, "verified");
 
           await malformedCard
             .locator('[data-testid="approval-plan-malformed"]')
@@ -213,8 +177,10 @@ describe("E2E: Plan approvals (propose_plan) and untrusted provenance banners", 
           ).toBe(true);
 
           // Close malformed plan card before checking long-key wrapping and Approve all exclusion.
-          await malformedCard.locator('button[aria-label="Minimize approval"]').click();
-          await malformedCard.waitFor({ state: "detached", timeout: 5000 });
+          if (name === "mobile") {
+            await malformedCard.locator('button[aria-label="Minimize approval"]').click();
+            await malformedCard.waitFor({ state: "detached", timeout: 5000 });
+          }
 
           // Inject a valid plan with a 500-char key + array value, plus two normal approvals.
           // Unopened plans must never be counted in Approve all, and a 500-char key must stay inside the card.
@@ -282,24 +248,20 @@ describe("E2E: Plan approvals (propose_plan) and untrusted provenance banners", 
           await batchBtn.waitFor({ state: "visible", timeout: 10000 });
           expect(await batchBtn.textContent()).toBe("Approve all (2)");
 
-          // Open the long-key plan card (via overflow sheet if needed on small stacks) and verify wrapping.
+          // Open the long-key plan card (via the overflow sheet on a phone) and verify wrapping.
           const overflowBtn = page.locator(
             '[data-region="dock"] [data-testid="dock-overflow-button"]',
           );
-          if (await overflowBtn.isVisible()) {
+          let longKeyCard: Locator;
+          if (name === "mobile" && (await overflowBtn.isVisible())) {
             await overflowBtn.click();
-          }
-          const longKeyCard = page.locator(
-            '[data-testid="approval-card"][data-approval-surface="dock"][data-approval-id="appr_plan_long_key"]',
-          );
-          if (!(await longKeyCard.isVisible())) {
-            const longKeyRow = page.locator(
-              '[data-testid="dock-approval-row"][data-approval-id="appr_plan_long_key"]',
+            longKeyCard = page.locator(
+              '[data-testid="approval-card"][data-approval-surface="dock"][data-approval-id="appr_plan_long_key"]',
             );
-            await longKeyRow.waitFor({ state: "visible", timeout: 5000 });
-            await longKeyRow.click();
+            await longKeyCard.waitFor({ state: "visible", timeout: 5000 });
+          } else {
+            longKeyCard = await openApproval(page, "appr_plan_long_key");
           }
-          await longKeyCard.waitFor({ state: "visible", timeout: 5000 });
 
           const layoutCheck = await longKeyCard.evaluate((el, key) => {
             const cardRect = el.getBoundingClientRect();
@@ -339,17 +301,9 @@ describe("E2E: Plan approvals (propose_plan) and untrusted provenance banners", 
           viewport,
         },
         async ({ server, page }) => {
-          const { row, card } = await openDockApproval(page, "appr_untrusted_01");
+          const card = await openApproval(page, "appr_untrusted_01");
 
-          await page.waitForFunction(
-            () =>
-              document
-                .querySelector(
-                  '[data-testid="approval-card"][data-approval-surface="dock"][data-approval-id="appr_untrusted_01"]',
-                )
-                ?.getAttribute("data-hash-status") === "verified",
-            { timeout: 5000 },
-          );
+          await waitForHashStatus(card, "verified");
 
           // Non-dismissible provenance banner lists all sources without horizontal overflow.
           const bannerCheck = await card.evaluate((el) => {
@@ -382,21 +336,16 @@ describe("E2E: Plan approvals (propose_plan) and untrusted provenance banners", 
           expect(bannerCheck.overflow).toBe(false);
 
           // Quick click MUST NOT resolve; hold-to-approve (> 850ms) resolves.
-          const sendSelector =
-            '[data-testid="approval-card"][data-approval-surface="dock"][data-approval-id="appr_untrusted_01"] [data-testid="approval-option-button"][data-option-id="send"]';
-          const sendBtn = page.locator(sendSelector);
+          const sendBtn = card.locator(
+            '[data-testid="approval-option-button"][data-option-id="send"]',
+          );
           expect(await sendBtn.getAttribute("data-hold-to-approve")).toBe("true");
           await sendBtn.click();
           await Bun.sleep(200);
           expect(await card.isVisible()).toBe(true);
 
-          await holdButton(page, sendSelector);
-          await row.waitFor({ state: "detached", timeout: 10000 });
-          await page
-            .locator(
-              '[data-region="thread"] [data-row-kind="approval"][data-approval-id="appr_untrusted_01"][data-approval-status="resolved"]',
-            )
-            .waitFor({ state: "visible", timeout: 10000 });
+          await holdButton(page, sendBtn);
+          await waitForResolvedApproval(page, "appr_untrusted_01");
 
           // Even when backend sets risk: "normal", untrusted provenance still enforces hold-to-approve.
           await server.simulator.requestApproval(
@@ -421,19 +370,8 @@ describe("E2E: Plan approvals (propose_plan) and untrusted provenance banners", 
             "direct_host",
           );
 
-          const { row: normRow, card: normCard } = await openDockApproval(
-            page,
-            "appr_untrusted_normal_risk",
-          );
-          await page.waitForFunction(
-            () =>
-              document
-                .querySelector(
-                  '[data-testid="approval-card"][data-approval-surface="dock"][data-approval-id="appr_untrusted_normal_risk"]',
-                )
-                ?.getAttribute("data-hash-status") === "verified",
-            { timeout: 5000 },
-          );
+          const normCard = await openApproval(page, "appr_untrusted_normal_risk");
+          await waitForHashStatus(normCard, "verified");
 
           const normSources = await normCard
             .locator('[data-testid="approval-provenance-source"]')
@@ -442,17 +380,16 @@ describe("E2E: Plan approvals (propose_plan) and untrusted provenance banners", 
             "web:https://untrusted.example.test/invite",
           ]);
 
-          const normAllowSelector =
-            '[data-testid="approval-card"][data-approval-surface="dock"][data-approval-id="appr_untrusted_normal_risk"] [data-testid="approval-option-button"][data-option-id="allow"]';
-          expect(await page.locator(normAllowSelector).getAttribute("data-hold-to-approve")).toBe(
-            "true",
+          const normAllowBtn = normCard.locator(
+            '[data-testid="approval-option-button"][data-option-id="allow"]',
           );
-          await page.locator(normAllowSelector).click();
+          expect(await normAllowBtn.getAttribute("data-hold-to-approve")).toBe("true");
+          await normAllowBtn.click();
           await Bun.sleep(200);
           expect(await normCard.isVisible()).toBe(true);
 
-          await holdButton(page, normAllowSelector);
-          await normRow.waitFor({ state: "detached", timeout: 10000 });
+          await holdButton(page, normAllowBtn);
+          await waitForResolvedApproval(page, "appr_untrusted_normal_risk");
         },
       );
     }, 45000);

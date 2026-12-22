@@ -47,6 +47,7 @@ export interface ApprovalCardProps {
   onHashStatusChange?: (verificationKey: string, verified: boolean) => void;
   onHighRiskReviewed?: (verificationKey: string) => void;
   onUnauthorized?: () => void;
+  /** Set when the card fills its own dialog or sheet, which then supplies the frame. */
   onClose?: () => void;
 }
 
@@ -438,6 +439,7 @@ export const ApprovalCard = memo(function ApprovalCard({
 
   return (
     <article
+      aria-label={approval.title || approval.tool_name}
       data-testid="approval-card"
       data-approval-id={approval.approval_id}
       data-approval-risk={approval.risk}
@@ -447,7 +449,9 @@ export const ApprovalCard = memo(function ApprovalCard({
       data-all-steps-shown={isPlan ? (allStepsShown ? "true" : "false") : undefined}
       data-provenance-integrity={approval.provenance?.integrity}
       data-plan-valid={isPlan ? (isValidPlan ? "true" : "false") : undefined}
-      className="flex min-w-0 flex-col gap-3 rounded-2xl border border-[var(--attention-border)] bg-[var(--surface-canvas)] p-3.5 text-[var(--text-primary)]"
+      className={`flex min-w-0 flex-col gap-3 bg-[var(--surface-canvas)] text-[var(--text-primary)] focus:outline-2 focus:outline-offset-2 focus:outline-[var(--accent)] ${
+        onClose ? "" : "rounded-2xl border border-[var(--attention-border)] p-3.5"
+      }`}
     >
       {/* Header: title, session origin (if cross-session), countdown, close */}
       <div className="flex items-start justify-between gap-2">
@@ -483,7 +487,7 @@ export const ApprovalCard = memo(function ApprovalCard({
               type="button"
               aria-label="Minimize approval"
               onClick={onClose}
-              className="touch-target state-transition flex items-center justify-center rounded-xl px-2 text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)]"
+              className="touch-target state-transition -my-2.5 -mr-2 flex items-center justify-center rounded-xl px-2 text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)]"
             >
               <CloseIcon className="md:hidden" />
               <MinimizeIcon className="hidden md:block" />
