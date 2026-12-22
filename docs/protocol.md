@@ -66,47 +66,48 @@ Design lineage:
 
 ## 2. Endpoint Surface
 
-| Method & Path                                                 | Required           | Purpose                                                                |
-| ------------------------------------------------------------- | ------------------ | ---------------------------------------------------------------------- |
-| `GET /info`                                                   | Yes                | Backend identity, protocol version (`usp/1`), capabilities             |
-| `POST /pair`                                                  | Yes                | Exchange a one-time pairing code for a device credential               |
-| `DELETE /devices/current`                                     | Yes                | Revoke the calling device's credential                                 |
-| `GET /devices`                                                | `device_admin`     | List active paired devices without token material (`admin` scope)      |
-| `DELETE /devices/:device_id`                                  | `device_admin`     | Revoke a paired device, close streams, delete push state (`admin`)     |
-| `POST /devices/pairing-codes`                                 | `device_admin`     | Mint a single-use pairing code bounded by caller's scopes (`admin`)    |
-| `GET /sessions`                                               | Yes                | Session index with attention and unread counts                         |
-| `GET /attention`                                              | Yes                | All pending approvals and open questions (one-shot fetch)              |
-| `GET /events`                                                 | Yes                | Backend stream: session summaries + attention events                   |
-| `GET /sessions/:id/events`                                    | Yes                | Session stream: resumable replay + live events                         |
-| `GET /sessions/:id/history`                                   | Yes                | Page older durable events (`before_seq`, `limit`)                      |
-| `GET /sessions/:id/runs/:run_id/trace`                        | `run_traces`       | Fetch bounded metadata-only execution spans for a run (`read` scope)   |
-| `POST /sessions/:id/search`                                   | `search`           | Search durable history within one session (query in JSON body)         |
-| `POST /search`                                                | `search`           | Search durable history across all sessions (query in JSON body)        |
-| `POST /sessions/:id/messages`                                 | Yes                | Send; steer or queue while a run is active; answer a question          |
-| `DELETE /sessions/:id/messages/:message_id`                   | `delete_message`   | Permanently remove a settled message from the session timeline         |
-| `PUT /sessions/:id/messages/:message_id/feedback`             | `message_feedback` | Rate (or clear the rating of) a proactive assistant message with +1/-1 |
-| `POST /sessions/:id/read`                                     | Yes                | Advance the read cursor (syncs badges, acknowledges escalations)       |
-| `POST /sessions`                                              | `create_session`   | Create a session (with optional backend-declared options)              |
-| `PATCH /sessions/:id`                                         | `rename_session`   | Rename a session                                                       |
-| `POST /sessions/:id/archive`                                  | `archive_session`  | Archive a non-durable session (stops active work, withdraws attention) |
-| `POST /sessions/:id/restore`                                  | `archive_session`  | Restore an archived session                                            |
-| `DELETE /sessions/:id`                                        | `delete_session`   | Permanently delete a non-durable session and its history               |
-| `GET /sessions/:id/options`                                   | `session_options`  | Fetch backend-declared options and current values for a session        |
-| `PUT /sessions/:id/options/:option_id`                        | `session_options`  | Set a session option and receive the full updated options list         |
-| `POST /sessions/:id/retry`                                    | `wait_status`      | Retry an active retryable provider wait immediately                    |
-| `POST /sessions/:id/stop`                                     | `stop`             | Stop the active run, a subagent or tool, or a queued message           |
-| `POST /sessions/:id/live/calls`                               | `live_voice`       | Start or transfer a full-duplex Live Voice call (`webrtc`/`websocket`) |
-| `POST /sessions/:id/live/calls/:call_id/context`              | `live_voice`       | Stage silent notes or attachments (or reply to a composer pull)        |
-| `DELETE /sessions/:id/live/calls/:call_id/context/:staged_id` | `live_voice`       | Remove a staged context item before delegation consumes it             |
-| `PUT /sessions/:id/live/calls/:call_id/composer`              | `live_voice`       | Report metadata-only composer draft presence (never draft content)     |
-| `DELETE /sessions/:id/live/calls/:call_id`                    | `live_voice`       | End an active Live Voice call and append its transcript artifact       |
-| `WS /sessions/:id/live/calls/:call_id/audio`                  | `live_voice`       | Full-duplex WebSocket PCM16 audio + JSON control (`websocket` mode)    |
-| `POST /approvals/resolve`                                     | `approvals`        | Resolve one or more approvals with echoed `action_hash`                |
-| `GET /artifacts/:id`                                          | `artifacts`        | Fetch a full artifact body (ETag, size bounds)                         |
-| `POST /transcribe`                                            | `voice_stt`        | Upload recorded audio, receive a transcript                            |
-| `POST /push/subscriptions`                                    | `push`             | Register a Web Push subscription for this device                       |
-| `DELETE /push/subscriptions/:id`                              | `push`             | Unregister a push subscription                                         |
-| `POST /presence`                                              | Optional           | Report ephemeral device focus/visibility for push suppression          |
+| Method & Path                                                 | Required             | Purpose                                                                |
+| ------------------------------------------------------------- | -------------------- | ---------------------------------------------------------------------- |
+| `GET /info`                                                   | Yes                  | Backend identity, protocol version (`usp/1`), capabilities             |
+| `POST /pair`                                                  | Yes                  | Exchange a one-time pairing code for a device credential               |
+| `DELETE /devices/current`                                     | Yes                  | Revoke the calling device's credential                                 |
+| `GET /devices`                                                | `device_admin`       | List active paired devices without token material (`admin` scope)      |
+| `DELETE /devices/:device_id`                                  | `device_admin`       | Revoke a paired device, close streams, delete push state (`admin`)     |
+| `POST /devices/pairing-codes`                                 | `device_admin`       | Mint a single-use pairing code bounded by caller's scopes (`admin`)    |
+| `GET /sessions`                                               | Yes                  | Session index with attention and unread counts                         |
+| `GET /attention`                                              | Yes                  | All pending approvals and open questions (one-shot fetch)              |
+| `GET /events`                                                 | Yes                  | Backend stream: session summaries + attention events                   |
+| `GET /sessions/:id/events`                                    | Yes                  | Session stream: resumable replay + live events                         |
+| `GET /sessions/:id/history`                                   | Yes                  | Page older durable events (`before_seq`, `limit`)                      |
+| `GET /sessions/:id/runs/:run_id/trace`                        | `run_traces`         | Fetch bounded metadata-only execution spans for a run (`read` scope)   |
+| `POST /sessions/:id/search`                                   | `search`             | Search durable history within one session (query in JSON body)         |
+| `POST /search`                                                | `search`             | Search durable history across all sessions (query in JSON body)        |
+| `POST /sessions/:id/messages`                                 | Yes                  | Send; steer or queue while a run is active; answer a question          |
+| `DELETE /sessions/:id/messages/:message_id`                   | `delete_message`     | Permanently remove a settled message from the session timeline         |
+| `PUT /sessions/:id/messages/:message_id/feedback`             | `message_feedback`   | Rate (or clear the rating of) a proactive assistant message with +1/-1 |
+| `PUT /sessions/:id/messages/:message_id/resolution`           | `message_resolution` | Mark an assistant message done (or clear its resolution state)         |
+| `POST /sessions/:id/read`                                     | Yes                  | Advance the read cursor (syncs badges, acknowledges escalations)       |
+| `POST /sessions`                                              | `create_session`     | Create a session (with optional backend-declared options)              |
+| `PATCH /sessions/:id`                                         | `rename_session`     | Rename a session                                                       |
+| `POST /sessions/:id/archive`                                  | `archive_session`    | Archive a non-durable session (stops active work, withdraws attention) |
+| `POST /sessions/:id/restore`                                  | `archive_session`    | Restore an archived session                                            |
+| `DELETE /sessions/:id`                                        | `delete_session`     | Permanently delete a non-durable session and its history               |
+| `GET /sessions/:id/options`                                   | `session_options`    | Fetch backend-declared options and current values for a session        |
+| `PUT /sessions/:id/options/:option_id`                        | `session_options`    | Set a session option and receive the full updated options list         |
+| `POST /sessions/:id/retry`                                    | `wait_status`        | Retry an active retryable provider wait immediately                    |
+| `POST /sessions/:id/stop`                                     | `stop`               | Stop the active run, a subagent or tool, or a queued message           |
+| `POST /sessions/:id/live/calls`                               | `live_voice`         | Start or transfer a full-duplex Live Voice call (`webrtc`/`websocket`) |
+| `POST /sessions/:id/live/calls/:call_id/context`              | `live_voice`         | Stage silent notes or attachments (or reply to a composer pull)        |
+| `DELETE /sessions/:id/live/calls/:call_id/context/:staged_id` | `live_voice`         | Remove a staged context item before delegation consumes it             |
+| `PUT /sessions/:id/live/calls/:call_id/composer`              | `live_voice`         | Report metadata-only composer draft presence (never draft content)     |
+| `DELETE /sessions/:id/live/calls/:call_id`                    | `live_voice`         | End an active Live Voice call and append its transcript artifact       |
+| `WS /sessions/:id/live/calls/:call_id/audio`                  | `live_voice`         | Full-duplex WebSocket PCM16 audio + JSON control (`websocket` mode)    |
+| `POST /approvals/resolve`                                     | `approvals`          | Resolve one or more approvals with echoed `action_hash`                |
+| `GET /artifacts/:id`                                          | `artifacts`          | Fetch a full artifact body (ETag, size bounds)                         |
+| `POST /transcribe`                                            | `voice_stt`          | Upload recorded audio, receive a transcript                            |
+| `POST /push/subscriptions`                                    | `push`               | Register a Web Push subscription for this device                       |
+| `DELETE /push/subscriptions/:id`                              | `push`               | Unregister a push subscription                                         |
+| `POST /presence`                                              | Optional             | Report ephemeral device focus/visibility for push suppression          |
 
 ### Capability Negotiation (`GET /info`)
 
@@ -144,6 +145,7 @@ Backends declare what they support; the client hides controls for anything absen
         "voice_stt": true,
         "delete_message": true,
         "message_feedback": true,
+        "message_resolution": true,
         "device_admin": true,
         "search": true,
         "run_traces": true,
@@ -309,7 +311,7 @@ credential.
     - `archived` / `archived_at`: lifecycle state when `archive_session` is supported.
     - `capabilities`: partial per-session capability override (`default_busy_mode`, `steer`,
       `follow_up`, `stop`, `approvals`, `questions`, `artifacts`, `delete_message`,
-      `message_feedback`, `search`, `session_options`, `plans`, `rename_session`, `archive_session`) that wins
+      `message_feedback`, `message_resolution`, `search`, `session_options`, `plans`, `rename_session`, `archive_session`) that wins
       over `GET /info` for this session. For example, an ACP v1 session sets `steer: false` while a
       Pi RPC session sets `steer: true, follow_up: true, approvals: false`.
     - `commands[]`: per-session command list that replaces `GET /info`'s `commands[]` when present
@@ -407,6 +409,7 @@ Durable events (persisted in the session log; all carry `seq`, `ts`, and SSE `id
 | `message.created`    | `message_id`, `role` (`user\|assistant\|system`), `origin` (`user\|schedule\|proactive`), `channel?`, `idempotency_key?`, `disposition?` (`started\|steered\|queued\|handled`), `reply_to?`, `option_id?`, `parts[]` |
 | `message.updated`    | `message_id`, `status` (`started\|canceled`)                                                                                                                                                                         |
 | `message.feedback`   | `message_id`, `rating` (`up\|down\|null`), `note?`, `updated_by?`                                                                                                                                                    |
+| `message.resolution` | `message_id`, `state` (`done\|null`), `updated_by?`                                                                                                                                                                  |
 | `message.deleted`    | `message_id`                                                                                                                                                                                                         |
 | `run.started`        | `run_id`, `trigger` (`user\|schedule\|event`), `model?`                                                                                                                                                              |
 | `tool.started`       | `tool_call_id`, `name`, `label`, `args_preview`, `run_id?`, `approval_id?`, `subagent_id?`                                                                                                                           |
@@ -580,6 +583,22 @@ rating. `rating: null` clears it. Responds `200` with
   sync live across devices and replay in `session.snapshot`, history, and SSE resume. The latest
   event per `message_id` wins. Backends omit `message.feedback` events for deleted messages.
 - Feedback is a signal for the backend and agent to consume; USP does not prescribe how it is used.
+
+### `PUT /sessions/:id/messages/:message_id/resolution`
+
+`{"state": "done" | null}`. Marks a settled assistant message done (typically a proactive card
+alert) or clears its resolution state (`state: null` to re-open/undo). Responds `200` with
+`{"message_id": "...", "state": "done" | null, "updated_at": "..."}`.
+
+- Capability-gated by `message_resolution` in `GET /info` (`501 capability_unsupported` otherwise);
+  requires an authenticated credential holding both `read` and `send` scopes.
+- Returns `404 not_found` for unknown sessions, unknown messages, or deleted messages, and
+  `409 invalid_request` when the target is not an assistant message.
+- Appends a durable `message.resolution` event
+  (`{"message_id": "...", "state": "done" | null, "updated_by?": "<device_id>"}`) so completion
+  state syncs live across devices and replays in `session.snapshot`, history, and SSE resume. The
+  latest event per `message_id` wins. Backends omit `message.resolution` events for deleted
+  messages.
 
 ### `POST /sessions/:id/stop`
 
@@ -899,7 +918,9 @@ a payload fails schema validation. Supported block types are:
   clients MUST prefill the composer for user review and never silently auto-send), `open_artifact`
   (`label`, `artifact_id`; clients MUST open only artifacts referenced in the session), and
   `open_url` (`label`, `url` restricted to `http:` / `https:` without embedded credentials,
-  displaying the destination host). Card actions MUST NEVER resolve approvals or execute scripts.
+  displaying the destination host). Each action accepts an optional `placement?: "primary" |
+"overflow"` (default `"primary"`) so backends can move secondary meta-actions into the card's
+  header overflow menu. Card actions MUST NEVER resolve approvals or execute scripts.
 
 A `handoff` artifact carries a portable thread-handoff JSON payload (`mime_type:
 "application/vnd.unharness.handoff+json"`, validated by `HandoffArtifactSchema` with `version: 1`,

@@ -535,6 +535,7 @@ export function Shell({
   const canRetryWait = canSend && backend.capabilities.wait_status === true;
   const canDeleteMessage = activeSessionCaps.deleteMessage && canRead && canSend;
   const canFeedbackMessage = activeSessionCaps.messageFeedback && canRead && canSend;
+  const canResolveMessage = activeSessionCaps.messageResolution && canRead && canSend;
   const canSearchBackend = backend.capabilities.search === true && canRead;
   const searchBackends = useMemo<readonly PaletteSearchBackend[]>(
     () =>
@@ -964,6 +965,26 @@ export function Shell({
           id: `feedback-error:${messageId}`,
           message: err instanceof Error ? err.message : "Could not save feedback",
         });
+      }
+    },
+    [backend.origin, noticeManager, onUnauthorized, sessionId],
+  );
+
+  const handleResolveMessage = useCallback(
+    async (messageId: string, body: { state: "done" | null }) => {
+      try {
+        const { setMessageResolution } = await import("../lib/session-actions");
+        await setMessageResolution(backend.origin, sessionId, messageId, body);
+      } catch (err) {
+        if (err instanceof UspApiError && err.status === 401) {
+          onUnauthorized?.();
+          throw err;
+        }
+        noticeManager.push({
+          id: `resolution-error:${messageId}`,
+          message: err instanceof Error ? err.message : "Could not update card status",
+        });
+        throw err;
       }
     },
     [backend.origin, noticeManager, onUnauthorized, sessionId],
@@ -1788,6 +1809,7 @@ export function Shell({
                 onQuote={canSend ? handleQuoteText : undefined}
                 onDeleteMessage={canDeleteMessage ? handleDeleteMessage : undefined}
                 onFeedbackMessage={canFeedbackMessage ? handleFeedbackMessage : undefined}
+                onResolveMessage={canResolveMessage ? handleResolveMessage : undefined}
                 onInspectRun={setInspectedRun}
                 onRetryWait={canRetryWait ? handleRetryWait : undefined}
                 onStopWait={canStop ? handleStopWait : undefined}

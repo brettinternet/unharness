@@ -29,7 +29,7 @@ import { splitTextWithBareLinks } from "../lib/markdown";
 import type { ArtifactRef } from "../lib/timeline";
 import { ArtifactChip } from "./ArtifactChip";
 import { HighlightedCode } from "./HighlightedCode";
-import { ChevronDownIcon, ChevronRightIcon, ExpandIcon } from "./Icons";
+import { CheckIcon, ChevronDownIcon, ChevronRightIcon, MoreHorizontalIcon } from "./Icons";
 import type { OpenArtifactFn } from "./InlineArtifactPreview";
 
 export interface CardActionHandlers {
@@ -44,8 +44,12 @@ export interface CardActionHandlers {
 export interface CardArtifactViewProps extends CardActionHandlers {
   card: CardArtifact;
   compact?: boolean;
-  /** Optional inline accessory placed beside the header badge (e.g. expand button). */
+  /** Optional inline accessory placed beside the header badge (e.g. overflow menu). */
   headerAccessory?: ReactNode;
+  /** Hide `placement: "overflow"` actions from inline action rows (when hosted in header overflow menu). */
+  hideOverflowActions?: boolean;
+  /** Optional primary Done button appended to the card's primary action row. */
+  doneButton?: ReactNode;
 }
 
 const TONE_BADGE_CLASS: Record<CardTone, string> = {
@@ -411,13 +415,47 @@ function CardCodeView({ block }: { block: CardCodeBlock }) {
   );
 }
 
+function collectOverflowActions(blocks: readonly CardBlock[]): CardAction[] {
+  const overflow: CardAction[] = [];
+  const visit = (list: readonly CardBlock[]) => {
+    for (const block of list) {
+      if (block.type === "actions") {
+        for (const item of block.items) {
+          if (item.placement === "overflow") {
+            overflow.push(item);
+          }
+        }
+      } else if (block.type === "section") {
+        visit(block.blocks);
+      }
+    }
+  };
+  visit(blocks);
+  return overflow;
+}
+
 function CardActionsView({
   block,
+  hideOverflow = false,
+  doneButton,
   onSendMessage,
   onOpenArtifactById,
   availableArtifactIds,
-}: { block: CardActionsBlock } & CardActionHandlers) {
+}: {
+  block: CardActionsBlock;
+  hideOverflow?: boolean;
+  doneButton?: ReactNode;
+} & CardActionHandlers) {
   const [confirmingIndex, setConfirmingIndex] = useState<number | null>(null);
+  const visibleItems = useMemo(
+    () =>
+      hideOverflow ? block.items.filter((item) => item.placement !== "overflow") : block.items,
+    [block.items, hideOverflow],
+  );
+
+  if (visibleItems.length === 0 && !doneButton) {
+    return null;
+  }
 
   const renderAction = (item: CardAction, idx: number) => {
     switch (item.action) {
@@ -513,7 +551,7 @@ function CardActionsView({
             rel="noopener noreferrer"
             data-card-action="open_url"
             data-card-url-host={safe.host}
-            className="touch-target state-transition inline-flex items-center gap-2 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-canvas)] px-3.5 text-sm font-medium text-[var(--text-link)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-link-hover)]"
+            className="touch-target state-transition inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-canvas)] px-3 text-sm font-medium text-[var(--text-link)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-link-hover)]"
           >
             <span>{item.label}</span>
             <span
@@ -530,7 +568,8 @@ function CardActionsView({
 
   return (
     <div data-card-block="actions" className="flex flex-wrap items-center gap-2">
-      {block.items.map(renderAction)}
+      {visibleItems.map(renderAction)}
+      {doneButton}
     </div>
   );
 }
@@ -539,10 +578,12 @@ function CardSectionView({
   block,
   depth,
   handlers,
+  hideOverflowActions,
 }: {
   block: CardSectionBlock;
   depth: number;
   handlers: CardActionHandlers;
+  hideOverflowActions?: boolean;
 }) {
   const [open, setOpen] = useState(block.default_open === true);
 
@@ -577,6 +618,7 @@ function CardSectionView({
               block={child}
               depth={depth + 1}
               handlers={handlers}
+              hideOverflowActions={hideOverflowActions}
             />
           ))}
         </div>
@@ -589,10 +631,14 @@ function CardBlockRenderer({
   block,
   depth,
   handlers,
+  hideOverflowActions,
+  doneButton,
 }: {
   block: CardBlock;
   depth: number;
   handlers: CardActionHandlers;
+  hideOverflowActions?: boolean;
+  doneButton?: ReactNode;
 }) {
   switch (block.type) {
     case "header":
@@ -661,17 +707,260 @@ function CardBlockRenderer({
       return <CardCodeView block={block} />;
 
     case "section":
-      return <CardSectionView block={block} depth={depth} handlers={handlers} />;
+      return (
+        <CardSectionView
+          block={block}
+          depth={depth}
+          handlers={handlers}
+          hideOverflowActions={hideOverflowActions}
+        />
+      );
 
     case "actions":
-      return <CardActionsView block={block} {...handlers} />;
+      return (
+        <CardActionsView
+          block={block}
+          hideOverflow={hideOverflowActions}
+          doneButton={doneButton}
+          {...handlers}
+        />
+      );
   }
+}
+
+function CardHeaderOverflowMenu({
+  artifactId,
+  overflowActions,
+  isDone,
+  pendingResolve,
+  onMarkOpen,
+  onOpenFullCard,
+  handlers,
+}: {
+  artifactId: string;
+  overflowActions: readonly CardAction[];
+  isDone: boolean;
+  pendingResolve: boolean;
+  onMarkOpen?: () => void;
+  onOpenFullCard: () => void;
+  handlers?: CardActionHandlers;
+}) {
+  const [open, setOpen] = useState(false);
+  const [confirmingIdx, setConfirmingIdx] = useState<number | null>(null);
+  const wrapRef = useRef<HTMLDivElement | null>(null);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    if (!open) {
+      setConfirmingIdx(null);
+      return;
+    }
+    const onPointerDown = (event: PointerEvent) => {
+      if (wrapRef.current && !wrapRef.current.contains(event.target as Node)) {
+        setOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setOpen(false);
+        triggerRef.current?.focus();
+      }
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open]);
+
+  const menuItemClass =
+    "state-transition flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] disabled:cursor-not-allowed disabled:opacity-45";
+
+  return (
+    <div ref={wrapRef} className="relative">
+      <button
+        ref={triggerRef}
+        type="button"
+        data-card-overflow-trigger="true"
+        data-menu-open={open ? "true" : undefined}
+        aria-label="Card actions"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        title="Card actions"
+        onClick={() => setOpen((prev) => !prev)}
+        className="state-transition flex h-7 w-7 items-center justify-center rounded-lg text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
+      >
+        <MoreHorizontalIcon size={15} />
+      </button>
+      {open ? (
+        <div
+          role="menu"
+          data-card-overflow-menu="true"
+          className="absolute right-0 top-full z-30 mt-1 min-w-44 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-1 shadow-lg"
+        >
+          {isDone && onMarkOpen ? (
+            <button
+              type="button"
+              role="menuitem"
+              data-card-action="mark_open"
+              disabled={pendingResolve}
+              onClick={() => {
+                setOpen(false);
+                onMarkOpen();
+              }}
+              className={menuItemClass}
+            >
+              <span>Mark open</span>
+            </button>
+          ) : null}
+          <button
+            type="button"
+            role="menuitem"
+            data-artifact-ref={artifactId}
+            data-card-action="open_full_card"
+            onClick={() => {
+              setOpen(false);
+              onOpenFullCard();
+            }}
+            className={menuItemClass}
+          >
+            <span>Open full card</span>
+          </button>
+          {overflowActions.map((item, idx) => {
+            switch (item.action) {
+              case "send_message": {
+                const disabled = !handlers?.onSendMessage;
+                if (item.confirm && confirmingIdx === idx) {
+                  return (
+                    <div
+                      key={`overflow:${idx}:confirm`}
+                      data-card-action-confirm="send_message"
+                      className="mt-1 flex flex-col gap-1 rounded-lg border border-[var(--attention-border)] bg-[var(--attention-subtle)] p-1.5"
+                    >
+                      <span className="px-1 text-[11px] font-medium text-[var(--attention-fg)]">
+                        Prefill composer?
+                      </span>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          role="menuitem"
+                          data-card-action="send_message_confirm"
+                          disabled={disabled}
+                          onClick={() => {
+                            setOpen(false);
+                            setConfirmingIdx(null);
+                            handlers?.onSendMessage?.(item.text);
+                          }}
+                          className="state-transition flex-1 rounded-md bg-[var(--action-primary-bg)] px-2 py-1 text-xs font-medium text-[var(--action-primary-fg)] hover:opacity-90 disabled:opacity-45"
+                        >
+                          {item.label}
+                        </button>
+                        <button
+                          type="button"
+                          data-card-action="send_message_cancel"
+                          onClick={() => setConfirmingIdx(null)}
+                          className="state-transition rounded-md px-2 py-1 text-xs text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)]"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </div>
+                  );
+                }
+                return (
+                  <button
+                    key={`overflow:${idx}:send:${item.label}`}
+                    type="button"
+                    role="menuitem"
+                    data-card-action="send_message"
+                    data-card-action-placement="overflow"
+                    data-card-action-confirm-required={item.confirm ? "true" : "false"}
+                    disabled={disabled}
+                    onClick={() => {
+                      if (disabled) return;
+                      if (item.confirm) {
+                        setConfirmingIdx(idx);
+                      } else {
+                        setOpen(false);
+                        handlers?.onSendMessage?.(item.text);
+                      }
+                    }}
+                    className={menuItemClass}
+                  >
+                    <span>{item.label}</span>
+                  </button>
+                );
+              }
+
+              case "open_artifact": {
+                const isReferenced =
+                  handlers?.availableArtifactIds !== undefined
+                    ? handlers.availableArtifactIds.has(item.artifact_id)
+                    : false;
+                const disabled = !handlers?.onOpenArtifactById || !isReferenced;
+                return (
+                  <button
+                    key={`overflow:${idx}:artifact:${item.artifact_id}`}
+                    type="button"
+                    role="menuitem"
+                    data-card-action="open_artifact"
+                    data-card-action-placement="overflow"
+                    data-card-artifact-id={item.artifact_id}
+                    disabled={disabled}
+                    onClick={() => {
+                      if (disabled) return;
+                      setOpen(false);
+                      handlers?.onOpenArtifactById?.(item.artifact_id);
+                    }}
+                    className={menuItemClass}
+                  >
+                    <span>{item.label}</span>
+                  </button>
+                );
+              }
+
+              case "open_url": {
+                const safe = parseSafeCardUrl(item.url);
+                if (!safe) return null;
+                return (
+                  <a
+                    key={`overflow:${idx}:url:${safe.href}`}
+                    role="menuitem"
+                    href={safe.href}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    data-card-action="open_url"
+                    data-card-action-placement="overflow"
+                    data-card-url-host={safe.host}
+                    onClick={() => setOpen(false)}
+                    className={menuItemClass}
+                  >
+                    <span className="text-[var(--text-link)]">{item.label}</span>
+                    <span
+                      data-card-url-host-label="true"
+                      className="rounded bg-[var(--surface-subtle)] px-1.5 py-0.5 font-mono text-[10px] font-normal text-[var(--text-muted)]"
+                    >
+                      {safe.host}
+                    </span>
+                  </a>
+                );
+              }
+            }
+            return null;
+          })}
+        </div>
+      ) : null}
+    </div>
+  );
 }
 
 export const CardArtifactView = memo(function CardArtifactView({
   card,
   compact = false,
   headerAccessory,
+  hideOverflowActions = false,
+  doneButton,
   onSendMessage,
   onOpenArtifactById,
   availableArtifactIds,
@@ -689,6 +978,14 @@ export const CardArtifactView = memo(function CardArtifactView({
   const firstBlockHeader =
     !hasRootHeader && card.blocks[0]?.type === "header" ? card.blocks[0] : null;
   const bodyBlocks = firstBlockHeader ? card.blocks.slice(1) : card.blocks;
+
+  let lastTopLevelActionsIdx = -1;
+  for (let i = bodyBlocks.length - 1; i >= 0; i -= 1) {
+    if (bodyBlocks[i]?.type === "actions") {
+      lastTopLevelActionsIdx = i;
+      break;
+    }
+  }
 
   return (
     <div
@@ -722,8 +1019,15 @@ export const CardArtifactView = memo(function CardArtifactView({
           block={block}
           depth={1}
           handlers={handlers}
+          hideOverflowActions={hideOverflowActions}
+          doneButton={idx === lastTopLevelActionsIdx ? doneButton : undefined}
         />
       ))}
+      {doneButton && lastTopLevelActionsIdx === -1 ? (
+        <div data-card-block="actions" className="flex flex-wrap items-center gap-2">
+          {doneButton}
+        </div>
+      ) : null}
     </div>
   );
 });
@@ -732,6 +1036,8 @@ export interface InlineCardPreviewProps {
   artifact: ArtifactRef;
   onOpen: OpenArtifactFn;
   cardActions?: CardActionHandlers;
+  resolution?: { state: "done"; updatedAt?: string };
+  onResolve?: (state: "done" | null) => Promise<void> | void;
 }
 
 /**
@@ -743,6 +1049,8 @@ export const InlineCardPreview = memo(function InlineCardPreview({
   artifact,
   onOpen,
   cardActions,
+  resolution,
+  onResolve,
 }: InlineCardPreviewProps) {
   const parsed = useMemo(() => {
     if (!artifact.inlinePreview) return null;
@@ -750,43 +1058,161 @@ export const InlineCardPreview = memo(function InlineCardPreview({
     return res.ok ? res.card : null;
   }, [artifact.inlinePreview]);
 
+  const serverState: "done" | null = resolution?.state ?? null;
+  const [optimisticState, setOptimisticState] = useState<"done" | null | undefined>(undefined);
+  const [pendingResolve, setPendingResolve] = useState(false);
+  const [peekExpanded, setPeekExpanded] = useState(false);
+
+  useEffect(() => {
+    if (optimisticState !== undefined && serverState === optimisticState) {
+      setOptimisticState(undefined);
+    }
+  }, [optimisticState, serverState]);
+
+  const effectiveState = optimisticState !== undefined ? optimisticState : serverState;
+  const isDone = effectiveState === "done";
+
+  const handleResolve = useCallback(
+    (nextState: "done" | null) => {
+      if (!onResolve || pendingResolve) return;
+      setOptimisticState(nextState);
+      if (nextState === "done") {
+        setPeekExpanded(false);
+      }
+      setPendingResolve(true);
+      void Promise.resolve(onResolve(nextState))
+        .catch(() => {
+          setOptimisticState(undefined);
+        })
+        .finally(() => {
+          setPendingResolve(false);
+        });
+    },
+    [onResolve, pendingResolve],
+  );
+
+  const overflowActions = useMemo(
+    () => (parsed ? collectOverflowActions(parsed.blocks) : []),
+    [parsed],
+  );
+
   if (!parsed) {
     return <ArtifactChip artifact={artifact} onOpen={onOpen} />;
   }
 
+  const firstHeaderBlock = parsed.blocks[0]?.type === "header" ? parsed.blocks[0] : null;
+  const cardTitle = parsed.title || firstHeaderBlock?.title || artifact.title || "Card";
   const cardHasHeader = Boolean(
-    parsed.title || parsed.subtitle || parsed.badge || parsed.blocks[0]?.type === "header",
+    parsed.title || parsed.subtitle || parsed.badge || firstHeaderBlock,
   );
-  const expandButton = (
-    <button
-      type="button"
-      data-artifact-ref={artifact.artifactId}
-      aria-label="Open card"
-      title="Open card"
-      onClick={() => onOpen(artifact)}
-      className="state-transition flex h-7 w-7 items-center justify-center rounded-lg text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
-    >
-      <ExpandIcon />
-    </button>
+
+  const overflowMenu = (
+    <CardHeaderOverflowMenu
+      artifactId={artifact.artifactId}
+      overflowActions={overflowActions}
+      isDone={isDone}
+      pendingResolve={pendingResolve}
+      onMarkOpen={onResolve ? () => handleResolve(null) : undefined}
+      onOpenFullCard={() => onOpen(artifact)}
+      handlers={cardActions}
+    />
   );
+
+  if (isDone && !peekExpanded) {
+    return (
+      <div
+        data-inline-artifact-preview={artifact.artifactId}
+        data-artifact-kind="card"
+        data-card-resolved="done"
+        data-card-collapsed="true"
+        className="flex w-full max-w-xl items-center gap-2 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-subtle)]/70 px-3 py-1.5 text-[var(--text-muted)]"
+      >
+        <span aria-hidden="true" className="shrink-0 text-[var(--callout-tip-title)]">
+          <CheckIcon size={14} />
+        </span>
+        <button
+          type="button"
+          data-card-peek-toggle="true"
+          aria-expanded={false}
+          aria-label={`Expand done card: ${cardTitle}`}
+          onClick={() => setPeekExpanded(true)}
+          className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-xs font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+        >
+          <span className="min-w-0 flex-1 truncate">{cardTitle}</span>
+          <span aria-hidden="true" className="shrink-0">
+            <ChevronRightIcon size={14} />
+          </span>
+        </button>
+        {overflowMenu}
+      </div>
+    );
+  }
+
+  const headerAccessory = (
+    <>
+      {isDone ? (
+        <button
+          type="button"
+          data-card-peek-toggle="true"
+          aria-expanded={true}
+          aria-label={`Collapse done card: ${cardTitle}`}
+          title="Collapse"
+          onClick={() => setPeekExpanded(false)}
+          className="state-transition flex h-7 w-7 items-center justify-center rounded-lg text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
+        >
+          <ChevronDownIcon size={15} />
+        </button>
+      ) : null}
+      {overflowMenu}
+    </>
+  );
+
+  const doneButton =
+    onResolve && !isDone ? (
+      <button
+        type="button"
+        data-card-action="mark_done"
+        disabled={pendingResolve}
+        onClick={() => handleResolve("done")}
+        className="touch-target state-transition inline-flex items-center justify-center gap-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-canvas)] px-3 text-sm font-medium text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] disabled:opacity-45"
+      >
+        <CheckIcon size={14} />
+        <span>Done</span>
+      </button>
+    ) : undefined;
 
   return (
     <div
       data-inline-artifact-preview={artifact.artifactId}
       data-artifact-kind="card"
-      className="w-full max-w-xl overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)]"
+      data-card-resolved={isDone ? "done" : undefined}
+      data-card-collapsed={isDone ? "false" : undefined}
+      className="w-full max-w-xl rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)]"
     >
       {cardHasHeader ? (
-        <CardArtifactView card={parsed} compact headerAccessory={expandButton} {...cardActions} />
+        <CardArtifactView
+          card={parsed}
+          compact
+          headerAccessory={headerAccessory}
+          hideOverflowActions
+          doneButton={doneButton}
+          {...cardActions}
+        />
       ) : (
         <>
           <div className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-3 py-1.5">
             <span className="min-w-0 flex-1 truncate text-sm font-medium text-[var(--text-primary)]">
               {artifact.title}
             </span>
-            {expandButton}
+            <div className="flex shrink-0 items-center gap-1">{headerAccessory}</div>
           </div>
-          <CardArtifactView card={parsed} compact {...cardActions} />
+          <CardArtifactView
+            card={parsed}
+            compact
+            hideOverflowActions
+            doneButton={doneButton}
+            {...cardActions}
+          />
         </>
       )}
     </div>

@@ -592,7 +592,7 @@ describe("USP SSE events: durable vs live, unknown tolerance, and strict known v
       expect(sessionDeleted.value.durable).toBe(false);
     }
 
-    expect(Object.keys(ALL_EVENT_SCHEMAS).length).toBe(34);
+    expect(Object.keys(ALL_EVENT_SCHEMAS).length).toBe(35);
 
     const messageDeleted = parseSessionStreamEvent("message.deleted", {
       seq: 15,
@@ -785,6 +785,43 @@ describe("declarative card artifact schema (usp/1)", () => {
           {
             type: "actions",
             items: [{ action: "resolve_approval", label: "Approve", approval_id: "appr_1" }],
+          },
+        ],
+      }).success,
+    ).toBe(false);
+
+    // Optional placement accepts primary/overflow and rejects unknown values
+    expect(
+      CardArtifactSchema.safeParse({
+        version: 1,
+        blocks: [
+          {
+            type: "actions",
+            items: [
+              {
+                action: "open_url",
+                label: "Open",
+                url: "https://example.test/1",
+                placement: "primary",
+              },
+              {
+                action: "send_message",
+                label: "Mute similar",
+                text: "Mute",
+                placement: "overflow",
+              },
+            ],
+          },
+        ],
+      }).success,
+    ).toBe(true);
+    expect(
+      CardArtifactSchema.safeParse({
+        version: 1,
+        blocks: [
+          {
+            type: "actions",
+            items: [{ action: "send_message", label: "Bad", text: "x", placement: "footer" }],
           },
         ],
       }).success,

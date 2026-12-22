@@ -23,6 +23,7 @@ import {
   MessageOriginSchema,
   MessagePartSchema,
   MessageQueueStatusSchema,
+  MessageResolutionStateSchema,
   MessageRoleSchema,
 } from "./messages";
 import { QuestionRequestSchema, QuestionResolutionStatusSchema } from "./questions";
@@ -87,6 +88,14 @@ export const MessageFeedbackEventSchema = z.looseObject({
   updated_by: z.optional(NonEmptyStringSchema),
 });
 export type MessageFeedbackEvent = z.infer<typeof MessageFeedbackEventSchema>;
+
+export const MessageResolutionEventSchema = z.looseObject({
+  ...durableFields,
+  message_id: NonEmptyStringSchema,
+  state: z.nullable(MessageResolutionStateSchema),
+  updated_by: z.optional(NonEmptyStringSchema),
+});
+export type MessageResolutionEvent = z.infer<typeof MessageResolutionEventSchema>;
 
 export const RunTriggerSchema = z.enum(["user", "schedule", "event"]);
 export type RunTrigger = z.infer<typeof RunTriggerSchema>;
@@ -227,6 +236,7 @@ export const DURABLE_EVENT_SCHEMAS = {
   "message.updated": MessageUpdatedEventSchema,
   "message.deleted": MessageDeletedEventSchema,
   "message.feedback": MessageFeedbackEventSchema,
+  "message.resolution": MessageResolutionEventSchema,
   "run.started": RunStartedEventSchema,
   "tool.started": ToolStartedEventSchema,
   "tool.completed": ToolCompletedEventSchema,
@@ -252,6 +262,7 @@ export const KnownDurableEventEnvelopeSchema = z.discriminatedUnion("event", [
   z.looseObject({ event: z.literal("message.updated"), data: MessageUpdatedEventSchema }),
   z.looseObject({ event: z.literal("message.deleted"), data: MessageDeletedEventSchema }),
   z.looseObject({ event: z.literal("message.feedback"), data: MessageFeedbackEventSchema }),
+  z.looseObject({ event: z.literal("message.resolution"), data: MessageResolutionEventSchema }),
   z.looseObject({ event: z.literal("run.started"), data: RunStartedEventSchema }),
   z.looseObject({ event: z.literal("tool.started"), data: ToolStartedEventSchema }),
   z.looseObject({ event: z.literal("tool.completed"), data: ToolCompletedEventSchema }),

@@ -3,6 +3,7 @@ import type { DurableEventEnvelope } from "@unharness/protocol";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ActivityLine, ActivityStepItem } from "../components/ActivityLine";
+import { InlineCardPreview } from "../components/CardArtifactView";
 import { SettingsView } from "../components/SettingsView";
 import { ThreadView } from "../components/ThreadView";
 import {
@@ -2214,5 +2215,125 @@ describe("message feedback (UNH-71)", () => {
     expect(html).not.toContain('href="https://example.test/cmd"');
     // hotel:+15550199 must not produce a second tel: link
     expect(html.match(/href="tel:\+15550199"/g)?.length).toBe(1);
+  });
+});
+
+describe("message resolution and proactive card overflow (BL-100)", () => {
+  const cardPayload = JSON.stringify({
+    version: 1,
+    title: "PR review requested",
+    badge: "inbox",
+    tone: "accent",
+    blocks: [
+      {
+        type: "actions",
+        items: [
+          { action: "open_url", label: "Open", url: "https://example.test/pr/42" },
+          {
+            action: "send_message",
+            label: "Mute similar",
+            text: "Mute similar alerts",
+            confirm: true,
+            placement: "overflow",
+          },
+        ],
+      },
+    ],
+  });
+
+  const makeEvents = (resolved?: "done" | null): DurableEventEnvelope[] => {
+    const list: DurableEventEnvelope[] = [
+      {
+        event: "artifact.created",
+        data: {
+          seq: 1,
+          ts: "2026-12-22T10:00:00.000Z",
+          artifact_id: "art_card_1",
+          kind: "card",
+          title: "PR review requested",
+          mime_type: "application/vnd.unharness.card+json",
+          byte_size: cardPayload.length,
+          inline_preview: cardPayload,
+        },
+      },
+      {
+        event: "message.created",
+        data: {
+          seq: 2,
+          ts: "2026-12-22T10:00:01.000Z",
+          message_id: "msg_inbox_1",
+          role: "assistant",
+          origin: "proactive",
+          parts: [{ type: "artifact", artifact_id: "art_card_1" }],
+        },
+      },
+    ];
+    if (resolved !== undefined) {
+      list.push({
+        event: "message.resolution",
+        data: {
+          seq: 3,
+          ts: "2026-12-22T10:01:00.000Z",
+          message_id: "msg_inbox_1",
+          state: resolved,
+        },
+      });
+    }
+    return list;
+  };
+
+  test("reduces message.resolution onto message rows and clears on null", () => {
+    const doneRow = buildSettledTimeline(makeEvents("done")).rows.find((r) => r.kind === "message");
+    expect(doneRow?.kind === "message" && doneRow.resolution).toMatchObject({ state: "done" });
+
+    const reopenedEvents: DurableEventEnvelope[] = [
+      ...makeEvents("done"),
+      {
+        event: "message.resolution",
+        data: {
+          seq: 4,
+          ts: "2026-12-22T10:02:00.000Z",
+          message_id: "msg_inbox_1",
+          state: null,
+        },
+      },
+    ];
+    const openRow = buildSettledTimeline(reopenedEvents).rows.find((r) => r.kind === "message");
+    expect(openRow?.kind === "message" && openRow.resolution).toBeUndefined();
+  });
+
+  test("InlineCardPreview renders Done beside primary actions, hides overflow actions behind header menu, and collapses when done", () => {
+    const openEvents = makeEvents();
+    const openSettled = buildSettledTimeline(openEvents);
+    const cardArtifact = openSettled.artifacts.art_card_1;
+    if (!cardArtifact) throw new Error("Expected card artifact");
+    const openHtml = renderToStaticMarkup(
+      createElement(InlineCardPreview, {
+        artifact: cardArtifact,
+        onOpen: () => {},
+        onResolve: () => {},
+      }),
+    );
+    expect(openHtml).toContain('data-card-action="open_url"');
+    expect(openHtml).toContain('data-card-url-host="example.test"');
+    expect(openHtml).toContain('data-card-action="mark_done"');
+    expect(openHtml).toContain('data-card-overflow-trigger="true"');
+    expect(openHtml).not.toContain("Mute similar");
+    expect(openHtml).not.toContain('aria-label="Open card"');
+
+    const doneHtml = renderToStaticMarkup(
+      createElement(InlineCardPreview, {
+        artifact: cardArtifact,
+        onOpen: () => {},
+        resolution: { state: "done" },
+        onResolve: () => {},
+      }),
+    );
+    expect(doneHtml).toContain('data-card-resolved="done"');
+    expect(doneHtml).toContain('data-card-collapsed="true"');
+    expect(doneHtml).toContain('data-card-peek-toggle="true"');
+    expect(doneHtml).toContain("PR review requested");
+    expect(doneHtml).toContain('data-card-overflow-trigger="true"');
+    expect(doneHtml).not.toContain('data-card-action="mark_done"');
   });
 });

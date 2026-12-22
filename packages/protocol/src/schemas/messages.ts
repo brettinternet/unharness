@@ -127,3 +127,18 @@ export const MessageFeedbackResponseSchema = z.looseObject({
   updated_at: TimestampSchema,
 });
 export type MessageFeedbackResponse = z.infer<typeof MessageFeedbackResponseSchema>;
+
+export const MessageResolutionStateSchema = z.enum(["done"]);
+export type MessageResolutionState = z.infer<typeof MessageResolutionStateSchema>;
+
+export const MessageResolutionRequestSchema = z.looseObject({
+  state: z.nullable(MessageResolutionStateSchema),
+});
+export type MessageResolutionRequest = z.infer<typeof MessageResolutionRequestSchema>;
+
+export const MessageResolutionResponseSchema = z.looseObject({
+  message_id: NonEmptyStringSchema,
+  state: z.nullable(MessageResolutionStateSchema),
+  updated_at: TimestampSchema,
+});
+export type MessageResolutionResponse = z.infer<typeof MessageResolutionResponseSchema>;

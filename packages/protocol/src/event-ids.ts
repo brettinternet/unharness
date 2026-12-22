@@ -43,6 +43,7 @@ export const DURABLE_EVENT_TYPES = [
   "message.updated",
   "message.deleted",
   "message.feedback",
+  "message.resolution",
   "run.started",
   "tool.started",
   "tool.completed",
