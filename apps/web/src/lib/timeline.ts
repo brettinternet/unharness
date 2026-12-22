@@ -938,6 +938,8 @@ function canApplyIncrementalTail(
   if (tailCount > entry.eventsLen) return false;
 
   let prevSeq = entry.lastEvent?.data.seq ?? -1;
+  let tailActiveArtifactIds: Set<string> | null = null;
+  let tailCreatedArtifactIds: Set<string> | null = null;
   for (let i = entry.eventsLen; i < events.length; i += 1) {
     const env = events[i];
     if (!env || env.data.seq <= prevSeq) return false;
@@ -947,13 +949,40 @@ function canApplyIncrementalTail(
       // Deleting a message can retroactively hide an earlier row and its unshared artifacts.
       return false;
     }
+    if (env.event === "message.created") {
+      const ids = extractArtifactIdsFromParts(env.data.parts);
+      for (const id of ids) {
+        if (!entry.state.artifactsById.has(id) && !tailCreatedArtifactIds?.has(id)) {
+          tailActiveArtifactIds ??= new Set();
+          tailActiveArtifactIds.add(id);
+        }
+      }
+      continue;
+    }
     if (
-      env.event === "artifact.created" &&
-      !entry.state.artifactsById.has(env.data.artifact_id) &&
-      entry.state.activeArtifactIds.has(env.data.artifact_id)
+      (env.event === "tool.completed" || env.event === "subagent.completed") &&
+      env.data.artifact_id
     ) {
-      // Late artifact metadata for an earlier placeholder row requires rebuilding that row.
-      return false;
+      if (
+        !entry.state.artifactsById.has(env.data.artifact_id) &&
+        !tailCreatedArtifactIds?.has(env.data.artifact_id)
+      ) {
+        tailActiveArtifactIds ??= new Set();
+        tailActiveArtifactIds.add(env.data.artifact_id);
+      }
+      continue;
+    }
+    if (env.event === "artifact.created") {
+      if (
+        !entry.state.artifactsById.has(env.data.artifact_id) &&
+        (entry.state.activeArtifactIds.has(env.data.artifact_id) ||
+          tailActiveArtifactIds?.has(env.data.artifact_id))
+      ) {
+        // Late artifact metadata for an earlier placeholder row requires rebuilding that row.
+        return false;
+      }
+      tailCreatedArtifactIds ??= new Set();
+      tailCreatedArtifactIds.add(env.data.artifact_id);
     }
   }
   return true;

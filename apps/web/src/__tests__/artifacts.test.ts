@@ -429,6 +429,78 @@ describe("artifact helpers and timeline metadata indexing", () => {
     }
     expect(timeline.artifacts.art_late?.title).toBe("Late Draft");
   });
+
+  test("buildSettledTimeline resolves artifact metadata when message.created precedes artifact.created in an incremental tail batch", () => {
+    const initial: DurableEventEnvelope[] = [
+      {
+        event: "message.created",
+        data: {
+          seq: 1,
+          ts: "2026-12-14T15:00:00.000Z",
+          message_id: "m0",
+          role: "user",
+          origin: "user",
+          parts: [{ type: "text", text: "status" }],
+        },
+      },
+      {
+        event: "message.created",
+        data: {
+          seq: 2,
+          ts: "2026-12-14T15:00:01.000Z",
+          message_id: "m1",
+          role: "assistant",
+          origin: "user",
+          parts: [{ type: "text", text: "ok" }],
+        },
+      },
+    ];
+    // Prime the incremental timeline cache with the initial prefix.
+    buildSettledTimeline(initial);
+
+    const cardJson = JSON.stringify({
+      version: 1,
+      title: "Herdr agent done",
+      blocks: [{ type: "callout", text: "Finished." }],
+    });
+    const appended: DurableEventEnvelope[] = [
+      ...initial,
+      {
+        event: "message.created",
+        data: {
+          seq: 3,
+          ts: "2026-12-14T15:00:02.000Z",
+          message_id: "m2",
+          role: "assistant",
+          origin: "proactive",
+          parts: [{ type: "artifact", artifact_id: "art_card_tail" }],
+        },
+      },
+      {
+        event: "artifact.created",
+        data: {
+          seq: 4,
+          ts: "2026-12-14T15:00:03.000Z",
+          artifact_id: "art_card_tail",
+          kind: "card",
+          title: "Herdr agent done",
+          mime_type: CARD_ARTIFACT_MIME_TYPE,
+          byte_size: cardJson.length,
+          inline_preview: cardJson,
+        },
+      },
+    ];
+
+    const timeline = buildSettledTimeline(appended);
+    const proactive = timeline.rows.find((r) => r.kind === "message" && r.messageId === "m2");
+    expect(proactive?.kind).toBe("message");
+    if (proactive?.kind === "message") {
+      expect(proactive.artifactRefs).toHaveLength(1);
+      expect(proactive.artifactRefs[0]?.kind).toBe("card");
+      expect(proactive.artifactRefs[0]?.title).toBe("Herdr agent done");
+      expect(proactive.artifactRefs[0]?.inlinePreview).toBe(cardJson);
+    }
+  });
 });
 
 describe("InlineArtifactPreview safety", () => {
@@ -1406,6 +1478,27 @@ describe("Declarative card artifacts (CardArtifactView, InlineArtifactPreview, A
     expect(fallbackHtml).toContain('data-card-fallback="json"');
     expect(fallbackHtml).toContain('data-artifact-json="true"');
     expect(fallbackHtml).not.toContain('data-artifact-card="true"');
+
+    // Placeholder text ArtifactRef (e.g. when artifact.created fell outside the loaded window)
+    // still renders as a Card when the fetched response carries the card MIME type.
+    const placeholderHtml = renderToStaticMarkup(
+      createElement(ArtifactBodyContent, {
+        backendId: "b1",
+        origin: "http://127.0.0.1:4174",
+        artifact: {
+          artifactId: "art_card_placeholder",
+          kind: "text",
+          title: "art_card_placeholder",
+          mimeType: "text/plain; charset=utf-8",
+          byteSize: 0,
+        },
+        bytes: validBytes,
+        mimeType: CARD_ARTIFACT_MIME_TYPE,
+        blobUrl: null,
+      }),
+    );
+    expect(placeholderHtml).toContain('data-artifact-card-viewer="true"');
+    expect(placeholderHtml).toContain('data-artifact-card="true"');
   });
 
   test("CardArtifactView safely autolinks bare http(s) URLs in callouts/fields/lists and buildSessionLinkIndex extracts card links", () => {

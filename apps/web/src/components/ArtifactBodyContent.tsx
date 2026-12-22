@@ -1,4 +1,8 @@
-import { parseCardArtifact } from "@unharness/protocol";
+import {
+  CARD_ARTIFACT_MIME_TYPE,
+  HANDOFF_ARTIFACT_MIME_TYPE,
+  parseCardArtifact,
+} from "@unharness/protocol";
 import { lazy, memo, Suspense, useMemo, useState } from "react";
 import { detectDelimitedFormat } from "../lib/artifact-viewers";
 import { decodeArtifactText, getSafeImageMimeType } from "../lib/artifacts";
@@ -101,6 +105,20 @@ export interface ArtifactBodyContentProps {
  * - `markdown` renders through safe `MarkdownContent` (no raw HTML, remote images inert).
  * - `card` renders declarative schema-validated blocks natively without raw HTML or JS execution.
  */
+function resolveEffectiveArtifactKind(
+  kind: ArtifactRef["kind"],
+  effectiveMime: string,
+): ArtifactRef["kind"] {
+  if (kind !== "text") return kind;
+  const normalized = effectiveMime.split(";")[0]?.trim().toLowerCase() ?? "";
+  if (normalized === CARD_ARTIFACT_MIME_TYPE) return "card";
+  if (normalized === HANDOFF_ARTIFACT_MIME_TYPE) return "handoff";
+  if (normalized === "application/json" || normalized.endsWith("+json")) return "json";
+  if (normalized === "text/markdown") return "markdown";
+  if (normalized === "text/x-diff" || normalized === "text/diff") return "diff";
+  return kind;
+}
+
 export const ArtifactBodyContent = memo(function ArtifactBodyContent({
   backendId,
   origin,
@@ -112,21 +130,22 @@ export const ArtifactBodyContent = memo(function ArtifactBodyContent({
   onHandoffCreated,
 }: ArtifactBodyContentProps) {
   const effectiveMime = mimeType || artifact.mimeType;
-  const isBinary = isBinaryFallbackArtifact(artifact.kind, effectiveMime);
+  const effectiveKind = resolveEffectiveArtifactKind(artifact.kind, effectiveMime);
+  const isBinary = isBinaryFallbackArtifact(effectiveKind, effectiveMime);
 
   const text = useMemo(() => {
     if (
-      artifact.kind === "image" ||
-      artifact.kind === "svg" ||
-      artifact.kind === "draft" ||
+      effectiveKind === "image" ||
+      effectiveKind === "svg" ||
+      effectiveKind === "draft" ||
       isBinary
     ) {
       return "";
     }
     return decodeArtifactText(bytes);
-  }, [artifact.kind, bytes, isBinary]);
+  }, [effectiveKind, bytes, isBinary]);
 
-  switch (artifact.kind) {
+  switch (effectiveKind) {
     case "html":
       return (
         <iframe
