@@ -24,6 +24,7 @@ import {
   savePersistedBackendCache,
   savePersistedThread,
 } from "./storage";
+import { checkForAppUpdate } from "./sw";
 
 export interface StreamManagerOptions {
   backendId: string;
@@ -470,11 +471,17 @@ export class BackendStreamManager {
 
   private handleStreamOpen(): void {
     if (this.closed) return;
+    const store = useAppStore.getState();
+    const backend = store.backends[this.backendId];
+    const prevState = backend?.connectionState;
     this.clearUnreachableTimer();
     this.streamErrors = { backend: 0, session: 0 };
     this.disconnectedSinceMs = null;
-    useAppStore.getState().setConnectionState(this.backendId, "live");
+    store.setConnectionState(this.backendId, "live");
     this.flushOutbox();
+    if (backend?.isHome && (prevState === "unreachable" || prevState === "reconnecting")) {
+      void checkForAppUpdate();
+    }
   }
 
   private handleKeepaliveTimeout(): void {

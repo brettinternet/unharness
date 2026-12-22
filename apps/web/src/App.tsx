@@ -4,6 +4,7 @@ import { UspApiError } from "./lib/api-error";
 import { hydrateDraftEdits } from "./lib/artifact-helpers";
 import { consumeOpenTargetFragment, type OpenTarget } from "./lib/open-target";
 import { checkHomeOriginTransport, consumePairingFragment } from "./lib/pairing-boot";
+import { isChunkLoadError, recoverFromChunkError } from "./lib/recovery";
 import {
   type AppRoute,
   getRouteBackendId,
@@ -124,8 +125,19 @@ export function App() {
         }
       }
 
-      const { fetchHomeInfo } = await import("./lib/api");
-      const infoRes = await fetchHomeInfo(origin);
+      let infoRes: Awaited<ReturnType<typeof import("./lib/api").fetchHomeInfo>>;
+      try {
+        const { fetchHomeInfo } = await import("./lib/api");
+        infoRes = await fetchHomeInfo(origin);
+      } catch (err) {
+        if (isChunkLoadError(err)) {
+          recoverFromChunkError();
+        }
+        infoRes = {
+          status: "unreachable",
+          message: err instanceof Error ? err.message : "Unable to reach backend",
+        };
+      }
 
       if (infoRes.status === "ok") {
         const existing = useAppStore.getState().backends[infoRes.info.backend_id];
@@ -188,11 +200,22 @@ export function App() {
     if (target.connectionState === "unreachable") {
       useAppStore.getState().setConnectionRetrying(backendId, true);
     }
-    const { fetchBackendInfo } = await import("./lib/api");
-    const infoRes = await fetchBackendInfo(target.origin, fetch, {
-      mode: "bearer",
-      token: target.bearerToken,
-    });
+    let infoRes: Awaited<ReturnType<typeof import("./lib/api").fetchBackendInfo>>;
+    try {
+      const { fetchBackendInfo } = await import("./lib/api");
+      infoRes = await fetchBackendInfo(target.origin, fetch, {
+        mode: "bearer",
+        token: target.bearerToken,
+      });
+    } catch (err) {
+      if (isChunkLoadError(err)) {
+        recoverFromChunkError();
+      }
+      infoRes = {
+        status: "unreachable",
+        message: err instanceof Error ? err.message : "Unable to reach backend",
+      };
+    }
     if (infoRes.status === "ok") {
       const existing = useAppStore.getState().backends[backendId];
       const nextState = existing?.connectionState === "live" ? "live" : "reconnecting";
@@ -387,28 +410,34 @@ export function App() {
 
     const toStart = currentBackends.filter((b) => !streamManagersRef.current.has(b.backendId));
     if (toStart.length > 0) {
-      void import("./lib/stream-manager").then(({ BackendStreamManager: StreamManager }) => {
-        if (disposed) return;
-        for (const b of toStart) {
-          if (streamManagersRef.current.has(b.backendId)) continue;
-          if (!b.isHome && !b.bearerToken) continue;
-          const manager = new StreamManager({
-            backendId: b.backendId,
-            origin: b.origin,
-            auth: b.isHome ? { mode: "cookie" } : { mode: "bearer", token: b.bearerToken ?? "" },
-            onUnauthorized: () => {
-              streamManagersRef.current.get(b.backendId)?.close();
-              streamManagersRef.current.delete(b.backendId);
-              void (async () => {
-                await purgeBackendStorage(b.backendId);
-                useAppStore.getState().purgeBackend(b.backendId);
-              })();
-            },
-          });
-          streamManagersRef.current.set(b.backendId, manager);
-          manager.start();
-        }
-      });
+      void import("./lib/stream-manager")
+        .then(({ BackendStreamManager: StreamManager }) => {
+          if (disposed) return;
+          for (const b of toStart) {
+            if (streamManagersRef.current.has(b.backendId)) continue;
+            if (!b.isHome && !b.bearerToken) continue;
+            const manager = new StreamManager({
+              backendId: b.backendId,
+              origin: b.origin,
+              auth: b.isHome ? { mode: "cookie" } : { mode: "bearer", token: b.bearerToken ?? "" },
+              onUnauthorized: () => {
+                streamManagersRef.current.get(b.backendId)?.close();
+                streamManagersRef.current.delete(b.backendId);
+                void (async () => {
+                  await purgeBackendStorage(b.backendId);
+                  useAppStore.getState().purgeBackend(b.backendId);
+                })();
+              },
+            });
+            streamManagersRef.current.set(b.backendId, manager);
+            manager.start();
+          }
+        })
+        .catch((err) => {
+          if (isChunkLoadError(err)) {
+            recoverFromChunkError();
+          }
+        });
     }
 
     return () => {

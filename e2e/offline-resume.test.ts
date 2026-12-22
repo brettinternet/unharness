@@ -100,4 +100,61 @@ describe("E2E: offline-resume without duplicates", () => {
       },
     );
   }, 30000);
+
+  test("survives a container redeploy (502 on SSE and asset fetches) without blanking and auto-recovers when back", async () => {
+    await withScenario(
+      browser,
+      {
+        scenario: "offline-resume",
+        viewport: { width: 1024, height: 700 },
+      },
+      async ({ server, page }) => {
+        await page.locator('[data-live="true"]').waitFor({ state: "visible", timeout: 15000 });
+
+        let redeploying = true;
+        await page.route("**/*", async (route) => {
+          if (redeploying) {
+            await route.fulfill({
+              status: 502,
+              contentType: "text/plain; charset=utf-8",
+              body: "Bad Gateway",
+            });
+            return;
+          }
+          await route.continue();
+        });
+
+        // Simulate the container restarting and closing active SSE streams.
+        server.hub.closeAllStreams();
+
+        // Connection banner must render smoothly over the cached thread (not crash into a blank screen).
+        await page
+          .locator('[data-region="connection-banner"]')
+          .waitFor({ state: "visible", timeout: 15000 });
+        expect(await page.locator('[data-region="thread"]').isVisible()).toBe(true);
+        expect(await page.locator('[data-region="app-recovery"]').count()).toBe(0);
+
+        // Bring the server back and emit a new durable message.
+        redeploying = false;
+        const mainSession = server.hub.getSession("main");
+        expect(mainSession).toBeDefined();
+        if (mainSession) {
+          server.simulator.appendDurable(mainSession, "message.created", {
+            message_id: "msg_post_redeploy_01",
+            role: "assistant",
+            origin: "user",
+            parts: [{ type: "text", text: "Back online after redeploy." }],
+          });
+        }
+
+        // Banner clears automatically and new message arrives without manual reload.
+        await page
+          .locator('[data-region="connection-banner"]')
+          .waitFor({ state: "hidden", timeout: 15000 });
+        await page
+          .locator('[data-message-id="msg_post_redeploy_01"]')
+          .waitFor({ state: "visible", timeout: 15000 });
+      },
+    );
+  }, 30000);
 });

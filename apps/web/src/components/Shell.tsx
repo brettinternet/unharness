@@ -41,6 +41,7 @@ import {
 import { resolveCreateSessionSpec, resolveSessionCapabilities } from "../lib/session-capabilities";
 import { applyOptimisticOptionValue } from "../lib/session-options";
 import { savePersistedBackend, savePersistedDraft } from "../lib/storage";
+import { hasWaitingAppUpdate, onAppUpdateReady } from "../lib/sw";
 import { formatFullTimestamp, insertQuoteIntoDraft } from "../lib/thread-ergonomics";
 import { buildSettledTimeline, type RunTelemetry } from "../lib/timeline";
 import { focusComposerAtEnd, useArtifactCardActions } from "../lib/useArtifactCardActions";
@@ -53,6 +54,8 @@ import {
 import { useThreadSearch } from "../lib/useThreadSearch";
 import { type BackendState, toPersistedBackendRecord, useAppStore } from "../state/store";
 import { Composer, type ComposerLiveHandle } from "./Composer";
+import { ConnectionBanner } from "./ConnectionBanner";
+import { EdgeNoticeToast } from "./EdgeNoticeToast";
 import { ArrowDownIcon } from "./Icons";
 import type { LiveVoiceControllerHandle } from "./LiveVoiceController";
 import type { DrawerDragHandle } from "./SessionDrawer";
@@ -91,12 +94,6 @@ const NewSessionSheet = lazy(() =>
 );
 const DeleteSessionDialog = lazy(() =>
   import("./Dialogs").then((m) => ({ default: m.DeleteSessionDialog })),
-);
-const ConnectionBanner = lazy(() =>
-  import("./ConnectionBanner").then((m) => ({ default: m.ConnectionBanner })),
-);
-const EdgeNoticeToast = lazy(() =>
-  import("./EdgeNoticeToast").then((m) => ({ default: m.EdgeNoticeToast })),
 );
 const LiveVoiceController = lazy(() =>
   import("./LiveVoiceController").then((m) => ({ default: m.LiveVoiceController })),
@@ -239,6 +236,47 @@ export function Shell({
   const notices = useSyncExternalStore(noticeManager.subscribe, noticeManager.getSnapshot);
 
   useEffect(() => () => noticeManager.clear(), [noticeManager]);
+
+  // Surface newly precached PWA builds without interrupting an active session, and apply
+  // automatically when returning to the tab if idle (no live voice call or focused input).
+  useEffect(() => {
+    let applyPendingUpdate: (() => void) | null = null;
+    const unsubscribe = onAppUpdateReady((applyUpdate) => {
+      applyPendingUpdate = applyUpdate;
+      noticeManager.push({
+        id: "app-update-ready",
+        message: "Update ready",
+        action: {
+          label: "Reload",
+          onAction: applyUpdate,
+        },
+        durationMs: 30_000,
+      });
+    });
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState !== "visible" || !applyPendingUpdate || !hasWaitingAppUpdate()) {
+        return;
+      }
+      const activeEl = document.activeElement;
+      if (activeEl instanceof HTMLTextAreaElement || activeEl instanceof HTMLInputElement) {
+        return;
+      }
+      const { backends } = useAppStore.getState();
+      for (const b of Object.values(backends)) {
+        for (const t of Object.values(b.threads)) {
+          if (t.liveCall) return;
+        }
+      }
+      applyPendingUpdate();
+    };
+
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      unsubscribe();
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
+  }, [noticeManager]);
 
   // Sync local `/clear` fold watermark when switching backend or session.
   useEffect(() => {
@@ -1693,29 +1731,25 @@ export function Shell({
         <div className="relative flex min-h-0 flex-1 flex-col">
           {/* Floating connection pill anchored beneath header (`docs/design.md` §7) */}
           {backend.connectionState === "unreachable" ? (
-            <Suspense fallback={null}>
-              <ConnectionBanner
-                key={backend.backendId}
-                open
-                displayName={backend.displayName}
-                retrying={backend.connectionRetrying === true}
-                onRetry={() => onRetryConnection(backend.backendId)}
-              />
-            </Suspense>
+            <ConnectionBanner
+              key={backend.backendId}
+              open
+              displayName={backend.displayName}
+              retrying={backend.connectionRetrying === true}
+              onRetry={() => onRetryConnection(backend.backendId)}
+            />
           ) : null}
           {notices.length > 0 ? (
-            <Suspense fallback={null}>
-              <EdgeNoticeToast
-                notices={notices}
-                offsetForJumpPill={jumpToLatest !== null}
-                onHoverChange={(id, hovered) => noticeManager.setHovered(id, hovered)}
-                onFocusChange={(id, focused) => noticeManager.setFocused(id, focused)}
-                onTriggerAction={(id) => {
-                  noticeManager.triggerAction(id);
-                }}
-                onDismiss={(id) => noticeManager.dismiss(id)}
-              />
-            </Suspense>
+            <EdgeNoticeToast
+              notices={notices}
+              offsetForJumpPill={jumpToLatest !== null}
+              onHoverChange={(id, hovered) => noticeManager.setHovered(id, hovered)}
+              onFocusChange={(id, focused) => noticeManager.setFocused(id, focused)}
+              onTriggerAction={(id) => {
+                noticeManager.triggerAction(id);
+              }}
+              onDismiss={(id) => noticeManager.dismiss(id)}
+            />
           ) : null}
           <main
             ref={scrollContainerRef}

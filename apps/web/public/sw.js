@@ -24,8 +24,29 @@ self.addEventListener("install", (event) => {
     caches
       .open(CACHE_NAME)
       .then((cache) => cache.addAll(PRECACHE_URLS))
-      .then(() => self.skipWaiting()),
+      .then(async () => {
+        // Activate immediately on first install or when no window tab is open.
+        // When an older SW is actively controlling open tabs, wait for client coordination
+        // so old lazy-chunk caches are not deleted out from under a live session.
+        if (!self.registration?.active) {
+          await self.skipWaiting();
+          return;
+        }
+        const clients = await self.clients.matchAll({
+          type: "window",
+          includeUncontrolled: true,
+        });
+        if (clients.length === 0) {
+          await self.skipWaiting();
+        }
+      }),
   );
+});
+
+self.addEventListener("message", (event) => {
+  if (event.data && event.data.type === "unharness:skip-waiting") {
+    void self.skipWaiting();
+  }
 });
 
 self.addEventListener("activate", (event) => {
@@ -118,8 +139,21 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Navigation requests: network-first so online loads stay fresh, falling back to cached shell offline.
+  // Navigation requests: network-first so online loads stay fresh, falling back to cached shell
+  // offline or when the upstream proxy returns 5xx (e.g. 502/503/504 during a container redeploy).
   if (request.mode === "navigate") {
+    const serveCachedShell = async () => {
+      const cache = await caches.open(CACHE_NAME);
+      const cached = (await cache.match(SHELL_FALLBACK_URL)) || (await cache.match("/"));
+      if (cached) {
+        return cached;
+      }
+      return new Response("Offline", {
+        status: 503,
+        headers: { "content-type": "text/plain; charset=utf-8" },
+      });
+    };
+
     event.respondWith(
       fetch(request)
         .then((response) => {
@@ -128,20 +162,14 @@ self.addEventListener("fetch", (event) => {
             event.waitUntil(
               caches.open(CACHE_NAME).then((cache) => cache.put(SHELL_FALLBACK_URL, copy)),
             );
+            return response;
+          }
+          if (response.status >= 500) {
+            return serveCachedShell();
           }
           return response;
         })
-        .catch(async () => {
-          const cache = await caches.open(CACHE_NAME);
-          const cached = (await cache.match(SHELL_FALLBACK_URL)) || (await cache.match("/"));
-          if (cached) {
-            return cached;
-          }
-          return new Response("Offline", {
-            status: 503,
-            headers: { "content-type": "text/plain; charset=utf-8" },
-          });
-        }),
+        .catch(() => serveCachedShell()),
     );
     return;
   }
