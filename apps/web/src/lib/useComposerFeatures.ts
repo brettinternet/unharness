@@ -270,7 +270,7 @@ export function useComposerFeatures({
           !event.ctrlKey &&
           sentHistory.length > 0 &&
           el &&
-          isCaretOnFirstLine(draft, el.selectionStart, el.selectionEnd)
+          isCaretOnFirstLine(draft, el.selectionStart, el.selectionEnd, el)
         ) {
           event.preventDefault();
           if (historyIndexRef.current === -1) {
@@ -293,7 +293,7 @@ export function useComposerFeatures({
           !event.ctrlKey &&
           historyIndexRef.current >= 0 &&
           el &&
-          isCaretOnLastLine(draft, el.selectionStart, el.selectionEnd)
+          isCaretOnLastLine(draft, el.selectionStart, el.selectionEnd, el)
         ) {
           event.preventDefault();
           if (historyIndexRef.current > 0) {
