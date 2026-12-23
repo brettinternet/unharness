@@ -18,8 +18,11 @@ import {
   type InlineNode,
   type MarkdownBlock,
   parseMarkdownBlock,
+  parseUserMessageBlocks,
   splitMarkdownBlocks,
   type TableAlignment,
+  type UserMessageBlock,
+  type UserMessageInline,
 } from "../lib/markdown";
 import { useCopyFeedback } from "../lib/useCopyFeedback";
 import { HighlightedCode } from "./HighlightedCode";
@@ -60,10 +63,12 @@ function CodeBlock({
   lang,
   code,
   allowBreakout = false,
+  className = "my-2",
 }: {
   lang: string;
   code: string;
   allowBreakout?: boolean;
+  className?: string;
 }) {
   const { copied, copy } = useCopyFeedback(code);
   const [wrapped, setWrapped] = useState(false);
@@ -86,7 +91,7 @@ function CodeBlock({
     <div
       data-code-lang={lang || undefined}
       data-breakout={isWide ? "true" : undefined}
-      className="md-breakout my-2 overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-code)]"
+      className={`md-breakout ${className} overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-code)]`}
     >
       <div className="flex items-center justify-between gap-2 bg-[var(--surface-code-header)] py-1 pr-1.5 pl-3 text-xs text-[var(--text-muted)]">
         <span className="truncate font-mono">{lang || "code"}</span>
@@ -689,4 +694,99 @@ export const MarkdownContent = memo(function MarkdownContent({
       ))}
     </div>
   );
+});
+
+function renderUserMessageInlines(
+  nodes: readonly UserMessageInline[],
+  keyPrefix: string,
+): ReactNode[] {
+  return nodes.map((node, index) => {
+    const key = `${keyPrefix}-i${index}`;
+    switch (node.type) {
+      case "text":
+        return <Fragment key={key}>{node.text}</Fragment>;
+      case "code":
+        return (
+          <code
+            key={key}
+            data-user-inline-code="true"
+            className="rounded-md border border-[var(--border-subtle)] bg-[var(--surface-code)] px-1.5 py-0.5 font-mono text-[0.875em] text-[var(--text-primary)]"
+          >
+            {node.text}
+          </code>
+        );
+      case "link": {
+        const isWebLink = node.protocol === "http:" || node.protocol === "https:";
+        return (
+          <a
+            key={`${key}:${node.href}`}
+            href={node.href}
+            target={isWebLink ? "_blank" : undefined}
+            rel="noopener noreferrer nofollow"
+            title={node.href}
+            data-link-host={node.host}
+            data-user-inline-link="true"
+            className="break-all text-[var(--text-link)] underline decoration-current/45 underline-offset-2 hover:text-[var(--text-link-hover)]"
+          >
+            {node.text}
+          </a>
+        );
+      }
+      default:
+        return null;
+    }
+  });
+}
+
+function renderUserMessageBlocks(
+  blocks: readonly UserMessageBlock[],
+  keyPrefix: string,
+): ReactNode {
+  if (blocks.length === 1 && blocks[0]?.type === "text") {
+    return renderUserMessageInlines(blocks[0].inlines, `${keyPrefix}-0`);
+  }
+  return blocks.map((block, index) => {
+    const key = `${keyPrefix}-b${index}`;
+    switch (block.type) {
+      case "text":
+        return (
+          <div key={key} className="whitespace-pre-wrap break-words">
+            {renderUserMessageInlines(block.inlines, key)}
+          </div>
+        );
+      case "code":
+        return (
+          <CodeBlock
+            key={key}
+            lang={block.lang}
+            code={block.code}
+            allowBreakout={false}
+            className="my-1.5 first:mt-0 last:mb-0"
+          />
+        );
+      case "blockquote":
+        return (
+          <blockquote
+            key={key}
+            data-user-blockquote="true"
+            className="my-1.5 rounded-r-lg border-l-[3px] border-[var(--border-strong)] bg-[var(--surface-canvas)]/45 py-1 pr-2.5 pl-3 text-[0.9375em] text-[var(--text-secondary)] first:mt-0 last:mb-0"
+          >
+            {renderUserMessageBlocks(block.blocks, key)}
+          </blockquote>
+        );
+      default:
+        return null;
+    }
+  });
+}
+
+/**
+ * Chat-safe Markdown renderer for user bubbles: renders fenced code blocks, inline code spans,
+ * `> ` blockquotes, and code-aware bare links while keeping single line breaks and leaving
+ * headings, lists, emphasis, tables, horizontal rules, and math as literal text.
+ */
+export const UserMessageContent = memo(function UserMessageContent({ text }: { text: string }) {
+  const blocks = useMemo(() => parseUserMessageBlocks(text), [text]);
+  if (blocks.length === 0) return null;
+  return <>{renderUserMessageBlocks(blocks, "u")}</>;
 });

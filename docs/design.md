@@ -147,7 +147,10 @@ Mobile                               Desktop (>1 session + artifact open)
   syntax error. Fenced `mermaid` blocks lazy-load Mermaid offscreen, convert the sanitized SVG to a
   Blob URL, and display strictly through `<img src="blob:...">` (never inline `<svg>`) with
   tap-to-lightbox zoom and download, and graceful source fallback on syntax error. User messages are
-  compact, right-aligned bubbles with no permanent toolbar; sent image attachments render as
+  compact, right-aligned bubbles with no permanent toolbar that render a chat-safe Markdown subset
+  (fenced code blocks, inline code, `> ` blockquotes, and code-aware bare links while keeping single
+  line breaks and leaving headings, emphasis, tables, and math as literal text); sent image
+  attachments render as
   right-aligned rounded thumbnails that open in the full-screen lightbox (with gallery stepping on
   multi-image messages) and other files render as compact chips that open in `ArtifactViewer`
   (using the binary metadata + download card for PDFs, archives, and other non-text MIME types), on

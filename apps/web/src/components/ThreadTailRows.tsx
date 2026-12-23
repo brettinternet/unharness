@@ -14,6 +14,7 @@ import {
 } from "../lib/thread-ergonomics";
 import type { MarkerRow } from "../lib/timeline";
 import type { OptimisticMessage } from "../state/reducer";
+import { UserMessageContent } from "./MarkdownContent";
 
 export const MarkerRowView = memo(function MarkerRowView({ row }: { row: MarkerRow }) {
   return (
@@ -307,11 +308,11 @@ export const OptimisticMessageRowView = memo(function OptimisticMessageRowView({
     >
       {item.text.length > 0 ? (
         <div
-          className={`max-w-[85%] whitespace-pre-wrap break-words rounded-[1.25rem] rounded-br-[0.375rem] bg-[var(--surface-user-bubble)] px-3.5 py-2 text-base leading-[var(--leading-prose)] text-[var(--text-primary)] ${
+          className={`min-w-0 max-w-[85%] whitespace-pre-wrap break-words rounded-[1.25rem] rounded-br-[0.375rem] bg-[var(--surface-user-bubble)] px-3.5 py-2 text-base leading-[var(--leading-prose)] text-[var(--text-primary)] ${
             item.status === "waiting" ? "opacity-75" : ""
           }`}
         >
-          <div>{item.text}</div>
+          <UserMessageContent text={item.text} />
         </div>
       ) : null}
       {optimisticAttachments.length > 0 || fallbackNames.length > 0 ? (

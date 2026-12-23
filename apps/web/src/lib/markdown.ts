@@ -268,6 +268,205 @@ export function splitTextWithBareLinks(
   return segments;
 }
 
+export type UserMessageInline =
+  | { type: "text"; text: string }
+  | { type: "code"; text: string }
+  | { type: "link"; text: string; href: string; host: string; protocol: SafeUrl["protocol"] };
+
+export type UserMessageBlock =
+  | { type: "text"; inlines: UserMessageInline[] }
+  | { type: "code"; lang: string; code: string }
+  | { type: "blockquote"; blocks: UserMessageBlock[] };
+
+const USER_FENCE_OPEN_RE = /^[ \t]{0,3}(`{3,}|~{3,})([^\n]*)$/;
+const USER_BLOCKQUOTE_LINE_RE = /^[ \t]{0,3}>(?: (.*)|$)/;
+const MAX_USER_QUOTE_DEPTH = 6;
+
+function appendUserPlainText(out: UserMessageInline[], plain: string): void {
+  if (plain.length === 0) return;
+  for (const seg of splitTextWithBareLinks(plain)) {
+    if (seg.type === "link") {
+      out.push(seg);
+      continue;
+    }
+    const prev = out[out.length - 1];
+    if (prev && prev.type === "text") {
+      prev.text += seg.text;
+    } else {
+      out.push({ type: "text", text: seg.text });
+    }
+  }
+}
+
+/**
+ * Parse chat-safe inline formatting for user messages: CommonMark inline code spans
+ * (`` `code` ``, `` ``code`` ``) and code-aware bare links. All other Markdown syntax
+ * (`*`, `_`, `#`, `$`, etc.) remains literal text so pasted logs, flags, and prose are not mangled.
+ */
+export function parseUserMessageInlines(text: string): UserMessageInline[] {
+  if (text.length === 0) return [];
+  if (!text.includes("`")) {
+    return splitTextWithBareLinks(text);
+  }
+
+  const out: UserMessageInline[] = [];
+  let plainStart = 0;
+  let i = 0;
+
+  while (i < text.length) {
+    if (text[i] !== "`") {
+      i += 1;
+      continue;
+    }
+
+    let openLen = 1;
+    while (i + openLen < text.length && text[i + openLen] === "`") {
+      openLen += 1;
+    }
+
+    let closeIdx = -1;
+    let j = i + openLen;
+    while (j < text.length) {
+      if (text[j] === "\n" && text[j + 1] === "\n") {
+        break;
+      }
+      if (text[j] === "`") {
+        let closeLen = 1;
+        while (j + closeLen < text.length && text[j + closeLen] === "`") {
+          closeLen += 1;
+        }
+        if (closeLen === openLen) {
+          closeIdx = j;
+          break;
+        }
+        j += closeLen;
+        continue;
+      }
+      j += 1;
+    }
+
+    if (closeIdx === -1) {
+      i += openLen;
+      continue;
+    }
+
+    if (i > plainStart) {
+      appendUserPlainText(out, text.slice(plainStart, i));
+    }
+
+    let code = text.slice(i + openLen, closeIdx);
+    if (code.length >= 2 && code.startsWith(" ") && code.endsWith(" ") && /[^ ]/.test(code)) {
+      code = code.slice(1, -1);
+    }
+    out.push({ type: "code", text: code });
+
+    i = closeIdx + openLen;
+    plainStart = i;
+  }
+
+  if (plainStart < text.length) {
+    appendUserPlainText(out, text.slice(plainStart));
+  }
+
+  return out;
+}
+
+function matchUserFenceOpen(line: string): { char: "`" | "~"; len: number; lang: string } | null {
+  const m = USER_FENCE_OPEN_RE.exec(line);
+  if (!m) return null;
+  const fence = m[1] ?? "";
+  const info = m[2] ?? "";
+  const char = fence[0] === "~" ? "~" : "`";
+  if (char === "`" && info.includes("`")) return null;
+  const lang = info.trim().split(/\s+/)[0] ?? "";
+  return { char, len: fence.length, lang };
+}
+
+function isUserFenceClose(line: string, char: "`" | "~", minLen: number): boolean {
+  const trimmed = line.replace(/^[ \t]{0,3}/, "").replace(/[ \t]*$/, "");
+  if (trimmed.length < minLen) return false;
+  for (let i = 0; i < trimmed.length; i += 1) {
+    if (trimmed[i] !== char) return false;
+  }
+  return true;
+}
+
+/**
+ * Parse chat-safe block formatting for user messages: fenced code blocks, `> ` blockquotes,
+ * inline code spans, and code-aware bare links, while preserving single line breaks and leaving
+ * headings, lists, emphasis, tables, horizontal rules, and math untouched.
+ */
+export function parseUserMessageBlocks(text: string, depth = 0): UserMessageBlock[] {
+  if (text.length === 0) return [];
+  const normalized = text.replace(/\r\n?/g, "\n");
+  const lines = normalized.split("\n");
+  const blocks: UserMessageBlock[] = [];
+  const textBuf: string[] = [];
+  let afterBlock = false;
+
+  const flushText = (beforeBlock: boolean) => {
+    if (textBuf.length === 0) return;
+    if (afterBlock && textBuf[0] === "") {
+      textBuf.shift();
+    }
+    if (beforeBlock && textBuf[textBuf.length - 1] === "") {
+      textBuf.pop();
+    }
+    if (textBuf.length > 0) {
+      blocks.push({ type: "text", inlines: parseUserMessageInlines(textBuf.join("\n")) });
+    }
+    textBuf.length = 0;
+  };
+
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i] ?? "";
+
+    const fence = matchUserFenceOpen(line);
+    if (fence) {
+      flushText(true);
+      const codeLines: string[] = [];
+      i += 1;
+      while (i < lines.length) {
+        const cur = lines[i] ?? "";
+        if (isUserFenceClose(cur, fence.char, fence.len)) {
+          i += 1;
+          break;
+        }
+        codeLines.push(cur);
+        i += 1;
+      }
+      blocks.push({ type: "code", lang: fence.lang, code: codeLines.join("\n") });
+      afterBlock = true;
+      continue;
+    }
+
+    if (depth < MAX_USER_QUOTE_DEPTH && USER_BLOCKQUOTE_LINE_RE.test(line)) {
+      flushText(true);
+      const quoteLines: string[] = [];
+      while (i < lines.length) {
+        const m = USER_BLOCKQUOTE_LINE_RE.exec(lines[i] ?? "");
+        if (!m) break;
+        quoteLines.push(m[1] ?? "");
+        i += 1;
+      }
+      const inner = parseUserMessageBlocks(quoteLines.join("\n"), depth + 1);
+      blocks.push({
+        type: "blockquote",
+        blocks: inner.length > 0 ? inner : [{ type: "text", inlines: [] }],
+      });
+      afterBlock = true;
+      continue;
+    }
+
+    textBuf.push(line);
+    i += 1;
+  }
+
+  flushText(false);
+  return blocks;
+}
+
 /**
  * Strip raw HTML from non-code Markdown text while preserving safe autolinks
  * (`<https://...>`, `<http://...>`, `<mailto:...>`) and math comparisons (`a < b`).

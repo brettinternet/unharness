@@ -1,13 +1,14 @@
 import { describe, expect, test } from "bun:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { MarkdownContent } from "../components/MarkdownContent";
+import { MarkdownContent, UserMessageContent } from "../components/MarkdownContent";
 import { highlightCode } from "../lib/highlight";
 import {
   formatDisplayHost,
   formatTableAsDelimited,
   parseInlineMarkdown,
   parseMarkdownBlock,
+  parseUserMessageBlocks,
   sanitizeLinkUrl,
   splitMarkdownBlocks,
   stripRawHtml,
@@ -704,5 +705,74 @@ describe("Inline emphasis with code spans, nested asterisks, and <details> discl
       "> ```",
     ].join("\n");
     expect(renderMd(nestedWideCode)).not.toContain('data-breakout="true"');
+  });
+});
+
+function renderUserMd(text: string): string {
+  return renderToStaticMarkup(createElement(UserMessageContent, { text }));
+}
+
+describe("UserMessageContent", () => {
+  test("renders inline code and code-aware bare links without linkifying inside backticks", () => {
+    const html = renderUserMd(
+      "Run `curl https://example.test/api` and check https://example.com/docs and `` git log --format=`%h` ``",
+    );
+    expect(html).toContain('data-user-inline-code="true"');
+    expect(html).toContain(">curl https://example.test/api</code>");
+    expect(html).toContain(">git log --format=`%h`</code>");
+    expect(html).toContain('href="https://example.com/docs"');
+    expect(html).not.toContain('href="https://example.test/api"');
+    expect(html).toContain('data-user-inline-link="true"');
+  });
+
+  test("renders fenced code blocks without breakout and keeps single-line triple-backticks inline", () => {
+    const fenced = [
+      "Check this:",
+      "",
+      "```ts",
+      "const veryLongConfigurationLineThatExceedsTheStandardProseColumnWidthEasily = true;",
+      "```",
+      "",
+      "Thanks!",
+    ].join("\n");
+    const html = renderUserMd(fenced);
+    expect(html).toContain('data-code-lang="ts"');
+    expect(html).toContain('data-testid="copy-code-button"');
+    expect(html).not.toContain('data-breakout="true"');
+    expect(html).toContain("Check this:");
+    expect(html).toContain("Thanks!");
+
+    const singleLineInline = renderUserMd("```inline```");
+    expect(singleLineInline).toContain('data-user-inline-code="true"');
+    expect(singleLineInline).toContain(">inline</code>");
+    expect(singleLineInline).not.toContain("data-code-lang");
+  });
+
+  test("renders > blockquotes while leaving shell/comparison operators literal", () => {
+    const quoted = ["> quoted line with `code`", "> second line", "", "Reply here"].join("\n");
+    const html = renderUserMd(quoted);
+    expect(html).toContain('<blockquote data-user-blockquote="true"');
+    expect(html).toContain('data-user-inline-code="true"');
+    expect(html).toContain(">code</code>");
+    expect(html).toContain("Reply here");
+
+    const operators = ">= 5\n>>out.txt\n>no-space";
+    const opBlocks = parseUserMessageBlocks(operators);
+    expect(opBlocks).toHaveLength(1);
+    expect(opBlocks[0]?.type).toBe("text");
+  });
+
+  test("leaves headings, emphasis, math, horizontal rules, and raw HTML literal", () => {
+    const text = "# comment\n**bold** *glob* foo_bar_baz\n$HOME $5 to $10\n---\n<script>x</script>";
+    const html = renderUserMd(text);
+    expect(html).not.toContain("<h1");
+    expect(html).not.toContain("<strong");
+    expect(html).not.toContain("<em");
+    expect(html).not.toContain("<hr");
+    expect(html).not.toContain("<math");
+    expect(html).not.toContain("<script>");
+    expect(html).toContain("# comment");
+    expect(html).toContain("**bold** *glob* foo_bar_baz");
+    expect(html).toContain("&lt;script&gt;x&lt;/script&gt;");
   });
 });

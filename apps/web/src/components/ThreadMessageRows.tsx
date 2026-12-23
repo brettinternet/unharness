@@ -1,17 +1,14 @@
 import type { MessageFeedbackRequest } from "@unharness/protocol";
 import {
-  Fragment,
   lazy,
   memo,
   type MouseEvent as ReactMouseEvent,
-  type ReactNode,
   Suspense,
   useCallback,
   useEffect,
   useRef,
   useState,
 } from "react";
-import { splitTextWithBareLinks } from "../lib/markdown";
 import {
   copyCleanMessageToClipboard,
   formatFullTimestamp,
@@ -22,7 +19,7 @@ import { useCopyFeedback } from "../lib/useCopyFeedback";
 import type { CardActionHandlers } from "./CardArtifactView";
 import { CheckIcon, CopyIcon, MoreHorizontalIcon, ThumbsDownIcon, ThumbsUpIcon } from "./Icons";
 import type { OpenArtifactFn } from "./InlineArtifactPreview";
-import { MarkdownContent } from "./MarkdownContent";
+import { MarkdownContent, UserMessageContent } from "./MarkdownContent";
 
 const DraftCard = lazy(() => import("./DraftCard").then((m) => ({ default: m.DraftCard })));
 const InlineArtifactPreview = lazy(() =>
@@ -45,32 +42,6 @@ const COPIED_FEEDBACK_MS = 1600;
 
 function formatChannelLabel(channel: string): string {
   return channel === "live_voice" ? "Live Voice" : channel;
-}
-
-function renderUserMessageText(text: string): ReactNode {
-  const segments = splitTextWithBareLinks(text);
-  if (segments.length === 0) return text;
-  if (segments.length === 1 && segments[0]?.type === "text") return text;
-  return segments.map((segment, index) => {
-    if (segment.type === "text") {
-      return <Fragment key={`t:${index}`}>{segment.text}</Fragment>;
-    }
-    const isWebLink = segment.protocol === "http:" || segment.protocol === "https:";
-    return (
-      <a
-        key={`l:${index}:${segment.href}`}
-        href={segment.href}
-        target={isWebLink ? "_blank" : undefined}
-        rel="noopener noreferrer nofollow"
-        title={segment.href}
-        data-link-host={segment.host}
-        data-user-inline-link="true"
-        className="break-all text-[var(--text-link)] underline decoration-current/45 underline-offset-2 hover:text-[var(--text-link-hover)]"
-      >
-        {segment.text}
-      </a>
-    );
-  });
 }
 
 function formatOriginLabel(row: MessageRow): string | null {
@@ -576,7 +547,7 @@ function CompactMessageRow({
     : null;
 
   const bodyClassName = isUserBubble
-    ? `max-w-[85%] whitespace-pre-wrap break-words rounded-[1.25rem] rounded-br-[0.375rem] bg-[var(--surface-user-bubble)] px-3.5 py-2 text-base leading-[var(--leading-prose)] ${
+    ? `min-w-0 max-w-[85%] whitespace-pre-wrap break-words rounded-[1.25rem] rounded-br-[0.375rem] bg-[var(--surface-user-bubble)] px-3.5 py-2 text-base leading-[var(--leading-prose)] ${
         isCanceled
           ? "text-[var(--text-muted)] line-through opacity-75"
           : "text-[var(--text-primary)]"
@@ -667,7 +638,7 @@ function CompactMessageRow({
                 ))}
               </div>
             ) : isUserBubble ? (
-              renderUserMessageText(row.text)
+              <UserMessageContent text={row.text} />
             ) : (
               row.text
             )}
