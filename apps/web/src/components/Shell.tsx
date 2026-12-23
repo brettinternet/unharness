@@ -150,6 +150,33 @@ export function Shell({
   onUnpair,
 }: ShellProps) {
   const effectiveHomeBackend = homeBackend ?? backend;
+  const migratedPushKeyBackendRef = useRef<string | null>(null);
+  const homeSealedPreviews =
+    typeof effectiveHomeBackend.capabilities.push === "object" &&
+    effectiveHomeBackend.capabilities.push !== null &&
+    effectiveHomeBackend.capabilities.push.sealed_previews === true;
+
+  useEffect(() => {
+    if (!effectiveHomeBackend.isHome || !homeSealedPreviews) return;
+    if (effectiveHomeBackend.connectionState !== "live") return;
+    if (migratedPushKeyBackendRef.current === effectiveHomeBackend.backendId) return;
+    migratedPushKeyBackendRef.current = effectiveHomeBackend.backendId;
+    void import("../lib/push").then(({ migrateLegacyPushPreviewKey }) =>
+      migrateLegacyPushPreviewKey({
+        backendId: effectiveHomeBackend.backendId,
+        origin: effectiveHomeBackend.origin,
+        displayName: effectiveHomeBackend.displayName,
+        sealedPreviewsSupported: true,
+      }),
+    );
+  }, [
+    effectiveHomeBackend.backendId,
+    effectiveHomeBackend.connectionState,
+    effectiveHomeBackend.displayName,
+    effectiveHomeBackend.isHome,
+    effectiveHomeBackend.origin,
+    homeSealedPreviews,
+  ]);
   const allBackendsList = useMemo(
     () => (allBackends && allBackends.length > 0 ? allBackends : [backend]),
     [allBackends, backend],

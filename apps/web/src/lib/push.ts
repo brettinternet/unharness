@@ -155,25 +155,23 @@ export function getPushEnvironmentStatus(probe?: PushEnvironmentProbe): PushEnvi
 
 /**
  * Generate a 256-bit random sealed-preview key:
- * - imported as a non-extractable AES-256-GCM `CryptoKey` (`extractable: false`) for IndexedDB
- * - base64url-encoded once for registration in `POST /usp/v1/push/subscriptions`
- * - raw key bytes zeroed immediately after import/export.
+ * - `keyBytes` is persisted in IndexedDB so `sw.js` can import it on demand even on a locked iPhone
+ *   (iOS WebKit wraps structured-cloned IndexedDB `CryptoKey`s with a `WhenUnlocked` Keychain item).
+ * - `cryptoKey` is a non-extractable AES-256-GCM `CryptoKey` (`extractable: false`) for immediate use/tests.
+ * - `base64UrlKey` is sent once during registration in `POST /usp/v1/push/subscriptions`.
  */
 export async function generateSealedPreviewKey(): Promise<{
+  keyBytes: Uint8Array<ArrayBuffer>;
   cryptoKey: CryptoKey;
   base64UrlKey: string;
 }> {
-  const raw = new Uint8Array(32);
-  crypto.getRandomValues(raw);
-  try {
-    const base64UrlKey = bytesToBase64Url(raw);
-    const cryptoKey = await crypto.subtle.importKey("raw", raw, { name: "AES-GCM" }, false, [
-      "decrypt",
-    ]);
-    return { cryptoKey, base64UrlKey };
-  } finally {
-    raw.fill(0);
-  }
+  const keyBytes = new Uint8Array(32);
+  crypto.getRandomValues(keyBytes);
+  const base64UrlKey = bytesToBase64Url(keyBytes);
+  const cryptoKey = await crypto.subtle.importKey("raw", keyBytes, { name: "AES-GCM" }, false, [
+    "decrypt",
+  ]);
+  return { keyBytes, cryptoKey, base64UrlKey };
 }
 
 function serializePushSubscription(
@@ -271,11 +269,11 @@ export async function enablePushNotifications(input: {
   }
 
   const wantPreviews = input.previewsEnabled === true;
-  let cryptoKey: CryptoKey | null = null;
+  let keyBytes: Uint8Array<ArrayBuffer> | null = null;
   let base64UrlKey: string | null = null;
   if (wantPreviews && input.sealedPreviewsSupported) {
     const generated = await generateSealedPreviewKey();
-    cryptoKey = generated.cryptoKey;
+    keyBytes = generated.keyBytes;
     base64UrlKey = generated.base64UrlKey;
   }
 
@@ -287,7 +285,8 @@ export async function enablePushNotifications(input: {
     subscriptionId: res.subscription_id,
     endpoint: sub.endpoint,
     previewsEnabled: wantPreviews,
-    previewKey: cryptoKey,
+    previewKeyBytes: keyBytes,
+    previewKey: null,
     displayName: input.displayName,
     updatedAt: new Date().toISOString(),
   };
@@ -297,7 +296,7 @@ export async function enablePushNotifications(input: {
 
 /**
  * Toggle notification previews on/off:
- * - On (with sealed_previews): generates a fresh non-extractable key and registers it.
+ * - On (with sealed_previews): generates a fresh 256-bit key, registers it, and persists raw bytes.
  * - Off: immediately deletes the local key from IDB and re-registers with `preview_key: null`
  *   so the server deletes its copy immediately.
  */
@@ -315,11 +314,11 @@ export async function setPushPreviewsEnabled(input: {
     throw new Error("No active push subscription");
   }
 
-  let cryptoKey: CryptoKey | null = null;
+  let keyBytes: Uint8Array<ArrayBuffer> | null = null;
   let base64UrlKey: string | null = null;
   if (input.enabled && input.sealedPreviewsSupported) {
     const generated = await generateSealedPreviewKey();
-    cryptoKey = generated.cryptoKey;
+    keyBytes = generated.keyBytes;
     base64UrlKey = generated.base64UrlKey;
   }
 
@@ -330,6 +329,7 @@ export async function setPushPreviewsEnabled(input: {
       await savePersistedPushState({
         ...existing,
         previewsEnabled: false,
+        previewKeyBytes: null,
         previewKey: null,
         updatedAt: new Date().toISOString(),
       });
@@ -344,12 +344,48 @@ export async function setPushPreviewsEnabled(input: {
     subscriptionId: res.subscription_id,
     endpoint: sub.endpoint,
     previewsEnabled: input.enabled,
-    previewKey: cryptoKey,
+    previewKeyBytes: keyBytes,
+    previewKey: null,
     displayName: input.displayName,
     updatedAt: new Date().toISOString(),
   };
   await savePersistedPushState(record);
   return record;
+}
+
+/**
+ * Rotate any legacy IndexedDB push record that persisted a structured-cloned `CryptoKey`
+ * (which iOS WebKit cannot unwrap while locked) to raw `previewKeyBytes`.
+ */
+export async function migrateLegacyPushPreviewKey(input: {
+  backendId: string;
+  origin: string;
+  displayName: string;
+  sealedPreviewsSupported: boolean;
+  fetchFn?: FetchLike;
+}): Promise<boolean> {
+  if (!input.sealedPreviewsSupported) return false;
+  const persisted = await loadPersistedPushState(input.backendId);
+  if (!persisted?.subscriptionId || !persisted.previewsEnabled) return false;
+  const hasRawBytes =
+    persisted.previewKeyBytes instanceof Uint8Array && persisted.previewKeyBytes.byteLength === 32;
+  if (hasRawBytes && persisted.previewKey === null) {
+    return false;
+  }
+  if (getPushEnvironmentStatus() !== "ready") return false;
+  try {
+    await setPushPreviewsEnabled({
+      backendId: input.backendId,
+      origin: input.origin,
+      displayName: input.displayName,
+      sealedPreviewsSupported: true,
+      enabled: true,
+      fetchFn: input.fetchFn,
+    });
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /**

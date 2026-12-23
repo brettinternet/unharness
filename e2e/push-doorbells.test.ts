@@ -114,13 +114,16 @@ describe("E2E: push doorbells, sealed preview key lifecycle, #open= tap-through,
           await page.locator('[data-testid="nav-drawer-button"]').click();
         }
         await settingsButton.click();
-        const enableBtn = page.locator('[data-testid="push-toggle"]');
-        await enableBtn.waitFor({ state: "visible", timeout: 10000 });
-        expect(await enableBtn.textContent()).toBe("Enable");
-        await enableBtn.click();
+        const enableSwitch = page.locator('[data-testid="push-toggle"]');
+        await enableSwitch.waitFor({ state: "visible", timeout: 10000 });
+        expect(await enableSwitch.getAttribute("role")).toBe("switch");
+        expect(await enableSwitch.getAttribute("aria-checked")).toBe("false");
+        await enableSwitch.click();
 
         await page.waitForFunction(
-          () => document.querySelector('[data-testid="push-toggle"]')?.textContent === "Disable",
+          () =>
+            document.querySelector('[data-testid="push-toggle"]')?.getAttribute("aria-checked") ===
+            "true",
           { timeout: 10000 },
         );
 
@@ -130,15 +133,18 @@ describe("E2E: push doorbells, sealed preview key lifecycle, #open= tap-through,
         expect(subId.length).toBeGreaterThan(0);
         expect(afterEnable[0]?.preview_key).toBeNull();
 
-        // 3. Toggle Sealed previews ON -> registers 32-byte key idempotently and stores non-extractable CryptoKey in IDB.
+        // 3. Toggle Message previews ON -> registers 32-byte key idempotently and stores raw key bytes (not CryptoKey) in IDB.
         const previewsToggle = page.locator('[data-testid="push-previews-toggle"]');
         await previewsToggle.waitFor({ state: "visible", timeout: 10000 });
-        expect(await previewsToggle.textContent()).toBe("Off");
+        expect(await previewsToggle.getAttribute("role")).toBe("switch");
+        expect(await previewsToggle.getAttribute("aria-checked")).toBe("false");
         await previewsToggle.click();
 
         await page.waitForFunction(
           () =>
-            document.querySelector('[data-testid="push-previews-toggle"]')?.textContent === "On",
+            document
+              .querySelector('[data-testid="push-previews-toggle"]')
+              ?.getAttribute("aria-checked") === "true",
           { timeout: 10000 },
         );
 
@@ -150,8 +156,8 @@ describe("E2E: push doorbells, sealed preview key lifecycle, #open= tap-through,
 
         const idbKeyInfo = await page.evaluate(async () => {
           return new Promise<{
-            hasKey: boolean;
-            extractable: boolean | null;
+            keyByteLength: number;
+            hasLegacyCryptoKey: boolean;
             previewsEnabled: boolean;
           }>((resolve) => {
             const req = indexedDB.open("unharness-client");
@@ -162,27 +168,34 @@ describe("E2E: push doorbells, sealed preview key lifecycle, #open= tap-through,
               getAll.onsuccess = () => {
                 const rec = (
                   getAll.result as Array<{
+                    previewKeyBytes?: Uint8Array | null;
                     previewKey?: CryptoKey | null;
                     previewsEnabled?: boolean;
                   }>
                 )[0];
                 db.close();
                 resolve({
-                  hasKey: rec?.previewKey != null,
-                  extractable: rec?.previewKey ? rec.previewKey.extractable : null,
+                  keyByteLength: rec?.previewKeyBytes?.byteLength ?? 0,
+                  hasLegacyCryptoKey: rec?.previewKey != null,
                   previewsEnabled: Boolean(rec?.previewsEnabled),
                 });
               };
             };
           });
         });
-        expect(idbKeyInfo).toEqual({ hasKey: true, extractable: false, previewsEnabled: true });
+        expect(idbKeyInfo).toEqual({
+          keyByteLength: 32,
+          hasLegacyCryptoKey: false,
+          previewsEnabled: true,
+        });
 
-        // 4. Toggle Sealed previews OFF -> deletes server preview_key AND local IDB previewKey immediately.
+        // 4. Toggle Message previews OFF -> deletes server preview_key AND local IDB key immediately.
         await previewsToggle.click();
         await page.waitForFunction(
           () =>
-            document.querySelector('[data-testid="push-previews-toggle"]')?.textContent === "Off",
+            document
+              .querySelector('[data-testid="push-previews-toggle"]')
+              ?.getAttribute("aria-checked") === "false",
           { timeout: 10000 },
         );
         expect(server.pushRegistry.get(subId)?.preview_key).toBeNull();
@@ -197,13 +210,14 @@ describe("E2E: push doorbells, sealed preview key lifecycle, #open= tap-through,
               getAll.onsuccess = () => {
                 const rec = (
                   getAll.result as Array<{
+                    previewKeyBytes?: Uint8Array | null;
                     previewKey?: CryptoKey | null;
                     previewsEnabled?: boolean;
                   }>
                 )[0];
                 db.close();
                 resolve({
-                  hasKey: rec?.previewKey != null,
+                  hasKey: rec?.previewKeyBytes != null || rec?.previewKey != null,
                   previewsEnabled: Boolean(rec?.previewsEnabled),
                 });
               };
@@ -213,9 +227,11 @@ describe("E2E: push doorbells, sealed preview key lifecycle, #open= tap-through,
         expect(idbAfterOff).toEqual({ hasKey: false, previewsEnabled: false });
 
         // 5. Disable push -> DELETE /usp/v1/push/subscriptions/:id removes server record + IDB record.
-        await enableBtn.click();
+        await enableSwitch.click();
         await page.waitForFunction(
-          () => document.querySelector('[data-testid="push-toggle"]')?.textContent === "Enable",
+          () =>
+            document.querySelector('[data-testid="push-toggle"]')?.getAttribute("aria-checked") ===
+            "false",
           { timeout: 10000 },
         );
         expect(server.pushRegistry.listAll().length).toBe(0);

@@ -5,6 +5,7 @@ import { createSwipeHandlers } from "../lib/gestures";
 import { useEnterTransition } from "../lib/motion";
 import { groupSessionOptions } from "../lib/session-options";
 import { CheckIcon, CloseIcon } from "./Icons";
+import { Switch } from "./Switch";
 
 export interface SessionOptionsPickerProps {
   open: boolean;
@@ -170,27 +171,13 @@ export function SessionOptionsPicker({
                       className={`flex min-h-11 items-center justify-between gap-3 px-2.5 sm:pointer-fine:min-h-8 ${locked ? "opacity-50" : ""}`}
                     >
                       <span className="text-sm text-[var(--text-primary)]">{opt.label}</span>
-                      <button
-                        type="button"
-                        role="switch"
-                        aria-checked={opt.value}
-                        aria-label={opt.label}
-                        data-testid={`session-option-${opt.id}`}
+                      <Switch
+                        checked={opt.value}
+                        label={opt.label}
+                        testId={`session-option-${opt.id}`}
                         disabled={locked}
-                        onClick={() => onChangeOption(opt.id, !opt.value)}
-                        className={`state-transition relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--surface-elevated)] ${
-                          opt.value
-                            ? "border-[var(--accent)] bg-[var(--accent)]"
-                            : "border-[var(--border-strong)] bg-[var(--surface-subtle)]"
-                        } ${locked ? "cursor-not-allowed" : "cursor-pointer"}`}
-                      >
-                        <span
-                          aria-hidden="true"
-                          className={`inline-block h-4 w-4 rounded-full bg-[var(--surface-elevated)] shadow-sm transition-transform ${
-                            opt.value ? "translate-x-5" : "translate-x-1"
-                          }`}
-                        />
-                      </button>
+                        onChange={() => onChangeOption(opt.id, !opt.value)}
+                      />
                     </div>
                   );
                 }

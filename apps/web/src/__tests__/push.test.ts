@@ -100,11 +100,12 @@ describe("push environment detection & non-extractable sealed preview key", () =
     ).toBe("unsupported");
   });
 
-  test("generates a non-extractable AES-256-GCM CryptoKey that decrypts server-sealed previews", async () => {
-    const { cryptoKey, base64UrlKey } = await generateSealedPreviewKey();
+  test("generates a 32-byte raw key and non-extractable AES-256-GCM CryptoKey that decrypts server-sealed previews", async () => {
+    const { keyBytes, cryptoKey, base64UrlKey } = await generateSealedPreviewKey();
+    expect(keyBytes.byteLength).toBe(32);
     expect(cryptoKey.extractable).toBe(false);
     expect(cryptoKey.algorithm.name).toBe("AES-GCM");
-    expect(base64UrlToBytes(base64UrlKey).byteLength).toBe(32);
+    expect(base64UrlToBytes(base64UrlKey)).toEqual(keyBytes);
 
     const doorbell: PushDoorbell = {
       kind: "approval",
@@ -131,6 +132,7 @@ interface SwHarnessOptions {
   pushState?: {
     backendId: string;
     previewsEnabled: boolean;
+    previewKeyBytes?: Uint8Array | null;
     previewKey: CryptoKey | null;
     displayName: string;
   } | null;
@@ -324,6 +326,51 @@ describe("Service Worker push doorbell & notificationclick handling (apps/web/pu
     urgency: "high",
     badge: 3,
   };
+
+  test("declarative push wake: decrypts sealed preview from raw previewKeyBytes without a structured-cloned CryptoKey (iOS locked-screen path)", async () => {
+    const { keyBytes, base64UrlKey } = await generateSealedPreviewKey();
+    const messageDoorbell: PushDoorbell = {
+      kind: "message",
+      backend_id: "acme-personal",
+      session_id: "main",
+      target_id: "msg_42",
+      urgency: "normal",
+      badge: 1,
+    };
+    const sealed = await sealPreview(base64UrlKey, messageDoorbell, {
+      title: "Personal Assistant",
+      body: "Flight check-in is open.",
+    });
+    const declarative = buildDeclarativePushMessage({
+      homeOrigin: "https://agent.example.com",
+      displayName: "Personal Assistant",
+      doorbell: { ...messageDoorbell, sealed },
+    });
+
+    const sw = loadServiceWorkerHarness({
+      pushState: {
+        backendId: "acme-personal",
+        previewsEnabled: true,
+        previewKeyBytes: keyBytes,
+        previewKey: null,
+        displayName: "Personal Assistant",
+      },
+    });
+
+    await sw.dispatch("push", {
+      notification: declarative.notification,
+      data: null,
+      appBadge: declarative.app_badge,
+    });
+
+    expect(sw.badgeCalls).toEqual([]);
+    expect(sw.shownNotifications).toHaveLength(1);
+    expect(sw.shownNotifications[0]?.title).toBe("Personal Assistant");
+    expect(sw.shownNotifications[0]?.options.body).toBe("Flight check-in is open.");
+    expect(sw.shownNotifications[0]?.options.navigate).toBe(
+      "https://agent.example.com/s/main/msg_42",
+    );
+  });
 
   test("declarative push wake: decrypts sealed preview offline and NEVER calls navigator.setAppBadge", async () => {
     const { cryptoKey, base64UrlKey } = await generateSealedPreviewKey();

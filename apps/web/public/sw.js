@@ -297,6 +297,13 @@ function readPushContextFromIdbOnce(backendId) {
       req.onblocked = () => finish({ ok: false, pushState: null, displayName: null });
       req.onsuccess = () => {
         db = req.result;
+        db.onversionchange = () => {
+          try {
+            db.close();
+          } catch {
+            // Ignore close errors on version change.
+          }
+        };
         if (settled) {
           try {
             db.close();
@@ -380,6 +387,30 @@ async function readPushContextFromIdb(backendId) {
   return pushContextCache.get(backendId) || { pushState: null, displayName: null };
 }
 
+async function resolvePreviewKey(pushState) {
+  if (!pushState) {
+    return null;
+  }
+  try {
+    const rawBytes = pushState.previewKeyBytes;
+    if (
+      (rawBytes instanceof ArrayBuffer || ArrayBuffer.isView(rawBytes)) &&
+      rawBytes.byteLength === 32
+    ) {
+      return await crypto.subtle.importKey("raw", rawBytes, { name: "AES-GCM" }, false, [
+        "decrypt",
+      ]);
+    }
+    // Backwards compatibility for pre-migration records storing a CryptoKey directly.
+    if (pushState.previewKey) {
+      return pushState.previewKey;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 async function openSealedPreview(previewKey, doorbell) {
   if (!previewKey || !doorbell?.sealed) {
     return null;
@@ -398,7 +429,12 @@ async function openSealedPreview(previewKey, doorbell) {
       ciphertext,
     );
     const parsed = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(decrypted));
-    if (parsed && typeof parsed.title === "string" && typeof parsed.body === "string") {
+    if (
+      parsed &&
+      typeof parsed.title === "string" &&
+      parsed.title.trim().length > 0 &&
+      typeof parsed.body === "string"
+    ) {
       return { title: parsed.title, body: parsed.body };
     }
     return null;
@@ -486,8 +522,9 @@ async function resolveNotificationContent(doorbell, proposedFallback) {
 
   if (pushState && pushState.previewsEnabled === true) {
     if (doorbell?.sealed) {
-      if (pushState.previewKey) {
-        const opened = await openSealedPreview(pushState.previewKey, doorbell);
+      const previewKey = await resolvePreviewKey(pushState);
+      if (previewKey) {
+        const opened = await openSealedPreview(previewKey, doorbell);
         if (opened) {
           return opened;
         }

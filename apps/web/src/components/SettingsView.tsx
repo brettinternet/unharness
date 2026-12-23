@@ -48,6 +48,7 @@ import { DeviceManagementSection } from "./DeviceManagementSection";
 import { ChevronLeftIcon, CloseIcon } from "./Icons";
 import { SecondaryBackendsSection } from "./SecondaryBackendsSection";
 import { CONNECTION_LABEL } from "./SessionSwitcher";
+import { Switch } from "./Switch";
 
 export interface SettingsViewProps {
   backend: BackendState;
@@ -193,9 +194,6 @@ function LiveVoiceSettingsSection({ backend }: { backend: BackendState }) {
   );
 }
 
-const rowButton =
-  "touch-target state-transition rounded-xl border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-3 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] disabled:opacity-50";
-
 function Section({
   title,
   children,
@@ -314,43 +312,30 @@ function NotificationsSection({ backend }: { backend: BackendState }) {
           </div>
         ) : pushState.envStatus === "ready" ? (
           <>
-            <div className="flex min-h-11 items-center justify-between gap-3 px-4 py-2 text-sm">
-              <span>Notifications</span>
-              <button
-                type="button"
-                data-testid="push-toggle"
+            <div className="flex min-h-11 items-center justify-between gap-4 px-4 py-2 text-sm">
+              <span className="text-[var(--text-secondary)]">Notifications</span>
+              <Switch
+                checked={pushState.subscribed}
+                label="Notifications"
+                testId="push-toggle"
                 disabled={pushBusy}
-                onClick={() => {
+                onChange={() => {
                   void handleTogglePush();
                 }}
-                className={rowButton}
-              >
-                {pushState.subscribed ? "Disable" : "Enable"}
-              </button>
+              />
             </div>
             {pushState.subscribed ? (
-              <div className="flex min-h-11 items-center justify-between gap-3 px-4 py-2.5 text-sm">
-                <div className="min-w-0 flex-1">
-                  <div>Message previews</div>
-                  <p className="mt-0.5 text-xs text-[var(--text-muted)]">
-                    {pushCap.sealed_previews
-                      ? "Show message text in notifications (end-to-end encrypted). Off shows generic alerts."
-                      : "Show message text in notifications. Off shows generic alerts."}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={pushState.previewsEnabled}
-                  data-testid="push-previews-toggle"
+              <div className="flex min-h-11 items-center justify-between gap-4 px-4 py-2 text-sm">
+                <span className="text-[var(--text-secondary)]">Message previews</span>
+                <Switch
+                  checked={pushState.previewsEnabled}
+                  label="Message previews"
+                  testId="push-previews-toggle"
                   disabled={pushBusy}
-                  onClick={() => {
+                  onChange={() => {
                     void handleTogglePreviews();
                   }}
-                  className={rowButton}
-                >
-                  {pushState.previewsEnabled ? "On" : "Off"}
-                </button>
+                />
               </div>
             ) : null}
           </>
@@ -547,22 +532,18 @@ export function SettingsView({
 
             <div className="flex min-h-11 items-center justify-between gap-4 px-4 py-2 text-sm">
               <span className="text-[var(--text-secondary)]">Warm dark</span>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={darkVariant === "warm"}
-                data-testid="warm-dark-toggle"
-                onClick={(event) => {
+              <Switch
+                checked={darkVariant === "warm"}
+                label="Warm dark"
+                testId="warm-dark-toggle"
+                onChange={(event) => {
                   const next: DarkVariant = darkVariant === "warm" ? "default" : "warm";
                   transitionThemeChange(() => {
                     setDarkVariant(next);
                     setDarkVariantPreference(next);
                   }, getTapOrigin(event));
                 }}
-                className={rowButton}
-              >
-                {darkVariant === "warm" ? "On" : "Off"}
-              </button>
+              />
             </div>
 
             <div className="flex min-h-11 items-center justify-between gap-4 px-4 py-2 text-sm">

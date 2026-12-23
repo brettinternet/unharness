@@ -29,7 +29,14 @@ export interface PersistedPushRecord {
   subscriptionId: string | null;
   endpoint: string | null;
   previewsEnabled: boolean;
-  /** Non-extractable AES-256-GCM CryptoKey (`extractable: false`) used by `sw.js` to decrypt sealed previews offline. */
+  /**
+   * 32-byte AES-256-GCM key imported on demand by `sw.js` to decrypt sealed previews offline.
+   * Stored as raw bytes rather than a structured-cloned `CryptoKey` so iOS WebKit can read it
+   * during locked-screen push wakes (WebKit wraps IndexedDB `CryptoKey`s with a
+   * `kSecAttrAccessibleWhenUnlocked` Keychain master key).
+   */
+  previewKeyBytes?: Uint8Array | null;
+  /** Legacy structured-cloned CryptoKey field; cleared on write and migrated automatically. */
   previewKey: CryptoKey | null;
   displayName: string;
   updatedAt: string;

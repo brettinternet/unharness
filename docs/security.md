@@ -186,8 +186,11 @@ PATCH, DELETE, OPTIONS` and `Authorization, Content-Type, Last-Event-ID`; never 
   `backend_id`, `session_id`, `target_id`, `urgency`, optional `tag`, `expires_at`, `badge`) and
   fixed generic notification strings. Content is fetched directly from the user's backend over
   private HTTPS once the client wakes.
-- **Sealed previews:** A device that wants notification text generates a 256-bit key, keeps it as a
-  non-extractable AES-GCM key in IndexedDB, and registers it once with its push subscription over
+- **Sealed previews:** A device that wants notification text generates a 256-bit key, stores the
+  32-byte key in IndexedDB (importing it on demand as a non-extractable AES-GCM key in the service
+  worker rather than persisting a structured-cloned `CryptoKey`, because iOS WebKit wraps IndexedDB
+  `CryptoKey`s under a Keychain item with default `kSecAttrAccessibleWhenUnlocked` that cannot be
+  unwrapped during locked-screen push wakes), and registers it once with its push subscription over
   the hybrid TLS session. The backend seals a short title and body with AES-256-GCM under a fresh
   96-bit random nonce, with the doorbell metadata as associated data so a preview cannot be spliced
   onto another doorbell. Relays hold only ciphertext, and a recorded push stays sealed even if the

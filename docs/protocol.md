@@ -990,12 +990,15 @@ next open.
 What a notification says is the device's choice, made in client settings:
 
 1. **Sealed preview** (`push.sealed_previews`). The device registers a `preview_key`: 32 random
-   bytes it generated, base64url-encoded, kept on the device as a non-extractable AES-GCM key. The
-   backend stores it with the subscription, deletes both together, and adds `sealed` to that
-   device's doorbells: `{"nonce": "<base64url, 12 random bytes>", "ciphertext": "<base64url>"}`.
-   The ciphertext is AES-256-GCM over UTF-8 JSON `{"title": "...", "body": "..."}` of at most
-   1 KiB, with the JCS encoding of the doorbell without `sealed` as associated data. The worker
-   decrypts and shows it with the backend unreachable, and no relay ever holds the plaintext.
+   bytes it generated, base64url-encoded, stored in device IndexedDB and imported on demand as a
+   non-extractable AES-GCM key in the service worker (avoiding structured-cloned `CryptoKey`
+   records, which iOS WebKit wraps with a `WhenUnlocked` Keychain item that fails during
+   locked-screen push wakes). The backend stores it with the subscription, deletes both together,
+   and adds `sealed` to that device's doorbells:
+   `{"nonce": "<base64url, 12 random bytes>", "ciphertext": "<base64url>"}`. The ciphertext is
+   AES-256-GCM over UTF-8 JSON `{"title": "...", "body": "..."}` of at most 1 KiB, with the JCS
+   encoding of the doorbell without `sealed` as associated data. The worker decrypts and shows it
+   with the backend unreachable, and no relay ever holds the plaintext.
 2. **Fetched title.** Against a backend without sealed previews, the worker may fetch a title from
    `GET /attention` (for `approval` or `question`) or `GET /sessions` (for `message`), bounded by a
    3-second timeout and never by opening an SSE stream.
