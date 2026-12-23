@@ -100,7 +100,7 @@ describe("clean plain/rich-text copy and native Share", () => {
 
     const plain = markdownToPlainText(md);
     expect(plain).toContain("Morning Summary");
-    expect(plain).toContain("Review Q4 budget and calendar plus bad.");
+    expect(plain).toContain("Review Q4 budget and calendar (https://example.com/cal) plus bad.");
     expect(plain).toContain("• Item one");
     expect(plain).toContain("  • Nested child");
     expect(plain).toContain("[x] Shipped task");
@@ -166,9 +166,15 @@ describe("clean plain/rich-text copy and native Share", () => {
       expect(await item.items["text/plain"]?.text()).toBe("Hello world");
       expect(await item.items["text/html"]?.text()).toBe("<p>Hello <strong>world</strong></p>");
 
-      const shareResult = await shareMessageText("Hello **world**");
+      const shareResult = await shareMessageText(
+        "Hello **world** — see [docs](https://example.com/docs), https://example.com, and [team@example.com](mailto:team@example.com)",
+      );
       expect(shareResult).toBe("shared");
-      expect(sharedPayloads).toEqual([{ text: "Hello world" }]);
+      expect(sharedPayloads).toEqual([
+        {
+          text: "Hello world — see docs (https://example.com/docs), https://example.com, and team@example.com",
+        },
+      ]);
     } finally {
       restoreShare();
       restoreClipboard();

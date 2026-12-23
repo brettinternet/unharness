@@ -16,6 +16,31 @@ function escapeHtmlText(value: string): string {
     .replace(/'/g, "&#39;");
 }
 
+function formatPlainTextLink(label: string, href: string): string {
+  const trimmedLabel = label.trim();
+  if (trimmedLabel.length === 0) return href;
+  if (trimmedLabel === href) return trimmedLabel;
+
+  // Avoid duplicating the URL for bare autolinks or `[url](url)` where normalization only differs by case or trailing slash.
+  try {
+    if (new URL(trimmedLabel).toString() === href) {
+      return trimmedLabel;
+    }
+  } catch {
+    // Label is not a standalone URL.
+  }
+
+  // Avoid duplicating mailto:/tel:/sms: when the label is already the bare address or number.
+  if (/^(mailto|tel|sms):/i.test(href)) {
+    const bareTarget = href.replace(/^(mailto|tel|sms):/i, "");
+    if (bareTarget.length > 0 && trimmedLabel.toLowerCase() === bareTarget.toLowerCase()) {
+      return trimmedLabel;
+    }
+  }
+
+  return `${trimmedLabel} (${href})`;
+}
+
 function inlineNodesToPlainText(nodes: readonly InlineNode[]): string {
   let out = "";
   for (const node of nodes) {
@@ -30,8 +55,10 @@ function inlineNodesToPlainText(nodes: readonly InlineNode[]): string {
       case "strong":
       case "em":
       case "del":
-      case "link":
         out += inlineNodesToPlainText(node.children);
+        break;
+      case "link":
+        out += formatPlainTextLink(inlineNodesToPlainText(node.children), node.href);
         break;
       case "inert_image":
         out += node.alt.length > 0 ? node.alt : "Image";
