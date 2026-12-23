@@ -90,6 +90,8 @@ const TraceTabPanel = memo(function TraceTabPanel({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<{ message: string; retryable: boolean } | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const onUnauthorizedRef = useRef(onUnauthorized);
+  onUnauthorizedRef.current = onUnauthorized;
 
   useEffect(() => {
     if (!runTracesSupported) {
@@ -115,7 +117,7 @@ const TraceTabPanel = memo(function TraceTabPanel({
         setLoading(false);
         if (err instanceof UspApiError) {
           if (err.status === 401) {
-            onUnauthorized?.();
+            onUnauthorizedRef.current?.();
           }
           if (err.status === 404 || err.status === 501) {
             setError({ message: "No trace recorded for this run", retryable: false });
@@ -133,7 +135,7 @@ const TraceTabPanel = memo(function TraceTabPanel({
     return () => {
       controller.abort();
     };
-  }, [origin, sessionId, runId, runTracesSupported, attempt, onUnauthorized]);
+  }, [origin, sessionId, runId, runTracesSupported, attempt]);
 
   const waterfall = useMemo(() => buildSpanWaterfall(trace?.spans ?? []), [trace]);
 
@@ -499,6 +501,8 @@ const DiffsTabPanel = memo(function DiffsTabPanel({
   }, [selected, selectedId]);
 
   const cachedText = selected ? loadedTexts[selected.artifactId] : undefined;
+  const onUnauthorizedRef = useRef(onUnauthorized);
+  onUnauthorizedRef.current = onUnauthorized;
 
   useEffect(() => {
     if (!selected || cachedText !== undefined) {
@@ -522,7 +526,7 @@ const DiffsTabPanel = memo(function DiffsTabPanel({
         if (controller.signal.aborted) return;
         setLoadingId(null);
         if (err instanceof UspApiError && err.status === 401) {
-          onUnauthorized?.();
+          onUnauthorizedRef.current?.();
         }
         setErrorMsg(err instanceof Error ? err.message : "Failed to load diff");
       });
@@ -530,7 +534,7 @@ const DiffsTabPanel = memo(function DiffsTabPanel({
     return () => {
       controller.abort();
     };
-  }, [selected, cachedText, origin, backendId, onUnauthorized]);
+  }, [selected, cachedText, origin, backendId]);
 
   if (diffArtifacts.length === 0 || !selected) {
     return (

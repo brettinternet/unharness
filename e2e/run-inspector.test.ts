@@ -315,4 +315,91 @@ describe("E2E: Run Inspector Sheet (Trace, Usage, Diffs)", () => {
       );
     }, 60_000);
   }
+
+  test("[mobile] does not re-fetch or flicker the Run Inspector Sheet while an assistant message streams", async () => {
+    await withScenario(
+      browser,
+      {
+        scenario: "proactive-briefing",
+        viewport: { width: 390, height: 844 },
+      },
+      async ({ server, page }) => {
+        const main = server.hub.getSession("main");
+        expect(main).toBeDefined();
+        if (!main) return;
+
+        const pbTrigger = page.locator(
+          '[data-testid="run-telemetry-trigger"][data-run-id="run_pb_01"]',
+        );
+        await pbTrigger.waitFor({ state: "visible", timeout: 10000 });
+        await pbTrigger.click();
+
+        const sheet = page.locator('[data-testid="run-inspector-sheet"]');
+        await sheet.waitFor({ state: "visible", timeout: 10000 });
+        await sheet.locator('[data-testid="trace-waterfall"]').waitFor({ state: "visible" });
+
+        // Track any extra trace requests and DOM flicker while streaming deltas arrive.
+        let extraTraceRequests = 0;
+        const onRequest = (req: { url(): string }) => {
+          if (req.url().includes("/runs/run_pb_01/trace")) {
+            extraTraceRequests += 1;
+          }
+        };
+        page.on("request", onRequest);
+
+        await page.evaluate(() => {
+          const el = document.querySelector('[data-testid="run-inspector-sheet"]');
+          if (!el) throw new Error("missing run-inspector-sheet");
+          const stats = { loadingFlashes: 0, waterfallRemoved: 0 };
+          (window as unknown as Record<string, unknown>).__runInspectorFlickerStats = stats;
+          const observer = new MutationObserver(() => {
+            if (el.querySelector('[data-testid="run-inspector-trace-loading"]')) {
+              stats.loadingFlashes += 1;
+            }
+            if (!el.querySelector('[data-testid="trace-waterfall"]')) {
+              stats.waterfallRemoved += 1;
+            }
+          });
+          observer.observe(el, { childList: true, subtree: true });
+          (window as unknown as Record<string, unknown>).__runInspectorObserver = observer;
+        });
+
+        const streamRunId = "run_stream_live";
+        const streamMsgId = "msg_stream_live";
+        server.simulator.appendDurable(main, "run.started", {
+          run_id: streamRunId,
+          trigger: "user",
+          model: "claude-sonnet-4",
+        });
+
+        for (let i = 1; i <= 12; i += 1) {
+          main.emitTextDelta({
+            run_id: streamRunId,
+            message_id: streamMsgId,
+            delta: `chunk-${i} `,
+          });
+          await new Promise((resolve) => setTimeout(resolve, 25));
+        }
+
+        await page.waitForFunction(() => document.body.textContent?.includes("chunk-12") ?? false, {
+          timeout: 10000,
+        });
+
+        page.off("request", onRequest);
+        const stats = await page.evaluate(() => {
+          const w = window as unknown as Record<string, unknown>;
+          (w.__runInspectorObserver as MutationObserver | undefined)?.disconnect();
+          return w.__runInspectorFlickerStats as {
+            loadingFlashes: number;
+            waterfallRemoved: number;
+          };
+        });
+
+        expect(extraTraceRequests).toBe(0);
+        expect(stats.loadingFlashes).toBe(0);
+        expect(stats.waterfallRemoved).toBe(0);
+        expect(await sheet.locator('[data-testid="trace-waterfall"]').isVisible()).toBe(true);
+      },
+    );
+  }, 60_000);
 });

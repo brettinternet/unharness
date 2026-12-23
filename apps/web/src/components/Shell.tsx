@@ -220,6 +220,13 @@ export function Shell({
     lastInspectedRunRef.current = inspectedRun;
   }
   const runInspectorPresence = useAnimatedPresence(inspectedRun !== null);
+  const handleCloseRunInspector = useCallback(() => {
+    setInspectedRun(null);
+  }, []);
+  const handleActiveBackendUnauthorized = useMemo(
+    () => (onUnauthorized ? () => onUnauthorized(backend.backendId) : undefined),
+    [backend.backendId, onUnauthorized],
+  );
   useEffect(() => {
     setInspectedRun(null);
   }, [backend.backendId, sessionId]);
@@ -1867,7 +1874,7 @@ export function Shell({
               onNotice={handleLiveVoiceNotice}
               onPullComposerDraft={handlePullComposerDraft}
               onFocusNeedsYou={handleFocusNeedsYou}
-              onUnauthorized={() => onUnauthorized?.(backend.backendId)}
+              onUnauthorized={handleActiveBackendUnauthorized}
             />
           </Suspense>
         ) : null}
@@ -1983,8 +1990,8 @@ export function Shell({
             sessionId={sessionId}
             run={lastInspectedRunRef.current}
             runTracesSupported={activeSessionCaps.runTraces}
-            onUnauthorized={onUnauthorized ? () => onUnauthorized(backend.backendId) : undefined}
-            onClose={() => setInspectedRun(null)}
+            onUnauthorized={handleActiveBackendUnauthorized}
+            onClose={handleCloseRunInspector}
           />
         </Suspense>
       ) : null}
