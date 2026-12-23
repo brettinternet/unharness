@@ -1195,10 +1195,9 @@ export const InlineCardPreview = memo(function InlineCardPreview({
         data-card-action="mark_done"
         disabled={pendingResolve}
         onClick={() => handleResolve("done")}
-        className="touch-target state-transition inline-flex items-center justify-center gap-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-canvas)] px-3 text-sm font-medium text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] disabled:opacity-45"
+        className="touch-target state-transition inline-flex items-center justify-center rounded-xl border border-[var(--border-strong)] bg-[var(--surface-canvas)] px-3 text-sm font-medium text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] disabled:opacity-45"
       >
-        <CheckIcon size={14} />
-        <span>Done</span>
+        Done
       </button>
     ) : undefined;
 
