@@ -1,7 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { focusNeedsYouDock, getSettingsShortcutLabel, trapTabKey } from "../lib/a11y";
+import {
+  focusNeedsYouDock,
+  getSettingsShortcutLabel,
+  isFnModifierActive,
+  isPrimaryShortcutModifier,
+  trapTabKey,
+} from "../lib/a11y";
 import { isSettingsShortcut } from "../lib/useShellEnvironment";
 
 describe("a11y focus trap and dock focus helpers", () => {
@@ -268,5 +274,32 @@ describe("Settings keyboard shortcut matching and platform label", () => {
     expect(getSettingsShortcutLabel("MacIntel")).toBe("Cmd+Shift+,");
     expect(getSettingsShortcutLabel("Win32")).toBe("Ctrl+,");
     expect(getSettingsShortcutLabel("Linux x86_64")).toBe("Ctrl+,");
+  });
+
+  test("primary shortcut modifier respects platform and ignores Fn-modified OS chords", () => {
+    const fnActive = { getModifierState: (k: string) => k === "Fn" };
+    const fnInactive = { getModifierState: () => false };
+
+    // macOS: Cmd matches; Ctrl (including macOS Sequoia Fn+Ctrl+F) does not
+    expect(isPrimaryShortcutModifier({ metaKey: true, ctrlKey: false }, "MacIntel")).toBe(true);
+    expect(isPrimaryShortcutModifier({ metaKey: false, ctrlKey: true }, "MacIntel")).toBe(false);
+    expect(isPrimaryShortcutModifier({ metaKey: true, ctrlKey: true }, "MacIntel")).toBe(false);
+    expect(
+      isPrimaryShortcutModifier({ metaKey: true, ctrlKey: false, ...fnActive }, "MacIntel"),
+    ).toBe(false);
+
+    // Windows/Linux: Ctrl matches; Meta/Super does not
+    expect(isPrimaryShortcutModifier({ metaKey: false, ctrlKey: true }, "Linux x86_64")).toBe(true);
+    expect(isPrimaryShortcutModifier({ metaKey: true, ctrlKey: false }, "Linux x86_64")).toBe(
+      false,
+    );
+    expect(
+      isPrimaryShortcutModifier({ metaKey: false, ctrlKey: true, ...fnActive }, "Linux x86_64"),
+    ).toBe(false);
+
+    // Fn detection helper
+    expect(isFnModifierActive(fnActive)).toBe(true);
+    expect(isFnModifierActive(fnInactive)).toBe(false);
+    expect(isFnModifierActive({})).toBe(false);
   });
 });

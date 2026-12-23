@@ -75,7 +75,7 @@ describe("Bridge E2E in apps/web (zero bridge-specific client code)", () => {
       await page.locator("#composer-input").waitFor({ state: "visible", timeout: 15_000 });
 
       // Open session palette (Ctrl+K) and create a new daemon session from configured agent + root
-      await page.keyboard.press("Control+k");
+      await page.keyboard.press("ControlOrMeta+k");
       await page
         .locator('[data-testid="palette-new-session-button"]')
         .waitFor({ state: "visible", timeout: 10_000 });
@@ -210,7 +210,7 @@ describe("Bridge E2E in apps/web (zero bridge-specific client code)", () => {
       await page.locator("#composer-input").waitFor({ state: "visible", timeout: 15_000 });
 
       // Select Pi E2E Session via session palette (Ctrl+K)
-      await page.keyboard.press("Control+k");
+      await page.keyboard.press("ControlOrMeta+k");
       await page
         .locator('[data-testid="session-palette"]')
         .getByText("Pi E2E Session")
@@ -230,7 +230,7 @@ describe("Bridge E2E in apps/web (zero bridge-specific client code)", () => {
         .waitFor({ state: "visible", timeout: 15_000 });
 
       // Switch to Exec E2E Session via session palette (Ctrl+K) and send a prompt
-      await page.keyboard.press("Control+k");
+      await page.keyboard.press("ControlOrMeta+k");
       await page
         .locator('[data-testid="session-palette"]')
         .getByText("Exec E2E Session")

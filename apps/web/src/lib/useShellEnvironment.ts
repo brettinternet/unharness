@@ -1,7 +1,7 @@
 import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { DrawerDragHandle } from "../components/SessionDrawer";
 import { useAppStore } from "../state/store";
-import { focusNeedsYouDock } from "./a11y";
+import { focusNeedsYouDock, isFnModifierActive, isPrimaryShortcutModifier } from "./a11y";
 import {
   enqueueAttachmentWork,
   extractFilesFromDataTransfer,
@@ -390,10 +390,12 @@ export interface UseShellKeyboardShortcutsOptions {
  * - Windows / Linux: `Ctrl+,` (standard desktop Settings shortcut) and `Ctrl+Shift+,`
  */
 export function isSettingsShortcut(
-  event: Pick<KeyboardEvent, "metaKey" | "ctrlKey" | "shiftKey" | "altKey" | "key" | "code">,
+  event: Pick<KeyboardEvent, "metaKey" | "ctrlKey" | "shiftKey" | "altKey" | "key" | "code"> & {
+    getModifierState?: (keyArg: "Fn") => boolean;
+  },
 ): boolean {
   const { altKey, ctrlKey, metaKey, shiftKey, key, code } = event;
-  if (altKey) return false;
+  if (altKey || isFnModifierActive(event)) return false;
   if (ctrlKey && !metaKey && !shiftKey) return key === ",";
   return (
     (metaKey || ctrlKey) &&
@@ -430,9 +432,10 @@ export function useShellKeyboardShortcuts({
     };
 
     const onKeyDown = (event: KeyboardEvent) => {
-      const mod = event.metaKey || event.ctrlKey;
+      if (isFnModifierActive(event)) return;
+      const mod = isPrimaryShortcutModifier(event);
       const key = event.key.toLowerCase();
-      if (mod && key === "k") {
+      if (mod && !event.altKey && !event.shiftKey && key === "k") {
         event.preventDefault();
         onTogglePalette();
         return;
@@ -461,7 +464,8 @@ export function useShellKeyboardShortcuts({
       }
       if (
         key === "/" &&
-        !mod &&
+        !event.metaKey &&
+        !event.ctrlKey &&
         !event.altKey &&
         !searchOpen &&
         !isEditableElement(event.target) &&

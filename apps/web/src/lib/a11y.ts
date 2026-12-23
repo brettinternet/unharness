@@ -263,6 +263,33 @@ export function isApplePlatform(platformSource?: string): boolean {
   return /mac|iphone|ipad|ipod/i.test(source);
 }
 
+/**
+ * Returns true when the hardware Fn / Globe modifier is active (for example
+ * macOS Sequoia's `Fn+Ctrl+F/R/Arrows` window-tiling shortcuts).
+ */
+export function isFnModifierActive(event: {
+  getModifierState?: (keyArg: "Fn") => boolean;
+}): boolean {
+  return typeof event.getModifierState === "function" && event.getModifierState("Fn");
+}
+
+/**
+ * Matches the platform's primary command modifier (`Cmd` on Apple platforms,
+ * `Ctrl` on Windows/Linux) without bleeding across platforms or hijacking
+ * `Fn`-modified OS shortcuts.
+ */
+export function isPrimaryShortcutModifier(
+  event: Pick<KeyboardEvent, "metaKey" | "ctrlKey"> & {
+    getModifierState?: (keyArg: "Fn") => boolean;
+  },
+  platformSource?: string,
+): boolean {
+  if (isFnModifierActive(event)) return false;
+  return isApplePlatform(platformSource)
+    ? event.metaKey && !event.ctrlKey
+    : event.ctrlKey && !event.metaKey;
+}
+
 export function getSettingsShortcutLabel(platformSource?: string): string {
   return isApplePlatform(platformSource) ? "Cmd+Shift+," : "Ctrl+,";
 }

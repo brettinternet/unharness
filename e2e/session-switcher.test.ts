@@ -25,7 +25,7 @@ describe("E2E: multi-session switcher, pins, Cmd+K, mobile drawer, and single ba
         async ({ page }) => {
           await expect(page.locator('[data-region="session-sidebar"]').count()).resolves.toBe(0);
           // Cmd+K opens the command palette with quick actions (and zero session rows) in single-session mode.
-          await page.keyboard.press("Control+k");
+          await page.keyboard.press("ControlOrMeta+k");
           const singlePalette = page.locator('[data-testid="session-palette"]');
           await singlePalette.waitFor({ state: "visible", timeout: 5000 });
           await expect(
@@ -294,13 +294,13 @@ describe("E2E: multi-session switcher, pins, Cmd+K, mobile drawer, and single ba
         expect(sseRequests.some((p) => p === "/usp/v1/sessions/ops/events")).toBe(false);
 
         // 4. `Cmd+K` / `Ctrl+K` filters and switches sessions via keyboard; `Esc` closes palette cleanly.
-        await page.keyboard.press("Control+k");
+        await page.keyboard.press("ControlOrMeta+k");
         const palette = page.locator('[data-testid="session-palette"]');
         await palette.waitFor({ state: "visible", timeout: 5000 });
         await page.keyboard.press("Escape");
         await palette.waitFor({ state: "detached", timeout: 5000 });
 
-        await page.keyboard.press("Control+k");
+        await page.keyboard.press("ControlOrMeta+k");
         await palette.waitFor({ state: "visible", timeout: 5000 });
         await page.locator('[data-testid="session-palette-input"]').fill("Homelab");
         await page.keyboard.press("Enter");

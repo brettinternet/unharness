@@ -232,7 +232,7 @@ describe("E2E: session lifecycle, multi-agent metadata/overrides, keyboard-only,
           await restoreBar.waitFor({ state: "visible", timeout: 5000 });
 
           // Cmd+K also lists the archived session with an Archived badge
-          await page.keyboard.press("Control+k");
+          await page.keyboard.press("ControlOrMeta+k");
           const palette = page.locator('[data-testid="session-palette"]');
           await palette.waitFor({ state: "visible", timeout: 5000 });
           await expect(
@@ -484,7 +484,7 @@ describe("E2E: session lifecycle, multi-agent metadata/overrides, keyboard-only,
           await sidebar.waitFor({ state: "visible", timeout: 5000 });
 
           // Cmd+K -> filter "New session" -> Enter opens creation sheet
-          await page.keyboard.press("Control+k");
+          await page.keyboard.press("ControlOrMeta+k");
           const palette = page.locator('[data-testid="session-palette"]');
           await palette.waitFor({ state: "visible", timeout: 5000 });
           await page.keyboard.type("New session");
@@ -628,7 +628,7 @@ describe("E2E: session lifecycle, multi-agent metadata/overrides, keyboard-only,
           await page.keyboard.press("Escape");
 
           // Cmd+K also omits New session
-          await page.keyboard.press("Control+k");
+          await page.keyboard.press("ControlOrMeta+k");
           const palette = page.locator('[data-testid="session-palette"]');
           await palette.waitFor({ state: "visible", timeout: 5000 });
           await expect(

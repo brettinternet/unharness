@@ -24,6 +24,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { isPrimaryShortcutModifier } from "../lib/a11y";
 import { UspApiError } from "../lib/api-error";
 import {
   type ComposerAttachment,
@@ -651,7 +652,7 @@ export function Composer({
     const onWindowKeyDown = (event: globalThis.KeyboardEvent) => {
       if (
         event.key === "." &&
-        (event.metaKey || event.ctrlKey) &&
+        isPrimaryShortcutModifier(event) &&
         !event.altKey &&
         !event.shiftKey
       ) {

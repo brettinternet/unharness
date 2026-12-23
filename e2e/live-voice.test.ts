@@ -239,7 +239,7 @@ describe("Live Voice E2E (WebSocket & WebRTC transports against reference-server
 
         // Cmd+K entry point is present (and Live Voice does not crowd the top header)
         expect(await page.locator('[data-testid="header-live-voice-button"]').count()).toBe(0);
-        await page.keyboard.press("Meta+k");
+        await page.keyboard.press("ControlOrMeta+k");
         await page
           .locator('[data-testid="palette-live-voice-button"]')
           .waitFor({ state: "visible" });
@@ -499,7 +499,7 @@ describe("Live Voice E2E (WebSocket & WebRTC transports against reference-server
         await page.locator('[data-testid="live-voice-bar"]').waitFor({ state: "hidden" });
 
         // 4. Re-enter via Cmd+Shift+L
-        await page.keyboard.press("Meta+Shift+L");
+        await page.keyboard.press("ControlOrMeta+Shift+L");
         await page
           .locator('[data-testid="live-voice-bar"][data-phase="listening"]')
           .waitFor({ state: "visible", timeout: 10_000 });

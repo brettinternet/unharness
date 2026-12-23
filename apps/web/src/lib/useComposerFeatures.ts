@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { isFnModifierActive } from "./a11y";
 import {
   isCaretOnFirstLine,
   isCaretOnLastLine,
@@ -216,6 +217,7 @@ export function useComposerFeatures({
         !event.metaKey &&
         !event.altKey &&
         !event.shiftKey &&
+        !isFnModifierActive(event) &&
         event.key.toLowerCase() === "r"
       ) {
         event.preventDefault();

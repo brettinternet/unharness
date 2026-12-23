@@ -289,7 +289,7 @@ describe("E2E: modern composer, + menu, and mobile keyboard pinning", () => {
           .locator('[data-region="dock"] [data-dock-nav-item="true"]')
           .first()
           .waitFor({ state: "visible", timeout: 10000 });
-        await page.keyboard.press("Control+Shift+Y");
+        await page.keyboard.press("ControlOrMeta+Shift+Y");
         const firstDockId = await page.evaluate(() =>
           document.activeElement?.getAttribute("data-approval-id"),
         );

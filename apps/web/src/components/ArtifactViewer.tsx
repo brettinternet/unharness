@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useFocusTrap } from "../lib/a11y";
+import { isFnModifierActive, useFocusTrap } from "../lib/a11y";
 import {
   type ArtifactFetchResult,
   copyTextToClipboard,
@@ -174,7 +174,15 @@ export const ArtifactViewer = memo(function ArtifactViewer({
         onClose();
         return;
       }
-      if (fullscreen && (artifact.kind === "image" || artifact.kind === "svg")) {
+      if (
+        fullscreen &&
+        (artifact.kind === "image" || artifact.kind === "svg") &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        !event.altKey &&
+        !event.shiftKey &&
+        !isFnModifierActive(event)
+      ) {
         if (event.key === "ArrowLeft" && canStepPrev) {
           event.preventDefault();
           handleStepPrev();

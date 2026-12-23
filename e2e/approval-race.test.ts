@@ -323,7 +323,7 @@ describe("E2E: Needs You dock, content-bound approvals, and question quick repli
         // Card fully on screen: no duplicate dock line, and the shortcut goes to the card itself.
         await threadCard.waitFor({ state: "visible", timeout: 15000 });
         await line("appr_untrusted_01").waitFor({ state: "detached", timeout: 5000 });
-        await page.keyboard.press("Control+Shift+Y");
+        await page.keyboard.press("ControlOrMeta+Shift+Y");
         expect(await cardFocused()).toBe(true);
 
         // Conversation pushes the card off screen: the dock line takes over.

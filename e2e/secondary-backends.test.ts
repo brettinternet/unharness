@@ -386,7 +386,7 @@ describe("E2E: secondary cross-origin backends with bearer credentials (UNH-25)"
         .waitFor({ state: "visible", timeout: 5000 });
 
       // Cmd+K fans out POST /search across BOTH connected backends and jumps across backends on click
-      await page.keyboard.press("Control+k");
+      await page.keyboard.press("ControlOrMeta+k");
       const palette = page.locator('[data-testid="session-palette"]');
       await palette.waitFor({ state: "visible", timeout: 5000 });
       await palette.locator('[data-testid="session-palette-input"]').fill("quartz");

@@ -1,4 +1,5 @@
 import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
+import { isFnModifierActive } from "../lib/a11y";
 import { filterSentHistory } from "../lib/composer-history";
 import { CloseIcon } from "./Icons";
 
@@ -38,7 +39,13 @@ export function ComposerHistorySearch({ entries, onSelect, onClose }: ComposerHi
       return;
     }
 
-    if (event.ctrlKey && !event.metaKey && !event.altKey && event.key.toLowerCase() === "r") {
+    if (
+      event.ctrlKey &&
+      !event.metaKey &&
+      !event.altKey &&
+      !isFnModifierActive(event) &&
+      event.key.toLowerCase() === "r"
+    ) {
       event.preventDefault();
       if (matches.length > 0) {
         setSelectedIdx((idx) => (idx + 1) % matches.length);
