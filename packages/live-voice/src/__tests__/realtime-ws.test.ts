@@ -560,4 +560,113 @@ describe("RealtimeWebSocketProvider + LiveAudioRelay (recorded-fixture tests)", 
     expect(resolved).toBe(true);
     await call.session.close("ended");
   });
+
+  test("queues speakable response.create while a response is active, recovers from active-response race, and drops interrupted deltas", async () => {
+    const upstreamSocket = new RecordedRealtimeSocket();
+    const provider = new RealtimeWebSocketProvider({
+      baseUrl: "wss://api.openai.com/v1/realtime",
+      apiKey: "synthetic-key",
+      model: "gpt-realtime",
+      createWebSocket: () => upstreamSocket,
+    });
+
+    const call = await provider.startWebSocketCall({
+      instructions: "Be concise.",
+      voice: "marin",
+      sessionId: "main",
+    });
+
+    const audioChunks: Uint8Array[] = [];
+    const readerDone = (async () => {
+      for await (const chunk of call.audioStream) {
+        audioChunks.push(chunk);
+      }
+    })();
+
+    // Server starts response 1; a speakable durable reply arrives before response 1 finishes.
+    upstreamSocket.emitFixture({ type: "response.created", response: { id: "resp_1" } });
+    await call.session.appendContext({
+      channel: "speakable",
+      text: "First durable reply",
+      correlationId: "msg_1",
+    });
+
+    const sentAfterFirst = upstreamSocket.sent.map((raw) => JSON.parse(raw) as { type: string });
+    expect(sentAfterFirst.filter((m) => m.type === "response.create")).toHaveLength(0);
+
+    // When response 1 completes, queued response.create for msg_1 is emitted immediately.
+    upstreamSocket.emitFixture({ type: "response.done", response: { id: "resp_1" } });
+    const responseCreatesAfterDone = upstreamSocket.sent
+      .map(
+        (raw) =>
+          JSON.parse(raw) as {
+            type: string;
+            response?: { metadata?: { correlation_id?: string } };
+          },
+      )
+      .filter((m) => m.type === "response.create");
+    expect(responseCreatesAfterDone).toHaveLength(1);
+    expect(responseCreatesAfterDone[0]?.response?.metadata?.correlation_id).toBe("msg_1");
+
+    // Race recovery: server reports conversation_already_has_active_response before response.created.
+    upstreamSocket.emitFixture({
+      type: "error",
+      error: { code: "conversation_already_has_active_response", message: "Active response" },
+    });
+    upstreamSocket.emitFixture({ type: "response.done", response: { id: "resp_vad" } });
+    const responseCreatesAfterRace = upstreamSocket.sent
+      .map(
+        (raw) =>
+          JSON.parse(raw) as {
+            type: string;
+            response?: { metadata?: { correlation_id?: string } };
+          },
+      )
+      .filter((m) => m.type === "response.create");
+    expect(responseCreatesAfterRace).toHaveLength(2);
+    expect(responseCreatesAfterRace[1]?.response?.metadata?.correlation_id).toBe("msg_1");
+
+    // Barge-in clears queued responses and ignores late audio deltas from the interrupted response.
+    upstreamSocket.emitFixture({ type: "response.created", response: { id: "resp_2" } });
+    await call.session.appendContext({
+      channel: "speakable",
+      text: "Stale queued reply",
+      correlationId: "msg_2",
+    });
+    upstreamSocket.emitFixture({ type: "input_audio_buffer.speech_started", item_id: "item_2" });
+    upstreamSocket.emitFixture({
+      type: "response.output_audio.delta",
+      response_id: "resp_2",
+      delta: btoa(String.fromCharCode(1, 2, 3, 4)),
+    });
+    upstreamSocket.emitFixture({ type: "response.done", response: { id: "resp_2" } });
+
+    // Audio from a fresh response after barge-in still plays.
+    upstreamSocket.emitFixture({ type: "response.created", response: { id: "resp_3" } });
+    upstreamSocket.emitFixture({
+      type: "response.output_audio.delta",
+      response_id: "resp_3",
+      delta: btoa(String.fromCharCode(5, 6, 7, 8)),
+    });
+
+    await Bun.sleep(10);
+    await call.session.close("ended");
+    await readerDone;
+
+    expect(audioChunks).toHaveLength(1);
+    expect(Array.from(audioChunks[0] ?? [])).toEqual([5, 6, 7, 8]);
+    const finalCreates = upstreamSocket.sent
+      .map(
+        (raw) =>
+          JSON.parse(raw) as {
+            type: string;
+            response?: { metadata?: { correlation_id?: string } };
+          },
+      )
+      .filter((m) => m.type === "response.create");
+    expect(finalCreates.map((m) => m.response?.metadata?.correlation_id)).toEqual([
+      "msg_1",
+      "msg_1",
+    ]);
+  });
 });

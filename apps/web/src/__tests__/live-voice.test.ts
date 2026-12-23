@@ -929,3 +929,93 @@ describe("Live Voice reducer and UI invariants", () => {
     expect(seen[1]?.url).toContain("/sessions/main/live/calls/call_1/context/stg_1");
   });
 });
+
+describe("LiveVoiceProcessor AudioWorklet playback queue", () => {
+  it("buffers >10s of burst PCM16 audio without dropping/skipping samples and clears immediately on flush", async () => {
+    const workletPath = new URL("../../public/worklets/live-voice-processor.js", import.meta.url);
+    const source = await Bun.file(workletPath).text();
+
+    type ProcessorInstance = {
+      port: {
+        onmessage: ((ev: { data: unknown }) => void) | null;
+        postMessage: (msg: unknown) => void;
+      };
+      process: (inputs: Float32Array[][], outputs: Float32Array[][]) => boolean;
+    };
+    type ProcessorCtor = new (options?: unknown) => ProcessorInstance;
+
+    let registeredCtor: ProcessorCtor | null = null;
+    class StubAudioWorkletProcessor {
+      port: ProcessorInstance["port"] = {
+        onmessage: null,
+        postMessage: () => {},
+      };
+    }
+
+    const loadWorklet = new Function(
+      "AudioWorkletProcessor",
+      "registerProcessor",
+      "sampleRate",
+      source,
+    ) as (
+      base: typeof StubAudioWorkletProcessor,
+      register: (name: string, ctor: ProcessorCtor) => void,
+      rate: number,
+    ) => void;
+
+    loadWorklet(
+      StubAudioWorkletProcessor,
+      (_name, ctor) => {
+        registeredCtor = ctor;
+      },
+      24_000,
+    );
+
+    expect(registeredCtor).not.toBeNull();
+    const processor = new (registeredCtor as unknown as ProcessorCtor)({
+      processorOptions: { targetSampleRate: 24_000 },
+    });
+
+    // Enqueue 15 seconds (360,000 samples @ 24kHz) in 1-second bursts before any playback runs.
+    // A 10-second ring buffer would overwrite the first 5 seconds; FIFO queue must preserve all 15s.
+    const seconds = 15;
+    const samplesPerChunk = 24_000;
+    for (let s = 1; s <= seconds; s += 1) {
+      const pcm = new Int16Array(samplesPerChunk);
+      pcm.fill(s * 1000);
+      processor.port.onmessage?.({ data: { type: "playback", pcm16: pcm.buffer } });
+    }
+
+    // Drain first sample of each 1-second block and verify exact ordering (1000..15000 / 32768).
+    const outFrame = new Float32Array(128);
+    const readSamples = (count: number): Float32Array => {
+      const result = new Float32Array(count);
+      let written = 0;
+      while (written < count) {
+        processor.process([], [[outFrame]]);
+        const take = Math.min(outFrame.length, count - written);
+        result.set(outFrame.subarray(0, take), written);
+        written += take;
+      }
+      return result;
+    };
+
+    // Read 24,000 * 15 = 360,000 samples (exact multiple of 128? 24000/128 = 187.5, so read 360,064)
+    const all = readSamples(360_064);
+    for (let s = 1; s <= seconds; s += 1) {
+      const expected = (s * 1000) / 32768;
+      const sampleIndex = (s - 1) * samplesPerChunk + 10;
+      expect(all[sampleIndex]).toBeCloseTo(expected, 4);
+    }
+    // After draining all 15s, output returns to silence.
+    expect(all[360_000]).toBe(0);
+
+    // Enqueue audio and immediately flush -> next output quantum must be silent.
+    const burst = new Int16Array(2400);
+    burst.fill(16_000);
+    processor.port.onmessage?.({ data: { type: "playback", pcm16: burst.buffer } });
+    processor.port.onmessage?.({ data: { type: "flush" } });
+    processor.process([], [[outFrame]]);
+    expect(outFrame[0]).toBe(0);
+  });
+});

@@ -138,6 +138,11 @@ class RealtimeWsSession implements LiveProviderSession {
   private closed = false;
   private muted = false;
   private turnCounter = 0;
+  private responseInFlight = false;
+  private activeResponseId: string | null = null;
+  private readonly ignoredResponseIds = new Set<string>();
+  private readonly pendingResponses: Array<{ correlationId?: string }> = [];
+  private lastRequestedResponse: { correlationId?: string } | null = null;
 
   constructor(ws: AdapterWebSocketLike, outputSampleRate: number, inputSampleRate: number) {
     this.ws = ws;
@@ -200,14 +205,7 @@ class RealtimeWsSession implements LiveProviderSession {
       }),
     );
     if (input.channel === "speakable") {
-      this.ws.send(
-        JSON.stringify({
-          type: "response.create",
-          ...(input.correlationId !== undefined
-            ? { response: { metadata: { correlation_id: input.correlationId } } }
-            : {}),
-        }),
-      );
+      this.requestResponse(input.correlationId);
     }
   }
 
@@ -226,7 +224,7 @@ class RealtimeWsSession implements LiveProviderSession {
       }),
     );
     if (input.speak !== false) {
-      this.ws.send(JSON.stringify({ type: "response.create" }));
+      this.requestResponse();
     }
   }
 
@@ -239,7 +237,33 @@ class RealtimeWsSession implements LiveProviderSession {
       return;
     }
     this.audioQueue.length = 0;
+    this.pendingResponses.length = 0;
+    this.lastRequestedResponse = null;
+    if (this.activeResponseId !== null) {
+      this.ignoredResponseIds.add(this.activeResponseId);
+    }
     this.ws.send(JSON.stringify({ type: "response.cancel" }));
+  }
+
+  private requestResponse(correlationId?: string): void {
+    if (this.closed) {
+      return;
+    }
+    const entry = correlationId !== undefined ? { correlationId } : {};
+    if (this.responseInFlight) {
+      this.pendingResponses.push(entry);
+      return;
+    }
+    this.responseInFlight = true;
+    this.lastRequestedResponse = entry;
+    this.ws.send(
+      JSON.stringify({
+        type: "response.create",
+        ...(correlationId !== undefined
+          ? { response: { metadata: { correlation_id: correlationId } } }
+          : {}),
+      }),
+    );
   }
 
   createAudioSink(): LiveAudioSink {
@@ -341,8 +365,31 @@ class RealtimeWsSession implements LiveProviderSession {
           : `turn_${++this.turnCounter}`;
 
     switch (type) {
+      case "response.created": {
+        this.responseInFlight = true;
+        const respObj =
+          payload.response !== null && typeof payload.response === "object"
+            ? (payload.response as Record<string, unknown>)
+            : null;
+        const responseId =
+          typeof respObj?.id === "string" && respObj.id.length > 0
+            ? respObj.id
+            : typeof payload.response_id === "string" && payload.response_id.length > 0
+              ? payload.response_id
+              : null;
+        if (responseId !== null) {
+          this.activeResponseId = responseId;
+        }
+        break;
+      }
       case "response.audio.delta":
       case "response.output_audio.delta": {
+        if (
+          typeof payload.response_id === "string" &&
+          this.ignoredResponseIds.has(payload.response_id)
+        ) {
+          break;
+        }
         if (typeof payload.delta === "string" && payload.delta.length > 0) {
           this.pushAudio(base64ToBytes(payload.delta));
         }
@@ -433,12 +480,37 @@ class RealtimeWsSession implements LiveProviderSession {
       }
       case "input_audio_buffer.speech_started": {
         this.audioQueue.length = 0;
+        this.pendingResponses.length = 0;
+        this.lastRequestedResponse = null;
+        if (this.activeResponseId !== null) {
+          this.ignoredResponseIds.add(this.activeResponseId);
+        }
         this.emit({ type: "interrupted", turnId });
         break;
       }
       case "response.done": {
         this.partialOutputTranscripts.delete(turnId);
+        const respObj =
+          payload.response !== null && typeof payload.response === "object"
+            ? (payload.response as Record<string, unknown>)
+            : null;
+        const doneResponseId =
+          typeof respObj?.id === "string" && respObj.id.length > 0
+            ? respObj.id
+            : typeof payload.response_id === "string" && payload.response_id.length > 0
+              ? payload.response_id
+              : turnId;
+        this.responseInFlight = false;
+        this.lastRequestedResponse = null;
+        if (this.activeResponseId === doneResponseId) {
+          this.activeResponseId = null;
+        }
+        this.ignoredResponseIds.delete(doneResponseId);
         this.emit({ type: "turn_done", turnId });
+        if (!this.closed && this.pendingResponses.length > 0) {
+          const next = this.pendingResponses.shift();
+          this.requestResponse(next?.correlationId);
+        }
         break;
       }
       case "error": {
@@ -449,6 +521,18 @@ class RealtimeWsSession implements LiveProviderSession {
         const message =
           typeof errObj.message === "string" ? errObj.message : "Realtime WebSocket provider error";
         const code = typeof errObj.code === "string" ? errObj.code : undefined;
+        if (code === "conversation_already_has_active_response") {
+          this.responseInFlight = true;
+          this.pendingResponses.unshift(this.lastRequestedResponse ?? {});
+          this.lastRequestedResponse = null;
+        } else if (
+          this.responseInFlight &&
+          this.activeResponseId === null &&
+          this.lastRequestedResponse !== null
+        ) {
+          this.responseInFlight = false;
+          this.lastRequestedResponse = null;
+        }
         const fatal =
           code === "beta_api_shape_disabled" ||
           code === "invalid_api_key" ||

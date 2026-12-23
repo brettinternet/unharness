@@ -16,13 +16,14 @@ class LiveVoiceProcessor extends AudioWorkletProcessor {
     this.capturePhase = 0;
     this.lastCaptureSample = 0;
 
-    // Playback ring buffer (Float32 at AudioContext sampleRate, ~10s capacity)
-    const capacity = Math.max(48000, Math.round(sampleRate * 10));
-    this.ring = new Float32Array(capacity);
-    this.ringCapacity = capacity;
-    this.ringRead = 0;
-    this.ringWrite = 0;
-    this.ringCount = 0;
+    // Playback FIFO chunk queue (Float32 at AudioContext sampleRate, up to ~180s cap).
+    // Realtime providers stream audio faster than 1x real-time; a small fixed ring buffer
+    // overflows on replies >10s and advances the read head mid-reply, causing skipped/rushed audio.
+    this.playbackQueue = [];
+    this.playbackHead = 0;
+    this.playbackOffset = 0;
+    this.playbackBufferedSamples = 0;
+    this.maxPlaybackSamples = Math.max(48000, Math.round(sampleRate * 180));
     this.lastPlaybackSample = 0;
 
     this.levelFrames = 0;
@@ -60,9 +61,10 @@ class LiveVoiceProcessor extends AudioWorkletProcessor {
   }
 
   flushPlayback() {
-    this.ringRead = 0;
-    this.ringWrite = 0;
-    this.ringCount = 0;
+    this.playbackQueue = [];
+    this.playbackHead = 0;
+    this.playbackOffset = 0;
+    this.playbackBufferedSamples = 0;
     this.lastPlaybackSample = 0;
   }
 
@@ -73,25 +75,25 @@ class LiveVoiceProcessor extends AudioWorkletProcessor {
     const inCount = byteLength / 2;
     const ratio = sampleRate / this.targetSampleRate;
     const outCount = Math.max(1, Math.round(inCount * ratio));
+    const remainingCapacity = this.maxPlaybackSamples - this.playbackBufferedSamples;
+    if (remainingCapacity <= 0) {
+      this.lastPlaybackSample = view.getInt16((inCount - 1) * 2, true) / 32768;
+      return;
+    }
 
-    for (let i = 0; i < outCount; i += 1) {
+    const writeCount = Math.min(outCount, remainingCapacity);
+    const chunk = new Float32Array(writeCount);
+    for (let i = 0; i < writeCount; i += 1) {
       const srcPos = i / ratio;
       const idx0 = Math.floor(srcPos);
       const frac = srcPos - idx0;
       const s0 = idx0 < inCount ? view.getInt16(idx0 * 2, true) / 32768 : this.lastPlaybackSample;
       const s1 = idx0 + 1 < inCount ? view.getInt16((idx0 + 1) * 2, true) / 32768 : s0;
-      const sample = s0 + (s1 - s0) * frac;
-
-      if (this.ringCount >= this.ringCapacity) {
-        // Drop oldest sample on overflow to keep latency bounded.
-        this.ringRead = (this.ringRead + 1) % this.ringCapacity;
-        this.ringCount -= 1;
-      }
-      this.ring[this.ringWrite] = sample;
-      this.ringWrite = (this.ringWrite + 1) % this.ringCapacity;
-      this.ringCount += 1;
+      chunk[i] = s0 + (s1 - s0) * frac;
     }
 
+    this.playbackQueue.push(chunk);
+    this.playbackBufferedSamples += writeCount;
     this.lastPlaybackSample = view.getInt16((inCount - 1) * 2, true) / 32768;
   }
 
@@ -132,7 +134,7 @@ class LiveVoiceProcessor extends AudioWorkletProcessor {
       this.lastCaptureSample = inputChannel[len - 1];
     }
 
-    // 2. Playback from ring buffer -> output speakers
+    // 2. Playback from FIFO chunk queue -> output speakers
     const output = outputs[0];
     if (output && output.length > 0) {
       const firstChannel = output[0];
@@ -141,11 +143,25 @@ class LiveVoiceProcessor extends AudioWorkletProcessor {
 
       for (let i = 0; i < frames; i += 1) {
         let sample = 0;
-        if (this.ringCount > 0) {
-          sample = this.ring[this.ringRead];
-          this.ringRead = (this.ringRead + 1) % this.ringCapacity;
-          this.ringCount -= 1;
+        if (this.playbackHead < this.playbackQueue.length) {
+          const chunk = this.playbackQueue[this.playbackHead];
+          sample = chunk[this.playbackOffset];
+          this.playbackOffset += 1;
+          this.playbackBufferedSamples -= 1;
           outSumSq += sample * sample;
+
+          if (this.playbackOffset >= chunk.length) {
+            this.playbackQueue[this.playbackHead] = null;
+            this.playbackHead += 1;
+            this.playbackOffset = 0;
+            if (this.playbackHead >= this.playbackQueue.length) {
+              this.playbackQueue.length = 0;
+              this.playbackHead = 0;
+            } else if (this.playbackHead >= 32) {
+              this.playbackQueue = this.playbackQueue.slice(this.playbackHead);
+              this.playbackHead = 0;
+            }
+          }
         }
         firstChannel[i] = sample;
         for (let ch = 1; ch < output.length; ch += 1) {
