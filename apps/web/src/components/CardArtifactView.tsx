@@ -29,7 +29,13 @@ import { splitTextWithBareLinks } from "../lib/markdown";
 import type { ArtifactRef } from "../lib/timeline";
 import { ArtifactChip } from "./ArtifactChip";
 import { HighlightedCode } from "./HighlightedCode";
-import { CheckIcon, ChevronDownIcon, ChevronRightIcon, MoreHorizontalIcon } from "./Icons";
+import {
+  CheckIcon,
+  ChevronDownIcon,
+  ChevronRightIcon,
+  ExpandIcon,
+  MoreHorizontalIcon,
+} from "./Icons";
 import type { OpenArtifactFn } from "./InlineArtifactPreview";
 
 export interface CardActionHandlers {
@@ -1148,6 +1154,21 @@ export const InlineCardPreview = memo(function InlineCardPreview({
     );
   }
 
+  const expandButton = (
+    <button
+      type="button"
+      data-artifact-ref={artifact.artifactId}
+      aria-label="Open card"
+      title="Open card"
+      onClick={() => onOpen(artifact)}
+      className="state-transition flex h-7 w-7 items-center justify-center rounded-lg text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
+    >
+      <ExpandIcon />
+    </button>
+  );
+
+  const hasOverflowMenu = overflowActions.length > 0 || isDone;
+
   const headerAccessory = (
     <>
       {isDone ? (
@@ -1163,7 +1184,7 @@ export const InlineCardPreview = memo(function InlineCardPreview({
           <ChevronDownIcon size={15} />
         </button>
       ) : null}
-      {overflowMenu}
+      {hasOverflowMenu ? overflowMenu : expandButton}
     </>
   );
 
