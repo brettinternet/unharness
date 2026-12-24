@@ -45,6 +45,31 @@ async function makeApproval(
 }
 
 describe("approval payload preview, batch eligibility, and result messages", () => {
+  test("high-risk ApprovalCard renders long args expanded in full by default", async () => {
+    const longQuery = `SELECT * FROM events WHERE payload = ${"x".repeat(160)}`;
+    const approval = await makeApproval({
+      approval_id: "appr_high_long",
+      tool_name: "sql_exec",
+      args: { query: longQuery },
+      risk: "high",
+    });
+
+    const html = renderToStaticMarkup(
+      createElement(ApprovalCard, {
+        backendId: "backend_home",
+        origin: "http://127.0.0.1:4174",
+        approval,
+        canApprove: true,
+        surface: "thread",
+      }),
+    );
+
+    expect(html).toContain('data-all-fields-shown="true"');
+    expect(html).toContain('data-field-expanded="true"');
+    expect(html).toContain(longQuery);
+    expect(html).not.toContain("expand-arg-field");
+  });
+
   test("extractBoundArgsFields derives every bound arg and flags long values for collapse", () => {
     const longBody = "A".repeat(180);
     const multiLine = "line 1\nline 2\nline 3\nline 4\nline 5";

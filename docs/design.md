@@ -397,11 +397,11 @@ payload_too_large` or `415 unsupported_media_type` response restores the message
   **expiry countdown**, and thumb-sized option buttons.
 - Approve controls stay disabled until the client has recomputed `action_hash` from the `args` it is
   showing.
-- **High risk needs the whole payload and a deliberate gesture:** On `risk: "high"` cards, long
-  values start collapsed, and approval arms only after every field has been shown in full. Pointer
-  users hold to approve; under `prefers-reduced-motion` or keyboard/switch access, a motor-accessible
-  two-step deliberate confirm (`Arm` → `Confirm`) replaces timed hold while preserving
-  anti-accidental-tap protection.
+- **High risk needs the whole payload and a deliberate gesture:** On `risk: "high"` cards, every
+  field of `args` renders expanded in full by default so nothing bound by `action_hash` is hidden.
+  Pointer users hold to approve; under `prefers-reduced-motion` or keyboard/switch access, a
+  motor-accessible two-step deliberate confirm (`Arm` → `Confirm`) replaces timed hold while
+  preserving anti-accidental-tap protection.
 - **Plan approvals (`propose_plan`):** Multi-step plan approvals render `args.steps` as an ordered
   list with every step's tool badge and exact arguments (plus any step-level or top-level extra
   fields) expanded by default as exact, wrapping JSON preserving keys, types, and nesting. Hiding

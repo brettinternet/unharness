@@ -165,14 +165,10 @@ describe("E2E: Needs You dock, content-bound approvals, and question quick repli
           await waitForHashStatus(longCard, "verified");
 
           const longHoldBtn = longCard.locator('[data-option-id="run"]');
-          expect(await longCard.getAttribute("data-all-fields-shown")).toBe("false");
-          expect(await longHoldBtn.isDisabled()).toBe(true);
-
-          // Expand the collapsed long field -> hold-to-approve arms!
-          await longCard
-            .locator('[data-testid="expand-arg-field"][data-expand-field="query"]')
-            .click();
           expect(await longCard.getAttribute("data-all-fields-shown")).toBe("true");
+          expect(await longCard.locator('[data-arg-field="query"]').textContent()).toContain(
+            longPayload,
+          );
           expect(await longHoldBtn.isDisabled()).toBe(false);
 
           // Deny `appr_high_long_01` so it collapses cleanly.
@@ -539,12 +535,7 @@ describe("E2E: Needs You dock, content-bound approvals, and question quick repli
         );
         expect(await armBtn.getAttribute("data-high-risk-mode")).toBe("two-step");
         expect(await armBtn.textContent()).toContain("Arm Execute");
-        expect(await armBtn.isDisabled()).toBe(true);
-
-        // Expand full payload -> Arm button enables.
-        await reducedCard
-          .locator('[data-testid="expand-arg-field"][data-expand-field="query"]')
-          .click();
+        expect(await reducedCard.getAttribute("data-all-fields-shown")).toBe("true");
         expect(await armBtn.isDisabled()).toBe(false);
 
         // Single click arms (does NOT resolve); focus lands on Cancel to block accidental double-tap/double-Enter.

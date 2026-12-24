@@ -239,7 +239,6 @@ export const ApprovalCard = memo(function ApprovalCard({
   onClose,
 }: ApprovalCardProps) {
   const [hashStatus, setHashStatus] = useState<HashVerificationState>("verifying");
-  const [expandedKeys, setExpandedKeys] = useState<Record<string, boolean>>({});
   const [collapsedSteps, setCollapsedSteps] = useState<Record<number, boolean>>({});
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [busy, setBusy] = useState(false);
@@ -263,10 +262,9 @@ export const ApprovalCard = memo(function ApprovalCard({
   const untrustedProvenance = isUntrustedProvenance(approval);
   const isHighRisk = requiresHighRiskConfirmation(approval);
 
-  // Reset expanded fields and collapsed plan steps if the approval identity changes.
+  // Reset collapsed plan steps if the approval identity changes.
   useEffect(() => {
     void approval.approval_id;
-    setExpandedKeys({});
     setCollapsedSteps({});
     setResultStatus(null);
     setErrorMessage(null);
@@ -319,9 +317,7 @@ export const ApprovalCard = memo(function ApprovalCard({
     [approval.expires_at, nowMs],
   );
 
-  const longFields = useMemo(() => fields.filter((f) => f.isLong), [fields]);
-  const allFieldsShown =
-    !isHighRisk || longFields.every((field) => expandedKeys[field.key] === true);
+  const allFieldsShown = true;
   const allStepsShown =
     !isPlan ||
     !planParse?.valid ||
@@ -330,7 +326,6 @@ export const ApprovalCard = memo(function ApprovalCard({
   useEffect(() => {
     if (
       isHighRisk &&
-      allFieldsShown &&
       allStepsShown &&
       hashStatus === "verified" &&
       isValidPlan &&
@@ -338,33 +333,11 @@ export const ApprovalCard = memo(function ApprovalCard({
     ) {
       onHighRiskReviewed?.(verificationKey);
     }
-  }, [
-    allFieldsShown,
-    allStepsShown,
-    hashStatus,
-    isHighRisk,
-    isValidPlan,
-    onHighRiskReviewed,
-    verificationKey,
-  ]);
+  }, [allStepsShown, hashStatus, isHighRisk, isValidPlan, onHighRiskReviewed, verificationKey]);
 
   const togglePlanStep = useCallback((index: number) => {
     setCollapsedSteps((prev) => ({ ...prev, [index]: !prev[index] }));
   }, []);
-
-  const expandField = useCallback((key: string) => {
-    setExpandedKeys((prev) => (prev[key] ? prev : { ...prev, [key]: true }));
-  }, []);
-
-  const expandAllFields = useCallback(() => {
-    setExpandedKeys((prev) => {
-      const next = { ...prev };
-      for (const field of longFields) {
-        next[field.key] = true;
-      }
-      return next;
-    });
-  }, [longFields]);
 
   const handleResolveOption = useCallback(
     (option: ApprovalOption) => {
@@ -372,11 +345,7 @@ export const ApprovalCard = memo(function ApprovalCard({
       const isApprove = isApproveOptionKind(option.kind);
       if (
         isApprove &&
-        (hashStatus !== "verified" ||
-          countdown.expired ||
-          !allFieldsShown ||
-          !allStepsShown ||
-          !isValidPlan)
+        (hashStatus !== "verified" || countdown.expired || !allStepsShown || !isValidPlan)
       ) {
         return;
       }
@@ -413,7 +382,6 @@ export const ApprovalCard = memo(function ApprovalCard({
         });
     },
     [
-      allFieldsShown,
       allStepsShown,
       approval.action_hash,
       approval.approval_id,
@@ -433,7 +401,6 @@ export const ApprovalCard = memo(function ApprovalCard({
     !busy &&
     hashStatus === "verified" &&
     !countdown.expired &&
-    allFieldsShown &&
     allStepsShown &&
     isValidPlan;
 
@@ -660,50 +627,25 @@ export const ApprovalCard = memo(function ApprovalCard({
         ) : null}
         {fields.length > 0 ? (
           <dl className="flex min-w-0 flex-col gap-1.5">
-            {fields.map((field) => {
-              const isCollapsed = isHighRisk && field.isLong && !expandedKeys[field.key];
-              return (
-                <div
-                  key={field.key}
-                  data-arg-field={field.key}
-                  data-field-expanded={isCollapsed ? "false" : "true"}
-                  className="flex min-w-0 flex-col gap-0.5 border-t border-[var(--border-subtle)] pt-1.5 first:border-t-0 first:pt-0"
-                >
-                  <dt className="min-w-0 [overflow-wrap:anywhere] font-mono text-xs text-[var(--text-muted)]">
-                    {field.label}
-                  </dt>
-                  <dd className="min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere] font-mono text-xs leading-[1.5] text-[var(--text-primary)]">
-                    {isCollapsed ? field.preview : field.value}
-                  </dd>
-                  {isCollapsed ? (
-                    <button
-                      type="button"
-                      data-testid="expand-arg-field"
-                      data-expand-field={field.key}
-                      onClick={() => expandField(field.key)}
-                      className="touch-target mt-1 inline-flex items-center self-start rounded-lg border border-[var(--border-strong)] bg-[var(--surface-canvas)] px-3 text-xs font-medium text-[var(--accent)] hover:bg-[var(--accent-subtle)]"
-                    >
-                      Show full {field.label}
-                    </button>
-                  ) : null}
-                </div>
-              );
-            })}
+            {fields.map((field) => (
+              <div
+                key={field.key}
+                data-arg-field={field.key}
+                data-field-expanded="true"
+                className="flex min-w-0 flex-col gap-0.5 border-t border-[var(--border-subtle)] pt-1.5 first:border-t-0 first:pt-0"
+              >
+                <dt className="min-w-0 [overflow-wrap:anywhere] font-mono text-xs text-[var(--text-muted)]">
+                  {field.label}
+                </dt>
+                <dd className="min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere] font-mono text-xs leading-[1.5] text-[var(--text-primary)]">
+                  {field.value}
+                </dd>
+              </div>
+            ))}
           </dl>
         ) : isPlan && planParse?.valid ? null : (
           <div className="font-mono text-xs text-[var(--text-muted)]">{"{}"}</div>
         )}
-
-        {isHighRisk && !allFieldsShown && longFields.length > 1 ? (
-          <button
-            type="button"
-            data-testid="expand-all-arg-fields"
-            onClick={expandAllFields}
-            className="touch-target inline-flex items-center self-start rounded-lg border border-[var(--attention-border)] bg-[var(--attention-subtle)] px-3 text-xs font-medium text-[var(--attention-fg)] hover:opacity-90"
-          >
-            Show all fields
-          </button>
-        ) : null}
       </div>
 
       {/* Malformed plan warning */}
