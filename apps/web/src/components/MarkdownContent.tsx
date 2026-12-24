@@ -10,6 +10,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { openExternalLinkInNewTab } from "../lib/external-link";
 import {
   type CalloutKind,
   extractPlainText,
@@ -417,6 +418,7 @@ function renderInlineNodes(
             rel="noopener noreferrer nofollow"
             title={node.href}
             data-link-host={node.host}
+            onClick={isWebLink ? (e) => openExternalLinkInNewTab(e, node.href) : undefined}
             className={LINK_CLASS}
           >
             <span className={LINK_LABEL_CLASS}>{renderInlineNodes(node.children, key, true)}</span>
@@ -427,15 +429,17 @@ function renderInlineNodes(
       case "inert_image": {
         const label = node.alt.length > 0 ? node.alt : "Image";
         if (node.href && node.host && !insideLink) {
+          const href = node.href;
           return (
             <a
               key={key}
-              href={node.href}
+              href={href}
               target="_blank"
               rel="noopener noreferrer nofollow"
-              title={node.href}
+              title={href}
               data-inert-image="true"
               data-link-host={node.host}
+              onClick={(e) => openExternalLinkInNewTab(e, href)}
               className={`${LINK_CLASS} text-sm`}
             >
               <span className={LINK_LABEL_CLASS}>{label}</span>
@@ -726,6 +730,7 @@ function renderUserMessageInlines(
             title={node.href}
             data-link-host={node.host}
             data-user-inline-link="true"
+            onClick={isWebLink ? (e) => openExternalLinkInNewTab(e, node.href) : undefined}
             className="break-all text-[var(--text-link)] underline decoration-current/45 underline-offset-2 hover:text-[var(--text-link-hover)]"
           >
             {node.text}

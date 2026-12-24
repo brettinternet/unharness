@@ -17,6 +17,7 @@ import {
   type SessionLinkEntry,
   splitLinksByRecency,
 } from "../lib/artifact-index";
+import { openExternalLinkInNewTab } from "../lib/external-link";
 import { formatByteSize } from "../lib/format";
 import { readElementTransformOffset } from "../lib/gestures";
 import { useEnterTransition } from "../lib/motion";
@@ -533,7 +534,10 @@ export const ArtifactIndexSheet = memo(function ArtifactIndexSheet({
                       target="_blank"
                       rel="noopener noreferrer nofollow"
                       data-testid="artifact-index-link-open"
-                      onClick={handleClose}
+                      onClick={(e) => {
+                        openExternalLinkInNewTab(e, link.href);
+                        handleClose();
+                      }}
                       className="touch-target flex min-w-0 flex-1 items-center gap-2 rounded-xl px-3 py-2 text-left"
                     >
                       <span className="min-w-0 flex-1 truncate text-sm font-medium text-[var(--text-primary)]">

@@ -25,6 +25,7 @@ import {
   useState,
 } from "react";
 import { copyTextToClipboard } from "../lib/artifacts";
+import { openExternalLinkInNewTab } from "../lib/external-link";
 import { splitTextWithBareLinks } from "../lib/markdown";
 import type { ArtifactRef } from "../lib/timeline";
 import { ArtifactChip } from "./ArtifactChip";
@@ -102,6 +103,7 @@ function renderLinkedCardText(text: string): ReactNode {
         target="_blank"
         rel="noopener noreferrer"
         data-card-inline-link="true"
+        onClick={(e) => openExternalLinkInNewTab(e, segment.href)}
         className="break-all text-[var(--text-link)] underline decoration-current/45 underline-offset-2 hover:text-[var(--text-link-hover)]"
       >
         {segment.text}
@@ -557,6 +559,7 @@ function CardActionsView({
             rel="noopener noreferrer"
             data-card-action="open_url"
             data-card-url-host={safe.host}
+            onClick={(e) => openExternalLinkInNewTab(e, safe.href)}
             className="touch-target state-transition inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-canvas)] px-3 text-sm font-medium text-[var(--text-link)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-link-hover)]"
           >
             <span>{item.label}</span>
@@ -939,7 +942,10 @@ function CardHeaderOverflowMenu({
                     data-card-action="open_url"
                     data-card-action-placement="overflow"
                     data-card-url-host={safe.host}
-                    onClick={() => setOpen(false)}
+                    onClick={(e) => {
+                      openExternalLinkInNewTab(e, safe.href);
+                      setOpen(false);
+                    }}
                     className={menuItemClass}
                   >
                     <span className="text-[var(--text-link)]">{item.label}</span>

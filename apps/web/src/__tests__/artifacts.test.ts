@@ -65,6 +65,7 @@ import {
   setDraftEdit,
   shouldRenderDraftAsMarkdown,
 } from "../lib/artifacts";
+import { openExternalLinkInNewTab } from "../lib/external-link";
 import { formatByteSize } from "../lib/format";
 import { createSession } from "../lib/session-actions";
 import { type ArtifactRef, buildSettledTimeline, type TimelineRow } from "../lib/timeline";
@@ -1376,6 +1377,78 @@ describe("Declarative card artifacts (CardArtifactView, InlineArtifactPreview, A
     expect(html).toContain('data-card-url-host="status.example.test"');
     expect(html).toContain('rel="noopener noreferrer"');
     expect(html).toContain(">status.example.test<");
+  });
+
+  test("openExternalLinkInNewTab opens unmodified left clicks via window.open with noopener,noreferrer and preserves modified/middle clicks", () => {
+    const originalWindowDescriptor = Object.getOwnPropertyDescriptor(globalThis, "window");
+    const opened: Array<[string, string | undefined, string | undefined]> = [];
+    Object.defineProperty(globalThis, "window", {
+      configurable: true,
+      writable: true,
+      value: {
+        open: (url: string, target?: string, features?: string) => {
+          opened.push([url, target, features]);
+          return null;
+        },
+      },
+    });
+    try {
+      let prevented = false;
+      const handled = openExternalLinkInNewTab(
+        {
+          button: 0,
+          metaKey: false,
+          ctrlKey: false,
+          shiftKey: false,
+          altKey: false,
+          defaultPrevented: false,
+          preventDefault: () => {
+            prevented = true;
+          },
+        },
+        "https://inbox.example.test/focus/herdr?terminal=t7",
+      );
+      expect(handled).toBe(true);
+      expect(prevented).toBe(true);
+      expect(opened).toEqual([
+        ["https://inbox.example.test/focus/herdr?terminal=t7", "_blank", "noopener,noreferrer"],
+      ]);
+
+      for (const overrides of [
+        { button: 1 },
+        { metaKey: true },
+        { ctrlKey: true },
+        { shiftKey: true },
+        { altKey: true },
+        { defaultPrevented: true },
+      ]) {
+        let modPrevented = false;
+        const result = openExternalLinkInNewTab(
+          {
+            button: 0,
+            metaKey: false,
+            ctrlKey: false,
+            shiftKey: false,
+            altKey: false,
+            defaultPrevented: false,
+            preventDefault: () => {
+              modPrevented = true;
+            },
+            ...overrides,
+          },
+          "https://inbox.example.test/focus/herdr?terminal=t7",
+        );
+        expect(result).toBe(false);
+        expect(modPrevented).toBe(false);
+      }
+      expect(opened).toHaveLength(1);
+    } finally {
+      if (originalWindowDescriptor) {
+        Object.defineProperty(globalThis, "window", originalWindowDescriptor);
+      } else {
+        Reflect.deleteProperty(globalThis, "window");
+      }
+    }
   });
 
   test("InlineCardPreview and InlineArtifactPreview render valid card inline and fall back to chip when absent or truncated", () => {
