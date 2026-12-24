@@ -9,7 +9,11 @@ import {
   useState,
 } from "react";
 import { flushSync } from "react-dom";
-import { createInteractiveDragHandlers, readElementTransformOffset } from "../lib/gestures";
+import {
+  createInteractiveDragHandlers,
+  dismissSoftKeyboard,
+  readElementTransformOffset,
+} from "../lib/gestures";
 import { useAnimatedPresence } from "../lib/motion";
 import { NavContent, type NavContentProps } from "./SessionSwitcher";
 
@@ -100,6 +104,7 @@ export function SessionDrawer({
     dragHandleRef,
     () => ({
       beginOpenDrag(initialOffsetPx = 0, initialProgress = 0) {
+        dismissSoftKeyboard(panelRef.current);
         pendingOpenDragRef.current = { offsetPx: initialOffsetPx, progress: initialProgress };
         flushSync(() => {
           setOpenDragging(true);
@@ -151,6 +156,7 @@ export function SessionDrawer({
 
   useEffect(() => {
     if (!open) return;
+    dismissSoftKeyboard(panelRef.current);
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         event.preventDefault();

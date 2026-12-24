@@ -27,7 +27,9 @@ export interface InteractiveDragOptions {
   getMaxDistance: () => number;
   /** Ignore horizontal drags starting closer than this to the left viewport edge. */
   minStartX?: number | (() => number);
-  /** Skip drags starting inside horizontally scrollable code/diff/input elements. */
+  /** Ignore horizontal drags starting farther than this from the left viewport edge (when closed). */
+  maxStartX?: number | (() => number);
+  /** Skip drags starting inside horizontally scrollable code/diff/table/input elements. */
   ignoreHorizontalTargets?: boolean;
   /** Optional guard checked at touch start (e.g. sheet scrollTop === 0). */
   canStart?: (event: ReactTouchEvent<HTMLElement>) => boolean;
@@ -73,6 +75,8 @@ interface DragState {
 
 const HORIZONTAL_IGNORE_SELECTOR = "pre, code, input, textarea, [data-no-swipe]";
 const BROWSER_LEFT_EDGE_GUARD_PX = 16;
+const STANDALONE_LEFT_EDGE_OPEN_ZONE_PX = 36;
+const BROWSER_LEFT_EDGE_OPEN_ZONE_PX = 48;
 
 /** Returns true when running as an installed Home Screen / standalone PWA. */
 export function isStandalonePwa(): boolean {
@@ -95,9 +99,90 @@ export function getEdgeSwipeGuardPx(): number {
   return isStandalonePwa() ? 0 : BROWSER_LEFT_EDGE_GUARD_PX;
 }
 
-function resolveMinStartX(minStartX: number | (() => number) | undefined): number | undefined {
-  if (minStartX === undefined) return undefined;
-  return typeof minStartX === "function" ? minStartX() : minStartX;
+/**
+ * Maximum `clientX` from the left viewport edge where a swipe-right gesture can start
+ * opening the mobile navigation drawer: `36px` in standalone PWA mode (`0..36px`) and
+ * `48px` in browser tabs (`16..48px`, giving a 32px hit band past Safari's back-swipe guard).
+ */
+export function getDrawerOpenMaxStartX(): number {
+  return isStandalonePwa() ? STANDALONE_LEFT_EDGE_OPEN_ZONE_PX : BROWSER_LEFT_EDGE_OPEN_ZONE_PX;
+}
+
+function resolveNumberOption(value: number | (() => number) | undefined): number | undefined {
+  if (value === undefined) return undefined;
+  return typeof value === "function" ? value() : value;
+}
+
+/**
+ * Returns true if `target` is inside a known horizontal-gesture-excluded element or an
+ * ancestor container that can currently scroll horizontally in the opposite direction of
+ * the drag (e.g. a wide markdown table scrolled right when the user swipes right to scroll back).
+ */
+function isInsideHorizontalScrollTarget(
+  target: Element,
+  direction: "positive" | "negative",
+): boolean {
+  if (typeof target.closest === "function" && target.closest(HORIZONTAL_IGNORE_SELECTOR) !== null) {
+    return true;
+  }
+  const getStyle =
+    typeof window !== "undefined" && typeof window.getComputedStyle === "function"
+      ? window.getComputedStyle
+      : null;
+  let el: Element | null = target;
+  while (el) {
+    if (
+      typeof document !== "undefined" &&
+      (el === document.body || el === document.documentElement)
+    ) {
+      break;
+    }
+    const scrollWidth = (el as HTMLElement).scrollWidth;
+    const clientWidth = (el as HTMLElement).clientWidth;
+    if (
+      typeof scrollWidth === "number" &&
+      typeof clientWidth === "number" &&
+      scrollWidth > clientWidth + 1
+    ) {
+      const overflowX = getStyle ? getStyle(el).overflowX : "auto";
+      if (overflowX === "auto" || overflowX === "scroll") {
+        const scrollLeft = (el as HTMLElement).scrollLeft ?? 0;
+        if (direction === "positive" && scrollLeft > 0) {
+          return true;
+        }
+        if (direction === "negative" && scrollLeft + clientWidth < scrollWidth - 1) {
+          return true;
+        }
+      }
+    }
+    el = el.parentElement;
+  }
+  return false;
+}
+
+/**
+ * Blur the currently focused text-entry control (`<input>`, `<textarea>`, `<select>`,
+ * or contenteditable element) to dismiss the mobile virtual keyboard, unless focus is
+ * already inside `excludeRoot`.
+ */
+export function dismissSoftKeyboard(excludeRoot?: Element | null): boolean {
+  if (typeof document === "undefined") return false;
+  const active = document.activeElement;
+  if (!active || typeof (active as HTMLElement).blur !== "function") {
+    return false;
+  }
+  if (excludeRoot && typeof excludeRoot.contains === "function" && excludeRoot.contains(active)) {
+    return false;
+  }
+  const tag = typeof active.tagName === "string" ? active.tagName.toUpperCase() : "";
+  const isTextEntry =
+    tag === "TEXTAREA" ||
+    tag === "INPUT" ||
+    tag === "SELECT" ||
+    (active as HTMLElement).isContentEditable === true;
+  if (!isTextEntry) return false;
+  (active as HTMLElement).blur();
+  return true;
 }
 
 /**
@@ -175,7 +260,7 @@ export function createSwipeHandlers(options: SwipeOptions) {
 
       if (!start.blockedHorizontal && absX >= minDistance && absX >= absY * axisRatio) {
         if (dx > 0 && options.onSwipeRight) {
-          const guard = resolveMinStartX(options.minStartX);
+          const guard = resolveNumberOption(options.minStartX);
           if (guard !== undefined && start.x < guard) {
             return;
           }
@@ -239,26 +324,42 @@ export function createInteractiveDragHandlers(options: InteractiveDragOptions) {
       const touch = event.touches[0];
       if (!touch) return;
 
+      const maxDistance = Math.max(1, options.getMaxDistance());
+      const rawInitial = options.getInitialOffset ? options.getInitialOffset() : 0;
+      const initialOffset = Number.isFinite(rawInitial)
+        ? Math.max(0, Math.min(maxDistance, rawInitial))
+        : 0;
+
       if (options.axis === "x") {
-        const guard = resolveMinStartX(options.minStartX);
-        if (guard !== undefined && options.direction === "positive" && touch.clientX < guard) {
+        const minX = resolveNumberOption(options.minStartX);
+        if (minX !== undefined && options.direction === "positive" && touch.clientX < minX) {
+          state = null;
+          return;
+        }
+        const maxX = resolveNumberOption(options.maxStartX);
+        if (
+          maxX !== undefined &&
+          options.direction === "positive" &&
+          initialOffset === 0 &&
+          touch.clientX > maxX
+        ) {
           state = null;
           return;
         }
         if (options.ignoreHorizontalTargets) {
-          const target = event.target instanceof Element ? event.target : null;
-          if (target !== null && target.closest(HORIZONTAL_IGNORE_SELECTOR) !== null) {
+          const target =
+            typeof Element !== "undefined" && event.target instanceof Element
+              ? event.target
+              : event.target && typeof (event.target as Element).closest === "function"
+                ? (event.target as Element)
+                : null;
+          if (target !== null && isInsideHorizontalScrollTarget(target, options.direction)) {
             state = null;
             return;
           }
         }
       }
 
-      const maxDistance = Math.max(1, options.getMaxDistance());
-      const rawInitial = options.getInitialOffset ? options.getInitialOffset() : 0;
-      const initialOffset = Number.isFinite(rawInitial)
-        ? Math.max(0, Math.min(maxDistance, rawInitial))
-        : 0;
       const now = nowMs();
       state = {
         startX: touch.clientX,

@@ -12,6 +12,7 @@ import {
   attachStandaloneEdgeSwipeGuard,
   createInteractiveDragHandlers,
   createSwipeHandlers,
+  getDrawerOpenMaxStartX,
   getEdgeSwipeGuardPx,
   isStandalonePwa,
 } from "./gestures";
@@ -530,6 +531,7 @@ export function useShellGestures(
         axis: "x",
         direction: "positive",
         minStartX: getEdgeSwipeGuardPx,
+        maxStartX: getDrawerOpenMaxStartX,
         minFlickDistance: 56,
         ignoreHorizontalTargets: true,
         canStart: () => !blockedRef.current && !window.matchMedia("(min-width: 768px)").matches,

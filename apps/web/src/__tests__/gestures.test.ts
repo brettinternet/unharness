@@ -5,6 +5,8 @@ import { resolveInitialFocusTarget } from "../lib/a11y";
 import {
   attachStandaloneEdgeSwipeGuard,
   createInteractiveDragHandlers,
+  dismissSoftKeyboard,
+  getDrawerOpenMaxStartX,
   getEdgeSwipeGuardPx,
   readElementTransformOffset,
 } from "../lib/gestures";
@@ -73,6 +75,13 @@ describe("getEdgeSwipeGuardPx", () => {
       navigator: { standalone: false },
     } as unknown as Window & typeof globalThis;
     expect(getEdgeSwipeGuardPx()).toBe(16);
+    expect(getDrawerOpenMaxStartX()).toBe(48);
+
+    globalThis.window = {
+      matchMedia: (query: string) => ({ matches: query === "(display-mode: standalone)" }),
+      navigator: {},
+    } as unknown as Window & typeof globalThis;
+    expect(getDrawerOpenMaxStartX()).toBe(36);
   });
 });
 
@@ -187,6 +196,136 @@ describe("createInteractiveDragHandlers", () => {
     handlers.onTouchMove(mk(40, 140));
     handlers.onTouchEnd(mk(40, 140));
     expect(stopped).toBe(3);
+  });
+
+  it("enforces maxStartX when closed so mid-screen horizontal swipes do not open the drawer", () => {
+    let initialOffset = 0;
+    const ends: boolean[] = [];
+    const handlers = createInteractiveDragHandlers({
+      axis: "x",
+      direction: "positive",
+      minStartX: () => 16,
+      maxStartX: () => 48,
+      getMaxDistance: () => 280,
+      getInitialOffset: () => initialOffset,
+      onDragMove: () => {},
+      onDragEnd: (committed) => {
+        ends.push(committed);
+      },
+    });
+
+    // Mid-screen swipe (e.g. scrolling a table) is ignored.
+    handlers.onTouchStart(touchEvent(120, 200));
+    handlers.onTouchMove(touchEvent(240, 202));
+    handlers.onTouchEnd(touchEvent(240, 202));
+    expect(ends).toEqual([]);
+
+    // Far-left edge swipe within [16, 48] opens the drawer.
+    handlers.onTouchStart(touchEvent(30, 200));
+    handlers.onTouchMove(touchEvent(150, 202));
+    handlers.onTouchEnd(touchEvent(150, 202));
+    expect(ends).toEqual([true]);
+
+    // Catching an already-animating drawer (initialOffset > 0) works past maxStartX.
+    initialOffset = 100;
+    handlers.onTouchStart(touchEvent(120, 200));
+    handlers.onTouchMove(touchEvent(220, 202));
+    handlers.onTouchEnd(touchEvent(220, 202));
+    expect(ends).toEqual([true, true]);
+  });
+
+  it("skips swipe-right inside a horizontally scrolled ancestor even near the left edge", () => {
+    const ends: boolean[] = [];
+    const tableScrollContainer = {
+      scrollWidth: 640,
+      clientWidth: 320,
+      scrollLeft: 80,
+      parentElement: null,
+      closest: () => null,
+    };
+    const cellTarget = {
+      scrollWidth: 100,
+      clientWidth: 100,
+      scrollLeft: 0,
+      parentElement: tableScrollContainer,
+      closest: () => null,
+    };
+
+    globalThis.window = {
+      getComputedStyle: (el: unknown) => ({
+        overflowX: el === tableScrollContainer ? "auto" : "visible",
+      }),
+    } as unknown as Window & typeof globalThis;
+
+    const handlers = createInteractiveDragHandlers({
+      axis: "x",
+      direction: "positive",
+      maxStartX: () => 48,
+      ignoreHorizontalTargets: true,
+      getMaxDistance: () => 280,
+      onDragMove: () => {},
+      onDragEnd: (committed) => {
+        ends.push(committed);
+      },
+    });
+
+    // Scrolled table (scrollLeft > 0): swipe-right near edge scrolls table back instead of opening drawer.
+    handlers.onTouchStart(touchEvent(24, 200, cellTarget));
+    handlers.onTouchMove(touchEvent(150, 200, cellTarget));
+    handlers.onTouchEnd(touchEvent(150, 200, cellTarget));
+    expect(ends).toEqual([]);
+
+    // Once scrolled all the way back to left edge (scrollLeft === 0), edge swipe opens drawer.
+    tableScrollContainer.scrollLeft = 0;
+    handlers.onTouchStart(touchEvent(24, 200, cellTarget));
+    handlers.onTouchMove(touchEvent(150, 200, cellTarget));
+    handlers.onTouchEnd(touchEvent(150, 200, cellTarget));
+    expect(ends).toEqual([true]);
+  });
+});
+
+describe("dismissSoftKeyboard", () => {
+  it("blurs focused text-entry elements outside excludeRoot and ignores buttons or internal inputs", () => {
+    let blurCount = 0;
+    const composerTextarea = {
+      tagName: "TEXTAREA",
+      blur: () => {
+        blurCount += 1;
+      },
+    };
+    const drawerPanel = {
+      contains: (node: unknown) => node === renameInput,
+    };
+    const renameInput = {
+      tagName: "INPUT",
+      blur: () => {
+        blurCount += 1;
+      },
+    };
+    const navButton = {
+      tagName: "BUTTON",
+      blur: () => {
+        blurCount += 1;
+      },
+    };
+
+    globalThis.document = {
+      activeElement: composerTextarea,
+    } as unknown as Document;
+    expect(dismissSoftKeyboard(drawerPanel as unknown as Element)).toBe(true);
+    expect(blurCount).toBe(1);
+
+    globalThis.document = {
+      activeElement: renameInput,
+    } as unknown as Document;
+    expect(dismissSoftKeyboard(drawerPanel as unknown as Element)).toBe(false);
+    expect(blurCount).toBe(1);
+
+    globalThis.document = {
+      activeElement: navButton,
+    } as unknown as Document;
+    expect(dismissSoftKeyboard(drawerPanel as unknown as Element)).toBe(false);
+    expect(blurCount).toBe(1);
   });
 });
 
