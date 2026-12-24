@@ -121,6 +121,8 @@ export interface ThreadViewProps {
   onBindQuestionToComposer?: (question: QuestionRequest) => void;
   /** Reports when a pending approval card becomes fully visible in, or leaves, the thread viewport. */
   onApprovalInViewChange?: (approvalId: string, inView: boolean) => void;
+  /** Reports when an open question card becomes visible in, or leaves, the thread viewport. */
+  onQuestionInViewChange?: (questionId: string, inView: boolean) => void;
   /** Reports the jump-to-latest action while it applies, null otherwise (Shell renders the floating button). */
   onJumpToLatestChange?: (jump: (() => void) | null) => void;
   onUnauthorized?: () => void;
@@ -128,6 +130,19 @@ export interface ThreadViewProps {
 
 /** Just under 1 so subpixel layout never hides a card that is fully on screen. */
 const CARD_IN_VIEW_RATIO = 0.98;
+
+function isCardEntryInView(entry: IntersectionObserverEntry | undefined): boolean {
+  if (!entry?.isIntersecting) return false;
+  if (entry.intersectionRatio >= CARD_IN_VIEW_RATIO) return true;
+  // When a tall card exceeds the thread viewport height, ratio can never reach 0.98 even when
+  // the card fills the viewport. Treat it as in view if it covers nearly the whole viewport.
+  const rootHeight = entry.rootBounds?.height ?? 0;
+  return (
+    rootHeight > 0 &&
+    entry.boundingClientRect.height > rootHeight &&
+    entry.intersectionRect.height >= rootHeight * CARD_IN_VIEW_RATIO
+  );
+}
 
 const SettledRowList = memo(function SettledRowList({
   rows,
@@ -153,6 +168,7 @@ const SettledRowList = memo(function SettledRowList({
   onInspectRun,
   onBindQuestionToComposer,
   onApprovalInViewChange,
+  onQuestionInViewChange,
   onUnauthorized,
 }: {
   rows: readonly TimelineRow[];
@@ -178,6 +194,7 @@ const SettledRowList = memo(function SettledRowList({
   onInspectRun?: (run: RunTelemetry) => void;
   onBindQuestionToComposer?: (question: QuestionRequest) => void;
   onApprovalInViewChange?: (approvalId: string, inView: boolean) => void;
+  onQuestionInViewChange?: (questionId: string, inView: boolean) => void;
   onUnauthorized?: () => void;
 }) {
   let prevDayKey: string | null = null;
@@ -188,10 +205,9 @@ const SettledRowList = memo(function SettledRowList({
       if (!approvalId || !onApprovalInViewChange) return;
       const observer = new IntersectionObserver(
         (entries) => {
-          const ratio = entries.at(-1)?.intersectionRatio ?? 0;
-          onApprovalInViewChange(approvalId, ratio >= CARD_IN_VIEW_RATIO);
+          onApprovalInViewChange(approvalId, isCardEntryInView(entries.at(-1)));
         },
-        { root: row.closest('[data-region="thread"]'), threshold: [0, CARD_IN_VIEW_RATIO] },
+        { root: row.closest('[data-region="thread"]'), threshold: [0, 0.5, CARD_IN_VIEW_RATIO] },
       );
       observer.observe(row);
       return () => {
@@ -200,6 +216,24 @@ const SettledRowList = memo(function SettledRowList({
       };
     },
     [onApprovalInViewChange],
+  );
+  const observeQuestionRow = useCallback(
+    (row: HTMLDivElement) => {
+      const questionId = row.dataset.questionId;
+      if (!questionId || !onQuestionInViewChange) return;
+      const observer = new IntersectionObserver(
+        (entries) => {
+          onQuestionInViewChange(questionId, isCardEntryInView(entries.at(-1)));
+        },
+        { root: row.closest('[data-region="thread"]'), threshold: [0, 0.5, CARD_IN_VIEW_RATIO] },
+      );
+      observer.observe(row);
+      return () => {
+        observer.disconnect();
+        onQuestionInViewChange(questionId, false);
+      };
+    },
+    [onQuestionInViewChange],
   );
 
   return (
@@ -309,6 +343,7 @@ const SettledRowList = memo(function SettledRowList({
                 </div>
               ) : (
                 <div
+                  ref={observeQuestionRow}
                   data-row-kind="question"
                   data-row-key={row.key}
                   data-question-id={row.question.question_id}
@@ -388,6 +423,7 @@ export const ThreadView = memo(function ThreadView({
   onStopWait,
   onBindQuestionToComposer,
   onApprovalInViewChange,
+  onQuestionInViewChange,
   onJumpToLatestChange,
   onUnauthorized,
 }: ThreadViewProps) {
@@ -762,6 +798,7 @@ export const ThreadView = memo(function ThreadView({
         onInspectRun={onInspectRun}
         onBindQuestionToComposer={onBindQuestionToComposer}
         onApprovalInViewChange={onApprovalInViewChange}
+        onQuestionInViewChange={onQuestionInViewChange}
         onUnauthorized={onUnauthorized}
       />
 

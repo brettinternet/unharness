@@ -53,6 +53,8 @@ export interface DockProps {
   sessionId: string;
   /** Approvals of the active session whose thread card is fully on screen. */
   approvalsInView: ReadonlySet<string>;
+  /** Open questions of the active session whose thread card is currently on screen. */
+  questionsInView?: ReadonlySet<string>;
   replyTargetQuestionId: string | null;
   onBindQuestionToComposer: (question: QuestionRequest) => void;
   onMessageSent?: () => void;
@@ -105,6 +107,7 @@ export const Dock = memo(function Dock({
   allBackends,
   sessionId,
   approvalsInView,
+  questionsInView,
   replyTargetQuestionId,
   onBindQuestionToComposer,
   onMessageSent,
@@ -229,14 +232,29 @@ export const Dock = memo(function Dock({
     entry.ownerBackend.backendId === backend.backendId &&
     entry.approval.session_id === sessionId;
 
-  // On desktop the dock points at what is off screen; a card fully visible in the thread needs no
-  // second line. Phones keep every line within thumb reach.
-  const dockEntries = isMobile
-    ? needsYouEntries
-    : needsYouEntries.filter(
-        (entry) =>
-          !(isActiveThreadApproval(entry) && approvalsInView.has(entry.approval.approval_id)),
-      );
+  const isActiveThreadQuestion = (
+    entry: NeedsYouEntry,
+  ): entry is Extract<NeedsYouEntry, { kind: "question" }> =>
+    entry.kind === "question" &&
+    entry.ownerBackend.backendId === backend.backendId &&
+    entry.question.session_id === sessionId;
+
+  // Hide active-thread question cards when the identical card is already visible in the thread
+  // (on both desktop and mobile). On desktop, also hide active-thread approvals visible in view;
+  // phones keep compact 1-line approval rows within thumb reach.
+  const dockEntries = needsYouEntries.filter((entry) => {
+    if (isActiveThreadQuestion(entry) && questionsInView?.has(entry.question.question_id)) {
+      return false;
+    }
+    if (
+      !isMobile &&
+      isActiveThreadApproval(entry) &&
+      approvalsInView.has(entry.approval.approval_id)
+    ) {
+      return false;
+    }
+    return true;
+  });
 
   // Collapse expanded card automatically if its approval is resolved via SSE.
   useEffect(() => {
@@ -698,6 +716,7 @@ export const Dock = memo(function Dock({
           key={entry.id}
           data-dock-group="needs_you"
           data-backend-id={owner.backendId}
+          data-question-id={entry.question.question_id}
           data-dock-nav-item="true"
           tabIndex={-1}
         >

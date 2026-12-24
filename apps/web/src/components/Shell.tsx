@@ -656,6 +656,17 @@ export function Shell({
     });
   }, []);
 
+  const [questionsInView, setQuestionsInView] = useState<ReadonlySet<string>>(() => new Set());
+  const handleQuestionInViewChange = useCallback((questionId: string, inView: boolean) => {
+    setQuestionsInView((prev) => {
+      if (prev.has(questionId) === inView) return prev;
+      const next = new Set(prev);
+      if (inView) next.add(questionId);
+      else next.delete(questionId);
+      return next;
+    });
+  }, []);
+
   const totalNeedsYouCount = useMemo(
     () =>
       allBackendsList.reduce(
@@ -1849,6 +1860,7 @@ export function Shell({
                 onStopWait={canStop ? handleStopWait : undefined}
                 onBindQuestionToComposer={handleBindQuestionToComposer}
                 onApprovalInViewChange={handleApprovalInViewChange}
+                onQuestionInViewChange={handleQuestionInViewChange}
                 onJumpToLatestChange={handleJumpToLatestChange}
                 onUnauthorized={onUnauthorized}
               />
@@ -1876,6 +1888,7 @@ export function Shell({
               allBackends={allBackendsList}
               sessionId={sessionId}
               approvalsInView={approvalsInView}
+              questionsInView={questionsInView}
               replyTargetQuestionId={replyTarget?.question_id ?? null}
               onBindQuestionToComposer={handleBindQuestionToComposer}
               onMessageSent={handleMessageSent}

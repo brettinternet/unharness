@@ -187,15 +187,10 @@ export function useFocusTrap(
 
 const PENDING_APPROVAL_ROW =
   '[data-region="thread"] [data-row-kind="approval"][data-approval-status="pending"]';
+const OPEN_QUESTION_ROW =
+  '[data-region="thread"] [data-row-kind="question"][data-question-status="open"]';
 
-/**
- * Scroll a pending approval's thread card into view and move focus to it.
- * Returns false when the card is not rendered in the thread.
- */
-export function revealThreadApproval(approvalId: string): boolean {
-  const card = document.querySelector<HTMLElement>(
-    `${PENDING_APPROVAL_ROW}[data-approval-id="${CSS.escape(approvalId)}"] [data-testid="approval-card"]`,
-  );
+function revealThreadCard(card: HTMLElement | null): boolean {
   if (!card) return false;
   const cardRect = card.getBoundingClientRect();
   const threadRect = card.closest('[data-region="thread"]')?.getBoundingClientRect() ?? cardRect;
@@ -211,8 +206,32 @@ export function revealThreadApproval(approvalId: string): boolean {
 }
 
 /**
- * Focus the first Needs You item: its dock line, else the pending approval already on screen in the
- * thread (which has no dock line on desktop), else any other dock item.
+ * Scroll a pending approval's thread card into view and move focus to it.
+ * Returns false when the card is not rendered in the thread.
+ */
+export function revealThreadApproval(approvalId: string): boolean {
+  return revealThreadCard(
+    document.querySelector<HTMLElement>(
+      `${PENDING_APPROVAL_ROW}[data-approval-id="${CSS.escape(approvalId)}"] [data-testid="approval-card"]`,
+    ),
+  );
+}
+
+/**
+ * Scroll an open question's thread card into view and move focus to it.
+ * Returns false when the card is not rendered in the thread.
+ */
+export function revealThreadQuestion(questionId: string): boolean {
+  return revealThreadCard(
+    document.querySelector<HTMLElement>(
+      `${OPEN_QUESTION_ROW}[data-question-id="${CSS.escape(questionId)}"] [data-testid="question-card"]`,
+    ),
+  );
+}
+
+/**
+ * Focus the first Needs You item: its dock line, else the pending approval or open question
+ * already on screen in the thread (which has no duplicate dock card), else any other dock item.
  */
 export function focusNeedsYouDock(root: Document | HTMLElement = document): boolean {
   const needsYou = '[data-region="dock"] [data-dock-group="needs_you"]';
@@ -222,6 +241,8 @@ export function focusNeedsYouDock(root: Document | HTMLElement = document): bool
   if (!dockLine) {
     const approvalId = root.querySelector<HTMLElement>(PENDING_APPROVAL_ROW)?.dataset.approvalId;
     if (approvalId && revealThreadApproval(approvalId)) return true;
+    const questionId = root.querySelector<HTMLElement>(OPEN_QUESTION_ROW)?.dataset.questionId;
+    if (questionId && revealThreadQuestion(questionId)) return true;
   }
   const target =
     dockLine ?? root.querySelector<HTMLElement>('[data-region="dock"] [data-dock-nav-item="true"]');

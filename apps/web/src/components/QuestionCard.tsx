@@ -78,7 +78,7 @@ export const QuestionCard = memo(function QuestionCard({
               {sessionTitle}
             </div>
           ) : null}
-          <p className="break-words text-sm font-medium leading-[var(--leading-ui)] text-[var(--attention-fg)]">
+          <p className="whitespace-pre-wrap break-words text-sm font-medium leading-[var(--leading-ui)] text-[var(--attention-fg)]">
             {question.prompt}
           </p>
         </div>

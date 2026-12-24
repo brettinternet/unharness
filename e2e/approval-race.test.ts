@@ -406,16 +406,20 @@ describe("E2E: Needs You dock, content-bound approvals, and question quick repli
             .locator('[data-testid="thread-items"]')
             .waitFor({ state: "visible", timeout: 15000 });
 
-          // `q_pb_01` (`allow_text: true`) appears in the dock and auto-binds the composer "Answering: …" bar.
+          // `q_pb_01` (`allow_text: true`) renders inline in the thread without a duplicate dock
+          // copy while it is already on screen, and auto-binds the composer "Answering: …" bar.
+          const threadQuestionA = deviceA.locator(
+            '[data-region="thread"] [data-testid="question-card"][data-question-id="q_pb_01"]',
+          );
           const dockQuestionA = deviceA.locator(
             '[data-region="dock"] [data-testid="question-card"][data-question-id="q_pb_01"]',
           );
-          await dockQuestionA.waitFor({ state: "visible", timeout: 15000 });
-          await deviceB
-            .locator(
-              '[data-region="dock"] [data-testid="question-card"][data-question-id="q_pb_01"]',
-            )
-            .waitFor({ state: "visible", timeout: 15000 });
+          const threadQuestionB = deviceB.locator(
+            '[data-region="thread"] [data-testid="question-card"][data-question-id="q_pb_01"]',
+          );
+          await threadQuestionA.waitFor({ state: "visible", timeout: 15000 });
+          await threadQuestionB.waitFor({ state: "visible", timeout: 15000 });
+          await dockQuestionA.waitFor({ state: "detached", timeout: 5000 });
 
           const replyBar = deviceA.locator('[data-testid="composer-reply-bar"]');
           await replyBar.waitFor({ state: "visible", timeout: 5000 });
@@ -430,7 +434,7 @@ describe("E2E: Needs You dock, content-bound approvals, and question quick repli
           await composerInput.fill("Unrelated note while prompt stays open");
           await composerInput.press("Enter");
 
-          // Wait for unrelated message to land in thread; question MUST still be open in dock!
+          // Wait for unrelated message to land in thread; question MUST still be open!
           await deviceA.waitForFunction(
             () =>
               (document.querySelector('[data-testid="thread-items"]')?.textContent ?? "").includes(
@@ -438,9 +442,29 @@ describe("E2E: Needs You dock, content-bound approvals, and question quick repli
               ),
             { timeout: 10000 },
           );
-          expect(await dockQuestionA.isVisible()).toBe(true);
+          expect(await threadQuestionA.isVisible()).toBe(true);
 
-          // Re-bind via "Reply" button and send a free-form reply -> resolves `q_pb_01` with `reply_to`!
+          // Push `q_pb_01` off screen with conversation -> the Dock takes over so it stays 1-tap reachable.
+          const mainSession = server.hub.getSession("main");
+          expect(mainSession).toBeDefined();
+          if (!mainSession) return;
+          for (let i = 0; i < 14; i += 1) {
+            server.simulator.appendDurable(mainSession, "message.created", {
+              message_id: `msg_q_scroll_${i}`,
+              role: i % 2 === 0 ? "user" : "assistant",
+              origin: "user",
+              parts: [{ type: "text", text: `Follow-up ${i}. ${"Extra context. ".repeat(20)}` }],
+            });
+          }
+          await deviceA
+            .locator('[data-message-id="msg_q_scroll_13"]')
+            .waitFor({ state: "attached" });
+          await deviceA
+            .locator('[data-region="thread"]')
+            .evaluate((el) => el.scrollTo({ top: el.scrollHeight }));
+          await dockQuestionA.waitFor({ state: "visible", timeout: 5000 });
+
+          // Re-bind via "Reply" button in the dock and send a free-form reply -> resolves `q_pb_01` with `reply_to`!
           await dockQuestionA.locator('[data-testid="question-reply-in-composer"]').click();
           await replyBar.waitFor({ state: "visible", timeout: 5000 });
           await composerInput.fill("Let's move Pat's 1:1 to Friday instead");
@@ -448,18 +472,11 @@ describe("E2E: Needs You dock, content-bound approvals, and question quick repli
 
           // Collapses on BOTH Device A and Device B via SSE, and reply bar disappears.
           await dockQuestionA.waitFor({ state: "detached", timeout: 10000 });
-          await deviceB
-            .locator(
-              '[data-region="dock"] [data-testid="question-card"][data-question-id="q_pb_01"]',
-            )
-            .waitFor({ state: "detached", timeout: 10000 });
+          await threadQuestionB.waitFor({ state: "detached", timeout: 10000 });
           await replyBar.waitFor({ state: "detached", timeout: 5000 });
 
-          // Request a second question (`allow_text: false`) and answer via quick-reply button.
-          const mainSession = server.hub.getSession("main");
-          expect(mainSession).toBeDefined();
-          if (!mainSession) return;
-
+          // Request a second question (`allow_text: false`) and answer via quick-reply button on the
+          // single visible thread card (no duplicate dock copy while on screen).
           server.simulator.requestQuestion(mainSession, {
             question_id: "q_pb_02",
             prompt: "Confirm reminder channel?",
@@ -470,21 +487,23 @@ describe("E2E: Needs You dock, content-bound approvals, and question quick repli
             allow_text: false,
           });
 
+          const q2ThreadA = deviceA.locator(
+            '[data-region="thread"] [data-testid="question-card"][data-question-id="q_pb_02"]',
+          );
           const q2DockA = deviceA.locator(
             '[data-region="dock"] [data-testid="question-card"][data-question-id="q_pb_02"]',
           );
-          await q2DockA.waitFor({ state: "visible", timeout: 10000 });
+          await q2ThreadA.waitFor({ state: "visible", timeout: 10000 });
+          await q2DockA.waitFor({ state: "detached", timeout: 5000 });
           // No composer reply bar since `allow_text: false`.
           expect(await replyBar.count()).toBe(0);
 
-          await q2DockA.locator('[data-testid="question-option"][data-option-id="push"]').click();
+          await q2ThreadA.locator('[data-testid="question-option"][data-option-id="push"]').click();
 
           // Resolves and collapses on both devices, and dock disappears when empty.
-          await q2DockA.waitFor({ state: "detached", timeout: 10000 });
+          await q2ThreadA.waitFor({ state: "detached", timeout: 10000 });
           await deviceB
-            .locator(
-              '[data-region="dock"] [data-testid="question-card"][data-question-id="q_pb_02"]',
-            )
+            .locator('[data-testid="question-card"][data-question-id="q_pb_02"]')
             .waitFor({ state: "detached", timeout: 10000 });
           await deviceA.waitForFunction(
             () => document.querySelectorAll('[data-region="dock"]').length === 0,

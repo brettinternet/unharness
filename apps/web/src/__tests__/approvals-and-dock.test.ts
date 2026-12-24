@@ -8,7 +8,8 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ApprovalCard } from "../components/ApprovalCard";
 import { CollapsedApprovalRow } from "../components/CollapsedApprovalRow";
-import { CollapsedQuestionRow } from "../components/QuestionCard";
+import { Dock } from "../components/Dock";
+import { CollapsedQuestionRow, QuestionCard } from "../components/QuestionCard";
 import {
   extractBoundArgsFields,
   formatExpiryCountdown,
@@ -19,6 +20,7 @@ import {
 } from "../lib/approvals";
 import { sendOrQueueMessage } from "../lib/outbox";
 import { buildSettledTimeline } from "../lib/timeline";
+import type { BackendState } from "../state/store";
 import { useAppStore } from "../state/store";
 
 async function makeApproval(
@@ -726,5 +728,131 @@ describe("timeline approval/question rows and question reply_to delivery", () =>
       expect(expandedHtml).toContain("Answered");
       expect(expandedHtml).toContain("by dev_web");
     }
+  });
+
+  test("Dock hides active-thread questions that are already in view while keeping off-screen and other-session questions", () => {
+    const backend: BackendState = {
+      backendId: "backend_home",
+      origin: "https://agent.example.test",
+      displayName: "Home",
+      isHome: true,
+      deviceId: "dev_web",
+      connectionState: "live",
+      scopes: ["read", "send", "approve"],
+      capabilities: {
+        approvals: true,
+        questions: true,
+        artifacts: false,
+        attachments: false,
+        live_voice: false,
+        plan: false,
+        dock: true,
+        search: false,
+      },
+      commands: [],
+      defaultBusyMode: "follow_up",
+      maxAttachmentBytes: null,
+      acceptedAttachmentTypes: null,
+      activeSessionId: "main",
+      pinnedSessionIds: [],
+      sessionRecency: {},
+      sessions: {
+        main: {
+          id: "main",
+          title: "Main",
+          default: true,
+          status: "idle",
+          epoch: "ep_01",
+          last_seq: 1,
+          read_seq: 1,
+          unread_count: 0,
+          pending_approvals: 0,
+          open_questions: 1,
+          updated_at: "2026-12-16T10:00:00.000Z",
+        },
+        other: {
+          id: "other",
+          title: "Other",
+          default: false,
+          status: "idle",
+          epoch: "ep_01",
+          last_seq: 1,
+          read_seq: 1,
+          unread_count: 0,
+          pending_approvals: 0,
+          open_questions: 1,
+          updated_at: "2026-12-16T10:00:00.000Z",
+        },
+      },
+      localDraftSessions: {},
+      threads: {},
+      pendingApprovals: {},
+      openQuestions: {
+        q_in_view: {
+          question_id: "q_in_view",
+          session_id: "main",
+          prompt: "Directory access (pi · work-a · t6)\n\nAllow directory access?",
+          options: [
+            { id: "opt_1", label: "Deny" },
+            { id: "opt_2", label: "Allow once" },
+          ],
+          allow_text: false,
+        },
+        q_other_session: {
+          question_id: "q_other_session",
+          session_id: "other",
+          prompt: "Proceed with staging deploy?",
+          options: [{ id: "opt_1", label: "Yes" }],
+          allow_text: false,
+        },
+      },
+      composerDrafts: {},
+      composerAttachments: {},
+      composerErrors: {},
+      dockItems: [],
+    };
+
+    // When active-thread question is off-screen, Dock shows both questions.
+    const bothHtml = renderToStaticMarkup(
+      createElement(Dock, {
+        backend,
+        sessionId: "main",
+        approvalsInView: new Set<string>(),
+        questionsInView: new Set<string>(),
+        replyTargetQuestionId: null,
+        onBindQuestionToComposer: () => {},
+      }),
+    );
+    expect(bothHtml).toContain('data-question-id="q_in_view"');
+    expect(bothHtml).toContain('data-question-id="q_other_session"');
+
+    // When active-thread question is visible in the thread, Dock omits it while keeping other-session question.
+    const dedupedHtml = renderToStaticMarkup(
+      createElement(Dock, {
+        backend,
+        sessionId: "main",
+        approvalsInView: new Set<string>(),
+        questionsInView: new Set<string>(["q_in_view"]),
+        replyTargetQuestionId: null,
+        onBindQuestionToComposer: () => {},
+      }),
+    );
+    expect(dedupedHtml).not.toContain('data-question-id="q_in_view"');
+    expect(dedupedHtml).toContain('data-question-id="q_other_session"');
+
+    // QuestionCard preserves line breaks in multiline prompts.
+    const inViewQuestion = backend.openQuestions.q_in_view;
+    expect(inViewQuestion).toBeDefined();
+    if (!inViewQuestion) return;
+    const cardHtml = renderToStaticMarkup(
+      createElement(QuestionCard, {
+        backendId: "backend_home",
+        origin: "https://agent.example.test",
+        question: inViewQuestion,
+        canSend: true,
+        surface: "thread",
+      }),
+    );
+    expect(cardHtml).toContain("whitespace-pre-wrap");
   });
 });
