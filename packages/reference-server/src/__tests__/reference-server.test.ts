@@ -923,6 +923,107 @@ describe("reference-server simulation features", () => {
       resolved_by: devA.deviceId,
     });
   });
+
+  test("DELETE /sessions/:id/questions/:question_id withdraws open questions, enforces capability and scopes, and is idempotent", async () => {
+    const handle = trackServer(
+      await startReferenceServer({ port: 0, scenario: "proactive-briefing", stepDelayMs: 5 }),
+    );
+    const devA = await pairBearer(handle, "Phone");
+    const readOnly = await pairBearer(handle, "Reader", ["read"]);
+
+    const info = (await (
+      await fetch(`${handle.url}${USP_BASE_PATH}/info`, {
+        headers: { Authorization: `Bearer ${devA.token}` },
+      })
+    ).json()) as InfoResponse;
+    expect(info.capabilities.dismiss_question).toBe(true);
+
+    // Requires send scope in addition to read.
+    const forbidden = await fetch(`${handle.url}${USP_BASE_PATH}/sessions/main/questions/q_pb_01`, {
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${readOnly.token}` },
+    });
+    expect(forbidden.status).toBe(403);
+
+    // Unknown question returns 404.
+    const missing = await fetch(`${handle.url}${USP_BASE_PATH}/sessions/main/questions/q_missing`, {
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${devA.token}` },
+    });
+    expect(missing.status).toBe(404);
+
+    const backendPromise = collectSseUntil(
+      `${handle.url}${USP_BASE_PATH}/events`,
+      { Authorization: `Bearer ${devA.token}` },
+      (frames) => frames.some((f) => f.event === "question.resolved"),
+      3000,
+    );
+
+    const dismissed = await fetch(`${handle.url}${USP_BASE_PATH}/sessions/main/questions/q_pb_01`, {
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${devA.token}` },
+    });
+    expect(dismissed.status).toBe(204);
+
+    const backendFrames = await backendPromise;
+    const resolvedFrame = backendFrames.find((f) => f.event === "question.resolved");
+    expect(JSON.parse(resolvedFrame?.data ?? "{}")).toMatchObject({
+      question_id: "q_pb_01",
+      status: "withdrawn",
+      resolved_by: devA.deviceId,
+    });
+
+    // Idempotent on repeat DELETE.
+    const dismissedAgain = await fetch(
+      `${handle.url}${USP_BASE_PATH}/sessions/main/questions/q_pb_01`,
+      {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${devA.token}` },
+      },
+    );
+    expect(dismissedAgain.status).toBe(204);
+
+    // Open questions list is cleared.
+    const attention = (await (
+      await fetch(`${handle.url}${USP_BASE_PATH}/attention`, {
+        headers: { Authorization: `Bearer ${devA.token}` },
+      })
+    ).json()) as AttentionResponse;
+    expect(attention.open_questions).toEqual([]);
+
+    // Subsequent answer attempt sees 409 question_closed.
+    const answerAfterDismiss = await fetch(`${handle.url}${USP_BASE_PATH}/sessions/main/messages`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${devA.token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        idempotency_key: nextUuidV7(),
+        reply_to: "q_pb_01",
+        option_id: "move_pat",
+      }),
+    });
+    expect(answerAfterDismiss.status).toBe(409);
+
+    // Returns 501 when dismiss_question capability is disabled.
+    const disabledHandle = trackServer(
+      await startReferenceServer({
+        port: 0,
+        scenario: "proactive-briefing",
+        capabilities: { dismiss_question: false },
+      }),
+    );
+    const disabledDev = await pairBearer(disabledHandle, "Client");
+    const unsupported = await fetch(
+      `${disabledHandle.url}${USP_BASE_PATH}/sessions/main/questions/q_pb_01`,
+      {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${disabledDev.token}` },
+      },
+    );
+    expect(unsupported.status).toBe(501);
+  });
 });
 
 describe("named deterministic scenarios", () => {

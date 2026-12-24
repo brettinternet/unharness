@@ -2604,6 +2604,89 @@
         }
       }
     },
+    "/sessions/{id}/questions/{question_id}": {
+      "delete": {
+        "operationId": "dismissQuestion",
+        "summary": "Dismiss an open question without answering or waking the assistant",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Opaque session identifier",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "question_id",
+            "in": "path",
+            "required": true,
+            "description": "Opaque identifier of the open question to dismiss",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Question dismissed (withdrawn)"
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden (missing required scope)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Session or question not found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Question is already answered or expired",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "dismiss_question capability unsupported",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/sessions/{id}/read": {
       "post": {
         "operationId": "advanceReadCursor",
@@ -4196,6 +4279,9 @@
           "questions": {
             "type": "boolean"
           },
+          "dismiss_question": {
+            "type": "boolean"
+          },
           "artifacts": {
             "type": "boolean"
           },
@@ -4632,6 +4718,9 @@
             "type": "boolean"
           },
           "questions": {
+            "type": "boolean"
+          },
+          "dismiss_question": {
             "type": "boolean"
           },
           "artifacts": {
@@ -5681,6 +5770,9 @@
               "questions": {
                 "type": "boolean"
               },
+              "dismiss_question": {
+                "type": "boolean"
+              },
               "artifacts": {
                 "type": "boolean"
               },
@@ -6548,6 +6640,9 @@
               "questions": {
                 "type": "boolean"
               },
+              "dismiss_question": {
+                "type": "boolean"
+              },
               "artifacts": {
                 "type": "boolean"
               },
@@ -6921,6 +7016,9 @@
                       "type": "boolean"
                     },
                     "questions": {
+                      "type": "boolean"
+                    },
+                    "dismiss_question": {
                       "type": "boolean"
                     },
                     "artifacts": {
@@ -7467,6 +7565,9 @@
                   "questions": {
                     "type": "boolean"
                   },
+                  "dismiss_question": {
+                    "type": "boolean"
+                  },
                   "artifacts": {
                     "type": "boolean"
                   },
@@ -7867,6 +7968,9 @@
                   "questions": {
                     "type": "boolean"
                   },
+                  "dismiss_question": {
+                    "type": "boolean"
+                  },
                   "artifacts": {
                     "type": "boolean"
                   },
@@ -8244,6 +8348,9 @@
                     "type": "boolean"
                   },
                   "questions": {
+                    "type": "boolean"
+                  },
+                  "dismiss_question": {
                     "type": "boolean"
                   },
                   "artifacts": {
@@ -16717,6 +16824,9 @@
                   "questions": {
                     "type": "boolean"
                   },
+                  "dismiss_question": {
+                    "type": "boolean"
+                  },
                   "artifacts": {
                     "type": "boolean"
                   },
@@ -18930,6 +19040,9 @@
               "questions": {
                 "type": "boolean"
               },
+              "dismiss_question": {
+                "type": "boolean"
+              },
               "artifacts": {
                 "type": "boolean"
               },
@@ -19303,6 +19416,9 @@
                       "type": "boolean"
                     },
                     "questions": {
+                      "type": "boolean"
+                    },
+                    "dismiss_question": {
                       "type": "boolean"
                     },
                     "artifacts": {

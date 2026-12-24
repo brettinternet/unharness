@@ -122,6 +122,7 @@ export const SessionCapabilitiesOverrideSchema = z.looseObject({
   stop: z.optional(z.boolean()),
   approvals: z.optional(z.boolean()),
   questions: z.optional(z.boolean()),
+  dismiss_question: z.optional(z.boolean()),
   artifacts: z.optional(z.boolean()),
   delete_message: z.optional(z.boolean()),
   message_feedback: z.optional(z.boolean()),

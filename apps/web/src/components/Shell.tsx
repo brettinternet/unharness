@@ -568,6 +568,7 @@ export function Shell({
   const canStop = canSend && activeSessionCaps.stop;
   const canRetryWait = canSend && backend.capabilities.wait_status === true;
   const canDeleteMessage = activeSessionCaps.deleteMessage && canRead && canSend;
+  const canDismissQuestion = activeSessionCaps.dismissQuestion && canRead && canSend;
   const canFeedbackMessage = activeSessionCaps.messageFeedback && canRead && canSend;
   const canResolveMessage = activeSessionCaps.messageResolution && canRead && canSend;
   const canSearchBackend = backend.capabilities.search === true && canRead;
@@ -1844,6 +1845,7 @@ export function Shell({
                 openQuestions={backend.openQuestions}
                 canApprove={canApprove}
                 canSend={canSend}
+                canDismissQuestion={canDismissQuestion}
                 canRetryWait={canRetryWait}
                 canStop={canStop}
                 replyTargetQuestionId={replyTarget?.question_id ?? null}

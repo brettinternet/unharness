@@ -898,6 +898,27 @@ describe("timeline approval/question rows and question reply_to delivery", () =>
     expect(markdownCardHtml).toContain('data-option-id="opt_1" data-option-tone="quiet"');
     expect(markdownCardHtml).toContain('data-option-id="opt_2" data-option-tone="primary"');
     expect(markdownCardHtml).toContain('data-option-id="opt_3" data-option-tone="secondary"');
+    expect(markdownCardHtml).not.toContain('data-testid="question-dismiss"');
+
+    // QuestionCard renders the Dismiss button only when canDismiss is enabled.
+    const dismissibleCardHtml = renderToStaticMarkup(
+      createElement(QuestionCard, {
+        backendId: "backend_home",
+        origin: "https://agent.example.test",
+        question: {
+          question_id: "q_dismiss_1",
+          session_id: "main",
+          prompt: "Handle on remote machine?",
+          options: [{ id: "opt_1", label: "Proceed" }],
+          allow_text: false,
+        },
+        canSend: true,
+        canDismiss: true,
+        surface: "thread",
+      }),
+    );
+    expect(dismissibleCardHtml).toContain('data-testid="question-dismiss"');
+    expect(dismissibleCardHtml).toContain(">Dismiss<");
 
     // Legacy plain-text multiline Command: prompts with blank lines auto-fence into one sh block.
     const legacyCardHtml = renderToStaticMarkup(

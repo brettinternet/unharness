@@ -124,6 +124,9 @@
             "questions": {
               "type": "boolean"
             },
+            "dismiss_question": {
+              "type": "boolean"
+            },
             "artifacts": {
               "type": "boolean"
             },

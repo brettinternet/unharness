@@ -940,6 +940,29 @@ export function generateOpenApiDocument(): JsonObject {
           },
         },
       },
+      "/sessions/{id}/questions/{question_id}": {
+        delete: {
+          operationId: "dismissQuestion",
+          summary: "Dismiss an open question without answering or waking the assistant",
+          parameters: [
+            sessionIdParam,
+            {
+              name: "question_id",
+              in: "path",
+              required: true,
+              description: "Opaque identifier of the open question to dismiss",
+              schema: { type: "string", minLength: 1 },
+            },
+          ],
+          responses: {
+            "204": { description: "Question dismissed (withdrawn)" },
+            "404": problemErrorResponse("Session or question not found"),
+            "409": problemErrorResponse("Question is already answered or expired"),
+            "501": problemErrorResponse("dismiss_question capability unsupported"),
+            ...defaultAuthErrors,
+          },
+        },
+      },
       "/sessions/{id}/read": {
         post: {
           operationId: "advanceReadCursor",

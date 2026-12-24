@@ -154,6 +154,7 @@ export interface ReferenceServerCapabilitiesOverride {
   approvals?: boolean;
   batch_approvals?: boolean;
   questions?: boolean;
+  dismiss_question?: boolean;
   artifacts?: boolean;
   voice_stt?: boolean;
   delete_message?: boolean;
@@ -843,6 +844,7 @@ export async function startReferenceServer(
           approvals: options.capabilities?.approvals ?? true,
           batch_approvals: options.capabilities?.batch_approvals ?? true,
           questions: options.capabilities?.questions ?? true,
+          dismiss_question: options.capabilities?.dismiss_question ?? true,
           artifacts: options.capabilities?.artifacts ?? true,
           voice_stt: options.capabilities?.voice_stt ?? true,
           delete_message: options.capabilities?.delete_message ?? true,
@@ -2205,6 +2207,49 @@ export async function startReferenceServer(
       simulator.appendDurable(session, "message.deleted", {
         message_id: messageId,
       });
+      return new Response(null, { status: 204 });
+    }
+
+    // DELETE /usp/v1/sessions/:id/questions/:question_id (scopes: read + send)
+    const dismissQuestionMatch = /^\/sessions\/([^/]+)\/questions\/([^/]+)$/.exec(subPath);
+    if (
+      method === "DELETE" &&
+      dismissQuestionMatch?.[1] !== undefined &&
+      dismissQuestionMatch[2] !== undefined
+    ) {
+      const auth = await registry.authenticateRequest(request, {
+        requiredScopes: ["read", "send"],
+        allowedOrigins: getAllowedOrigins(),
+      });
+      if (!auth.ok) {
+        return auth.response();
+      }
+      if ((options.capabilities?.dismiss_question ?? true) !== true) {
+        return problemResponse(501, "capability_unsupported", {
+          title: "Capability Unsupported",
+          detail: "Dismissing questions is not enabled on this backend",
+        });
+      }
+      const sessionId = decodeURIComponent(dismissQuestionMatch[1]);
+      const questionId = decodeURIComponent(dismissQuestionMatch[2]);
+      const session = hub.getSession(sessionId);
+      if (session === null) {
+        return problemResponse(404, "not_found", {
+          detail: `Session "${sessionId}" not found`,
+        });
+      }
+      if (session.getCapabilities()?.dismiss_question === false) {
+        return problemResponse(501, "capability_unsupported", {
+          title: "Capability Unsupported",
+          detail: `Session "${sessionId}" does not support dismissing questions`,
+        });
+      }
+      const result = simulator.dismissQuestion(session, questionId, auth.device.device_id);
+      if (!result.ok) {
+        return jsonResponse(result.problem, result.status, {
+          "content-type": "application/problem+json; charset=utf-8",
+        });
+      }
       return new Response(null, { status: 204 });
     }
 

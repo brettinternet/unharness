@@ -54,6 +54,7 @@ export const CapabilitiesSchema = z.looseObject({
   approvals: z.optional(z.boolean()),
   batch_approvals: z.optional(z.boolean()),
   questions: z.optional(z.boolean()),
+  dismiss_question: z.optional(z.boolean()),
   artifacts: z.optional(z.boolean()),
   voice_stt: z.optional(z.boolean()),
   delete_message: z.optional(z.boolean()),

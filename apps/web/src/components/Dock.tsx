@@ -753,6 +753,8 @@ export const Dock = memo(function Dock({
       ownerSession,
     );
     const ownerCanSend = owner.scopes.includes("send");
+    const ownerCanDismissQuestion =
+      owner.scopes.includes("read") && ownerCanSend && ownerCaps.dismissQuestion;
     const ownerCanApprove = owner.scopes.includes("approve") && ownerCaps.approvals;
 
     if (entry.kind === "question") {
@@ -808,6 +810,7 @@ export const Dock = memo(function Dock({
                 origin={owner.origin}
                 question={question}
                 canSend={ownerCanSend}
+                canDismiss={ownerCanDismissQuestion}
                 sessionTitle={sessionTitle}
                 surface="dock"
                 isBoundToComposer={
@@ -1238,6 +1241,15 @@ export const Dock = memo(function Dock({
                     origin={renderedQuestionEntry.ownerBackend.origin}
                     question={renderedQuestion}
                     canSend={renderedQuestionEntry.ownerBackend.scopes.includes("send")}
+                    canDismiss={
+                      renderedQuestionEntry.ownerBackend.scopes.includes("read") &&
+                      renderedQuestionEntry.ownerBackend.scopes.includes("send") &&
+                      resolveSessionCapabilities(
+                        renderedQuestionEntry.ownerBackend.capabilities,
+                        renderedQuestionEntry.ownerBackend.defaultBusyMode,
+                        renderedQuestionEntry.ownerBackend.sessions[renderedQuestion.session_id],
+                      ).dismissQuestion
+                    }
                     sessionTitle={renderedQuestionEntry.sessionTitle}
                     surface="dock"
                     isBoundToComposer={

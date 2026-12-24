@@ -517,6 +517,35 @@ describe("E2E: Needs You dock, content-bound approvals, and question quick repli
             () => document.querySelectorAll('[data-region="dock"]').length === 0,
             { timeout: 10000 },
           );
+
+          // 3. Dismissing a third open question withdraws it on both devices without starting a turn.
+          server.simulator.requestQuestion(mainSession, {
+            question_id: "q_pb_03",
+            prompt: "Handle directly on remote workstation?",
+            options: [{ id: "ok", label: "Proceed" }],
+            allow_text: true,
+          });
+          const q3ThreadA = deviceA.locator(
+            '[data-region="thread"] [data-testid="question-card"][data-question-id="q_pb_03"]',
+          );
+          await q3ThreadA.waitFor({ state: "visible", timeout: 10000 });
+          await q3ThreadA.locator('[data-testid="question-dismiss"]').click();
+
+          await q3ThreadA.waitFor({ state: "detached", timeout: 10000 });
+          await deviceB
+            .locator('[data-testid="question-card"][data-question-id="q_pb_03"]')
+            .waitFor({ state: "detached", timeout: 10000 });
+          const q3CollapsedA = deviceA.locator(
+            '[data-row-kind="question"][data-question-id="q_pb_03"][data-question-status="withdrawn"]',
+          );
+          await q3CollapsedA.waitFor({ state: "visible", timeout: 10000 });
+          expect(
+            await q3CollapsedA.locator('[data-testid="question-collapsed-status"]').textContent(),
+          ).toBe("Withdrawn");
+          await deviceA.waitForFunction(
+            () => document.querySelectorAll('[data-region="dock"]').length === 0,
+            { timeout: 10000 },
+          );
         } finally {
           await contextB.close();
         }

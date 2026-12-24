@@ -765,6 +765,74 @@ export class ReferenceSimulator {
   }
 
   /**
+   * Handle `DELETE /usp/v1/sessions/:id/questions/:question_id`.
+   * Withdraws an open question without answering or starting a turn (idempotent when already withdrawn).
+   */
+  dismissQuestion(
+    session: SessionEventLog,
+    questionId: string,
+    deviceId: string,
+  ): { ok: true } | { ok: false; status: number; problem: ProblemDetails } {
+    const stored = this.store.getQuestion(questionId);
+    if (stored === null || stored.request.session_id !== session.id) {
+      return {
+        ok: false,
+        status: 404,
+        problem: problemDetails(404, "not_found", {
+          detail: `Question "${questionId}" was not found in session "${session.id}"`,
+        }),
+      };
+    }
+
+    if (stored.state === "withdrawn") {
+      return { ok: true };
+    }
+
+    if (stored.state !== "open") {
+      return {
+        ok: false,
+        status: 409,
+        problem: problemDetails(409, "question_closed", {
+          detail: `Question "${questionId}" is already ${stored.state}`,
+        }),
+      };
+    }
+
+    if (stored.request.expires_at !== undefined) {
+      const expiresMs = Date.parse(stored.request.expires_at);
+      if (Number.isFinite(expiresMs) && this.now() >= expiresMs) {
+        stored.state = "expired";
+        stored.resolved_at = this.nowIso();
+        this.store.saveQuestion(stored);
+        this.appendDurable(session, "question.resolved", {
+          session_id: session.id,
+          question_id: questionId,
+          status: "expired",
+        });
+        return {
+          ok: false,
+          status: 409,
+          problem: problemDetails(409, "question_closed", {
+            detail: `Question "${questionId}" has expired`,
+          }),
+        };
+      }
+    }
+
+    stored.state = "withdrawn";
+    stored.resolved_by = deviceId;
+    stored.resolved_at = this.nowIso();
+    this.store.saveQuestion(stored);
+    this.appendDurable(session, "question.resolved", {
+      session_id: session.id,
+      question_id: questionId,
+      status: "withdrawn",
+      resolved_by: deviceId,
+    });
+    return { ok: true };
+  }
+
+  /**
    * Handle `POST /usp/v1/sessions/:id/retry`.
    * Triggers an immediate retry when the active run is in a retryable provider wait (`retry_now: true`).
    */

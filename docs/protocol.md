@@ -86,6 +86,7 @@ Design lineage:
 | `DELETE /sessions/:id/messages/:message_id`                   | `delete_message`     | Permanently remove a settled message from the session timeline         |
 | `PUT /sessions/:id/messages/:message_id/feedback`             | `message_feedback`   | Rate (or clear the rating of) a proactive assistant message with +1/-1 |
 | `PUT /sessions/:id/messages/:message_id/resolution`           | `message_resolution` | Mark an assistant message done (or clear its resolution state)         |
+| `DELETE /sessions/:id/questions/:question_id`                 | `dismiss_question`   | Dismiss an open question without answering or starting a turn          |
 | `POST /sessions/:id/read`                                     | Yes                  | Advance the read cursor (syncs badges, acknowledges escalations)       |
 | `POST /sessions`                                              | `create_session`     | Create a session (with optional backend-declared options)              |
 | `PATCH /sessions/:id`                                         | `rename_session`     | Rename a session                                                       |
@@ -141,6 +142,7 @@ Backends declare what they support; the client hides controls for anything absen
         "approvals": true,
         "batch_approvals": true,
         "questions": true,
+        "dismiss_question": true,
         "artifacts": true,
         "voice_stt": true,
         "delete_message": true,
@@ -599,6 +601,19 @@ alert) or clears its resolution state (`state: null` to re-open/undo). Responds 
   state syncs live across devices and replays in `session.snapshot`, history, and SSE resume. The
   latest event per `message_id` wins. Backends omit `message.resolution` events for deleted
   messages.
+
+### `DELETE /sessions/:id/questions/:question_id`
+
+Dismisses an open question without answering it or starting an assistant turn (for example when the
+user handles a relayed prompt directly on another machine).
+
+- Capability-gated by `dismiss_question` in `GET /info` (`501 capability_unsupported` otherwise);
+  requires an authenticated credential holding both `read` and `send` scopes.
+- Atomically withdraws the open question, appends a durable `question.resolved` event
+  (`{"session_id": "...", "question_id": "...", "status": "withdrawn", "resolved_by": "<device_id>"}`),
+  and returns `204 No Content` (idempotent if already withdrawn).
+- Returns `404 not_found` for unknown sessions or questions, and `409 question_closed` if the
+  question was already answered or has expired.
 
 ### `POST /sessions/:id/stop`
 

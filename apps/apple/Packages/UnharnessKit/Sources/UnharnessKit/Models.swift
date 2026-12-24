@@ -1378,6 +1378,7 @@ public struct SessionCapabilitiesOverride: Codable, Sendable, Equatable {
     public let stop: Bool?
     public let approvals: Bool?
     public let questions: Bool?
+    public let dismissQuestion: Bool?
     public let artifacts: Bool?
     public let deleteMessage: Bool?
     public let messageFeedback: Bool?
@@ -1394,6 +1395,7 @@ public struct SessionCapabilitiesOverride: Codable, Sendable, Equatable {
         case steer
         case followUp = "follow_up"
         case stop, approvals, questions, artifacts
+        case dismissQuestion = "dismiss_question"
         case deleteMessage = "delete_message"
         case messageFeedback = "message_feedback"
         case search

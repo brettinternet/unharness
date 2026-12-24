@@ -1,5 +1,6 @@
 import type { QuestionOption, QuestionRequest } from "@unharness/protocol";
 import { memo, useCallback, useMemo, useState } from "react";
+import { UspApiError } from "../lib/api";
 import { summarizeMarkdownPrompt } from "../lib/markdown";
 import { useAnimatedPresence } from "../lib/motion";
 import type { QuestionRow } from "../lib/timeline";
@@ -11,6 +12,7 @@ export interface QuestionCardProps {
   origin: string;
   question: QuestionRequest;
   canSend: boolean;
+  canDismiss?: boolean;
   sessionTitle?: string;
   surface: "dock" | "thread";
   isBoundToComposer?: boolean;
@@ -130,6 +132,7 @@ export const QuestionCard = memo(function QuestionCard({
   origin,
   question,
   canSend,
+  canDismiss = false,
   sessionTitle,
   surface,
   isBoundToComposer = false,
@@ -138,6 +141,9 @@ export const QuestionCard = memo(function QuestionCard({
   onClose,
 }: QuestionCardProps) {
   const [submittingOptionId, setSubmittingOptionId] = useState<string | null>(null);
+  const [dismissing, setDismissing] = useState(false);
+  const [dismissError, setDismissError] = useState<string | null>(null);
+  const busy = submittingOptionId !== null || dismissing;
   const optionTones = useMemo(
     () => classifyQuestionOptionTones(question.options),
     [question.options],
@@ -145,7 +151,8 @@ export const QuestionCard = memo(function QuestionCard({
 
   const handleSelectOption = useCallback(
     (option: QuestionOption) => {
-      if (!canSend || submittingOptionId !== null) return;
+      if (!canSend || busy) return;
+      setDismissError(null);
       setSubmittingOptionId(option.id);
       void import("../lib/outbox")
         .then(
@@ -164,16 +171,44 @@ export const QuestionCard = memo(function QuestionCard({
           setSubmittingOptionId(null);
         });
     },
-    [
-      backendId,
-      canSend,
-      onUnauthorized,
-      origin,
-      question.question_id,
-      question.session_id,
-      submittingOptionId,
-    ],
+    [backendId, busy, canSend, onUnauthorized, origin, question.question_id, question.session_id],
   );
+
+  const handleDismiss = useCallback(() => {
+    if (!canDismiss || !canSend || busy) return;
+    setDismissError(null);
+    setDismissing(true);
+    void import("../lib/session-actions")
+      .then(({ dismissSessionQuestion }) =>
+        dismissSessionQuestion(origin, question.session_id, question.question_id),
+      )
+      .then(() => {
+        onClose?.();
+      })
+      .catch((err: unknown) => {
+        if (err instanceof UspApiError && err.status === 401) {
+          onUnauthorized?.();
+          return;
+        }
+        if (err instanceof UspApiError && err.code === "question_closed") {
+          onClose?.();
+          return;
+        }
+        setDismissError(err instanceof Error ? err.message : "Could not dismiss question");
+      })
+      .finally(() => {
+        setDismissing(false);
+      });
+  }, [
+    busy,
+    canDismiss,
+    canSend,
+    onClose,
+    onUnauthorized,
+    origin,
+    question.question_id,
+    question.session_id,
+  ]);
 
   return (
     <article
@@ -214,7 +249,8 @@ export const QuestionCard = memo(function QuestionCard({
       </div>
 
       {question.options.length > 0 ||
-      (question.allow_text && !isBoundToComposer && onBindToComposer) ? (
+      (question.allow_text && !isBoundToComposer && onBindToComposer) ||
+      canDismiss ? (
         <div className="flex flex-wrap items-center gap-2">
           {question.options.map((option) => {
             const tone = optionTones.get(option.id) ?? "secondary";
@@ -228,7 +264,7 @@ export const QuestionCard = memo(function QuestionCard({
               <button
                 key={option.id}
                 type="button"
-                disabled={!canSend || submittingOptionId !== null}
+                disabled={!canSend || busy}
                 data-testid="question-option"
                 data-option-id={option.id}
                 data-option-tone={tone}
@@ -242,17 +278,34 @@ export const QuestionCard = memo(function QuestionCard({
           {question.allow_text && !isBoundToComposer && onBindToComposer ? (
             <button
               type="button"
+              disabled={busy}
               data-testid="question-reply-in-composer"
               onClick={() => {
                 onBindToComposer(question);
                 onClose?.();
               }}
-              className="touch-target state-transition rounded-xl border border-[var(--border-subtle)] bg-transparent px-3 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
+              className="touch-target state-transition rounded-xl border border-[var(--border-subtle)] bg-transparent px-3 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-40"
             >
               Reply
             </button>
           ) : null}
+          {canDismiss ? (
+            <button
+              type="button"
+              disabled={!canSend || busy}
+              data-testid="question-dismiss"
+              onClick={handleDismiss}
+              className="touch-target state-transition rounded-xl border border-[var(--border-subtle)] bg-transparent px-3 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              {dismissing ? "Dismissing…" : "Dismiss"}
+            </button>
+          ) : null}
         </div>
+      ) : null}
+      {dismissError ? (
+        <p role="alert" className="text-xs text-[var(--danger-fg)]">
+          {dismissError}
+        </p>
       ) : null}
     </article>
   );

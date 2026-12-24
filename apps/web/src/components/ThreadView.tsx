@@ -102,6 +102,7 @@ export interface ThreadViewProps {
   openQuestions?: Readonly<Record<string, QuestionRequest>>;
   canApprove?: boolean;
   canSend?: boolean;
+  canDismissQuestion?: boolean;
   canRetryWait?: boolean;
   canStop?: boolean;
   replyTargetQuestionId?: string | null;
@@ -161,6 +162,7 @@ const SettledRowList = memo(function SettledRowList({
   openQuestions,
   canApprove,
   canSend,
+  canDismissQuestion,
   replyTargetQuestionId,
   onOpenArtifact,
   onReviseDraft,
@@ -187,6 +189,7 @@ const SettledRowList = memo(function SettledRowList({
   openQuestions?: Readonly<Record<string, QuestionRequest>>;
   canApprove: boolean;
   canSend: boolean;
+  canDismissQuestion: boolean;
   replyTargetQuestionId: string | null;
   onOpenArtifact?: OpenArtifactFn;
   onReviseDraft?: (artifact: ArtifactRef) => void;
@@ -376,6 +379,7 @@ const SettledRowList = memo(function SettledRowList({
                       origin={origin}
                       question={row.question}
                       canSend={canSend}
+                      canDismiss={canDismissQuestion}
                       surface="thread"
                       isBoundToComposer={replyTargetQuestionId === row.question.question_id}
                       onBindToComposer={onBindQuestionToComposer}
@@ -423,6 +427,7 @@ export const ThreadView = memo(function ThreadView({
   openQuestions,
   canApprove = false,
   canSend = false,
+  canDismissQuestion = false,
   canRetryWait = false,
   canStop = false,
   replyTargetQuestionId = null,
@@ -803,6 +808,7 @@ export const ThreadView = memo(function ThreadView({
         openQuestions={openQuestions}
         canApprove={canApprove}
         canSend={canSend}
+        canDismissQuestion={canDismissQuestion}
         replyTargetQuestionId={replyTargetQuestionId}
         onOpenArtifact={onOpenArtifact}
         onReviseDraft={canSend ? handleReviseDraft : undefined}

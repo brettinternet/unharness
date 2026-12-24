@@ -15,6 +15,7 @@ export interface ResolvedSessionCapabilities {
   approvals: boolean;
   batchApprovals: boolean;
   questions: boolean;
+  dismissQuestion: boolean;
   artifacts: boolean;
   voiceStt: boolean;
   liveVoice: LiveVoiceCapability | null;
@@ -57,6 +58,7 @@ export function resolveSessionCapabilities(
     approvals: pickBool(override?.approvals, backendCaps.approvals, true),
     batchApprovals: backendCaps.batch_approvals === true,
     questions: pickBool(override?.questions, backendCaps.questions, true),
+    dismissQuestion: pickBool(override?.dismiss_question, backendCaps.dismiss_question, false),
     artifacts: pickBool(override?.artifacts, backendCaps.artifacts, true),
     voiceStt: backendCaps.voice_stt === true,
     liveVoice:

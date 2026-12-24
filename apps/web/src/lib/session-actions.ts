@@ -114,6 +114,37 @@ export async function deleteSessionMessage(
   }
 }
 
+export async function dismissSessionQuestion(
+  origin: string,
+  sessionId: string,
+  questionId: string,
+  fetchFn: FetchLike = fetch,
+  auth?: UspAuth,
+): Promise<void> {
+  const url = buildHomeEndpoint(
+    origin,
+    `/sessions/${encodeURIComponent(sessionId)}/questions/${encodeURIComponent(questionId)}`,
+  );
+  const { credentials, headers } = buildAuthRequestInit(resolveRequestAuth(origin, auth), {
+    Accept: "application/json",
+  });
+  const response = await fetchFn(url, {
+    method: "DELETE",
+    credentials,
+    headers,
+  });
+
+  if (!response.ok) {
+    const problem = await readProblem(response);
+    throw new UspApiError(
+      response.status,
+      problem?.code ?? "dismiss_question_failed",
+      problem?.detail ?? problem?.title ?? `Dismiss question failed (HTTP ${response.status})`,
+      problem,
+    );
+  }
+}
+
 export async function setMessageFeedback(
   origin: string,
   sessionId: string,
