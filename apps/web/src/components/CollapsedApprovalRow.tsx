@@ -10,6 +10,7 @@ import { useAnimatedPresence } from "../lib/motion";
 import { formatFullTimestamp } from "../lib/thread-ergonomics";
 import type { ApprovalRow, ArtifactRef } from "../lib/timeline";
 import { ChevronDownIcon, ChevronRightIcon } from "./Icons";
+import { ProvenanceBanner } from "./ProvenanceBanner";
 
 export interface CollapsedApprovalRowProps {
   row: ApprovalRow;
@@ -148,23 +149,8 @@ export const CollapsedApprovalRow = memo(function CollapsedApprovalRow({
               ) : null}
 
               {/* Untrusted provenance metadata */}
-              {untrustedProvenance ? (
-                <div
-                  data-testid="approval-provenance-banner"
-                  className="flex flex-col gap-1 rounded-lg border border-[var(--attention-border)] bg-[var(--attention-subtle)] px-2.5 py-2 text-xs text-[var(--attention-fg)]"
-                >
-                  <div className="font-semibold">Untrusted provenance</div>
-                  {row.approval.provenance?.sources &&
-                  row.approval.provenance.sources.length > 0 ? (
-                    <ul className="flex flex-col gap-0.5 font-mono text-xs">
-                      {row.approval.provenance.sources.map((source, idx) => (
-                        <li key={`${source}:${idx}`} className="break-all">
-                          {source}
-                        </li>
-                      ))}
-                    </ul>
-                  ) : null}
-                </div>
+              {untrustedProvenance && row.approval.provenance ? (
+                <ProvenanceBanner provenance={row.approval.provenance} compact />
               ) : null}
 
               {/* Bound args */}

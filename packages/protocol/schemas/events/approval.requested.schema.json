@@ -65,7 +65,20 @@
             "restricted"
           ]
         },
+        "scope": {
+          "type": "string",
+          "enum": [
+            "turn",
+            "session"
+          ]
+        },
         "sources": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "turn_sources": {
           "type": "array",
           "items": {
             "type": "string"

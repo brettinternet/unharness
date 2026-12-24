@@ -390,6 +390,128 @@ describe("E2E: Plan approvals (propose_plan) and untrusted provenance banners", 
 
           await holdButton(page, normAllowBtn);
           await waitForResolvedApproval(page, "appr_untrusted_normal_risk");
+
+          // Session-scoped carryover taint (e.g. 16 prior sources) collapses into a compact
+          // single-line summary while staying non-dismissible and enforcing hold-to-approve.
+          const manySources = Array.from({ length: 16 }, (_, i) => `mcp:work-a:tool_${i + 1}`);
+          await server.simulator.requestApproval(
+            {
+              session_id: "main",
+              approval_id: "appr_untrusted_session_scope",
+              tool_name: "schedule_update",
+              args: { id: "sched_abc12345", cron: "0 9 * * 1-5" },
+              title: 'Update schedule "Morning brief"',
+              risk: "high",
+              host_badge: "local",
+              warnings: [],
+              provenance: {
+                integrity: "untrusted",
+                confidentiality: "restricted",
+                scope: "session",
+                sources: manySources,
+              },
+              expires_at: "2030-12-14T15:19:00.000Z",
+              options: [
+                { id: "allow", label: "Approve", kind: "allow_once" },
+                { id: "deny", label: "Deny", kind: "reject_once" },
+              ],
+            },
+            "direct_host",
+          );
+
+          const sessionCard = await openApproval(page, "appr_untrusted_session_scope");
+          await waitForHashStatus(sessionCard, "verified");
+
+          const sessionBanner = sessionCard.locator('[data-testid="approval-provenance-banner"]');
+          expect(await sessionBanner.getAttribute("data-provenance-scope")).toBe("session");
+          expect(await sessionBanner.textContent()).toContain("Untrusted session context");
+          expect(await sessionBanner.textContent()).toContain("16 earlier sources");
+          const collapsedHeight = (await sessionBanner.boundingBox())?.height ?? 999;
+          expect(collapsedHeight).toBeLessThan(80);
+          expect(
+            await sessionCard
+              .locator('[data-testid="approval-provenance-source"]')
+              .first()
+              .isVisible(),
+          ).toBe(false);
+
+          // Expanding reveals all 16 sources without horizontal overflow.
+          await sessionBanner.locator("summary").click();
+          expect(
+            await sessionCard
+              .locator('[data-testid="approval-provenance-source"]')
+              .first()
+              .isVisible(),
+          ).toBe(true);
+          expect(
+            await sessionCard.locator('[data-testid="approval-provenance-source"]').count(),
+          ).toBe(16);
+
+          const sessionAllowBtn = sessionCard.locator(
+            '[data-testid="approval-option-button"][data-option-id="allow"]',
+          );
+          expect(await sessionAllowBtn.getAttribute("data-hold-to-approve")).toBe("true");
+          await holdButton(page, sessionAllowBtn);
+          await waitForResolvedApproval(page, "appr_untrusted_session_scope");
+
+          // Turn-scoped provenance shows only current-turn sources inline and collapses older session taint.
+          await server.simulator.requestApproval(
+            {
+              session_id: "main",
+              approval_id: "appr_untrusted_turn_scope",
+              tool_name: "schedule_update",
+              args: { id: "sched_abc12345", cron: "0 10 * * 1-5" },
+              title: 'Update schedule "Morning brief"',
+              risk: "high",
+              host_badge: "local",
+              warnings: [],
+              provenance: {
+                integrity: "untrusted",
+                confidentiality: "restricted",
+                scope: "turn",
+                sources: ["web_search", ...manySources.slice(0, 15)],
+                turn_sources: ["web_search"],
+              },
+              expires_at: "2030-12-14T15:19:00.000Z",
+              options: [
+                { id: "allow", label: "Approve", kind: "allow_once" },
+                { id: "deny", label: "Deny", kind: "reject_once" },
+              ],
+            },
+            "direct_host",
+          );
+
+          const turnCard = await openApproval(page, "appr_untrusted_turn_scope");
+          await waitForHashStatus(turnCard, "verified");
+          const turnBanner = turnCard.locator('[data-testid="approval-provenance-banner"]');
+          expect(await turnBanner.getAttribute("data-provenance-scope")).toBe("turn");
+          expect(
+            await turnCard
+              .locator('[data-testid="approval-provenance-source"]')
+              .first()
+              .textContent(),
+          ).toBe("web_search");
+          expect(
+            await turnCard
+              .locator('[data-testid="approval-provenance-source"]')
+              .first()
+              .isVisible(),
+          ).toBe(true);
+          expect(
+            await turnCard.locator('[data-testid="approval-provenance-source"]').nth(1).isVisible(),
+          ).toBe(false);
+          expect(await turnBanner.locator("summary").textContent()).toContain(
+            "+15 earlier in session",
+          );
+          const turnAllowBtn = turnCard.locator(
+            '[data-testid="approval-option-button"][data-option-id="allow"]',
+          );
+          expect(await turnAllowBtn.getAttribute("data-hold-to-approve")).toBe("true");
+          await turnAllowBtn.click();
+          await Bun.sleep(200);
+          expect(await turnCard.isVisible()).toBe(true);
+          await holdButton(page, turnAllowBtn);
+          await waitForResolvedApproval(page, "appr_untrusted_turn_scope");
         },
       );
     }, 45000);

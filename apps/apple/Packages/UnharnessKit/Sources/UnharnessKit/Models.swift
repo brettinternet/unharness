@@ -270,6 +270,27 @@ public enum ApprovalProvenanceConfidentiality: OpenStringEnum {
     }
 }
 
+public enum ApprovalProvenanceScope: OpenStringEnum {
+    case turn, session
+    case unknown(String)
+
+    public init(openRawValue: String) {
+        switch openRawValue {
+        case "turn": self = .turn
+        case "session": self = .session
+        default: self = .unknown(openRawValue)
+        }
+    }
+
+    public var rawValue: String {
+        switch self {
+        case .turn: "turn"
+        case .session: "session"
+        case .unknown(let v): v
+        }
+    }
+}
+
 public enum ApprovalResolutionEventStatus: OpenStringEnum {
     case resolved, expired, withdrawn
     case unknown(String)
@@ -1089,16 +1110,30 @@ public struct ApprovalOption: Codable, Sendable, Equatable {
 public struct ApprovalProvenance: Codable, Sendable, Equatable {
     public let integrity: ApprovalProvenanceIntegrity
     public let confidentiality: ApprovalProvenanceConfidentiality?
+    public let scope: ApprovalProvenanceScope?
     public let sources: [String]?
+    public let turnSources: [String]?
 
     public init(
         integrity: ApprovalProvenanceIntegrity,
         confidentiality: ApprovalProvenanceConfidentiality? = nil,
-        sources: [String]? = nil
+        scope: ApprovalProvenanceScope? = nil,
+        sources: [String]? = nil,
+        turnSources: [String]? = nil
     ) {
         self.integrity = integrity
         self.confidentiality = confidentiality
+        self.scope = scope
         self.sources = sources
+        self.turnSources = turnSources
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case integrity
+        case confidentiality
+        case scope
+        case sources
+        case turnSources = "turn_sources"
     }
 }
 

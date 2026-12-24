@@ -31,6 +31,7 @@ import {
   resolveApprovals,
 } from "../lib/approvals";
 import { ChevronDownIcon, ChevronRightIcon, CloseIcon, MinimizeIcon } from "./Icons";
+import { ProvenanceBanner } from "./ProvenanceBanner";
 
 export type HashVerificationState = "verifying" | "verified" | "mismatch";
 
@@ -495,40 +496,8 @@ export const ApprovalCard = memo(function ApprovalCard({
       ) : null}
 
       {/* Non-dismissible untrusted provenance banner (`docs/protocol.md` §5) */}
-      {untrustedProvenance ? (
-        <div
-          role="alert"
-          data-testid="approval-provenance-banner"
-          data-provenance-integrity="untrusted"
-          data-provenance-confidentiality={approval.provenance?.confidentiality}
-          className="flex flex-col gap-1.5 rounded-xl border border-[var(--attention-border)] bg-[var(--attention-subtle)] px-3 py-2.5 text-xs text-[var(--attention-fg)]"
-        >
-          <div className="flex flex-wrap items-center gap-1.5 font-semibold">
-            <span>Untrusted provenance</span>
-            {approval.provenance?.confidentiality &&
-            approval.provenance.confidentiality !== "public" ? (
-              <span
-                data-testid="approval-provenance-confidentiality"
-                className="rounded-md bg-[var(--attention)] px-1.5 py-0.5 text-[11px] font-bold uppercase tracking-wide text-white"
-              >
-                {approval.provenance.confidentiality}
-              </span>
-            ) : null}
-          </div>
-          {approval.provenance?.sources && approval.provenance.sources.length > 0 ? (
-            <ul className="flex flex-col gap-1 font-mono text-xs">
-              {approval.provenance.sources.map((source, idx) => (
-                <li
-                  key={`${source}:${idx}`}
-                  data-testid="approval-provenance-source"
-                  className="break-all rounded-md bg-[var(--surface-canvas)]/70 px-2 py-0.5 text-[var(--text-primary)]"
-                >
-                  {source}
-                </li>
-              ))}
-            </ul>
-          ) : null}
-        </div>
+      {untrustedProvenance && approval.provenance ? (
+        <ProvenanceBanner provenance={approval.provenance} alert />
       ) : null}
 
       {/* On-device payload preview derived from bound args */}

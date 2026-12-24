@@ -817,11 +817,15 @@ history rows in the durable event log):
   MUST NOT sweep unreviewed `risk: "high"`, `provenance.integrity: "untrusted"`, or `propose_plan`
   approvals.
 - **Optional `provenance` metadata:** An approval request may include
-  `provenance: { "integrity": "trusted" | "untrusted", "confidentiality"?: "public" | "private" | "restricted", "sources"?: string[] }`.
-  Like `warnings`, `provenance` is display metadata outside `action_hash`. When
-  `provenance.integrity` is `"untrusted"`, clients MUST render a non-dismissible provenance banner
-  naming any `sources` and enforce high-risk deliberate confirmation (hold-to-approve or accessible
-  two-step confirm, never single-tap or batch sweep).
+  `provenance: { "integrity": "trusted" | "untrusted", "confidentiality"?: "public" | "private" | "restricted", "scope"?: "turn" | "session", "sources"?: string[], "turn_sources"?: string[] }`.
+  Like `warnings`, `provenance` is display metadata outside `action_hash`. `scope: "turn"` (the
+  default when omitted) indicates untrusted content was read in the current turn or directly
+  triggered the approval (with `turn_sources` optionally isolating current-turn sources from older
+  session taint); `scope: "session"` indicates the current turn had no untrusted reads and taint is
+  carried over from earlier turns in the conversation. When `provenance.integrity` is
+  `"untrusted"`, clients MUST render a non-dismissible provenance banner surfacing `sources` (with
+  overflow or session-only sources expandable in place) and enforce high-risk deliberate
+  confirmation (hold-to-approve or accessible two-step confirm, never single-tap or batch sweep).
 - **Multi-step plan approvals (`propose_plan` convention):** A multi-step plan is an ordinary
   approval with `tool_name: "propose_plan"` and
   `args: { "steps": [{ "tool_name": "<tool>", "args": { ... } }] }`. Because `action_hash` is

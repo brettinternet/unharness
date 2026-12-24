@@ -408,8 +408,11 @@ payload_too_large` or `415 unsupported_media_type` response restores the message
   any step disarms approval; unopened plans are never eligible for batch "Approve all"; and a
   malformed plan or hash mismatch disables approval.
 - **Untrusted provenance:** Approvals carrying `provenance.integrity: "untrusted"` show a
-  non-dismissible provenance banner naming their `sources` and require high-risk deliberate
-  confirmation (never single-tap or batch approval).
+  non-dismissible provenance banner and require high-risk deliberate confirmation (never single-tap
+  or batch approval). Direct/turn sources render inline as compact wrapping chips (with overflow
+  beyond 3 sources or earlier-session taint expandable in place); session-only carryover taint
+  (`provenance.scope: "session"`) renders as a single-line collapsible summary so the bound payload
+  stays immediately visible.
 - **Batch approval** covers `allow_once` options only, never unreviewed `risk: "high"`,
   `provenance.integrity: "untrusted"`, or `propose_plan` cards, and only when backend policy allows.
 - **Resolved history rows:** Resolved approvals collapse into a quiet single-line disclosure in the

@@ -32,11 +32,16 @@ export type ApprovalProvenanceConfidentiality = z.infer<
   typeof ApprovalProvenanceConfidentialitySchema
 >;
 
+export const ApprovalProvenanceScopeSchema = z.enum(["turn", "session"]);
+export type ApprovalProvenanceScope = z.infer<typeof ApprovalProvenanceScopeSchema>;
+
 /** Optional provenance display metadata outside `action_hash` (like `warnings`). */
 export const ApprovalProvenanceSchema = z.looseObject({
   integrity: ApprovalProvenanceIntegritySchema,
   confidentiality: z.optional(ApprovalProvenanceConfidentialitySchema),
+  scope: z.optional(ApprovalProvenanceScopeSchema),
   sources: z.optional(z.array(z.string())),
+  turn_sources: z.optional(z.array(z.string())),
 });
 export type ApprovalProvenance = z.infer<typeof ApprovalProvenanceSchema>;
 
