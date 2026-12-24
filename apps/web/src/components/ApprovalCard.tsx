@@ -30,6 +30,8 @@ import {
   requiresHighRiskConfirmation,
   resolveApprovals,
 } from "../lib/approvals";
+import { BoundArgsView } from "./BoundArgsView";
+import { HighlightedCode } from "./HighlightedCode";
 import { ChevronDownIcon, ChevronRightIcon, CloseIcon, MinimizeIcon } from "./Icons";
 import { ProvenanceBanner } from "./ProvenanceBanner";
 
@@ -552,13 +554,13 @@ export const ApprovalCard = memo(function ApprovalCard({
                     {isStepCollapsed ? null : (
                       <div
                         data-testid="approval-plan-step-args"
-                        className="min-w-0 border-t border-[var(--border-subtle)] px-2.5 py-2"
+                        className="min-w-0 border-t border-[var(--border-subtle)] bg-[var(--surface-code)] px-2.5 py-2"
                       >
                         <pre
                           data-testid="approval-plan-step-args-json"
                           className="min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere] font-mono text-xs leading-[1.5] text-[var(--text-primary)]"
                         >
-                          {step.argsJson}
+                          <HighlightedCode code={step.argsJson} lang="json" />
                         </pre>
                         {step.extrasJson !== null ? (
                           <div
@@ -569,7 +571,7 @@ export const ApprovalCard = memo(function ApprovalCard({
                               step fields
                             </div>
                             <pre className="min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere] font-mono text-xs leading-[1.5] text-[var(--text-primary)]">
-                              {step.extrasJson}
+                              <HighlightedCode code={step.extrasJson} lang="json" />
                             </pre>
                           </div>
                         ) : null}
@@ -582,36 +584,20 @@ export const ApprovalCard = memo(function ApprovalCard({
             {planParse.extrasJson !== null ? (
               <div
                 data-testid="approval-plan-extras"
-                className="min-w-0 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-2.5 py-2"
+                className="min-w-0 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-code)] px-2.5 py-2"
               >
                 <div className="mb-1 font-mono text-[11px] font-medium text-[var(--text-muted)]">
                   plan fields
                 </div>
                 <pre className="min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere] font-mono text-xs leading-[1.5] text-[var(--text-primary)]">
-                  {planParse.extrasJson}
+                  <HighlightedCode code={planParse.extrasJson} lang="json" />
                 </pre>
               </div>
             ) : null}
           </>
         ) : null}
         {fields.length > 0 ? (
-          <dl className="flex min-w-0 flex-col gap-1.5">
-            {fields.map((field) => (
-              <div
-                key={field.key}
-                data-arg-field={field.key}
-                data-field-expanded="true"
-                className="flex min-w-0 flex-col gap-0.5 border-t border-[var(--border-subtle)] pt-1.5 first:border-t-0 first:pt-0"
-              >
-                <dt className="min-w-0 [overflow-wrap:anywhere] font-mono text-xs text-[var(--text-muted)]">
-                  {field.label}
-                </dt>
-                <dd className="min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere] font-mono text-xs leading-[1.5] text-[var(--text-primary)]">
-                  {field.value}
-                </dd>
-              </div>
-            ))}
-          </dl>
+          <BoundArgsView fields={fields} />
         ) : isPlan && planParse?.valid ? null : (
           <div className="font-mono text-xs text-[var(--text-muted)]">{"{}"}</div>
         )}

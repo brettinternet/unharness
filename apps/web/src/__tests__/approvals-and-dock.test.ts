@@ -68,8 +68,33 @@ describe("approval payload preview, batch eligibility, and result messages", () 
 
     expect(html).toContain('data-all-fields-shown="true"');
     expect(html).toContain('data-field-expanded="true"');
+    expect(html).toContain('data-arg-code-lang="sql"');
+    expect(html).toContain('data-testid="copy-arg-button"');
     expect(html).toContain(longQuery);
     expect(html).not.toContain("expand-arg-field");
+
+    const shellApproval = await makeApproval({
+      approval_id: "appr_shell_code",
+      tool_name: "claude_permission_request",
+      args: {
+        cwd: "/Users/example/dev/app",
+        command: "python3 -c '\nimport os\n\nprint(os.getcwd())\n'",
+      },
+      risk: "normal",
+    });
+    const shellHtml = renderToStaticMarkup(
+      createElement(ApprovalCard, {
+        backendId: "backend_home",
+        origin: "http://127.0.0.1:4174",
+        approval: shellApproval,
+        canApprove: true,
+        surface: "thread",
+      }),
+    );
+    expect(shellHtml).toContain('data-arg-field="cwd"');
+    expect(shellHtml).toContain('data-arg-field="command"');
+    expect(shellHtml).toContain('data-arg-code-lang="sh"');
+    expect(shellHtml).toContain("print(os.getcwd())");
   });
 
   test("extractBoundArgsFields derives every bound arg and flags long values for collapse", () => {
@@ -873,6 +898,40 @@ describe("timeline approval/question rows and question reply_to delivery", () =>
     expect(markdownCardHtml).toContain('data-option-id="opt_1" data-option-tone="quiet"');
     expect(markdownCardHtml).toContain('data-option-id="opt_2" data-option-tone="primary"');
     expect(markdownCardHtml).toContain('data-option-id="opt_3" data-option-tone="secondary"');
+
+    // Legacy plain-text multiline Command: prompts with blank lines auto-fence into one sh block.
+    const legacyCardHtml = renderToStaticMarkup(
+      createElement(QuestionCard, {
+        backendId: "backend_home",
+        origin: "https://agent.example.test",
+        question: {
+          question_id: "q_legacy_cmd",
+          session_id: "main",
+          prompt: [
+            "Shell approval (pi · work-a · t6q)",
+            "",
+            "Allow unverified shell command?",
+            "[heredoc.shell:incomplete-analysis]",
+            "",
+            "Command:",
+            "python3 -c '",
+            "import sqlite3",
+            "",
+            'conn = sqlite3.connect("/tmp/test.db")\'',
+          ].join("\n"),
+          options: [
+            { id: "opt_1", label: "Deny" },
+            { id: "opt_2", label: "Allow once" },
+          ],
+          allow_text: false,
+        },
+        canSend: true,
+        surface: "thread",
+      }),
+    );
+    expect(legacyCardHtml).toContain('data-code-lang="sh"');
+    expect(legacyCardHtml).toContain("heredoc.shell:incomplete-analysis");
+    expect(legacyCardHtml).toContain("sqlite3.connect");
   });
 
   test("buildSettledTimeline absorbs redundant ask_user tool activity directly preceding question.requested", () => {

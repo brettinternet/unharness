@@ -9,6 +9,8 @@ import {
 import { useAnimatedPresence } from "../lib/motion";
 import { formatFullTimestamp } from "../lib/thread-ergonomics";
 import type { ApprovalRow, ArtifactRef } from "../lib/timeline";
+import { BoundArgsView } from "./BoundArgsView";
+import { HighlightedCode } from "./HighlightedCode";
 import { ChevronDownIcon, ChevronRightIcon } from "./Icons";
 import { ProvenanceBanner } from "./ProvenanceBanner";
 
@@ -175,7 +177,7 @@ export const CollapsedApprovalRow = memo(function CollapsedApprovalRow({
                             </span>
                           </div>
                           <pre className="min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere] font-mono text-xs leading-[1.5] text-[var(--text-primary)]">
-                            {step.argsJson}
+                            <HighlightedCode code={step.argsJson} lang="json" />
                           </pre>
                           {step.extrasJson !== null ? (
                             <div className="mt-1 min-w-0 border-t border-[var(--border-subtle)] pt-1">
@@ -183,7 +185,7 @@ export const CollapsedApprovalRow = memo(function CollapsedApprovalRow({
                                 step fields
                               </div>
                               <pre className="min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere] font-mono text-xs leading-[1.5] text-[var(--text-primary)]">
-                                {step.extrasJson}
+                                <HighlightedCode code={step.extrasJson} lang="json" />
                               </pre>
                             </div>
                           ) : null}
@@ -191,34 +193,19 @@ export const CollapsedApprovalRow = memo(function CollapsedApprovalRow({
                       ))}
                     </ol>
                     {planParse.extrasJson !== null ? (
-                      <div className="min-w-0 rounded-md border border-[var(--border-subtle)] bg-[var(--surface-canvas)] p-2">
+                      <div className="min-w-0 rounded-md border border-[var(--border-subtle)] bg-[var(--surface-code)] p-2">
                         <div className="mb-0.5 font-mono text-[11px] font-medium text-[var(--text-muted)]">
                           plan fields
                         </div>
                         <pre className="min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere] font-mono text-xs leading-[1.5] text-[var(--text-primary)]">
-                          {planParse.extrasJson}
+                          <HighlightedCode code={planParse.extrasJson} lang="json" />
                         </pre>
                       </div>
                     ) : null}
                   </>
                 ) : null}
                 {fields.length > 0 ? (
-                  <dl className="flex min-w-0 flex-col gap-1.5">
-                    {fields.map((field) => (
-                      <div
-                        key={field.key}
-                        data-arg-field={field.key}
-                        className="flex min-w-0 flex-col gap-0.5 border-t border-[var(--border-subtle)] pt-1.5 first:border-t-0 first:pt-0"
-                      >
-                        <dt className="min-w-0 [overflow-wrap:anywhere] font-mono text-xs text-[var(--text-muted)]">
-                          {field.label}
-                        </dt>
-                        <dd className="min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere] font-mono text-xs leading-[1.5] text-[var(--text-primary)]">
-                          {field.value}
-                        </dd>
-                      </div>
-                    ))}
-                  </dl>
+                  <BoundArgsView fields={fields} />
                 ) : isPlan && planParse?.valid ? null : (
                   <div className="font-mono text-xs text-[var(--text-muted)]">{"{}"}</div>
                 )}

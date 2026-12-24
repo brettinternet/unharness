@@ -26,6 +26,72 @@ const DENY_LABEL_RE = /^(deny|no|cancel|reject|block|decline|abort)\b/i;
 const ALLOW_LABEL_RE = /^(allow|approve|yes|confirm|continue|proceed|accept)\b/i;
 const NARROW_ALLOW_RE =
   /^(allow once|approve once|approve|yes|allow|confirm|continue|proceed|accept)$/i;
+const LEGACY_TRAILING_NOTE_RE = /^Destructive-command checks remain enabled\.?$/i;
+const LEGACY_RULE_ID_RE = /^\[([a-z0-9._-]+:[a-z0-9._-]+)\]$/i;
+
+function markdownFenceFor(content: string): string {
+  let maxRun = 0;
+  for (const match of content.matchAll(/`+/g)) {
+    if (match[0].length > maxRun) maxRun = match[0].length;
+  }
+  return "`".repeat(Math.max(3, maxRun + 1));
+}
+
+/**
+ * Pure display upgrade for legacy/plain-text command prompts (without existing fences):
+ * turns a `Command:` section (including multiline scripts with blank lines) into a fenced `sh`
+ * code block and formats standalone `[rule:id]` lines as inline code so already-persisted
+ * history rows render cleanly alongside newly formatted prompts.
+ */
+export function formatQuestionPromptForDisplay(prompt: string): string {
+  if (/^\s*(```|~~~)/m.test(prompt)) return prompt;
+  const lines = prompt.split("\n");
+  const cmdLineIndex = lines.findIndex((line) => /^Command:\s*/.test(line));
+  if (cmdLineIndex === -1) return prompt;
+
+  const before = lines
+    .slice(0, cmdLineIndex)
+    .map((line) => {
+      const ruleMatch = LEGACY_RULE_ID_RE.exec(line.trim());
+      return ruleMatch?.[1] ? `\`${ruleMatch[1]}\`` : line;
+    })
+    .join("\n")
+    .trim();
+
+  const cmdLine = lines[cmdLineIndex] ?? "";
+  const inlineCommand = cmdLine.replace(/^Command:\s*/, "");
+
+  let cmdEndIndex = lines.length;
+  const trailingNotes: string[] = [];
+  while (cmdEndIndex > cmdLineIndex + 1) {
+    const tailLine = (lines[cmdEndIndex - 1] ?? "").trim();
+    if (tailLine === "") {
+      cmdEndIndex -= 1;
+      continue;
+    }
+    if (LEGACY_TRAILING_NOTE_RE.test(tailLine)) {
+      trailingNotes.unshift(`*${tailLine}*`);
+      cmdEndIndex -= 1;
+      continue;
+    }
+    break;
+  }
+
+  const commandParts: string[] = [];
+  if (inlineCommand.trim().length > 0) commandParts.push(inlineCommand);
+  if (cmdEndIndex > cmdLineIndex + 1) {
+    commandParts.push(...lines.slice(cmdLineIndex + 1, cmdEndIndex));
+  }
+  const commandText = commandParts.join("\n").trim();
+  if (!commandText) return prompt;
+
+  const sections: string[] = [];
+  if (before) sections.push(before);
+  const fence = markdownFenceFor(commandText);
+  sections.push(`${fence}sh\n${commandText}\n${fence}`);
+  if (trailingNotes.length > 0) sections.push(trailingNotes.join("\n"));
+  return sections.join("\n\n");
+}
 
 /**
  * Classifies quick-reply options for calm button hierarchy: only emphasizes the narrowest
@@ -129,7 +195,7 @@ export const QuestionCard = memo(function QuestionCard({
             </div>
           ) : null}
           <MarkdownContent
-            text={question.prompt}
+            text={formatQuestionPromptForDisplay(question.prompt)}
             compact
             className="min-w-0 text-sm leading-[var(--leading-ui)] text-[var(--text-primary)] [&_em]:text-xs [&_em]:text-[var(--text-muted)]"
           />
@@ -260,7 +326,7 @@ export const CollapsedQuestionRow = memo(function CollapsedQuestionRow({
               {row.question.prompt.trim().length > 0 ? (
                 <div data-testid="question-expanded-prompt">
                   <MarkdownContent
-                    text={row.question.prompt}
+                    text={formatQuestionPromptForDisplay(row.question.prompt)}
                     compact
                     className="min-w-0 text-sm leading-[var(--leading-ui)] text-[var(--text-primary)] [&_em]:text-xs [&_em]:text-[var(--text-muted)]"
                   />
