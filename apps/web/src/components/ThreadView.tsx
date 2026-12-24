@@ -128,19 +128,24 @@ export interface ThreadViewProps {
   onUnauthorized?: () => void;
 }
 
-/** Just under 1 so subpixel layout never hides a card that is fully on screen. */
-const CARD_IN_VIEW_RATIO = 0.98;
+/** Just under 1 for approvals so desktop hides the Dock shortcut only when the full card is on screen. */
+const APPROVAL_IN_VIEW_RATIO = 0.98;
+/** Relaxed threshold for questions so slight scrolling never flickers a duplicate Dock row. */
+const QUESTION_IN_VIEW_RATIO = 0.25;
 
-function isCardEntryInView(entry: IntersectionObserverEntry | undefined): boolean {
+function isCardEntryInView(
+  entry: IntersectionObserverEntry | undefined,
+  minRatio: number,
+): boolean {
   if (!entry?.isIntersecting) return false;
-  if (entry.intersectionRatio >= CARD_IN_VIEW_RATIO) return true;
-  // When a tall card exceeds the thread viewport height, ratio can never reach 0.98 even when
-  // the card fills the viewport. Treat it as in view if it covers nearly the whole viewport.
+  if (entry.intersectionRatio >= minRatio) return true;
+  // When a tall card exceeds the thread viewport height, ratio can stay small even when
+  // the card fills the viewport. Treat it as in view if it covers a meaningful slice of viewport.
   const rootHeight = entry.rootBounds?.height ?? 0;
   return (
     rootHeight > 0 &&
     entry.boundingClientRect.height > rootHeight &&
-    entry.intersectionRect.height >= rootHeight * CARD_IN_VIEW_RATIO
+    entry.intersectionRect.height >= rootHeight * minRatio
   );
 }
 
@@ -205,9 +210,15 @@ const SettledRowList = memo(function SettledRowList({
       if (!approvalId || !onApprovalInViewChange) return;
       const observer = new IntersectionObserver(
         (entries) => {
-          onApprovalInViewChange(approvalId, isCardEntryInView(entries.at(-1)));
+          onApprovalInViewChange(
+            approvalId,
+            isCardEntryInView(entries.at(-1), APPROVAL_IN_VIEW_RATIO),
+          );
         },
-        { root: row.closest('[data-region="thread"]'), threshold: [0, 0.5, CARD_IN_VIEW_RATIO] },
+        {
+          root: row.closest('[data-region="thread"]'),
+          threshold: [0, 0.5, APPROVAL_IN_VIEW_RATIO],
+        },
       );
       observer.observe(row);
       return () => {
@@ -223,9 +234,15 @@ const SettledRowList = memo(function SettledRowList({
       if (!questionId || !onQuestionInViewChange) return;
       const observer = new IntersectionObserver(
         (entries) => {
-          onQuestionInViewChange(questionId, isCardEntryInView(entries.at(-1)));
+          onQuestionInViewChange(
+            questionId,
+            isCardEntryInView(entries.at(-1), QUESTION_IN_VIEW_RATIO),
+          );
         },
-        { root: row.closest('[data-region="thread"]'), threshold: [0, 0.5, CARD_IN_VIEW_RATIO] },
+        {
+          root: row.closest('[data-region="thread"]'),
+          threshold: [0, QUESTION_IN_VIEW_RATIO, 0.5],
+        },
       );
       observer.observe(row);
       return () => {

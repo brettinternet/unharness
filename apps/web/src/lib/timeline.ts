@@ -347,6 +347,7 @@ interface TimelineBuilderState {
   approvalRowIndexById: Map<string, number>;
   toolCallApprovalIds: Map<string, string>;
   questionRowIndexById: Map<string, number>;
+  suppressedQuestionToolCallIds: Set<string>;
   messageStatuses: Map<string, MessageQueueStatus>;
   deletedMessageIds: Set<string>;
   activeArtifactIds: Set<string>;
@@ -393,6 +394,7 @@ function cloneBuilderState(state: TimelineBuilderState): TimelineBuilderState {
     approvalRowIndexById: new Map(state.approvalRowIndexById),
     toolCallApprovalIds: new Map(state.toolCallApprovalIds),
     questionRowIndexById: new Map(state.questionRowIndexById),
+    suppressedQuestionToolCallIds: new Set(state.suppressedQuestionToolCallIds),
     messageStatuses: new Map(state.messageStatuses),
     deletedMessageIds: new Set(state.deletedMessageIds),
     activeArtifactIds: new Set(state.activeArtifactIds),
@@ -507,6 +509,14 @@ function applyTimelineEvent(
     }
 
     case "tool.completed": {
+      if (
+        state.suppressedQuestionToolCallIds.has(env.data.tool_call_id) &&
+        env.data.status === "ok"
+      ) {
+        state.suppressedQuestionToolCallIds.delete(env.data.tool_call_id);
+        extendLastRowSeq(state, env.data.seq);
+        break;
+      }
       if (incrementalTail && env.data.artifact_id) {
         state.activeArtifactIds.add(env.data.artifact_id);
         const existingArt = state.artifactsById.get(env.data.artifact_id);
@@ -859,6 +869,25 @@ function applyTimelineEvent(
     }
 
     case "question.requested": {
+      // Absorb a directly preceding running `ask_user` tool step so the thread renders
+      // the interactive QuestionCard itself without a redundant stuck `> • ask_user` line.
+      if (state.pending && state.pending.steps.length > 0) {
+        const lastStep = state.pending.steps[state.pending.steps.length - 1];
+        if (
+          lastStep?.kind === "tool" &&
+          lastStep.status === "running" &&
+          (lastStep.detail?.name === "ask_user" || lastStep.label === "ask_user") &&
+          lastStep.id.startsWith("tool:")
+        ) {
+          const toolCallId = lastStep.id.slice("tool:".length);
+          state.pending.steps.pop();
+          state.pending.byToolId.delete(toolCallId);
+          state.suppressedQuestionToolCallIds.add(toolCallId);
+          if (state.pending.steps.length === 0) {
+            state.pending = null;
+          }
+        }
+      }
       flushPending(state);
       const existingIdx = state.questionRowIndexById.get(env.data.question_id);
       const questionRow: QuestionRow = {
@@ -1082,6 +1111,7 @@ export function buildSettledTimeline(
     approvalRowIndexById: new Map(),
     toolCallApprovalIds: new Map(),
     questionRowIndexById: new Map(),
+    suppressedQuestionToolCallIds: new Set(),
     messageStatuses: new Map(),
     deletedMessageIds: new Set(),
     activeArtifactIds: new Set(),

@@ -37,6 +37,10 @@ const MermaidBlock = lazy(() =>
 
 const CODE_COLLAPSE_THRESHOLD = 40;
 const CODE_COLLAPSE_PREVIEW_LINES = 20;
+const COMPACT_CODE_COLLAPSE_LINES = 4;
+const COMPACT_CODE_PREVIEW_LINES = 3;
+const COMPACT_CODE_COLLAPSE_CHARS = 220;
+const COMPACT_CODE_PREVIEW_CHARS = 180;
 const WIDE_CODE_LINE_CHARS = 68;
 const WIDE_TABLE_COLUMN_COUNT = 5;
 const WIDE_TABLE_TOTAL_CHARS = 68;
@@ -64,29 +68,40 @@ function CodeBlock({
   lang,
   code,
   allowBreakout = false,
+  compact = false,
   className = "my-2",
 }: {
   lang: string;
   code: string;
   allowBreakout?: boolean;
+  compact?: boolean;
   className?: string;
 }) {
   const { copied, copy } = useCopyFeedback(code);
-  const [wrapped, setWrapped] = useState(false);
+  const [wrapped, setWrapped] = useState(compact);
   const [expanded, setExpanded] = useState(false);
 
   const lines = useMemo(() => code.split("\n"), [code]);
   const isWide = useMemo(
-    () => allowBreakout && lines.some((line) => line.length > WIDE_CODE_LINE_CHARS),
-    [allowBreakout, lines],
+    () => !compact && allowBreakout && lines.some((line) => line.length > WIDE_CODE_LINE_CHARS),
+    [allowBreakout, compact, lines],
   );
   const lineCount = lines.length;
-  const isTall = lineCount > CODE_COLLAPSE_THRESHOLD;
+  const isTall = compact
+    ? lineCount > COMPACT_CODE_COLLAPSE_LINES || code.length > COMPACT_CODE_COLLAPSE_CHARS
+    : lineCount > CODE_COLLAPSE_THRESHOLD;
   const isCollapsed = isTall && !expanded;
-  const displayCode = useMemo(
-    () => (isCollapsed ? lines.slice(0, CODE_COLLAPSE_PREVIEW_LINES).join("\n") : code),
-    [code, isCollapsed, lines],
-  );
+  const displayCode = useMemo(() => {
+    if (!isCollapsed) return code;
+    if (compact) {
+      const slicedLines = lines.slice(0, COMPACT_CODE_PREVIEW_LINES).join("\n");
+      if (slicedLines.length > COMPACT_CODE_PREVIEW_CHARS) {
+        return `${slicedLines.slice(0, COMPACT_CODE_PREVIEW_CHARS).trimEnd()}…`;
+      }
+      return slicedLines;
+    }
+    return lines.slice(0, CODE_COLLAPSE_PREVIEW_LINES).join("\n");
+  }, [code, compact, isCollapsed, lines]);
 
   return (
     <div
@@ -125,7 +140,7 @@ function CodeBlock({
         <pre
           data-code-wrapped={wrapped ? "true" : "false"}
           data-code-collapsed={isCollapsed ? "true" : "false"}
-          className={`p-3 text-sm leading-[1.5] text-[var(--text-primary)] ${
+          className={`${compact ? "p-2.5 text-xs" : "p-3 text-sm"} leading-[1.5] text-[var(--text-primary)] ${
             wrapped ? "whitespace-pre-wrap break-words" : "overflow-x-auto"
           }`}
         >
@@ -134,7 +149,7 @@ function CodeBlock({
         {isCollapsed ? (
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute inset-x-0 bottom-0 h-10 bg-gradient-to-t from-[var(--surface-code)] to-transparent"
+            className="pointer-events-none absolute inset-x-0 bottom-0 h-8 bg-gradient-to-t from-[var(--surface-code)] to-transparent"
           />
         ) : null}
       </div>
@@ -154,7 +169,9 @@ function CodeBlock({
           ) : (
             <>
               <ChevronDownIcon size={14} />
-              Show all {lineCount} lines
+              {compact && lineCount <= COMPACT_CODE_COLLAPSE_LINES
+                ? "Show full command"
+                : `Show all ${lineCount} lines`}
             </>
           )}
         </button>
@@ -459,7 +476,12 @@ function renderInlineNodes(
   });
 }
 
-function renderBlock(block: MarkdownBlock, keyPrefix: string, nested = false): ReactNode {
+function renderBlock(
+  block: MarkdownBlock,
+  keyPrefix: string,
+  nested = false,
+  compact = false,
+): ReactNode {
   switch (block.type) {
     case "heading": {
       const content = renderInlineNodes(block.inlines, keyPrefix);
@@ -491,7 +513,15 @@ function renderBlock(block: MarkdownBlock, keyPrefix: string, nested = false): R
       }
     }
     case "code":
-      return <CodeBlock lang={block.lang} code={block.code} allowBreakout={!nested} />;
+      return (
+        <CodeBlock
+          lang={block.lang}
+          code={block.code}
+          allowBreakout={!nested && !compact}
+          compact={compact}
+          className={compact ? "my-1.5" : "my-2"}
+        />
+      );
     case "mermaid":
       return (
         <Suspense
@@ -654,7 +684,9 @@ function renderBlock(block: MarkdownBlock, keyPrefix: string, nested = false): R
       );
     case "paragraph":
       return (
-        <p className="my-[var(--prose-block-gap)] whitespace-pre-wrap break-words first:mt-0 last:mb-0">
+        <p
+          className={`${compact ? "my-1.5" : "my-[var(--prose-block-gap)]"} whitespace-pre-wrap break-words first:mt-0 last:mb-0`}
+        >
           {renderInlineNodes(block.inlines, keyPrefix)}
         </p>
       );
@@ -664,17 +696,20 @@ function renderBlock(block: MarkdownBlock, keyPrefix: string, nested = false): R
 const MemoizedMarkdownBlock = memo(function MemoizedMarkdownBlock({
   blockText,
   index,
+  compact = false,
 }: {
   blockText: string;
   index: number;
+  compact?: boolean;
 }) {
   const parsed = useMemo(() => parseMarkdownBlock(blockText), [blockText]);
-  return <>{renderBlock(parsed, `b${index}`)}</>;
+  return <>{renderBlock(parsed, `b${index}`, false, compact)}</>;
 });
 
 export interface MarkdownContentProps {
   text: string;
   className?: string;
+  compact?: boolean;
 }
 
 /**
@@ -684,6 +719,7 @@ export interface MarkdownContentProps {
 export const MarkdownContent = memo(function MarkdownContent({
   text,
   className,
+  compact = false,
 }: MarkdownContentProps) {
   const blocks = useMemo(() => splitMarkdownBlocks(text), [text]);
 
@@ -694,7 +730,7 @@ export const MarkdownContent = memo(function MarkdownContent({
   return (
     <div className={className}>
       {blocks.map((blockText, index) => (
-        <MemoizedMarkdownBlock key={index} blockText={blockText} index={index} />
+        <MemoizedMarkdownBlock key={index} blockText={blockText} index={index} compact={compact} />
       ))}
     </div>
   );

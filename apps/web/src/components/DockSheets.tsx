@@ -16,6 +16,12 @@ export interface DockSheetsProps {
     onClose: () => void;
     content: ReactNode;
   };
+  questionSheet?: {
+    open: boolean;
+    title: string;
+    onClose: () => void;
+    content: ReactNode;
+  };
   overflowSheet: {
     open: boolean;
     onOpenChange: (open: boolean) => void;
@@ -36,9 +42,16 @@ export interface DockSheetsProps {
 }
 
 /** Dock dialogs (bottom sheets on mobile), lazily loaded so `@base-ui/react/dialog` stays out of initial JS. */
-export default function DockSheets({ approvalSheet, overflowSheet, planSheet }: DockSheetsProps) {
+export default function DockSheets({
+  approvalSheet,
+  questionSheet,
+  overflowSheet,
+  planSheet,
+}: DockSheetsProps) {
   const approvalPopupRef = useRef<HTMLDivElement | null>(null);
   const approvalBackdropRef = useRef<HTMLDivElement | null>(null);
+  const questionPopupRef = useRef<HTMLDivElement | null>(null);
+  const questionBackdropRef = useRef<HTMLDivElement | null>(null);
   const overflowPopupRef = useRef<HTMLDivElement | null>(null);
   const overflowBackdropRef = useRef<HTMLDivElement | null>(null);
   const planPopupRef = useRef<HTMLDivElement | null>(null);
@@ -46,6 +59,8 @@ export default function DockSheets({ approvalSheet, overflowSheet, planSheet }: 
 
   const approvalPopupGuardCleanupRef = useRef<(() => void) | null>(null);
   const approvalBackdropGuardCleanupRef = useRef<(() => void) | null>(null);
+  const questionPopupGuardCleanupRef = useRef<(() => void) | null>(null);
+  const questionBackdropGuardCleanupRef = useRef<(() => void) | null>(null);
   const overflowPopupGuardCleanupRef = useRef<(() => void) | null>(null);
   const overflowBackdropGuardCleanupRef = useRef<(() => void) | null>(null);
   const planPopupGuardCleanupRef = useRef<(() => void) | null>(null);
@@ -69,6 +84,27 @@ export default function DockSheets({ approvalSheet, overflowSheet, planSheet }: 
     approvalBackdropRef.current = node;
     if (node) {
       approvalBackdropGuardCleanupRef.current = attachNonPassiveTouchMoveGuard(node);
+    }
+  }, []);
+
+  const setQuestionPopupRef = useCallback((node: HTMLDivElement | null) => {
+    questionPopupGuardCleanupRef.current?.();
+    questionPopupGuardCleanupRef.current = null;
+    questionPopupRef.current = node;
+    if (node) {
+      questionPopupGuardCleanupRef.current = attachScrollableSheetDragGuard(
+        node,
+        () => !window.matchMedia("(min-width: 768px)").matches,
+      );
+    }
+  }, []);
+
+  const setQuestionBackdropRef = useCallback((node: HTMLDivElement | null) => {
+    questionBackdropGuardCleanupRef.current?.();
+    questionBackdropGuardCleanupRef.current = null;
+    questionBackdropRef.current = node;
+    if (node) {
+      questionBackdropGuardCleanupRef.current = attachNonPassiveTouchMoveGuard(node);
     }
   }, []);
 
@@ -167,6 +203,29 @@ export default function DockSheets({ approvalSheet, overflowSheet, planSheet }: 
       }),
     [applySheetDrag, approvalSheet.onClose, clearSheetDrag],
   );
+  const questionSwipe = useMemo(
+    () =>
+      createIsolatedSheetDragHandlers({
+        axis: "y",
+        direction: "positive",
+        minFlickDistance: 64,
+        canStart: (event) =>
+          !window.matchMedia("(min-width: 768px)").matches && event.currentTarget.scrollTop <= 0,
+        getElement: () => questionPopupRef.current,
+        getMaxDistance: () => questionPopupRef.current?.getBoundingClientRect().height || 360,
+        onDragStart: (offsetPx, progress) => {
+          applySheetDrag(questionPopupRef.current, questionBackdropRef.current, offsetPx, progress);
+        },
+        onDragMove: (offsetPx, progress) => {
+          applySheetDrag(questionPopupRef.current, questionBackdropRef.current, offsetPx, progress);
+        },
+        onDragEnd: (committed) => {
+          clearSheetDrag(questionPopupRef.current, questionBackdropRef.current);
+          if (committed) questionSheet?.onClose();
+        },
+      }),
+    [applySheetDrag, clearSheetDrag, questionSheet?.onClose],
+  );
   const overflowSwipe = useMemo(
     () =>
       createIsolatedSheetDragHandlers({
@@ -245,6 +304,40 @@ export default function DockSheets({ approvalSheet, overflowSheet, planSheet }: 
             </div>
             <Dialog.Title className="sr-only">{approvalSheet.title}</Dialog.Title>
             {approvalSheet.content}
+          </Dialog.Popup>
+        </Dialog.Portal>
+      </Dialog.Root>
+
+      {/* Question card: bottom sheet on mobile, centered dialog on desktop (`docs/design.md` §4) */}
+      <Dialog.Root
+        open={Boolean(questionSheet?.open)}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen) questionSheet?.onClose();
+        }}
+      >
+        <Dialog.Portal>
+          <Dialog.Backdrop
+            ref={setQuestionBackdropRef}
+            data-testid="question-sheet-backdrop"
+            onTouchStart={(event) => event.stopPropagation()}
+            onTouchMove={(event) => event.stopPropagation()}
+            className="dialog-sheet-backdrop fixed inset-0 z-40 touch-none overscroll-none bg-black/45"
+          />
+          <Dialog.Popup
+            ref={setQuestionPopupRef}
+            data-testid="question-bottom-sheet"
+            style={SHEET_SAFE_AREA_STYLE}
+            {...questionSwipe}
+            className="dialog-sheet-panel dialog-sheet-panel--centered fixed inset-x-0 bottom-0 z-50 max-h-[85dvh] w-full max-w-full overflow-y-auto overflow-x-hidden overscroll-contain rounded-t-2xl border-t border-[var(--border-subtle)] bg-[var(--surface-canvas)] p-4 shadow-xl md:left-1/2 md:top-1/2 md:bottom-auto md:w-[min(42rem,calc(100vw-2rem))] md:rounded-2xl md:border"
+          >
+            <div
+              className="mb-3 flex touch-none select-none justify-center md:hidden"
+              aria-hidden="true"
+            >
+              <span className="h-1 w-9 rounded-full bg-[var(--border-strong)]" />
+            </div>
+            <Dialog.Title className="sr-only">{questionSheet?.title ?? "Question"}</Dialog.Title>
+            {questionSheet?.content}
           </Dialog.Popup>
         </Dialog.Portal>
       </Dialog.Root>

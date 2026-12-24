@@ -16,7 +16,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { revealThreadApproval } from "../lib/a11y";
+import { revealThreadApproval, revealThreadQuestion } from "../lib/a11y";
 import { UspApiError } from "../lib/api-error";
 import {
   formatExpiryCountdown,
@@ -27,6 +27,7 @@ import {
   requiresHighRiskConfirmation,
   resolveApprovals,
 } from "../lib/approvals";
+import { summarizeMarkdownPrompt } from "../lib/markdown";
 import { STATE_DURATION_MS, useAnimatedPresence } from "../lib/motion";
 import { summarizePlan } from "../lib/plan-helpers";
 import { navigateAppRoute } from "../lib/router";
@@ -117,6 +118,7 @@ export const Dock = memo(function Dock({
   const dockRef = useRef<HTMLElement | null>(null);
 
   const [expandedApprovalId, setExpandedApprovalId] = useState<string | null>(null);
+  const [expandedQuestionId, setExpandedQuestionId] = useState<string | null>(null);
   const [planExpanded, setPlanExpanded] = useState(false);
   const [overflowSheetOpen, setOverflowSheetOpen] = useState(false);
   const [verifiedHashes, setVerifiedHashes] = useState<Record<string, boolean>>({});
@@ -256,7 +258,7 @@ export const Dock = memo(function Dock({
     return true;
   });
 
-  // Collapse expanded card automatically if its approval is resolved via SSE.
+  // Collapse expanded card automatically if its approval or question is resolved via SSE.
   useEffect(() => {
     if (
       expandedApprovalId &&
@@ -265,6 +267,15 @@ export const Dock = memo(function Dock({
       setExpandedApprovalId(null);
     }
   }, [approvalsWithOwner, expandedApprovalId]);
+
+  useEffect(() => {
+    if (
+      expandedQuestionId &&
+      !questionsWithOwner.some((entry) => entry.question.question_id === expandedQuestionId)
+    ) {
+      setExpandedQuestionId(null);
+    }
+  }, [expandedQuestionId, questionsWithOwner]);
 
   // Open target approval card or focus target question card from deep link (`/s/<session>/<target>` or `#open=`).
   useEffect(() => {
@@ -276,6 +287,7 @@ export const Dock = memo(function Dock({
         (!targetBackendId || entry.ownerBackend.backendId === targetBackendId),
     );
     if (matchedApproval) {
+      setExpandedQuestionId(null);
       setExpandedApprovalId(targetId);
       setOverflowSheetOpen(false);
       const normalizedRoute = matchedApproval.ownerBackend.isHome
@@ -298,12 +310,24 @@ export const Dock = memo(function Dock({
     );
     if (matchedQuestion) {
       const { question, ownerBackend } = matchedQuestion;
-      if (question.allow_text && ownerBackend.backendId === backend.backendId) {
+      if (
+        question.allow_text &&
+        question.options.length === 0 &&
+        ownerBackend.backendId === backend.backendId
+      ) {
         onBindQuestionToComposer(question);
       }
-      const el = dockRef.current?.querySelector(`[data-question-id="${CSS.escape(targetId)}"]`);
-      if (el instanceof HTMLElement) {
-        el.scrollIntoView({ block: "nearest" });
+      if (
+        !isMobile &&
+        ownerBackend.backendId === backend.backendId &&
+        question.session_id === sessionId &&
+        revealThreadQuestion(targetId)
+      ) {
+        setExpandedQuestionId(null);
+      } else {
+        setExpandedApprovalId(null);
+        setExpandedQuestionId(targetId);
+        setOverflowSheetOpen(false);
       }
       const normalizedRoute = ownerBackend.isHome
         ? { kind: "session" as const, sessionId: targetSessionId }
@@ -661,8 +685,19 @@ export const Dock = memo(function Dock({
       ) ?? null)
     : null;
   const sheetApproval = sheetApprovalEntry?.approval ?? null;
+  const sheetQuestionEntry = expandedQuestionId
+    ? (needsYouEntries.find(
+        (entry): entry is Extract<NeedsYouEntry, { kind: "question" }> =>
+          entry.kind === "question" && entry.question.question_id === expandedQuestionId,
+      ) ?? null)
+    : null;
+  const sheetQuestion = sheetQuestionEntry?.question ?? null;
   const mobileSheetPlan = isMobile && planExpanded && activePlan && planSummary ? activePlan : null;
-  const anyDockSheetOpen = sheetApproval !== null || overflowSheetOpen || mobileSheetPlan !== null;
+  const anyDockSheetOpen =
+    sheetApproval !== null ||
+    sheetQuestion !== null ||
+    overflowSheetOpen ||
+    mobileSheetPlan !== null;
   const dockSheetsPresence = useAnimatedPresence(anyDockSheetOpen, STATE_DURATION_MS + 50);
 
   const lastSheetApprovalEntryRef = useRef(sheetApprovalEntry);
@@ -670,6 +705,13 @@ export const Dock = memo(function Dock({
     lastSheetApprovalEntryRef.current = sheetApprovalEntry;
   } else if (!dockSheetsPresence.mounted) {
     lastSheetApprovalEntryRef.current = null;
+  }
+
+  const lastSheetQuestionEntryRef = useRef(sheetQuestionEntry);
+  if (sheetQuestionEntry !== null) {
+    lastSheetQuestionEntryRef.current = sheetQuestionEntry;
+  } else if (!dockSheetsPresence.mounted) {
+    lastSheetQuestionEntryRef.current = null;
   }
 
   const lastMobilePlanRef = useRef<{
@@ -689,6 +731,9 @@ export const Dock = memo(function Dock({
   const renderedApprovalEntry =
     sheetApprovalEntry ?? (dockSheetsPresence.mounted ? lastSheetApprovalEntryRef.current : null);
   const renderedApproval = renderedApprovalEntry?.approval ?? null;
+  const renderedQuestionEntry =
+    sheetQuestionEntry ?? (dockSheetsPresence.mounted ? lastSheetQuestionEntryRef.current : null);
+  const renderedQuestion = renderedQuestionEntry?.question ?? null;
   const renderedPlanState =
     mobileSheetPlan !== null && planSummary !== null
       ? { plan: mobileSheetPlan, summary: planSummary }
@@ -711,36 +756,74 @@ export const Dock = memo(function Dock({
     const ownerCanApprove = owner.scopes.includes("approve") && ownerCaps.approvals;
 
     if (entry.kind === "question") {
+      const { question, sessionTitle } = entry;
+      const summary = summarizeMarkdownPrompt(question.prompt);
+      const opensThreadCard = !isMobile && isActiveThreadQuestion(entry);
+      const actionCue =
+        question.options.length > 0
+          ? `${question.options.length} ${question.options.length === 1 ? "choice" : "choices"}`
+          : "Reply";
+
       return (
         <div
           key={entry.id}
           data-dock-group="needs_you"
           data-backend-id={owner.backendId}
-          data-question-id={entry.question.question_id}
-          data-dock-nav-item="true"
-          tabIndex={-1}
+          data-question-id={question.question_id}
+          className="flex flex-col gap-1.5"
         >
-          <Suspense fallback={null}>
-            <QuestionCard
-              backendId={owner.backendId}
-              origin={owner.origin}
-              question={entry.question}
-              canSend={ownerCanSend}
-              sessionTitle={entry.sessionTitle}
-              surface="dock"
-              isBoundToComposer={
-                owner.backendId === backend.backendId &&
-                replyTargetQuestionId === entry.question.question_id
-              }
-              onBindToComposer={(q) => {
-                if (owner.backendId === backend.backendId) {
-                  onBindQuestionToComposer(q);
+          <button
+            type="button"
+            data-testid="dock-question-row"
+            data-dock-nav-item="true"
+            data-question-id={question.question_id}
+            aria-haspopup={insideSheet || opensThreadCard ? undefined : "dialog"}
+            aria-expanded={
+              insideSheet ||
+              (opensThreadCard ? undefined : expandedQuestionId === question.question_id)
+            }
+            onClick={() => {
+              if (insideSheet) return;
+              if (opensThreadCard && revealThreadQuestion(question.question_id)) return;
+              setExpandedApprovalId(null);
+              setExpandedQuestionId(question.question_id);
+            }}
+            className="touch-target state-transition flex w-full items-center justify-between gap-2 rounded-xl border border-[var(--attention-border)] bg-[var(--attention-subtle)] px-3 py-1.5 text-left text-sm text-[var(--attention-fg)] hover:opacity-95"
+          >
+            <span className="flex min-w-0 flex-1 items-center gap-1.5">
+              {sessionTitle ? (
+                <span className="shrink-0 rounded-md bg-[var(--surface-canvas)]/70 px-1.5 py-0.5 text-xs font-medium text-[var(--text-secondary)]">
+                  {sessionTitle}
+                </span>
+              ) : null}
+              <span className="min-w-0 truncate font-medium">{summary}</span>
+            </span>
+            <span className="shrink-0 text-xs font-medium opacity-80">{actionCue}</span>
+          </button>
+
+          {insideSheet ? (
+            <Suspense fallback={null}>
+              <QuestionCard
+                backendId={owner.backendId}
+                origin={owner.origin}
+                question={question}
+                canSend={ownerCanSend}
+                sessionTitle={sessionTitle}
+                surface="dock"
+                isBoundToComposer={
+                  owner.backendId === backend.backendId &&
+                  replyTargetQuestionId === question.question_id
                 }
-                if (insideSheet) setOverflowSheetOpen(false);
-              }}
-              onUnauthorized={onUnauthorized}
-            />
-          </Suspense>
+                onBindToComposer={(q) => {
+                  if (owner.backendId === backend.backendId) {
+                    onBindQuestionToComposer(q);
+                  }
+                  setOverflowSheetOpen(false);
+                }}
+                onUnauthorized={onUnauthorized}
+              />
+            </Suspense>
+          ) : null}
         </div>
       );
     }
@@ -772,6 +855,7 @@ export const Dock = memo(function Dock({
           onClick={() => {
             if (insideSheet) return;
             if (opensThreadCard && revealThreadApproval(approval.approval_id)) return;
+            setExpandedQuestionId(null);
             setExpandedApprovalId(approval.approval_id);
           }}
           className="touch-target state-transition flex w-full flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--attention-border)] bg-[var(--attention-subtle)] px-3 py-1.5 text-left text-sm text-[var(--attention-fg)] hover:opacity-95"
@@ -1138,6 +1222,35 @@ export const Dock = memo(function Dock({
                     onHighRiskReviewed={handleHighRiskReviewed}
                     onUnauthorized={onUnauthorized}
                     onClose={() => setExpandedApprovalId(null)}
+                  />
+                ) : null,
+            }}
+            questionSheet={{
+              open: sheetQuestion !== null,
+              title: renderedQuestion
+                ? summarizeMarkdownPrompt(renderedQuestion.prompt)
+                : "Question",
+              onClose: () => setExpandedQuestionId(null),
+              content:
+                renderedQuestion && renderedQuestionEntry ? (
+                  <QuestionCard
+                    backendId={renderedQuestionEntry.ownerBackend.backendId}
+                    origin={renderedQuestionEntry.ownerBackend.origin}
+                    question={renderedQuestion}
+                    canSend={renderedQuestionEntry.ownerBackend.scopes.includes("send")}
+                    sessionTitle={renderedQuestionEntry.sessionTitle}
+                    surface="dock"
+                    isBoundToComposer={
+                      renderedQuestionEntry.ownerBackend.backendId === backend.backendId &&
+                      replyTargetQuestionId === renderedQuestion.question_id
+                    }
+                    onBindToComposer={(q) => {
+                      if (renderedQuestionEntry.ownerBackend.backendId === backend.backendId) {
+                        onBindQuestionToComposer(q);
+                      }
+                    }}
+                    onUnauthorized={onUnauthorized}
+                    onClose={() => setExpandedQuestionId(null)}
                   />
                 ) : null,
             }}

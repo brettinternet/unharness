@@ -36,6 +36,7 @@ import {
 } from "../lib/attachment-helpers";
 import { createSwipeHandlers } from "../lib/gestures";
 import { computeLiveComposerPresence } from "../lib/live-composer-presence";
+import { summarizeMarkdownPrompt } from "../lib/markdown";
 import { useAnimatedPresence } from "../lib/motion";
 import type { RecoveredQueuedMessage } from "../lib/queued-followups";
 import { resolveSessionCapabilities, resolveSessionCommands } from "../lib/session-capabilities";
@@ -913,7 +914,7 @@ export function Composer({
             <span className="min-w-0 truncate">
               <span className="font-semibold">Answering:</span>{" "}
               {replyTargetSessionTitle ? `[${replyTargetSessionTitle}] ` : ""}
-              {replyTarget.prompt}
+              {summarizeMarkdownPrompt(replyTarget.prompt)}
             </span>
             <button
               type="button"

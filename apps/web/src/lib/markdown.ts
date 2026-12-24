@@ -850,6 +850,52 @@ export function extractPlainText(nodes: readonly InlineNode[]): string {
   return out;
 }
 
+/**
+ * Collapses a Markdown prompt into a clean single-line plain-text summary for
+ * compact rows (Dock, collapsed history rows, composer reply bar).
+ */
+export function summarizeMarkdownPrompt(text: string): string {
+  const blocks = splitMarkdownBlocks(text);
+  let fallback = "";
+  for (const rawBlock of blocks) {
+    const block = parseMarkdownBlock(rawBlock);
+    let candidate = "";
+    switch (block.type) {
+      case "heading":
+      case "paragraph":
+        candidate = extractPlainText(block.inlines);
+        break;
+      case "list":
+        candidate = block.items.map((item) => extractPlainText(item.inlines)).join(" · ");
+        break;
+      case "blockquote":
+      case "callout":
+        candidate = block.blocks
+          .map((inner) =>
+            inner.type === "paragraph" || inner.type === "heading"
+              ? extractPlainText(inner.inlines)
+              : "",
+          )
+          .join(" ");
+        break;
+      case "details":
+        candidate = extractPlainText(block.summary);
+        break;
+      case "code":
+        if (!fallback) fallback = block.code;
+        break;
+      default:
+        break;
+    }
+    const firstLine = candidate
+      .split("\n")
+      .map((line) => line.replace(/\s+/g, " ").trim())
+      .find((line) => line.length > 0);
+    if (firstLine) return firstLine;
+  }
+  return (fallback || text).replace(/\s+/g, " ").trim();
+}
+
 /** Format a parsed Markdown table as CSV (RFC 4180) or TSV for clipboard copy. */
 export function formatTableAsDelimited(
   headers: readonly InlineNode[][],

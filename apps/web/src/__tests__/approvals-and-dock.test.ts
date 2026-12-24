@@ -812,7 +812,7 @@ describe("timeline approval/question rows and question reply_to delivery", () =>
       dockItems: [],
     };
 
-    // When active-thread question is off-screen, Dock shows both questions.
+    // When active-thread question is off-screen, Dock shows compact 1-line rows (not full cards).
     const bothHtml = renderToStaticMarkup(
       createElement(Dock, {
         backend,
@@ -823,8 +823,10 @@ describe("timeline approval/question rows and question reply_to delivery", () =>
         onBindQuestionToComposer: () => {},
       }),
     );
+    expect(bothHtml).toContain('data-testid="dock-question-row"');
     expect(bothHtml).toContain('data-question-id="q_in_view"');
     expect(bothHtml).toContain('data-question-id="q_other_session"');
+    expect(bothHtml).not.toContain('data-testid="question-card"');
 
     // When active-thread question is visible in the thread, Dock omits it while keeping other-session question.
     const dedupedHtml = renderToStaticMarkup(
@@ -840,19 +842,79 @@ describe("timeline approval/question rows and question reply_to delivery", () =>
     expect(dedupedHtml).not.toContain('data-question-id="q_in_view"');
     expect(dedupedHtml).toContain('data-question-id="q_other_session"');
 
-    // QuestionCard preserves line breaks in multiline prompts.
-    const inViewQuestion = backend.openQuestions.q_in_view;
-    expect(inViewQuestion).toBeDefined();
-    if (!inViewQuestion) return;
-    const cardHtml = renderToStaticMarkup(
+    // QuestionCard renders safe Markdown (bold, code, clickable links), collapses long commands,
+    // and assigns clear primary/secondary/quiet tones on approval-style options.
+    const markdownCardHtml = renderToStaticMarkup(
       createElement(QuestionCard, {
         backendId: "backend_home",
         origin: "https://agent.example.test",
-        question: inViewQuestion,
+        question: {
+          question_id: "q_md_1",
+          session_id: "main",
+          prompt:
+            "**Directory access** · `pi · work-a · t91`\n\nAllow access?\n\n```sh\ncd ~/dev && rg -l foo " +
+            "a".repeat(220) +
+            "\n```\n\n[Focus in Herdr](https://inbox.example.test/focus/herdr?terminal=t91)",
+          options: [
+            { id: "opt_1", label: "Deny" },
+            { id: "opt_2", label: "Allow once" },
+            { id: "opt_3", label: "Allow for this session" },
+          ],
+          allow_text: false,
+        },
         canSend: true,
         surface: "thread",
       }),
     );
-    expect(cardHtml).toContain("whitespace-pre-wrap");
+    expect(markdownCardHtml).toContain("whitespace-pre-wrap");
+    expect(markdownCardHtml).toContain('<strong class="font-semibold">Directory access</strong>');
+    expect(markdownCardHtml).toContain("https://inbox.example.test/focus/herdr?terminal=t91");
+    expect(markdownCardHtml).toContain('data-code-collapsed="true"');
+    expect(markdownCardHtml).toContain('data-option-id="opt_1" data-option-tone="quiet"');
+    expect(markdownCardHtml).toContain('data-option-id="opt_2" data-option-tone="primary"');
+    expect(markdownCardHtml).toContain('data-option-id="opt_3" data-option-tone="secondary"');
+  });
+
+  test("buildSettledTimeline absorbs redundant ask_user tool activity directly preceding question.requested", () => {
+    const events: DurableEventEnvelope[] = [
+      {
+        event: "tool.started",
+        data: {
+          seq: 1,
+          ts: "2026-12-16T10:00:00.000Z",
+          session_id: "main",
+          tool_call_id: "tc_ask_1",
+          name: "ask_user",
+          label: "ask_user",
+        },
+      },
+      {
+        event: "question.requested",
+        data: {
+          seq: 2,
+          ts: "2026-12-16T10:00:01.000Z",
+          session_id: "main",
+          question_id: "q_clean_1",
+          prompt: "Pick one?",
+          options: [{ id: "a", label: "A" }],
+          allow_text: false,
+        },
+      },
+      {
+        event: "tool.completed",
+        data: {
+          seq: 3,
+          ts: "2026-12-16T10:00:01.500Z",
+          session_id: "main",
+          tool_call_id: "tc_ask_1",
+          status: "ok",
+          summary: "Question sent",
+        },
+      },
+    ];
+
+    const settled = buildSettledTimeline(events);
+    expect(settled.rows).toHaveLength(1);
+    expect(settled.rows[0]?.kind).toBe("question");
   });
 });

@@ -848,6 +848,7 @@ export function Shell({
       if (
         question.session_id === sessionId &&
         question.allow_text &&
+        question.options.length === 0 &&
         !dismissedQuestionIds.has(question.question_id)
       ) {
         return question;
