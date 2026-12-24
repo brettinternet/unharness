@@ -1,14 +1,14 @@
 ---
 id: UNH-97
 title: Spike the ambient call guide loop on desktop and measure latency and usefulness
-status: todo
+status: in-progress
 type: chore
 priority: medium
 labels: [voice, macos, spike]
 milestone: m9-apple-ambient
 related: [UNH-94, UNH-67, UNH-16]
 created: 2026-12-19T20:59:47Z
-updated: 2026-12-19T21:45:33Z
+updated: 2026-12-19T23:20:46Z
 ---
 
 Design reference: `docs/roadmap-2027.md` §5.3.
@@ -29,7 +29,8 @@ This needs a person on real calls. An agent working this item prepares the proto
 
 ## Acceptance criteria
 
-- [ ] A throwaway prototype captures microphone and call audio separately, transcribes on-device with no audio leaving the machine, and shows agent responses in a floating always-on-top window
+- [x] A throwaway prototype captures microphone and call audio separately, transcribes on-device with no audio leaving the machine, and shows agent responses in a floating always-on-top window
+  Evidence: Commit d4c0464 on branch unh-97-ambient-call-guide-spike adds spikes/call-guide/ (browser Chrome+DocPiP+WebSpeech probe and native macOS CoreAudioProcessTap+AVAudioEngine+SFSpeechRecognizer(requiresOnDeviceRecognition=true)+NSPanel). Verified: swift build + --self-test passed (supportsOnDeviceRecognition=true, CoreAudioProcessTap linked); --smoke-usp against browser/server.ts mock USP/1 passed (TTFT=109ms, Total=285ms); task check and task test passed.
 - [ ] Each capture path tried (browser and native) is recorded with what worked, what did not, and its measured speech-to-transcript latency
 - [ ] Transcript-to-card latency, card usefulness, and the triggers behind useful cards are measured over at least three real consented calls
 - [ ] The findings are recorded as a latency budget and trigger policy on ../agent BL-81, a decision on surface metadata on UNH-67, and a promote-or-defer decision on UNH-94 and UNH-16
