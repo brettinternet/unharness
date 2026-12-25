@@ -25,6 +25,8 @@ import {
   SetSessionOptionRequestSchema,
   StopRequestSchema,
   UpdateSessionRequestSchema,
+  USAGE_SUMMARY_DAYS_DEFAULT,
+  USAGE_SUMMARY_DAYS_MAX,
   USP_BASE_PATH,
   USP_PROTOCOL_VERSION,
 } from "@unharness/protocol";
@@ -427,6 +429,8 @@ export async function startBridgeServer(
 
   const hub = new UspSessionHub({ now, approvals });
   hubRef = hub;
+
+  store.pruneUsageRollup(now());
 
   // Hydrate persisted sessions & durable events from SQLite
   const storedSessions = store.listSessions();
@@ -1431,6 +1435,7 @@ export async function startBridgeServer(
             wait_status: true,
             device_admin: true,
             run_traces: true,
+            usage_summary: true,
           },
         };
         return jsonResponse(info, 200, corsHeaders);
@@ -2010,6 +2015,37 @@ export async function startBridgeServer(
           200,
           corsHeaders,
         );
+      }
+
+      // -----------------------------------------------------------------------
+      // GET /usage (reads only the usage_rollup table)
+      // -----------------------------------------------------------------------
+      if (method === "GET" && subPath === "/usage") {
+        const auth = await authenticate(req, "read", corsHeaders);
+        if (!auth.ok) return auth.response;
+        const daysParams = url.searchParams.getAll("days");
+        const rawDays = daysParams[0];
+        const days = rawDays === undefined ? USAGE_SUMMARY_DAYS_DEFAULT : Number(rawDays);
+        if (
+          daysParams.length > 1 ||
+          (rawDays !== undefined && !/^[0-9]+$/.test(rawDays)) ||
+          days < 1 ||
+          days > USAGE_SUMMARY_DAYS_MAX
+        ) {
+          return problemResponse(
+            400,
+            "invalid_request",
+            {
+              title: "Invalid Usage Query",
+              detail: `days must be a single integer from 1 to ${USAGE_SUMMARY_DAYS_MAX}`,
+            },
+            corsHeaders,
+          );
+        }
+        const todayMs = Date.parse(`${new Date(now()).toISOString().slice(0, 10)}T00:00:00Z`);
+        const to = new Date(todayMs).toISOString().slice(0, 10);
+        const from = new Date(todayMs - (days - 1) * 86_400_000).toISOString().slice(0, 10);
+        return jsonResponse(store.getUsageSummary(from, to), 200, corsHeaders);
       }
 
       // -----------------------------------------------------------------------
@@ -2759,7 +2795,6 @@ export async function startBridgeServer(
       // Unimplemented optional capability routes
       if (
         (method === "POST" && (subPath === "/search" || subPath === "/transcribe")) ||
-        (method === "GET" && subPath === "/usage") ||
         /^\/sessions\/[^/]+\/search$/.test(subPath) ||
         /^\/sessions\/[^/]+\/messages\/[^/]+(\/feedback)?$/.test(subPath)
       ) {

@@ -183,6 +183,8 @@ export async function runUsageSummaryChecks(ctx: ConformanceContext): Promise<vo
         throw new CheckSkipError("No emitUsageRuns hook to drive known usage into the backend");
       }
 
+      // Settle runs earlier checks left in flight so they do not land between the snapshots.
+      await ctx.options.emitUsageRuns(ctx.sessionId, []);
       // Two days so a run that straddles UTC midnight still lands in the window.
       const before = await fetchSummary("?days=2");
       const count = USAGE_SUMMARY_GROUP_ROWS_MAX + 1;

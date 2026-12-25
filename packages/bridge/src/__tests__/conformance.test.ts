@@ -5,6 +5,7 @@ import { runConformanceSuite } from "@unharness/protocol/conformance";
 import { startBridgeServer } from "../server";
 import {
   createBridgeSession,
+  emitUsageRuns,
   fakeAgentArgv,
   fakePiPeerArgv,
   makeTempDir,
@@ -150,6 +151,7 @@ describe("USP conformance suite against BridgeServer as home backend", () => {
         seedRunTrace: async (sessionId, trace) => {
           handle.store.saveRunTrace(sessionId, trace, new Date().toISOString());
         },
+        emitUsageRuns: (sessionId, usages) => emitUsageRuns(handle, sessionId, usages),
       });
 
       const failures = report.checks.filter((c) => c.status === "fail");
@@ -175,6 +177,14 @@ describe("USP conformance suite against BridgeServer as home backend", () => {
       expect(report.checks.find((c) => c.id === "run_traces.unknown_span_kind")?.status).toBe(
         "pass",
       );
+      for (const id of [
+        "usage_summary.capability_gating",
+        "usage_summary.contract",
+        "usage_summary.totals_and_truncation",
+        "usage_summary.unknown_dimension",
+      ]) {
+        expect(report.checks.find((c) => c.id === id)?.status).toBe("pass");
+      }
     } finally {
       await handle.stop();
       tmp.cleanup();
@@ -248,6 +258,7 @@ describe("USP conformance suite against BridgeServer as home backend", () => {
         seedRunTrace: async (sessionId, trace) => {
           handle.store.saveRunTrace(sessionId, trace, new Date().toISOString());
         },
+        emitUsageRuns: (sessionId, usages) => emitUsageRuns(handle, sessionId, usages),
       });
 
       const failures = report.checks.filter((c) => c.status === "fail");
@@ -267,6 +278,14 @@ describe("USP conformance suite against BridgeServer as home backend", () => {
       expect(report.checks.find((c) => c.id === "run_traces.unknown_span_kind")?.status).toBe(
         "pass",
       );
+      for (const id of [
+        "usage_summary.capability_gating",
+        "usage_summary.contract",
+        "usage_summary.totals_and_truncation",
+        "usage_summary.unknown_dimension",
+      ]) {
+        expect(report.checks.find((c) => c.id === id)?.status).toBe("pass");
+      }
     } finally {
       await handle.stop();
       tmp.cleanup();
