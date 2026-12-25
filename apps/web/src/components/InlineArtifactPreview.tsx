@@ -1,3 +1,4 @@
+import type { MessageResolutionRequest } from "@unharness/protocol";
 import { lazy, memo, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import {
   formatJsonArtifact,
@@ -5,7 +6,7 @@ import {
   parseDiffLines,
 } from "../lib/artifact-helpers";
 import { formatByteSize } from "../lib/format";
-import type { ArtifactRef } from "../lib/timeline";
+import type { ArtifactRef, MessageRow } from "../lib/timeline";
 import { ArtifactChip } from "./ArtifactChip";
 import type { CardActionHandlers } from "./CardArtifactView";
 import { HighlightedCode } from "./HighlightedCode";
@@ -31,8 +32,8 @@ export interface InlineArtifactPreviewProps {
   artifact: ArtifactRef;
   onOpen: OpenArtifactFn;
   cardActions?: CardActionHandlers;
-  resolution?: { state: "done"; updatedAt?: string };
-  onResolve?: (state: "done" | null) => Promise<void> | void;
+  resolution?: MessageRow["resolution"];
+  onResolve?: (request: MessageResolutionRequest) => Promise<void> | void;
 }
 
 const FRAME_CLASS =

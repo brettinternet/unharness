@@ -240,8 +240,10 @@ briefing`) so unsolicited content is never mistaken for a reply. Messages that a
   natively inline when `inline_preview` parses as a valid card (or as a tap-to-open chip when
   absent/truncated) and open in `ArtifactViewer` with a **Card / Raw JSON** toggle, falling back
   cleanly to `JsonArtifactView` on invalid payloads; card actions prefill the composer for review
-  (`send_message`), open only session-referenced artifacts (`open_artifact`), or link to validated
-  `http:`/`https:` URLs with visible destination hosts (`open_url`). Portable `handoff` artifacts
+  (`send_message`), open only session-referenced artifacts (`open_artifact`), link to validated
+  `http:`/`https:` URLs with visible destination hosts (`open_url`), or directly mark/snooze the
+  owning proactive card via `PUT .../resolution` (`resolve`, collapsing the card into a quiet
+  1-line strip with undo in the overflow menu). Portable `handoff` artifacts
   (`application/vnd.unharness.handoff+json`) render a lazy-loaded handoff card displaying the full
   payload (including untruncated `source_backend_id` and `source_session_id`, `title`, `goal`,
   `summary`, `git`, `constraints`, `files`, `anchors`, and `open_questions`) with a **Continue

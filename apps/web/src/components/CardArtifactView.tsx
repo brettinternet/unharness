@@ -6,11 +6,14 @@ import {
   type CardBlock,
   type CardCodeBlock,
   type CardFieldsBlock,
+  type CardResolveAction,
   type CardSectionBlock,
   type CardTableAlign,
   type CardTableBlock,
   type CardTableCell,
   type CardTone,
+  type MessageResolutionRequest,
+  type MessageResolutionState,
   parseCardArtifact,
   parseSafeCardUrl,
 } from "@unharness/protocol";
@@ -27,13 +30,14 @@ import {
 import { copyTextToClipboard } from "../lib/artifacts";
 import { openExternalLinkInNewTab } from "../lib/external-link";
 import { splitTextWithBareLinks } from "../lib/markdown";
-import type { ArtifactRef } from "../lib/timeline";
+import type { ArtifactRef, MessageRow } from "../lib/timeline";
 import { ArtifactChip } from "./ArtifactChip";
 import { HighlightedCode } from "./HighlightedCode";
 import {
   CheckIcon,
   ChevronDownIcon,
   ChevronRightIcon,
+  ClockIcon,
   ExpandIcon,
   MoreHorizontalIcon,
 } from "./Icons";
@@ -46,6 +50,12 @@ export interface CardActionHandlers {
   onOpenArtifactById?: (artifactId: string) => void;
   /** Artifact IDs referenced in the current session; unreferenced IDs are refused. */
   availableArtifactIds?: ReadonlySet<string>;
+  /** Directly mark or snooze the owning proactive message via `PUT .../resolution`. */
+  onResolve?: (request: MessageResolutionRequest) => Promise<void> | void;
+  /** Current resolution state of the owning message (hides redundant resolve actions). */
+  resolutionState?: MessageResolutionState | null;
+  /** True while a resolution update is in flight. */
+  pendingResolve?: boolean;
 }
 
 export interface CardArtifactViewProps extends CardActionHandlers {
@@ -423,6 +433,51 @@ function CardCodeView({ block }: { block: CardCodeBlock }) {
   );
 }
 
+function buildResolveRequest(item: CardResolveAction): MessageResolutionRequest {
+  if (item.state === "snoozed") {
+    return {
+      state: "snoozed",
+      snooze_until: new Date(Date.now() + (item.snooze_seconds ?? 86_400) * 1000).toISOString(),
+    };
+  }
+  return { state: item.state };
+}
+
+function hasPrimaryResolveDoneAction(blocks: readonly CardBlock[]): boolean {
+  for (const block of blocks) {
+    if (block.type === "actions") {
+      if (
+        block.items.some(
+          (item) =>
+            item.action === "resolve" && item.state === "done" && item.placement !== "overflow",
+        )
+      ) {
+        return true;
+      }
+    } else if (block.type === "section" && hasPrimaryResolveDoneAction(block.blocks)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function formatSnoozeUntilLabel(iso: string | undefined): string {
+  if (!iso) return "Snoozed";
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return "Snoozed";
+  try {
+    const formatted = new Intl.DateTimeFormat(undefined, {
+      month: "short",
+      day: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+    }).format(new Date(ms));
+    return `Until ${formatted}`;
+  } catch {
+    return "Snoozed";
+  }
+}
+
 function collectOverflowActions(blocks: readonly CardBlock[]): CardAction[] {
   const overflow: CardAction[] = [];
   const visit = (list: readonly CardBlock[]) => {
@@ -449,6 +504,9 @@ function CardActionsView({
   onSendMessage,
   onOpenArtifactById,
   availableArtifactIds,
+  onResolve,
+  resolutionState,
+  pendingResolve,
 }: {
   block: CardActionsBlock;
   hideOverflow?: boolean;
@@ -457,8 +515,12 @@ function CardActionsView({
   const [confirmingIndex, setConfirmingIndex] = useState<number | null>(null);
   const visibleItems = useMemo(
     () =>
-      hideOverflow ? block.items.filter((item) => item.placement !== "overflow") : block.items,
-    [block.items, hideOverflow],
+      block.items.filter((item) => {
+        if (hideOverflow && item.placement === "overflow") return false;
+        if (item.action === "resolve" && resolutionState === item.state) return false;
+        return true;
+      }),
+    [block.items, hideOverflow, resolutionState],
   );
 
   if (visibleItems.length === 0 && !doneButton) {
@@ -570,6 +632,27 @@ function CardActionsView({
               {safe.host}
             </span>
           </a>
+        );
+      }
+
+      case "resolve": {
+        const disabled = !onResolve || pendingResolve === true;
+        return (
+          <button
+            key={`${idx}:resolve:${item.state}:${item.snooze_seconds ?? ""}:${item.label}`}
+            type="button"
+            data-card-action={item.state === "done" ? "mark_done" : "snooze"}
+            data-card-resolve-state={item.state}
+            data-card-snooze-seconds={item.snooze_seconds}
+            disabled={disabled}
+            onClick={() => {
+              if (disabled) return;
+              void onResolve(buildResolveRequest(item));
+            }}
+            className="touch-target state-transition inline-flex items-center justify-center rounded-xl border border-[var(--border-strong)] bg-[var(--surface-canvas)] px-3.5 text-sm font-medium text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] disabled:cursor-not-allowed disabled:opacity-45"
+          >
+            {item.label}
+          </button>
         );
       }
     }
@@ -740,17 +823,19 @@ function CardBlockRenderer({
 function CardHeaderOverflowMenu({
   artifactId,
   overflowActions,
-  isDone,
+  resolutionState,
   pendingResolve,
   onMarkOpen,
+  onMarkDone,
   onOpenFullCard,
   handlers,
 }: {
   artifactId: string;
   overflowActions: readonly CardAction[];
-  isDone: boolean;
+  resolutionState: MessageResolutionState | null;
   pendingResolve: boolean;
   onMarkOpen?: () => void;
+  onMarkDone?: () => void;
   onOpenFullCard: () => void;
   handlers?: CardActionHandlers;
 }) {
@@ -808,7 +893,7 @@ function CardHeaderOverflowMenu({
           data-card-overflow-menu="true"
           className="absolute right-0 top-full z-30 mt-1 min-w-44 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-1 shadow-lg"
         >
-          {isDone && onMarkOpen ? (
+          {resolutionState !== null && onMarkOpen ? (
             <button
               type="button"
               role="menuitem"
@@ -821,6 +906,21 @@ function CardHeaderOverflowMenu({
               className={menuItemClass}
             >
               <span>Mark open</span>
+            </button>
+          ) : null}
+          {resolutionState === "snoozed" && onMarkDone ? (
+            <button
+              type="button"
+              role="menuitem"
+              data-card-action="mark_done"
+              disabled={pendingResolve}
+              onClick={() => {
+                setOpen(false);
+                onMarkDone();
+              }}
+              className={menuItemClass}
+            >
+              <span>Mark done</span>
             </button>
           ) : null}
           <button
@@ -958,6 +1058,31 @@ function CardHeaderOverflowMenu({
                   </a>
                 );
               }
+
+              case "resolve": {
+                if (resolutionState === item.state) return null;
+                const disabled = !handlers?.onResolve || pendingResolve;
+                return (
+                  <button
+                    key={`overflow:${idx}:resolve:${item.state}:${item.snooze_seconds ?? ""}`}
+                    type="button"
+                    role="menuitem"
+                    data-card-action={item.state === "done" ? "mark_done" : "snooze"}
+                    data-card-action-placement="overflow"
+                    data-card-resolve-state={item.state}
+                    data-card-snooze-seconds={item.snooze_seconds}
+                    disabled={disabled}
+                    onClick={() => {
+                      if (disabled) return;
+                      setOpen(false);
+                      void handlers.onResolve?.(buildResolveRequest(item));
+                    }}
+                    className={menuItemClass}
+                  >
+                    <span>{item.label}</span>
+                  </button>
+                );
+              }
             }
             return null;
           })}
@@ -976,14 +1101,27 @@ export const CardArtifactView = memo(function CardArtifactView({
   onSendMessage,
   onOpenArtifactById,
   availableArtifactIds,
+  onResolve,
+  resolutionState,
+  pendingResolve,
 }: CardArtifactViewProps) {
   const handlers: CardActionHandlers = useMemo(
     () => ({
       onSendMessage,
       onOpenArtifactById,
       availableArtifactIds,
+      onResolve,
+      resolutionState,
+      pendingResolve,
     }),
-    [availableArtifactIds, onOpenArtifactById, onSendMessage],
+    [
+      availableArtifactIds,
+      onOpenArtifactById,
+      onResolve,
+      onSendMessage,
+      pendingResolve,
+      resolutionState,
+    ],
   );
 
   const hasRootHeader = Boolean(card.title || card.subtitle || card.badge);
@@ -1048,8 +1186,8 @@ export interface InlineCardPreviewProps {
   artifact: ArtifactRef;
   onOpen: OpenArtifactFn;
   cardActions?: CardActionHandlers;
-  resolution?: { state: "done"; updatedAt?: string };
-  onResolve?: (state: "done" | null) => Promise<void> | void;
+  resolution?: MessageRow["resolution"];
+  onResolve?: (request: MessageResolutionRequest) => Promise<void> | void;
 }
 
 /**
@@ -1070,31 +1208,43 @@ export const InlineCardPreview = memo(function InlineCardPreview({
     return res.ok ? res.card : null;
   }, [artifact.inlinePreview]);
 
-  const serverState: "done" | null = resolution?.state ?? null;
-  const [optimisticState, setOptimisticState] = useState<"done" | null | undefined>(undefined);
+  const serverState: MessageResolutionState | null = resolution?.state ?? null;
+  const serverSnoozeUntil: string | undefined = resolution?.snoozeUntil;
+  const [optimisticResolution, setOptimisticResolution] = useState<
+    { state: MessageResolutionState | null; snoozeUntil?: string } | undefined
+  >(undefined);
   const [pendingResolve, setPendingResolve] = useState(false);
   const [peekExpanded, setPeekExpanded] = useState(false);
 
   useEffect(() => {
-    if (optimisticState !== undefined && serverState === optimisticState) {
-      setOptimisticState(undefined);
+    if (
+      optimisticResolution !== undefined &&
+      serverState === optimisticResolution.state &&
+      (serverState !== "snoozed" || serverSnoozeUntil === optimisticResolution.snoozeUntil)
+    ) {
+      setOptimisticResolution(undefined);
     }
-  }, [optimisticState, serverState]);
+  }, [optimisticResolution, serverSnoozeUntil, serverState]);
 
-  const effectiveState = optimisticState !== undefined ? optimisticState : serverState;
+  const effectiveState =
+    optimisticResolution !== undefined ? optimisticResolution.state : serverState;
+  const effectiveSnoozeUntil =
+    optimisticResolution !== undefined ? optimisticResolution.snoozeUntil : serverSnoozeUntil;
   const isDone = effectiveState === "done";
+  const isSnoozed = effectiveState === "snoozed";
+  const isResolved = isDone || isSnoozed;
 
   const handleResolve = useCallback(
-    (nextState: "done" | null) => {
+    (request: MessageResolutionRequest) => {
       if (!onResolve || pendingResolve) return;
-      setOptimisticState(nextState);
-      if (nextState === "done") {
+      setOptimisticResolution({ state: request.state, snoozeUntil: request.snooze_until });
+      if (request.state !== null) {
         setPeekExpanded(false);
       }
       setPendingResolve(true);
-      void Promise.resolve(onResolve(nextState))
+      void Promise.resolve(onResolve(request))
         .catch(() => {
-          setOptimisticState(undefined);
+          setOptimisticResolution(undefined);
         })
         .finally(() => {
           setPendingResolve(false);
@@ -1106,6 +1256,21 @@ export const InlineCardPreview = memo(function InlineCardPreview({
   const overflowActions = useMemo(
     () => (parsed ? collectOverflowActions(parsed.blocks) : []),
     [parsed],
+  );
+
+  const hasExplicitPrimaryDone = useMemo(
+    () => (parsed ? hasPrimaryResolveDoneAction(parsed.blocks) : false),
+    [parsed],
+  );
+
+  const resolvedCardActions = useMemo<CardActionHandlers>(
+    () => ({
+      ...cardActions,
+      onResolve: onResolve ? handleResolve : undefined,
+      resolutionState: effectiveState,
+      pendingResolve,
+    }),
+    [cardActions, effectiveState, handleResolve, onResolve, pendingResolve],
   );
 
   if (!parsed) {
@@ -1122,35 +1287,53 @@ export const InlineCardPreview = memo(function InlineCardPreview({
     <CardHeaderOverflowMenu
       artifactId={artifact.artifactId}
       overflowActions={overflowActions}
-      isDone={isDone}
+      resolutionState={effectiveState}
       pendingResolve={pendingResolve}
-      onMarkOpen={onResolve ? () => handleResolve(null) : undefined}
+      onMarkOpen={onResolve ? () => handleResolve({ state: null }) : undefined}
+      onMarkDone={onResolve ? () => handleResolve({ state: "done" }) : undefined}
       onOpenFullCard={() => onOpen(artifact)}
-      handlers={cardActions}
+      handlers={resolvedCardActions}
     />
   );
 
-  if (isDone && !peekExpanded) {
+  if (isResolved && !peekExpanded) {
+    const snoozeLabel = isSnoozed ? formatSnoozeUntilLabel(effectiveSnoozeUntil) : null;
     return (
       <div
         data-inline-artifact-preview={artifact.artifactId}
         data-artifact-kind="card"
-        data-card-resolved="done"
+        data-card-resolved={effectiveState ?? undefined}
         data-card-collapsed="true"
+        data-card-snooze-until={isSnoozed ? effectiveSnoozeUntil : undefined}
         className="flex w-full max-w-xl items-center gap-2 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-subtle)]/70 px-3 py-1.5 text-[var(--text-muted)]"
       >
-        <span aria-hidden="true" className="shrink-0 text-[var(--callout-tip-title)]">
-          <CheckIcon size={14} />
+        <span
+          aria-hidden="true"
+          className={
+            isDone
+              ? "shrink-0 text-[var(--callout-tip-title)]"
+              : "shrink-0 text-[var(--text-muted)]"
+          }
+        >
+          {isDone ? <CheckIcon size={14} /> : <ClockIcon size={14} />}
         </span>
         <button
           type="button"
           data-card-peek-toggle="true"
           aria-expanded={false}
-          aria-label={`Expand done card: ${cardTitle}`}
+          aria-label={`Expand ${effectiveState} card: ${cardTitle}`}
           onClick={() => setPeekExpanded(true)}
-          className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-xs font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+          className="flex min-w-0 flex-1 items-center gap-2 text-left text-xs font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)]"
         >
           <span className="min-w-0 flex-1 truncate">{cardTitle}</span>
+          {snoozeLabel ? (
+            <span
+              data-card-snooze-label="true"
+              className="shrink-0 text-[11px] font-normal text-[var(--text-muted)]"
+            >
+              {snoozeLabel}
+            </span>
+          ) : null}
           <span aria-hidden="true" className="shrink-0">
             <ChevronRightIcon size={14} />
           </span>
@@ -1173,16 +1356,16 @@ export const InlineCardPreview = memo(function InlineCardPreview({
     </button>
   );
 
-  const hasOverflowMenu = overflowActions.length > 0 || isDone;
+  const hasOverflowMenu = overflowActions.length > 0 || isResolved;
 
   const headerAccessory = (
     <>
-      {isDone ? (
+      {isResolved ? (
         <button
           type="button"
           data-card-peek-toggle="true"
           aria-expanded={true}
-          aria-label={`Collapse done card: ${cardTitle}`}
+          aria-label={`Collapse ${effectiveState} card: ${cardTitle}`}
           title="Collapse"
           onClick={() => setPeekExpanded(false)}
           className="state-transition flex h-7 w-7 items-center justify-center rounded-lg text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
@@ -1195,12 +1378,12 @@ export const InlineCardPreview = memo(function InlineCardPreview({
   );
 
   const doneButton =
-    onResolve && !isDone ? (
+    onResolve && !isDone && !hasExplicitPrimaryDone ? (
       <button
         type="button"
         data-card-action="mark_done"
         disabled={pendingResolve}
-        onClick={() => handleResolve("done")}
+        onClick={() => handleResolve({ state: "done" })}
         className="touch-target state-transition inline-flex items-center justify-center rounded-xl border border-[var(--border-strong)] bg-[var(--surface-canvas)] px-3 text-sm font-medium text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] disabled:opacity-45"
       >
         Done
@@ -1211,8 +1394,9 @@ export const InlineCardPreview = memo(function InlineCardPreview({
     <div
       data-inline-artifact-preview={artifact.artifactId}
       data-artifact-kind="card"
-      data-card-resolved={isDone ? "done" : undefined}
-      data-card-collapsed={isDone ? "false" : undefined}
+      data-card-resolved={isResolved ? (effectiveState ?? undefined) : undefined}
+      data-card-collapsed={isResolved ? "false" : undefined}
+      data-card-snooze-until={isSnoozed ? effectiveSnoozeUntil : undefined}
       className="w-full max-w-xl rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)]"
     >
       {cardHasHeader ? (
@@ -1222,7 +1406,7 @@ export const InlineCardPreview = memo(function InlineCardPreview({
           headerAccessory={headerAccessory}
           hideOverflowActions
           doneButton={doneButton}
-          {...cardActions}
+          {...resolvedCardActions}
         />
       ) : (
         <>
@@ -1237,7 +1421,7 @@ export const InlineCardPreview = memo(function InlineCardPreview({
             compact
             hideOverflowActions
             doneButton={doneButton}
-            {...cardActions}
+            {...resolvedCardActions}
           />
         </>
       )}

@@ -1,4 +1,4 @@
-import type { MessageFeedbackRequest } from "@unharness/protocol";
+import type { MessageFeedbackRequest, MessageResolutionRequest } from "@unharness/protocol";
 import {
   lazy,
   memo,
@@ -88,7 +88,7 @@ function MessageArtifacts({
   onReviseDraft?: (artifact: ArtifactRef) => void;
   cardActions?: CardActionHandlers;
   resolution?: MessageRow["resolution"];
-  onResolve?: (state: "done" | null) => Promise<void> | void;
+  onResolve?: (request: MessageResolutionRequest) => Promise<void> | void;
   align?: "end";
 }) {
   if (refs.length === 0) return null;
@@ -737,7 +737,7 @@ export const MessageRowView = memo(function MessageRowView({
   onQuote?: (text: string) => void;
   onDeleteMessage?: (messageId: string) => Promise<void> | void;
   onFeedbackMessage?: (messageId: string, body: MessageFeedbackRequest) => Promise<void> | void;
-  onResolveMessage?: (messageId: string, body: { state: "done" | null }) => Promise<void> | void;
+  onResolveMessage?: (messageId: string, body: MessageResolutionRequest) => Promise<void> | void;
   showRunTelemetry?: boolean;
   onInspectRun?: (run: RunTelemetry) => void;
 }) {
@@ -848,7 +848,7 @@ export const MessageRowView = memo(function MessageRowView({
         onReviseDraft={onReviseDraft}
         cardActions={cardActions}
         resolution={row.resolution}
-        onResolve={canResolve ? (state) => onResolveMessage?.(row.messageId, { state }) : undefined}
+        onResolve={canResolve ? (body) => onResolveMessage?.(row.messageId, body) : undefined}
       />
       {!row.live && (row.text.length > 0 || row.artifactRefs.length > 0 || row.runTelemetry) ? (
         <MessageActions

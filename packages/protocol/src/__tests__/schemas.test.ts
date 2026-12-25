@@ -827,6 +827,42 @@ describe("declarative card artifact schema (usp/1)", () => {
       }).success,
     ).toBe(false);
 
+    // Declarative resolve card actions (done / snoozed) enforce snooze_seconds invariants
+    expect(
+      CardArtifactSchema.safeParse({
+        version: 1,
+        blocks: [
+          {
+            type: "actions",
+            items: [
+              { action: "resolve", label: "Done", state: "done" },
+              { action: "resolve", label: "Snooze 1d", state: "snoozed", snooze_seconds: 86_400 },
+              {
+                action: "resolve",
+                label: "Snooze 3d",
+                state: "snoozed",
+                snooze_seconds: 259_200,
+                placement: "overflow",
+              },
+            ],
+          },
+        ],
+      }).success,
+    ).toBe(true);
+    for (const invalidResolve of [
+      { action: "resolve", label: "Missing duration", state: "snoozed" },
+      { action: "resolve", label: "Too short", state: "snoozed", snooze_seconds: 30 },
+      { action: "resolve", label: "Too long", state: "snoozed", snooze_seconds: 31 * 86_400 },
+      { action: "resolve", label: "Unexpected duration", state: "done", snooze_seconds: 3_600 },
+    ]) {
+      expect(
+        CardArtifactSchema.safeParse({
+          version: 1,
+          blocks: [{ type: "actions", items: [invalidResolve] }],
+        }).success,
+      ).toBe(false);
+    }
+
     // Unknown extra properties are rejected (strictObject)
     expect(
       CardArtifactSchema.safeParse({

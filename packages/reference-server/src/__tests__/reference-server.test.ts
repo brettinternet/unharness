@@ -1736,7 +1736,15 @@ describe("DELETE /sessions/:id/messages/:message_id (UNH-55)", () => {
       expect(res.status).toBe(403);
       expect(((await res.json()) as { code: string }).code).toBe("forbidden");
     }
-    for (const bad of [{ state: "archived" }, {}, "{"]) {
+    for (const bad of [
+      { state: "archived" },
+      { state: "snoozed" },
+      { state: "snoozed", snooze_until: "2020-01-01T00:00:00.000Z" },
+      { state: "done", snooze_until: "2099-01-01T00:00:00.000Z" },
+      { state: null, snooze_until: "2099-01-01T00:00:00.000Z" },
+      {},
+      "{",
+    ]) {
       const res = await put(handle.url, fullUser.token, "msg_res_asst", bad);
       expect(res.status).toBe(400);
       expect(((await res.json()) as { code: string }).code).toBe("invalid_request");
@@ -1779,10 +1787,18 @@ describe("DELETE /sessions/:id/messages/:message_id (UNH-55)", () => {
       state: null,
     });
 
-    // Mark done again and verify SQLite restart persistence + 501 when disabled.
-    expect((await put(handle.url, fullUser.token, "msg_res_asst", { state: "done" })).status).toBe(
-      200,
-    );
+    // Snooze until a future timestamp and verify SQLite restart persistence + 501 when disabled.
+    const snoozeUntil = new Date(Date.now() + 86_400_000).toISOString();
+    const snoozeRes = await put(handle.url, fullUser.token, "msg_res_asst", {
+      state: "snoozed",
+      snooze_until: snoozeUntil,
+    });
+    expect(snoozeRes.status).toBe(200);
+    expect(await snoozeRes.json()).toMatchObject({
+      message_id: "msg_res_asst",
+      state: "snoozed",
+      snooze_until: snoozeUntil,
+    });
     handle.stop();
 
     const restarted = trackServer(
@@ -1794,11 +1810,18 @@ describe("DELETE /sessions/:id/messages/:message_id (UNH-55)", () => {
       (fs) => fs.some((f) => f.event === "replay.complete"),
     );
     const snap = JSON.parse(frames.find((f) => f.event === "session.snapshot")?.data ?? "{}") as {
-      events: Array<{ event: string; data: { message_id?: string; state?: string | null } }>;
+      events: Array<{
+        event: string;
+        data: { message_id?: string; state?: string | null; snooze_until?: string };
+      }>;
     };
     const persisted = snap.events.filter((e) => e.event === "message.resolution");
     expect(persisted).toHaveLength(3);
-    expect(persisted[2]?.data).toMatchObject({ message_id: "msg_res_asst", state: "done" });
+    expect(persisted[2]?.data).toMatchObject({
+      message_id: "msg_res_asst",
+      state: "snoozed",
+      snooze_until: snoozeUntil,
+    });
 
     const disabledHandle = trackServer(
       await startReferenceServer({

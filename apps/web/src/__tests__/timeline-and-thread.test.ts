@@ -2282,12 +2282,32 @@ describe("message resolution and proactive card overflow (BL-100)", () => {
     return list;
   };
 
-  test("reduces message.resolution onto message rows and clears on null", () => {
+  test("reduces message.resolution (done, snoozed, null) onto message rows", () => {
     const doneRow = buildSettledTimeline(makeEvents("done")).rows.find((r) => r.kind === "message");
     expect(doneRow?.kind === "message" && doneRow.resolution).toMatchObject({ state: "done" });
 
+    const snoozeUntil = "2026-12-23T10:00:00.000Z";
+    const snoozedEvents: DurableEventEnvelope[] = [
+      ...makeEvents(),
+      {
+        event: "message.resolution",
+        data: {
+          seq: 3,
+          ts: "2026-12-22T10:01:00.000Z",
+          message_id: "msg_inbox_1",
+          state: "snoozed",
+          snooze_until: snoozeUntil,
+        },
+      },
+    ];
+    const snoozedRow = buildSettledTimeline(snoozedEvents).rows.find((r) => r.kind === "message");
+    expect(snoozedRow?.kind === "message" && snoozedRow.resolution).toMatchObject({
+      state: "snoozed",
+      snoozeUntil,
+    });
+
     const reopenedEvents: DurableEventEnvelope[] = [
-      ...makeEvents("done"),
+      ...snoozedEvents,
       {
         event: "message.resolution",
         data: {
@@ -2300,6 +2320,68 @@ describe("message resolution and proactive card overflow (BL-100)", () => {
     ];
     const openRow = buildSettledTimeline(reopenedEvents).rows.find((r) => r.kind === "message");
     expect(openRow?.kind === "message" && openRow.resolution).toBeUndefined();
+  });
+
+  test("InlineCardPreview renders declarative Done + Snooze 1d actions without duplicating Done and collapses when snoozed", () => {
+    const followupPayload = JSON.stringify({
+      version: 1,
+      title: "Reply to Alex about Saturday dinner",
+      badge: "Follow-up",
+      tone: "accent",
+      blocks: [
+        {
+          type: "actions",
+          items: [
+            { action: "resolve", label: "Done", state: "done" },
+            { action: "resolve", label: "Snooze 1d", state: "snoozed", snooze_seconds: 86_400 },
+            {
+              action: "resolve",
+              label: "Snooze 3d",
+              state: "snoozed",
+              snooze_seconds: 259_200,
+              placement: "overflow",
+            },
+          ],
+        },
+      ],
+    });
+    const followupArtifact = {
+      artifactId: "art_fup_1",
+      kind: "card" as const,
+      title: "Reply to Alex about Saturday dinner",
+      mimeType: "application/vnd.unharness.card+json",
+      byteSize: followupPayload.length,
+      inlinePreview: followupPayload,
+    };
+
+    const openHtml = renderToStaticMarkup(
+      createElement(InlineCardPreview, {
+        artifact: followupArtifact,
+        onOpen: () => {},
+        onResolve: () => {},
+      }),
+    );
+    expect(openHtml.match(/data-card-action="mark_done"/g)?.length).toBe(1);
+    expect(openHtml).toContain('data-card-action="snooze"');
+    expect(openHtml).toContain('data-card-snooze-seconds="86400"');
+    expect(openHtml).toContain("Snooze 1d");
+    expect(openHtml).not.toContain("Snooze 3d");
+    expect(openHtml).toContain('data-card-overflow-trigger="true"');
+
+    const snoozeUntil = "2026-12-23T10:00:00.000Z";
+    const snoozedHtml = renderToStaticMarkup(
+      createElement(InlineCardPreview, {
+        artifact: followupArtifact,
+        onOpen: () => {},
+        resolution: { state: "snoozed", snoozeUntil },
+        onResolve: () => {},
+      }),
+    );
+    expect(snoozedHtml).toContain('data-card-resolved="snoozed"');
+    expect(snoozedHtml).toContain('data-card-collapsed="true"');
+    expect(snoozedHtml).toContain(`data-card-snooze-until="${snoozeUntil}"`);
+    expect(snoozedHtml).toContain('data-card-snooze-label="true"');
+    expect(snoozedHtml).not.toContain('data-card-action="snooze"');
   });
 
   test("InlineCardPreview renders Done beside primary actions, hides overflow actions behind header menu, and collapses when done", () => {

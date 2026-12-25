@@ -93,6 +93,7 @@ export const MessageResolutionEventSchema = z.looseObject({
   ...durableFields,
   message_id: NonEmptyStringSchema,
   state: z.nullable(MessageResolutionStateSchema),
+  snooze_until: z.optional(TimestampSchema),
   updated_by: z.optional(NonEmptyStringSchema),
 });
 export type MessageResolutionEvent = z.infer<typeof MessageResolutionEventSchema>;

@@ -2159,13 +2159,30 @@ export async function startReferenceServer(
           detail: `Message "${messageId}" is not an assistant message`,
         });
       }
-      const { state } = parsed.data;
+      const { state, snooze_until } = parsed.data;
+      if (state === "snoozed" && snooze_until !== undefined) {
+        const untilMs = Date.parse(snooze_until);
+        if (!Number.isFinite(untilMs) || untilMs <= Date.now()) {
+          return problemResponse(400, "invalid_request", {
+            detail: "snooze_until must be a valid ISO-8601 timestamp in the future",
+          });
+        }
+      }
       const result = simulator.appendDurable(session, "message.resolution", {
         message_id: messageId,
         state,
+        ...(state === "snoozed" && snooze_until !== undefined ? { snooze_until } : {}),
         updated_by: auth.device.device_id,
       });
-      return jsonResponse({ message_id: messageId, state, updated_at: result.data.ts }, 200);
+      return jsonResponse(
+        {
+          message_id: messageId,
+          state,
+          ...(state === "snoozed" && snooze_until !== undefined ? { snooze_until } : {}),
+          updated_at: result.data.ts,
+        },
+        200,
+      );
     }
 
     // DELETE /usp/v1/sessions/:id/messages/:message_id (scopes: read + send)

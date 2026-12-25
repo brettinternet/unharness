@@ -1,8 +1,10 @@
 import * as z from "zod/mini";
 import { NonEmptyStringSchema } from "./common";
+import { MessageResolutionStateSchema } from "./messages";
 
 export const CARD_ARTIFACT_MIME_TYPE = "application/vnd.unharness.card+json" as const;
 export const CARD_MAX_SECTION_DEPTH = 3 as const;
+export const CARD_MAX_SNOOZE_SECONDS = 30 * 86_400;
 
 export const CardToneSchema = z.enum(["neutral", "accent", "ok", "warn", "error"]);
 export type CardTone = z.infer<typeof CardToneSchema>;
@@ -156,10 +158,29 @@ export const CardOpenUrlActionSchema = z.strictObject({
 });
 export type CardOpenUrlAction = z.infer<typeof CardOpenUrlActionSchema>;
 
+export const CardResolveActionSchema = z
+  .strictObject({
+    action: z.literal("resolve"),
+    label: NonEmptyStringSchema,
+    state: MessageResolutionStateSchema,
+    snooze_seconds: z.optional(z.int().check(z.minimum(60), z.maximum(CARD_MAX_SNOOZE_SECONDS))),
+    placement: z.optional(CardActionPlacementSchema),
+  })
+  .check(
+    z.refine(
+      (item) =>
+        (item.state === "snoozed" && item.snooze_seconds !== undefined) ||
+        (item.state !== "snoozed" && item.snooze_seconds === undefined),
+      "snooze_seconds is required when state is 'snoozed' and forbidden otherwise",
+    ),
+  );
+export type CardResolveAction = z.infer<typeof CardResolveActionSchema>;
+
 export const CardActionSchema = z.discriminatedUnion("action", [
   CardSendMessageActionSchema,
   CardOpenArtifactActionSchema,
   CardOpenUrlActionSchema,
+  CardResolveActionSchema,
 ]);
 export type CardAction = z.infer<typeof CardActionSchema>;
 

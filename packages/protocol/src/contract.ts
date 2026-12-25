@@ -912,7 +912,7 @@ export function generateOpenApiDocument(): JsonObject {
       "/sessions/{id}/messages/{message_id}/resolution": {
         put: {
           operationId: "setMessageResolution",
-          summary: "Mark a settled assistant message done (or clear its resolution state)",
+          summary: "Mark a settled assistant message done, snoozed, or clear its resolution state",
           parameters: [
             sessionIdParam,
             {

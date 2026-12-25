@@ -85,7 +85,7 @@ Design lineage:
 | `POST /sessions/:id/messages`                                 | Yes                  | Send; steer or queue while a run is active; answer a question          |
 | `DELETE /sessions/:id/messages/:message_id`                   | `delete_message`     | Permanently remove a settled message from the session timeline         |
 | `PUT /sessions/:id/messages/:message_id/feedback`             | `message_feedback`   | Rate (or clear the rating of) a proactive assistant message with +1/-1 |
-| `PUT /sessions/:id/messages/:message_id/resolution`           | `message_resolution` | Mark an assistant message done (or clear its resolution state)         |
+| `PUT /sessions/:id/messages/:message_id/resolution`           | `message_resolution` | Mark an assistant message done/snoozed (or clear its resolution state) |
 | `DELETE /sessions/:id/questions/:question_id`                 | `dismiss_question`   | Dismiss an open question without answering or starting a turn          |
 | `POST /sessions/:id/read`                                     | Yes                  | Advance the read cursor (syncs badges, acknowledges escalations)       |
 | `POST /sessions`                                              | `create_session`     | Create a session (with optional backend-declared options)              |
@@ -411,7 +411,7 @@ Durable events (persisted in the session log; all carry `seq`, `ts`, and SSE `id
 | `message.created`    | `message_id`, `role` (`user\|assistant\|system`), `origin` (`user\|schedule\|proactive`), `channel?`, `idempotency_key?`, `disposition?` (`started\|steered\|queued\|handled`), `reply_to?`, `option_id?`, `parts[]` |
 | `message.updated`    | `message_id`, `status` (`started\|canceled`)                                                                                                                                                                         |
 | `message.feedback`   | `message_id`, `rating` (`up\|down\|null`), `note?`, `updated_by?`                                                                                                                                                    |
-| `message.resolution` | `message_id`, `state` (`done\|null`), `updated_by?`                                                                                                                                                                  |
+| `message.resolution` | `message_id`, `state` (`done\|snoozed\|null`), `snooze_until?`, `updated_by?`                                                                                                                                        |
 | `message.deleted`    | `message_id`                                                                                                                                                                                                         |
 | `run.started`        | `run_id`, `trigger` (`user\|schedule\|event`), `model?`                                                                                                                                                              |
 | `tool.started`       | `tool_call_id`, `name`, `label`, `args_preview`, `run_id?`, `approval_id?`, `subagent_id?`                                                                                                                           |
@@ -588,19 +588,22 @@ rating. `rating: null` clears it. Responds `200` with
 
 ### `PUT /sessions/:id/messages/:message_id/resolution`
 
-`{"state": "done" | null}`. Marks a settled assistant message done (typically a proactive card
-alert) or clears its resolution state (`state: null` to re-open/undo). Responds `200` with
-`{"message_id": "...", "state": "done" | null, "updated_at": "..."}`.
+`{"state": "done" | "snoozed" | null, "snooze_until"?: "<ISO-8601>"}`. Marks a settled assistant
+message done, snoozed until a future ISO-8601 timestamp (`snooze_until` is required when
+`state: "snoozed"` and forbidden otherwise), or clears its resolution state (`state: null` to
+re-open/undo). Responds `200` with
+`{"message_id": "...", "state": "done" | "snoozed" | null, "snooze_until"?: "...", "updated_at": "..."}`.
 
 - Capability-gated by `message_resolution` in `GET /info` (`501 capability_unsupported` otherwise);
   requires an authenticated credential holding both `read` and `send` scopes.
-- Returns `404 not_found` for unknown sessions, unknown messages, or deleted messages, and
-  `409 invalid_request` when the target is not an assistant message.
+- Returns `400 invalid_request` for invalid payloads or non-future `snooze_until`, `404 not_found`
+  for unknown sessions, unknown messages, or deleted messages, and `409 invalid_request` when the
+  target is not an assistant message.
 - Appends a durable `message.resolution` event
-  (`{"message_id": "...", "state": "done" | null, "updated_by?": "<device_id>"}`) so completion
-  state syncs live across devices and replays in `session.snapshot`, history, and SSE resume. The
-  latest event per `message_id` wins. Backends omit `message.resolution` events for deleted
-  messages.
+  (`{"message_id": "...", "state": "done" | "snoozed" | null, "snooze_until"?: "...", "updated_by?": "<device_id>"}`)
+  so completion and snooze state sync live across devices and replay in `session.snapshot`, history,
+  and SSE resume. The latest event per `message_id` wins. Backends omit `message.resolution` events
+  for deleted messages.
 
 ### `DELETE /sessions/:id/questions/:question_id`
 
@@ -935,11 +938,14 @@ a payload fails schema validation. Supported block types are:
   (bounded to max nesting depth 3).
 - `actions`: `items[]` restricted strictly to `send_message` (`label`, `text`, optional `confirm?`;
   clients MUST prefill the composer for user review and never silently auto-send), `open_artifact`
-  (`label`, `artifact_id`; clients MUST open only artifacts referenced in the session), and
-  `open_url` (`label`, `url` restricted to `http:` / `https:` without embedded credentials,
-  displaying the destination host). Each action accepts an optional `placement?: "primary" |
-"overflow"` (default `"primary"`) so backends can move secondary meta-actions into the card's
-  header overflow menu. Card actions MUST NEVER resolve approvals or execute scripts.
+  (`label`, `artifact_id`; clients MUST open only artifacts referenced in the session), `open_url`
+  (`label`, `url` restricted to `http:` / `https:` without embedded credentials, displaying the
+  destination host), and `resolve` (`label`, `state`: `"done" | "snoozed"`, `snooze_seconds`
+  required for `"snoozed"` between `60` and `2592000` seconds; invokes
+  `PUT /sessions/:id/messages/:message_id/resolution` directly on the owning assistant message with
+  zero LLM turns). Each action accepts an optional `placement?: "primary" | "overflow"` (default
+  `"primary"`) so backends can move secondary meta-actions into the card's header overflow menu.
+  Card actions MUST NEVER resolve approvals or execute scripts.
 
 A `handoff` artifact carries a portable thread-handoff JSON payload (`mime_type:
 "application/vnd.unharness.handoff+json"`, validated by `HandoffArtifactSchema` with `version: 1`,

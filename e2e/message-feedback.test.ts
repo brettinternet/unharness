@@ -157,4 +157,141 @@ describe("E2E: proactive message feedback (UNH-71)", () => {
       },
     );
   }, 30000);
+
+  test("resolves proactive follow-up card via 1-tap Snooze 1d, Mark open undo, and Done across reload", async () => {
+    const followupCard = JSON.stringify({
+      version: 1,
+      title: "Reply to Alex about Saturday dinner",
+      subtitle: "imessage/Alex · 2d",
+      badge: "Follow-up",
+      tone: "accent",
+      blocks: [
+        {
+          type: "fields",
+          items: [
+            { label: "Source", value: "personal" },
+            { label: "ID", value: "fup_e2e_1", mono: true },
+          ],
+        },
+        {
+          type: "actions",
+          items: [
+            { action: "resolve", label: "Done", state: "done" },
+            { action: "resolve", label: "Snooze 1d", state: "snoozed", snooze_seconds: 86_400 },
+            {
+              action: "resolve",
+              label: "Snooze 3d",
+              state: "snoozed",
+              snooze_seconds: 259_200,
+              placement: "overflow",
+            },
+          ],
+        },
+      ],
+    });
+
+    await withScenario(
+      browser,
+      {
+        scenario: "proactive-briefing",
+        viewport: { width: 1100, height: 800 },
+        beforeNavigate: async (server) => {
+          const main = server.hub.getSession("main");
+          if (!main) throw new Error("Missing main session");
+          await server.simulator.createArtifact(main, {
+            artifact_id: "art_fup_e2e_1",
+            kind: "card",
+            title: "Reply to Alex about Saturday dinner",
+            mime_type: "application/vnd.unharness.card+json",
+            body: followupCard,
+            inline_preview: followupCard,
+          });
+          server.simulator.appendDurable(main, "message.created", {
+            message_id: "msg_fup_e2e_1",
+            role: "assistant",
+            origin: "proactive",
+            parts: [{ type: "artifact", artifact_id: "art_fup_e2e_1" }],
+          });
+        },
+      },
+      async ({ page, server }) => {
+        const row = page.locator('[data-message-id="msg_fup_e2e_1"]');
+        await row.waitFor({ state: "visible", timeout: 15000 });
+        await row
+          .locator('[data-artifact-card="true"]')
+          .waitFor({ state: "visible", timeout: 10000 });
+
+        // Primary row renders Done (once, not duplicated) and Snooze 1d; overflow stays in header menu.
+        expect(await row.locator('[data-card-action="mark_done"]').count()).toBe(1);
+        expect(await row.locator('[data-card-action="snooze"]').count()).toBe(1);
+
+        const waitForResolutionPut = () =>
+          page.waitForResponse(
+            (res) =>
+              res.url().endsWith("/messages/msg_fup_e2e_1/resolution") &&
+              res.request().method() === "PUT" &&
+              res.status() === 200,
+          );
+
+        // 1-tap Snooze 1d collapses the card with a snooze timestamp and records durable event.
+        await Promise.all([
+          waitForResolutionPut(),
+          row.locator('[data-card-action="snooze"]').click(),
+        ]);
+        await row
+          .locator('[data-card-resolved="snoozed"][data-card-collapsed="true"]')
+          .waitFor({ state: "visible", timeout: 5000 });
+        await row.locator('[data-card-snooze-label="true"]').waitFor({ state: "visible" });
+
+        const main = server.hub.getSession("main");
+        if (!main) throw new Error("Missing main session");
+        const resolutionEvents = () =>
+          main
+            .getHistory({ limit: 200 })
+            .events.filter((ev) => ev.event === "message.resolution")
+            .map(
+              (ev) =>
+                ev.data as { message_id: string; state: string | null; snooze_until?: string },
+            );
+        expect(resolutionEvents().at(-1)).toMatchObject({
+          message_id: "msg_fup_e2e_1",
+          state: "snoozed",
+        });
+        expect(typeof resolutionEvents().at(-1)?.snooze_until).toBe("string");
+
+        // Survives reload.
+        await page.reload();
+        await row
+          .locator('[data-card-resolved="snoozed"][data-card-collapsed="true"]')
+          .waitFor({ state: "visible", timeout: 15000 });
+
+        // Overflow -> Mark open restores the card, then 1-tap Done collapses to done.
+        await row.locator('[data-card-overflow-trigger="true"]').click();
+        await Promise.all([
+          waitForResolutionPut(),
+          row.locator('[data-card-action="mark_open"]').click(),
+        ]);
+        await row.locator('[data-card-action="mark_done"]').waitFor({
+          state: "visible",
+          timeout: 5000,
+        });
+        expect(resolutionEvents().at(-1)).toMatchObject({
+          message_id: "msg_fup_e2e_1",
+          state: null,
+        });
+
+        await Promise.all([
+          waitForResolutionPut(),
+          row.locator('[data-card-action="mark_done"]').click(),
+        ]);
+        await row
+          .locator('[data-card-resolved="done"][data-card-collapsed="true"]')
+          .waitFor({ state: "visible", timeout: 5000 });
+        expect(resolutionEvents().at(-1)).toMatchObject({
+          message_id: "msg_fup_e2e_1",
+          state: "done",
+        });
+      },
+    );
+  }, 45000);
 });

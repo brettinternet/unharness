@@ -128,17 +128,28 @@ export const MessageFeedbackResponseSchema = z.looseObject({
 });
 export type MessageFeedbackResponse = z.infer<typeof MessageFeedbackResponseSchema>;
 
-export const MessageResolutionStateSchema = z.enum(["done"]);
+export const MessageResolutionStateSchema = z.enum(["done", "snoozed"]);
 export type MessageResolutionState = z.infer<typeof MessageResolutionStateSchema>;
 
-export const MessageResolutionRequestSchema = z.looseObject({
-  state: z.nullable(MessageResolutionStateSchema),
-});
+export const MessageResolutionRequestSchema = z
+  .looseObject({
+    state: z.nullable(MessageResolutionStateSchema),
+    snooze_until: z.optional(TimestampSchema),
+  })
+  .check(
+    z.refine(
+      (req) =>
+        (req.state === "snoozed" && req.snooze_until !== undefined) ||
+        (req.state !== "snoozed" && req.snooze_until === undefined),
+      "snooze_until is required when state is 'snoozed' and forbidden otherwise",
+    ),
+  );
 export type MessageResolutionRequest = z.infer<typeof MessageResolutionRequestSchema>;
 
 export const MessageResolutionResponseSchema = z.looseObject({
   message_id: NonEmptyStringSchema,
   state: z.nullable(MessageResolutionStateSchema),
+  snooze_until: z.optional(TimestampSchema),
   updated_at: TimestampSchema,
 });
 export type MessageResolutionResponse = z.infer<typeof MessageResolutionResponseSchema>;

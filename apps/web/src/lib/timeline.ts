@@ -9,6 +9,7 @@ import {
   type KnownDurableEventEnvelope,
   type MessagePart,
   type MessageQueueStatus,
+  type MessageResolutionState,
   type QuestionRequest,
   type QuestionResolutionStatus,
   type RunFinishedStatus,
@@ -88,7 +89,7 @@ export interface MessageRow {
   artifactRefs: ArtifactRef[];
   live?: boolean;
   feedback?: { rating: "up" | "down"; note?: string; updatedAt?: string };
-  resolution?: { state: "done"; updatedAt?: string };
+  resolution?: { state: MessageResolutionState; snoozeUntil?: string; updatedAt?: string };
   runTelemetry?: RunTelemetry;
 }
 
@@ -785,6 +786,9 @@ function applyTimelineEvent(
                 ...rest,
                 resolution: {
                   state: env.data.state,
+                  ...(env.data.snooze_until !== undefined
+                    ? { snoozeUntil: env.data.snooze_until }
+                    : {}),
                   updatedAt: env.data.ts,
                 },
               };

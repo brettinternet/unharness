@@ -2497,7 +2497,7 @@
     "/sessions/{id}/messages/{message_id}/resolution": {
       "put": {
         "operationId": "setMessageResolution",
-        "summary": "Mark a settled assistant message done (or clear its resolution state)",
+        "summary": "Mark a settled assistant message done, snoozed, or clear its resolution state",
         "parameters": [
           {
             "name": "id",
@@ -9207,13 +9207,19 @@
                                 {
                                   "type": "string",
                                   "enum": [
-                                    "done"
+                                    "done",
+                                    "snoozed"
                                   ]
                                 },
                                 {
                                   "type": "null"
                                 }
                               ]
+                            },
+                            "snooze_until": {
+                              "type": "string",
+                              "format": "date-time",
+                              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
                             },
                             "updated_by": {
                               "type": "string",
@@ -10692,13 +10698,19 @@
               {
                 "type": "string",
                 "enum": [
-                  "done"
+                  "done",
+                  "snoozed"
                 ]
               },
               {
                 "type": "null"
               }
             ]
+          },
+          "snooze_until": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
           }
         },
         "required": [
@@ -10718,13 +10730,19 @@
               {
                 "type": "string",
                 "enum": [
-                  "done"
+                  "done",
+                  "snoozed"
                 ]
               },
               {
                 "type": "null"
               }
             ]
+          },
+          "snooze_until": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
           },
           "updated_at": {
             "type": "string",
@@ -11705,6 +11723,44 @@
                               "url"
                             ],
                             "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "action": {
+                                "type": "string",
+                                "const": "resolve"
+                              },
+                              "label": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "state": {
+                                "type": "string",
+                                "enum": [
+                                  "done",
+                                  "snoozed"
+                                ]
+                              },
+                              "snooze_seconds": {
+                                "type": "integer",
+                                "minimum": 60,
+                                "maximum": 2592000
+                              },
+                              "placement": {
+                                "type": "string",
+                                "enum": [
+                                  "primary",
+                                  "overflow"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "action",
+                              "label",
+                              "state"
+                            ],
+                            "additionalProperties": false
                           }
                         ]
                       }
@@ -12113,6 +12169,44 @@
                                         "action",
                                         "label",
                                         "url"
+                                      ],
+                                      "additionalProperties": false
+                                    },
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "action": {
+                                          "type": "string",
+                                          "const": "resolve"
+                                        },
+                                        "label": {
+                                          "type": "string",
+                                          "minLength": 1
+                                        },
+                                        "state": {
+                                          "type": "string",
+                                          "enum": [
+                                            "done",
+                                            "snoozed"
+                                          ]
+                                        },
+                                        "snooze_seconds": {
+                                          "type": "integer",
+                                          "minimum": 60,
+                                          "maximum": 2592000
+                                        },
+                                        "placement": {
+                                          "type": "string",
+                                          "enum": [
+                                            "primary",
+                                            "overflow"
+                                          ]
+                                        }
+                                      },
+                                      "required": [
+                                        "action",
+                                        "label",
+                                        "state"
                                       ],
                                       "additionalProperties": false
                                     }
@@ -12525,6 +12619,44 @@
                                                   "url"
                                                 ],
                                                 "additionalProperties": false
+                                              },
+                                              {
+                                                "type": "object",
+                                                "properties": {
+                                                  "action": {
+                                                    "type": "string",
+                                                    "const": "resolve"
+                                                  },
+                                                  "label": {
+                                                    "type": "string",
+                                                    "minLength": 1
+                                                  },
+                                                  "state": {
+                                                    "type": "string",
+                                                    "enum": [
+                                                      "done",
+                                                      "snoozed"
+                                                    ]
+                                                  },
+                                                  "snooze_seconds": {
+                                                    "type": "integer",
+                                                    "minimum": 60,
+                                                    "maximum": 2592000
+                                                  },
+                                                  "placement": {
+                                                    "type": "string",
+                                                    "enum": [
+                                                      "primary",
+                                                      "overflow"
+                                                    ]
+                                                  }
+                                                },
+                                                "required": [
+                                                  "action",
+                                                  "label",
+                                                  "state"
+                                                ],
+                                                "additionalProperties": false
                                               }
                                             ]
                                           }
@@ -12933,6 +13065,44 @@
                                                             "action",
                                                             "label",
                                                             "url"
+                                                          ],
+                                                          "additionalProperties": false
+                                                        },
+                                                        {
+                                                          "type": "object",
+                                                          "properties": {
+                                                            "action": {
+                                                              "type": "string",
+                                                              "const": "resolve"
+                                                            },
+                                                            "label": {
+                                                              "type": "string",
+                                                              "minLength": 1
+                                                            },
+                                                            "state": {
+                                                              "type": "string",
+                                                              "enum": [
+                                                                "done",
+                                                                "snoozed"
+                                                              ]
+                                                            },
+                                                            "snooze_seconds": {
+                                                              "type": "integer",
+                                                              "minimum": 60,
+                                                              "maximum": 2592000
+                                                            },
+                                                            "placement": {
+                                                              "type": "string",
+                                                              "enum": [
+                                                                "primary",
+                                                                "overflow"
+                                                              ]
+                                                            }
+                                                          },
+                                                          "required": [
+                                                            "action",
+                                                            "label",
+                                                            "state"
                                                           ],
                                                           "additionalProperties": false
                                                         }
@@ -14259,13 +14429,19 @@
                           {
                             "type": "string",
                             "enum": [
-                              "done"
+                              "done",
+                              "snoozed"
                             ]
                           },
                           {
                             "type": "null"
                           }
                         ]
+                      },
+                      "snooze_until": {
+                        "type": "string",
+                        "format": "date-time",
+                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
                       },
                       "updated_by": {
                         "type": "string",
@@ -16086,13 +16262,19 @@
               {
                 "type": "string",
                 "enum": [
-                  "done"
+                  "done",
+                  "snoozed"
                 ]
               },
               {
                 "type": "null"
               }
             ]
+          },
+          "snooze_until": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
           },
           "updated_by": {
             "type": "string",
@@ -17425,13 +17607,19 @@
                                 {
                                   "type": "string",
                                   "enum": [
-                                    "done"
+                                    "done",
+                                    "snoozed"
                                   ]
                                 },
                                 {
                                   "type": "null"
                                 }
                               ]
+                            },
+                            "snooze_until": {
+                              "type": "string",
+                              "format": "date-time",
+                              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
                             },
                             "updated_by": {
                               "type": "string",

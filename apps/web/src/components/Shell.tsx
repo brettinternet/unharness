@@ -4,6 +4,7 @@ import {
   generateUuidV7,
   type LiveComposerPresence,
   type MessageFeedbackRequest,
+  type MessageResolutionRequest,
   type QuestionRequest,
   type SearchMatch,
   type SessionOption,
@@ -1018,7 +1019,7 @@ export function Shell({
   );
 
   const handleResolveMessage = useCallback(
-    async (messageId: string, body: { state: "done" | null }) => {
+    async (messageId: string, body: MessageResolutionRequest) => {
       try {
         const { setMessageResolution } = await import("../lib/session-actions");
         await setMessageResolution(backend.origin, sessionId, messageId, body);
