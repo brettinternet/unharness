@@ -86,6 +86,7 @@ const ArtifactIndexSheet = lazy(() =>
 const RunInspectorSheet = lazy(() =>
   import("./RunInspectorSheet").then((m) => ({ default: m.RunInspectorSheet })),
 );
+const UsageSheet = lazy(() => import("./UsageSheet").then((m) => ({ default: m.UsageSheet })));
 const Dock = lazy(() => import("./Dock").then((m) => ({ default: m.Dock })));
 const SettingsView = lazy(() =>
   import("./SettingsView").then((m) => ({ default: m.SettingsView })),
@@ -251,6 +252,30 @@ export function Shell({
   const handleCloseRunInspector = useCallback(() => {
     setInspectedRun(null);
   }, []);
+  const usageBackends = useMemo(
+    () =>
+      allBackendsList.filter(
+        (candidate) =>
+          candidate.capabilities.usage_summary === true && candidate.scopes.includes("read"),
+      ),
+    [allBackendsList],
+  );
+  const [usageView, setUsageView] = useState<{ backendId?: string } | null>(null);
+  const lastUsageViewRef = useRef<{ backendId?: string }>({});
+  if (usageView !== null) {
+    lastUsageViewRef.current = usageView;
+  }
+  const usageOpen = usageView !== null && usageBackends.length > 0;
+  const usagePresence = useAnimatedPresence(usageOpen);
+  const handleOpenUsage = useCallback(() => setUsageView({}), []);
+  const handleCloseUsage = useCallback(() => setUsageView(null), []);
+  const canOpenActiveBackendUsage = usageBackends.some(
+    (candidate) => candidate.backendId === backend.backendId,
+  );
+  const handleOpenUsageFromRun = useCallback(() => {
+    setInspectedRun(null);
+    setUsageView({ backendId: backend.backendId });
+  }, [backend.backendId]);
   const handleActiveBackendUnauthorized = useMemo(
     () => (onUnauthorized ? () => onUnauthorized(backend.backendId) : undefined),
     [backend.backendId, onUnauthorized],
@@ -788,6 +813,7 @@ export function Shell({
   const effectiveThreadJumpTarget = search.activeTarget ?? artifacts.jumpTarget;
   const anyOverlayOpen =
     settingsOpen ||
+    usageOpen ||
     drawerOpen ||
     paletteOpen ||
     newSessionOpen ||
@@ -2035,7 +2061,25 @@ export function Shell({
             run={lastInspectedRunRef.current}
             runTracesSupported={activeSessionCaps.runTraces}
             onUnauthorized={handleActiveBackendUnauthorized}
+            onOpenUsage={canOpenActiveBackendUsage ? handleOpenUsageFromRun : undefined}
             onClose={handleCloseRunInspector}
+          />
+        </Suspense>
+      ) : null}
+
+      {usagePresence.mounted && usageBackends.length > 0 ? (
+        <Suspense fallback={null}>
+          <UsageSheet
+            open={usageOpen}
+            visualState={usageOpen && usagePresence.visible ? "open" : "closed"}
+            backends={usageBackends}
+            initialBackendId={lastUsageViewRef.current.backendId}
+            onSelectSession={(targetSessionId, targetBackendId) => {
+              setUsageView(null);
+              handleSelectSession(targetSessionId, targetBackendId);
+            }}
+            onUnauthorized={onUnauthorized}
+            onClose={handleCloseUsage}
           />
         </Suspense>
       ) : null}
@@ -2051,6 +2095,8 @@ export function Shell({
             onAddSecondaryBackend={onAddSecondaryBackend}
             onRemoveSecondaryBackend={onRemoveSecondaryBackend}
             onRetrySecondaryBackend={(id) => onRetryConnection(id)}
+            onOpenUsage={usageBackends.length > 0 ? handleOpenUsage : undefined}
+            covered={usageOpen}
             onUnpair={onUnpair}
             onClose={handleCloseSettings}
           />

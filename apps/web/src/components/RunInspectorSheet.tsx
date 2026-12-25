@@ -1,10 +1,8 @@
 import type { RunTraceResponse, RunTraceSpanStatus, RunUsage } from "@unharness/protocol";
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useFocusTrap } from "../lib/a11y";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { UspApiError } from "../lib/api-error";
 import { decodeArtifactText, fetchArtifactBody } from "../lib/artifacts";
 import { formatByteSize } from "../lib/format";
-import { useEnterTransition } from "../lib/motion";
 import {
   buildSpanWaterfall,
   computeCacheHitRatio,
@@ -16,7 +14,7 @@ import {
 } from "../lib/run-inspector";
 import type { ArtifactRef, RunTelemetry } from "../lib/timeline";
 import { DiffView } from "./DiffView";
-import { CloseIcon } from "./Icons";
+import { CacheHitCard, InspectorSheet, SegmentedTabs } from "./InspectorSheet";
 
 export type RunInspectorTab = "trace" | "usage" | "diffs";
 
@@ -29,6 +27,8 @@ export interface RunInspectorSheetProps {
   run: RunTelemetry;
   runTracesSupported: boolean;
   onUnauthorized?: () => void;
+  /** Present only when the backend advertises `usage_summary`. */
+  onOpenUsage?: () => void;
   onClose: () => void;
 }
 
@@ -318,10 +318,6 @@ const UsageTabPanel = memo(function UsageTabPanel({ usage }: { usage?: RunUsage 
     );
   }
 
-  const cacheRatio = computeCacheHitRatio(usage);
-  const cachePct = cacheRatio !== null ? Math.round(cacheRatio * 100) : null;
-  const cacheDenom = (usage.input_tokens ?? 0) + (usage.cache_read_tokens ?? 0);
-
   const metrics: Array<{ label: string; value: string; testId: string }> = [];
   if (usage.cost_usd !== undefined) {
     metrics.push({
@@ -387,42 +383,7 @@ const UsageTabPanel = memo(function UsageTabPanel({ usage }: { usage?: RunUsage 
 
   return (
     <div className="flex flex-col gap-4 p-4">
-      {cachePct !== null ? (
-        <div
-          data-testid="usage-cache-ratio"
-          className="flex flex-col gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-canvas)] p-3.5"
-        >
-          <div className="flex items-baseline justify-between gap-2">
-            <span className="text-xs font-medium text-[var(--text-secondary)]">
-              Prompt cache hit
-            </span>
-            <div className="flex items-baseline gap-2 tabular-nums">
-              <span className="text-xs text-[var(--text-muted)]">
-                {formatTokenCount(usage.cache_read_tokens ?? 0)} / {formatTokenCount(cacheDenom)}
-              </span>
-              <span
-                data-testid="usage-cache-ratio-value"
-                className="text-sm font-semibold text-[var(--text-primary)]"
-              >
-                {cachePct}%
-              </span>
-            </div>
-          </div>
-          <div
-            role="progressbar"
-            aria-label="Prompt cache hit ratio"
-            aria-valuenow={cachePct}
-            aria-valuemin={0}
-            aria-valuemax={100}
-            className="h-2 w-full overflow-hidden rounded-full bg-[var(--surface-subtle)]"
-          >
-            <div
-              className="h-full rounded-full bg-[var(--accent)]"
-              style={{ width: `${cachePct}%` }}
-            />
-          </div>
-        </div>
-      ) : null}
+      <CacheHitCard usage={usage} />
 
       {metrics.length > 0 ? (
         <dl className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
@@ -614,34 +575,14 @@ export const RunInspectorSheet = memo(function RunInspectorSheet({
   run,
   runTracesSupported,
   onUnauthorized,
+  onOpenUsage,
   onClose,
 }: RunInspectorSheetProps) {
   const [tab, setTab] = useState<RunInspectorTab>(() => getDefaultTab(run, runTracesSupported));
-  const containerRef = useRef<HTMLDivElement | null>(null);
-  const targetVisualState = visualState ?? (open ? "open" : "closed");
-  const effectiveVisualState = useEnterTransition(targetVisualState);
 
   useEffect(() => {
     setTab(getDefaultTab(run, runTracesSupported));
   }, [run.runId, runTracesSupported]);
-
-  useFocusTrap(containerRef, { active: open, focusKey: open ? run.runId : "closed" });
-
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, onClose]);
-
-  const handleClose = useCallback(() => {
-    onClose();
-  }, [onClose]);
 
   const tabs: Array<{ id: RunInspectorTab; label: string; count?: number }> = [
     { id: "trace", label: "Trace" },
@@ -654,101 +595,59 @@ export const RunInspectorSheet = memo(function RunInspectorSheet({
   ];
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label="Run inspector"
-      data-testid="run-inspector-sheet"
-      data-run-id={run.runId}
-      data-state={effectiveVisualState}
-      className={`fixed inset-0 z-50 flex items-end justify-center overflow-clip sm:items-start sm:px-4 sm:pt-[10vh] ${
-        open ? "" : "pointer-events-none"
-      }`}
+    <InspectorSheet
+      open={open}
+      visualState={visualState}
+      label="Run inspector"
+      testIdPrefix="run-inspector"
+      focusKey={run.runId}
+      rootAttributes={{ "data-run-id": run.runId }}
+      bodyRole="tabpanel"
+      bodyTestId={`run-inspector-panel-${tab}`}
+      onClose={onClose}
+      header={
+        <SegmentedTabs
+          items={tabs}
+          value={tab}
+          label="Run inspector tabs"
+          testIdPrefix="run-inspector-tab"
+          onChange={setTab}
+        />
+      }
     >
-      <button
-        type="button"
-        data-no-touch-press="true"
-        data-testid="run-inspector-backdrop"
-        data-state={effectiveVisualState}
-        aria-label="Close run inspector"
-        onClick={handleClose}
-        className="sheet-backdrop fixed inset-0 touch-none overscroll-none bg-black/45"
-      />
-      <div
-        ref={containerRef}
-        tabIndex={-1}
-        data-state={effectiveVisualState}
-        className="responsive-sheet-panel relative z-10 flex max-h-[85dvh] w-full max-w-full flex-col overflow-hidden rounded-t-2xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] shadow-2xl pb-[env(safe-area-inset-bottom)] sm:h-[min(74dvh,38rem)] sm:max-h-[80dvh] sm:max-w-2xl sm:rounded-2xl sm:pb-0"
-      >
-        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-4 py-2.5">
-          <div
-            role="tablist"
-            aria-label="Run inspector tabs"
-            className="inline-flex items-center rounded-xl bg-[var(--surface-canvas)] p-0.5 ring-1 ring-[var(--border-subtle)]"
-          >
-            {tabs.map((item) => {
-              const selected = tab === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  role="tab"
-                  data-testid={`run-inspector-tab-${item.id}`}
-                  aria-selected={selected}
-                  onClick={() => setTab(item.id)}
-                  className={`state-transition rounded-lg px-2.5 py-1 text-sm font-medium ${
-                    selected
-                      ? "bg-[var(--surface-elevated)] text-[var(--text-primary)] shadow-xs"
-                      : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                  }`}
-                >
-                  {item.label}
-                  {item.count !== undefined ? (
-                    <span className="ml-1 font-normal text-[var(--text-muted)]">
-                      ({item.count})
-                    </span>
-                  ) : null}
-                </button>
-              );
-            })}
-          </div>
-          <button
-            type="button"
-            aria-label="Close run inspector"
-            data-testid="run-inspector-close"
-            onClick={handleClose}
-            className="touch-target state-transition -mr-2 flex items-center justify-center rounded-xl text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
-          >
-            <CloseIcon />
-          </button>
-        </div>
-
-        <div
-          role="tabpanel"
-          data-testid={`run-inspector-panel-${tab}`}
-          className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
-        >
-          {tab === "trace" ? (
-            <TraceTabPanel
-              origin={origin}
-              sessionId={sessionId}
-              runId={run.runId}
-              usage={run.usage}
-              runTracesSupported={runTracesSupported}
-              onUnauthorized={onUnauthorized}
-            />
-          ) : tab === "usage" ? (
-            <UsageTabPanel usage={run.usage} />
-          ) : (
-            <DiffsTabPanel
-              backendId={backendId}
-              origin={origin}
-              diffArtifacts={run.diffArtifacts}
-              onUnauthorized={onUnauthorized}
-            />
-          )}
-        </div>
-      </div>
-    </div>
+      {tab === "trace" ? (
+        <TraceTabPanel
+          origin={origin}
+          sessionId={sessionId}
+          runId={run.runId}
+          usage={run.usage}
+          runTracesSupported={runTracesSupported}
+          onUnauthorized={onUnauthorized}
+        />
+      ) : tab === "usage" ? (
+        <>
+          <UsageTabPanel usage={run.usage} />
+          {onOpenUsage ? (
+            <div className="flex justify-center px-4 pb-4">
+              <button
+                type="button"
+                data-testid="run-inspector-open-usage"
+                onClick={onOpenUsage}
+                className="touch-target state-transition rounded-xl px-3 text-sm font-medium text-[var(--accent)] hover:bg-[var(--surface-subtle)]"
+              >
+                All usage
+              </button>
+            </div>
+          ) : null}
+        </>
+      ) : (
+        <DiffsTabPanel
+          backendId={backendId}
+          origin={origin}
+          diffArtifacts={run.diffArtifacts}
+          onUnauthorized={onUnauthorized}
+        />
+      )}
+    </InspectorSheet>
   );
 });
