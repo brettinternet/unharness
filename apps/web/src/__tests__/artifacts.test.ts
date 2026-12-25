@@ -23,9 +23,12 @@ import { InlineArtifactPreview } from "../components/InlineArtifactPreview";
 import {
   buildSessionArtifactIndex,
   buildSessionLinkIndex,
+  canonicalizeLinkHref,
   filterSessionArtifacts,
   filterSessionLinks,
   groupEntriesByRecency,
+  isEphemeralLinkHost,
+  splitEntriesByEphemeral,
   splitLinksByRecency,
 } from "../lib/artifact-index";
 import {
@@ -1142,6 +1145,183 @@ describe("ArtifactViewer rich renderers (JSON tree, CSV/TSV table, enhanced diff
       groupNowMs,
     );
     expect(grouped.map((g) => g.label)).toEqual(["Today", "Last 7 days", "Older"]);
+  });
+
+  test("coalesces repeated artifacts and card links, canonicalizes URLs, and demotes ephemeral entries", () => {
+    expect(canonicalizeLinkHref("https://www.Example.com/docs/?utm_source=x&b=2&a=1#section")).toBe(
+      "https://example.com/docs?a=1&b=2",
+    );
+    expect(isEphemeralLinkHost("localhost:3000")).toBe(true);
+    expect(isEphemeralLinkHost("127.0.0.1:4174")).toBe(true);
+    expect(isEphemeralLinkHost("[::1]:8080")).toBe(true);
+    expect(isEphemeralLinkHost("dev.local")).toBe(true);
+    expect(isEphemeralLinkHost("example.com")).toBe(false);
+
+    const makeCardJson = (title: string, url: string) =>
+      JSON.stringify({
+        version: 1,
+        title,
+        blocks: [{ type: "actions", items: [{ action: "open_url", label: "Open", url }] }],
+      });
+
+    const card1Json = makeCardJson("Ready for review", "https://review.example.test/runs/1");
+    const card2Json = makeCardJson("Ready for review", "https://review.example.test/runs/2");
+    const doneCardJson = makeCardJson("Old alert", "https://alerts.example.test/a/1");
+
+    const rows: TimelineRow[] = [
+      {
+        kind: "message",
+        key: "msg:c1:1",
+        messageId: "c1",
+        role: "assistant",
+        origin: "proactive",
+        text: "",
+        live: false,
+        resolution: { state: "done" },
+        artifactRefs: [
+          {
+            artifactId: "art_c1",
+            kind: "card",
+            title: "Ready for review",
+            mimeType: CARD_ARTIFACT_MIME_TYPE,
+            byteSize: 1800,
+            inlinePreview: card1Json,
+          },
+        ],
+        startSeq: 1,
+        endSeq: 1,
+        timestamp: "2026-12-24T10:00:00.000Z",
+      },
+      {
+        kind: "message",
+        key: "msg:c2:2",
+        messageId: "c2",
+        role: "assistant",
+        origin: "proactive",
+        text: "",
+        live: false,
+        artifactRefs: [
+          {
+            artifactId: "art_c2",
+            kind: "card",
+            title: "Ready for review",
+            mimeType: CARD_ARTIFACT_MIME_TYPE,
+            byteSize: 2100,
+            inlinePreview: card2Json,
+          },
+        ],
+        startSeq: 2,
+        endSeq: 2,
+        timestamp: "2026-12-24T10:05:00.000Z",
+      },
+      {
+        kind: "message",
+        key: "msg:c3:3",
+        messageId: "c3",
+        role: "assistant",
+        origin: "proactive",
+        text: "",
+        live: false,
+        resolution: { state: "done" },
+        artifactRefs: [
+          {
+            artifactId: "art_done",
+            kind: "card",
+            title: "Old alert",
+            mimeType: CARD_ARTIFACT_MIME_TYPE,
+            byteSize: 900,
+            inlinePreview: doneCardJson,
+          },
+        ],
+        startSeq: 3,
+        endSeq: 3,
+        timestamp: "2026-12-24T10:06:00.000Z",
+      },
+      {
+        kind: "message",
+        key: "msg:m4:4",
+        messageId: "m4",
+        role: "assistant",
+        origin: "user",
+        text: "See [Docs](https://www.example.com/guide/?utm_source=ref#top) and http://localhost:4174/preview",
+        live: false,
+        artifactRefs: [],
+        startSeq: 4,
+        endSeq: 4,
+        timestamp: "2026-12-24T10:07:00.000Z",
+      },
+      {
+        kind: "message",
+        key: "msg:m5:5",
+        messageId: "m5",
+        role: "assistant",
+        origin: "user",
+        text: "Latest [Guide](https://example.com/guide)",
+        live: false,
+        artifactRefs: [],
+        startSeq: 5,
+        endSeq: 5,
+        timestamp: "2026-12-24T10:08:00.000Z",
+      },
+    ];
+
+    const artifactIndex = buildSessionArtifactIndex(rows, {});
+    expect(artifactIndex.map((e) => e.artifact.artifactId)).toEqual(["art_done", "art_c2"]);
+    expect(artifactIndex[0]?.ephemeral).toBe(true);
+    expect(artifactIndex[1]?.ephemeral).toBeUndefined();
+    expect(artifactIndex[1]?.olderEntries?.map((e) => e.artifact.artifactId)).toEqual(["art_c1"]);
+    expect(splitEntriesByEphemeral(artifactIndex).ephemeralCount).toBe(1);
+
+    const linkIndex = buildSessionLinkIndex(rows);
+    expect(linkIndex.map((l) => l.href)).toEqual([
+      "https://example.com/guide",
+      "http://localhost:4174/preview",
+      "https://alerts.example.test/a/1",
+      "https://review.example.test/runs/2",
+    ]);
+    expect(linkIndex[0]?.ephemeral).toBeUndefined();
+    expect(linkIndex[1]?.ephemeral).toBe(true);
+    expect(linkIndex[2]?.ephemeral).toBe(true);
+    expect(linkIndex[3]?.ephemeral).toBeUndefined();
+    expect(linkIndex[3]?.olderEntries?.map((l) => l.href)).toEqual([
+      "https://review.example.test/runs/1",
+    ]);
+    // Search finds older coalesced links as well.
+    expect(filterSessionLinks(linkIndex, "runs/1").map((l) => l.href)).toEqual([
+      "https://review.example.test/runs/1",
+    ]);
+
+    const artifactsHtml = renderToStaticMarkup(
+      createElement(ArtifactIndexSheet, {
+        open: true,
+        entries: artifactIndex,
+        links: linkIndex,
+        onOpenArtifact: () => {},
+        onJumpToRow: () => {},
+        onClose: () => {},
+      }),
+    );
+    expect(artifactsHtml).toContain("×2");
+    expect(artifactsHtml).toContain('data-testid="artifact-index-coalesced-toggle"');
+    expect(artifactsHtml).toContain('data-testid="artifact-index-show-ephemeral-artifacts"');
+    expect(artifactsHtml).toContain("Show 1 ephemeral");
+    expect(artifactsHtml).not.toContain("Old alert");
+
+    const linksHtml = renderToStaticMarkup(
+      createElement(ArtifactIndexSheet, {
+        open: true,
+        entries: [],
+        links: linkIndex,
+        onOpenArtifact: () => {},
+        onJumpToRow: () => {},
+        onClose: () => {},
+      }),
+    );
+    expect(linksHtml).toContain("×2");
+    expect(linksHtml).toContain('data-testid="artifact-index-show-ephemeral-links"');
+    expect(linksHtml).toContain("Show 2 ephemeral");
+    expect(linksHtml).not.toContain("http://localhost:4174/preview");
+    expect(linksHtml).not.toContain("https://alerts.example.test/a/1");
   });
 
   test("binary and non-text MIME types render a safe metadata + Download card instead of UTF-8 text", () => {

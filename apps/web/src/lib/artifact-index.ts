@@ -17,6 +17,10 @@ export interface SessionArtifactEntry {
   seq: number;
   /** ISO-8601 timestamp from the referencing message row, when available. */
   timestamp?: string;
+  /** True when the artifact is transient/operational (e.g. a resolved card). */
+  ephemeral?: boolean;
+  /** Older coalesced entries sharing the same `(kind, title)`, newest-first. */
+  olderEntries?: readonly SessionArtifactEntry[];
 }
 
 export interface SessionLinkEntry {
@@ -28,6 +32,10 @@ export interface SessionLinkEntry {
   seq: number;
   /** ISO-8601 timestamp from the referencing message row, when available. */
   timestamp?: string;
+  /** True when the link is transient (loopback/local dev URL or only from resolved cards). */
+  ephemeral?: boolean;
+  /** Older coalesced links from repeated cards with the same `(label, displayHost)`, newest-first. */
+  olderEntries?: readonly SessionLinkEntry[];
 }
 
 export type RecencyBucket = "today" | "week" | "month" | "older";
@@ -211,9 +219,78 @@ function extractLinksFromMessage(rowKey: string, text: string): readonly Extract
   return extracted;
 }
 
+const TRACKING_QUERY_PARAM_RE =
+  /^(?:utm_[a-z0-9_]+|fbclid|gclid|mc_cid|mc_eid|ref_src|ref_url|igshid|si)$/i;
+
+/**
+ * Return true for loopback and local-network development hostnames that are
+ * useful in the moment but rarely useful for historical lookup.
+ */
+export function isEphemeralLinkHost(host: string): boolean {
+  const withoutPort = host.startsWith("[")
+    ? host.slice(1, host.indexOf("]") === -1 ? host.length : host.indexOf("]"))
+    : (host.split(":")[0] ?? host);
+  const lower = withoutPort.toLowerCase();
+  return (
+    lower === "localhost" ||
+    lower === "127.0.0.1" ||
+    lower === "::1" ||
+    lower === "0.0.0.0" ||
+    lower.endsWith(".localhost") ||
+    lower.endsWith(".local")
+  );
+}
+
+/**
+ * Canonicalize an `http:` / `https:` URL for deduplication:
+ * strips `#fragment`, trailing path slash (except `/`), leading `www.`,
+ * and common tracking query parameters, and sorts remaining query parameters.
+ */
+export function canonicalizeLinkHref(href: string): string {
+  let parsed: URL;
+  try {
+    parsed = new URL(href);
+  } catch {
+    return href;
+  }
+  const host = parsed.host.toLowerCase().replace(/^www\./, "");
+  const pathname =
+    parsed.pathname.length > 1 && parsed.pathname.endsWith("/")
+      ? parsed.pathname.slice(0, -1)
+      : parsed.pathname;
+  const keptParams: [string, string][] = [];
+  for (const [key, value] of parsed.searchParams.entries()) {
+    if (!TRACKING_QUERY_PARAM_RE.test(key)) {
+      keptParams.push([key, value]);
+    }
+  }
+  keptParams.sort((a, b) => a[0].localeCompare(b[0]) || a[1].localeCompare(b[1]));
+  const search = keptParams.length > 0 ? `?${new URLSearchParams(keptParams).toString()}` : "";
+  return `${parsed.protocol}//${host}${pathname}${search}`;
+}
+
+/**
+ * Split index entries into durable items and a count of ephemeral items.
+ */
+export function splitEntriesByEphemeral<T extends { ephemeral?: boolean }>(
+  entries: readonly T[],
+): { durable: T[]; ephemeralCount: number } {
+  const durable: T[] = [];
+  let ephemeralCount = 0;
+  for (const entry of entries) {
+    if (entry.ephemeral) {
+      ephemeralCount += 1;
+    } else {
+      durable.push(entry);
+    }
+  }
+  return { durable, ephemeralCount };
+}
+
 /**
  * Build a compact index of user-facing artifacts and drafts created in the active session,
- * ordered newest-first, with the timeline `rowKey` for direct jump-to-row navigation.
+ * ordered newest-first, coalescing repeated `(kind, title)` entries onto the newest occurrence
+ * and tagging resolved cards as `ephemeral`.
  *
  * Raw tool-output overflow artifacts referenced only by `activity` / `tool.completed` steps
  * are excluded from the default index and remain openable from their expanded activity step.
@@ -227,14 +304,19 @@ export function buildSessionArtifactIndex(
 
   for (const row of rows) {
     if (row.kind === "message") {
+      const isResolvedMessage = row.resolution?.state === "done";
       for (const ref of row.artifactRefs) {
         const canonical = artifacts[ref.artifactId] ?? ref;
-        byId.set(ref.artifactId, {
+        const entry: SessionArtifactEntry = {
           artifact: canonical,
           rowKey: row.key,
           seq: row.endSeq,
           timestamp: row.timestamp,
-        });
+        };
+        if (canonical.kind === "card" && isResolvedMessage) {
+          entry.ephemeral = true;
+        }
+        byId.set(ref.artifactId, entry);
       }
     } else if (row.kind === "activity") {
       for (const step of row.steps) {
@@ -256,7 +338,40 @@ export function buildSessionArtifactIndex(
     }
   }
 
-  return Array.from(byId.values()).sort((a, b) => b.seq - a.seq);
+  const sorted = Array.from(byId.values()).sort((a, b) => b.seq - a.seq);
+  const coalesced: SessionArtifactEntry[] = [];
+  const groupByKey = new Map<
+    string,
+    { primary: SessionArtifactEntry; older: SessionArtifactEntry[] }
+  >();
+
+  for (const entry of sorted) {
+    const normalizedTitle = entry.artifact.title.trim().toLowerCase();
+    if (normalizedTitle.length === 0) {
+      coalesced.push(entry);
+      continue;
+    }
+    const groupKey = `${entry.artifact.kind}\0${normalizedTitle}`;
+    const existing = groupByKey.get(groupKey);
+    if (!existing) {
+      const group = { primary: { ...entry }, older: [] as SessionArtifactEntry[] };
+      groupByKey.set(groupKey, group);
+      coalesced.push(group.primary);
+    } else {
+      existing.older.push(entry);
+      if (!entry.ephemeral && existing.primary.ephemeral) {
+        delete existing.primary.ephemeral;
+      }
+    }
+  }
+
+  for (const group of groupByKey.values()) {
+    if (group.older.length > 0) {
+      group.primary.olderEntries = group.older;
+    }
+  }
+
+  return coalesced;
 }
 
 export function filterSessionArtifacts(
@@ -355,32 +470,49 @@ function collectLinksFromBlock(
 }
 
 /**
- * Extract safe `http:` / `https:` links from settled message Markdown, deduplicated by `href`
- * keeping the newest occurrence and ordered newest-first.
+ * Extract safe `http:` / `https:` links from settled message Markdown and card artifacts,
+ * deduplicated by canonical URL keeping the newest occurrence, coalescing repeated card
+ * action links across rows that share `(label, displayHost)`, and tagging loopback URLs
+ * or links only from resolved cards as `ephemeral`.
  */
 export function buildSessionLinkIndex(rows: readonly TimelineRow[]): SessionLinkEntry[] {
-  const byHref = new Map<string, { entry: SessionLinkEntry; order: number }>();
+  const byCanonicalHref = new Map<
+    string,
+    {
+      entry: SessionLinkEntry;
+      order: number;
+      hasDurableSource: boolean;
+      fromCardOnly: boolean;
+    }
+  >();
   let order = 0;
 
   for (const row of rows) {
     if (row.kind !== "message" || row.live) continue;
 
-    const links: ExtractedLink[] = [];
+    const isResolvedMessage = row.resolution?.state === "done";
+    const sourcedLinks: { link: ExtractedLink; fromCard: boolean; ephemeralSource: boolean }[] = [];
     if (row.text.length > 0) {
-      links.push(...extractLinksFromMessage(row.key, row.text));
+      for (const link of extractLinksFromMessage(row.key, row.text)) {
+        sourcedLinks.push({ link, fromCard: false, ephemeralSource: false });
+      }
     }
     for (const ref of row.artifactRefs) {
       if (ref.kind === "card" && ref.inlinePreview) {
-        links.push(...extractLinksFromCardArtifact(ref));
+        for (const link of extractLinksFromCardArtifact(ref)) {
+          sourcedLinks.push({ link, fromCard: true, ephemeralSource: isResolvedMessage });
+        }
       }
     }
-    if (links.length === 0) continue;
+    if (sourcedLinks.length === 0) continue;
 
-    for (const link of links) {
+    for (const { link, fromCard, ephemeralSource } of sourcedLinks) {
       order += 1;
-      const existing = byHref.get(link.href);
-      if (!existing || row.endSeq >= existing.entry.seq) {
-        byHref.set(link.href, {
+      const canonicalKey = canonicalizeLinkHref(link.href);
+      const isDurable = !ephemeralSource && !isEphemeralLinkHost(link.host);
+      const existing = byCanonicalHref.get(canonicalKey);
+      if (!existing) {
+        byCanonicalHref.set(canonicalKey, {
           entry: {
             href: link.href,
             host: link.host,
@@ -391,14 +523,80 @@ export function buildSessionLinkIndex(rows: readonly TimelineRow[]): SessionLink
             timestamp: row.timestamp,
           },
           order,
+          hasDurableSource: isDurable,
+          fromCardOnly: fromCard,
         });
+      } else {
+        existing.hasDurableSource = existing.hasDurableSource || isDurable;
+        existing.fromCardOnly = existing.fromCardOnly && fromCard;
+        if (row.endSeq >= existing.entry.seq) {
+          existing.entry = {
+            href: link.href,
+            host: link.host,
+            displayHost: link.displayHost,
+            label: link.label,
+            rowKey: row.key,
+            seq: row.endSeq,
+            timestamp: row.timestamp,
+          };
+          existing.order = order;
+        }
       }
     }
   }
 
-  return Array.from(byHref.values())
-    .sort((a, b) => b.entry.seq - a.entry.seq || b.order - a.order)
-    .map((item) => item.entry);
+  const sorted = Array.from(byCanonicalHref.values()).sort(
+    (a, b) => b.entry.seq - a.entry.seq || b.order - a.order,
+  );
+
+  for (const item of sorted) {
+    if (!item.hasDurableSource) {
+      item.entry.ephemeral = true;
+    }
+  }
+
+  // Coalesce repeated card links across distinct rows sharing (normalizedLabel, displayHost).
+  const coalesced: SessionLinkEntry[] = [];
+  const cardGroups = new Map<
+    string,
+    { primary: SessionLinkEntry; older: SessionLinkEntry[]; rowKeys: Set<string> }
+  >();
+
+  for (const item of sorted) {
+    const normalizedLabel = item.entry.label.trim().toLowerCase();
+    if (!item.fromCardOnly || normalizedLabel.length === 0) {
+      coalesced.push(item.entry);
+      continue;
+    }
+    const groupKey = `${normalizedLabel}\0${item.entry.displayHost.toLowerCase()}`;
+    const existing = cardGroups.get(groupKey);
+    if (!existing) {
+      const group = {
+        primary: item.entry,
+        older: [] as SessionLinkEntry[],
+        rowKeys: new Set([item.entry.rowKey]),
+      };
+      cardGroups.set(groupKey, group);
+      coalesced.push(group.primary);
+    } else if (existing.rowKeys.has(item.entry.rowKey)) {
+      // Distinct links inside the same card stay separate.
+      coalesced.push(item.entry);
+    } else {
+      existing.rowKeys.add(item.entry.rowKey);
+      existing.older.push(item.entry);
+      if (!item.entry.ephemeral && existing.primary.ephemeral) {
+        delete existing.primary.ephemeral;
+      }
+    }
+  }
+
+  for (const group of cardGroups.values()) {
+    if (group.older.length > 0) {
+      group.primary.olderEntries = group.older;
+    }
+  }
+
+  return coalesced;
 }
 
 /**
@@ -481,12 +679,23 @@ export function filterSessionLinks(
 ): SessionLinkEntry[] {
   const trimmed = query.trim().toLowerCase();
   if (trimmed.length === 0) return [...entries];
-  return entries.filter((entry) => {
-    return (
-      entry.label.toLowerCase().includes(trimmed) ||
-      entry.host.toLowerCase().includes(trimmed) ||
-      entry.displayHost.toLowerCase().includes(trimmed) ||
-      entry.href.toLowerCase().includes(trimmed)
-    );
-  });
+  const matches = (entry: SessionLinkEntry): boolean =>
+    entry.label.toLowerCase().includes(trimmed) ||
+    entry.host.toLowerCase().includes(trimmed) ||
+    entry.displayHost.toLowerCase().includes(trimmed) ||
+    entry.href.toLowerCase().includes(trimmed);
+  const result: SessionLinkEntry[] = [];
+  for (const entry of entries) {
+    if (matches(entry)) {
+      result.push(entry);
+    }
+    if (entry.olderEntries) {
+      for (const older of entry.olderEntries) {
+        if (matches(older)) {
+          result.push(older);
+        }
+      }
+    }
+  }
+  return result;
 }

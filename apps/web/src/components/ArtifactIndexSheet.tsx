@@ -15,6 +15,7 @@ import {
   groupEntriesByRecency,
   type SessionArtifactEntry,
   type SessionLinkEntry,
+  splitEntriesByEphemeral,
   splitLinksByRecency,
 } from "../lib/artifact-index";
 import { openExternalLinkInNewTab } from "../lib/external-link";
@@ -105,6 +106,21 @@ export const ArtifactIndexSheet = memo(function ArtifactIndexSheet({
   const [query, setQuery] = useState("");
   const [detent, setDetent] = useState<SheetDetent>("default");
   const [showOlderLinks, setShowOlderLinks] = useState(false);
+  const [showEphemeralArtifacts, setShowEphemeralArtifacts] = useState(false);
+  const [showEphemeralLinks, setShowEphemeralLinks] = useState(false);
+  const [expandedGroups, setExpandedGroups] = useState<ReadonlySet<string>>(() => new Set());
+
+  const toggleGroupExpanded = useCallback((groupKey: string) => {
+    setExpandedGroups((prev) => {
+      const next = new Set(prev);
+      if (next.has(groupKey)) {
+        next.delete(groupKey);
+      } else {
+        next.add(groupKey);
+      }
+      return next;
+    });
+  }, []);
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const backdropRef = useRef<HTMLButtonElement | null>(null);
@@ -305,29 +321,62 @@ export const ArtifactIndexSheet = memo(function ArtifactIndexSheet({
   );
 
   const trimmedQuery = query.trim();
-  const filteredArtifacts = useMemo(() => filterSessionArtifacts(entries, query), [entries, query]);
+  const { durable: durableArtifacts, ephemeralCount: ephemeralArtifactCount } = useMemo(
+    () => splitEntriesByEphemeral(entries),
+    [entries],
+  );
+  const artifactsCappedToDurable =
+    trimmedQuery.length === 0 &&
+    !showEphemeralArtifacts &&
+    durableArtifacts.length > 0 &&
+    ephemeralArtifactCount > 0;
+  const filteredArtifacts = useMemo(
+    () => (artifactsCappedToDurable ? durableArtifacts : filterSessionArtifacts(entries, query)),
+    [artifactsCappedToDurable, durableArtifacts, entries, query],
+  );
   const artifactGroups = useMemo(
     () => groupEntriesByRecency(filteredArtifacts),
     [filteredArtifacts],
   );
-  const { recent: recentLinks, olderCount: olderLinkCount } = useMemo(
-    () => splitLinksByRecency(links),
+
+  const { durable: durableLinks, ephemeralCount: ephemeralLinkCount } = useMemo(
+    () => splitEntriesByEphemeral(links),
     [links],
+  );
+  const linksCappedToDurable =
+    trimmedQuery.length === 0 &&
+    !showEphemeralLinks &&
+    durableLinks.length > 0 &&
+    ephemeralLinkCount > 0;
+  const linkPool = linksCappedToDurable ? durableLinks : links;
+  const { recent: recentLinks, olderCount: olderLinkCount } = useMemo(
+    () => splitLinksByRecency(linkPool),
+    [linkPool],
   );
   const linksCappedToRecent =
     trimmedQuery.length === 0 && !showOlderLinks && recentLinks.length > 0 && olderLinkCount > 0;
   const visibleLinks = useMemo(
-    () => (linksCappedToRecent ? recentLinks : filterSessionLinks(links, query)),
-    [links, linksCappedToRecent, query, recentLinks],
+    () => (linksCappedToRecent ? recentLinks : filterSessionLinks(linkPool, query)),
+    [linkPool, linksCappedToRecent, query, recentLinks],
   );
-  const sessionMedia = useMemo(
-    () =>
-      entries
-        .map((e) => e.artifact)
-        .filter((a) => a.kind === "image" || a.kind === "svg")
-        .reverse(),
-    [entries],
-  );
+  const artifactBadgeCount = artifactsCappedToDurable ? durableArtifacts.length : entries.length;
+  const linkBadgeCount = linksCappedToDurable ? durableLinks.length : links.length;
+  const sessionMedia = useMemo(() => {
+    const media: ArtifactRef[] = [];
+    for (const entry of entries) {
+      if (entry.artifact.kind === "image" || entry.artifact.kind === "svg") {
+        media.push(entry.artifact);
+      }
+      if (entry.olderEntries) {
+        for (const older of entry.olderEntries) {
+          if (older.artifact.kind === "image" || older.artifact.kind === "svg") {
+            media.push(older.artifact);
+          }
+        }
+      }
+    }
+    return media.reverse();
+  }, [entries]);
 
   useFocusTrap(containerRef, { active: open, focusKey: open ? "open" : "closed" });
 
@@ -342,6 +391,9 @@ export const ArtifactIndexSheet = memo(function ArtifactIndexSheet({
       setQuery("");
       setDetent("default");
       setShowOlderLinks(false);
+      setShowEphemeralArtifacts(false);
+      setShowEphemeralLinks(false);
+      setExpandedGroups(new Set());
       setTab(hasArtifacts ? "artifacts" : "links");
       if (!isCoarsePointerDevice()) {
         queueMicrotask(() => inputRef.current?.focus());
@@ -444,7 +496,9 @@ export const ArtifactIndexSheet = memo(function ArtifactIndexSheet({
                   }`}
                 >
                   Artifacts{" "}
-                  <span className="font-normal text-[var(--text-muted)]">({entries.length})</span>
+                  <span className="font-normal text-[var(--text-muted)]">
+                    ({artifactBadgeCount})
+                  </span>
                 </button>
                 <button
                   type="button"
@@ -459,7 +513,7 @@ export const ArtifactIndexSheet = memo(function ArtifactIndexSheet({
                   }`}
                 >
                   Links{" "}
-                  <span className="font-normal text-[var(--text-muted)]">({links.length})</span>
+                  <span className="font-normal text-[var(--text-muted)]">({linkBadgeCount})</span>
                 </button>
               </div>
             ) : (
@@ -467,12 +521,14 @@ export const ArtifactIndexSheet = memo(function ArtifactIndexSheet({
                 {activeTab === "links" ? (
                   <>
                     Links{" "}
-                    <span className="font-normal text-[var(--text-muted)]">({links.length})</span>
+                    <span className="font-normal text-[var(--text-muted)]">({linkBadgeCount})</span>
                   </>
                 ) : (
                   <>
                     Artifacts{" "}
-                    <span className="font-normal text-[var(--text-muted)]">({entries.length})</span>
+                    <span className="font-normal text-[var(--text-muted)]">
+                      ({artifactBadgeCount})
+                    </span>
                   </>
                 )}
               </h2>
@@ -522,58 +578,128 @@ export const ArtifactIndexSheet = memo(function ArtifactIndexSheet({
               </div>
             ) : (
               <>
-                {visibleLinks.map((link) => (
-                  <div
-                    key={link.href}
-                    data-testid="artifact-index-link-row"
-                    data-link-href={link.href}
-                    className="flex items-center gap-1 rounded-xl hover:bg-[var(--surface-subtle)]"
-                  >
-                    <a
-                      href={link.href}
-                      target="_blank"
-                      rel="noopener noreferrer nofollow"
-                      data-testid="artifact-index-link-open"
-                      onClick={(e) => {
-                        openExternalLinkInNewTab(e, link.href);
-                        handleClose();
-                      }}
-                      className="touch-target flex min-w-0 flex-1 items-center gap-2 rounded-xl px-3 py-2 text-left"
-                    >
-                      <span className="min-w-0 flex-1 truncate text-sm font-medium text-[var(--text-primary)]">
-                        {link.label}
-                      </span>
-                      <span
-                        data-testid="artifact-index-link-host"
-                        className="shrink-0 rounded-md bg-[var(--surface-canvas)] px-1.5 py-0.5 text-xs text-[var(--text-muted)]"
+                {visibleLinks.map((link) => {
+                  const olderLinks = trimmedQuery.length === 0 ? link.olderEntries : undefined;
+                  const totalCount = olderLinks ? 1 + olderLinks.length : 1;
+                  const groupKey = `link:${link.href}`;
+                  const isExpanded = olderLinks ? expandedGroups.has(groupKey) : false;
+                  return (
+                    <Fragment key={link.href}>
+                      <div
+                        data-testid="artifact-index-link-row"
+                        data-link-href={link.href}
+                        className="flex items-center gap-1 rounded-xl hover:bg-[var(--surface-subtle)]"
                       >
-                        {link.displayHost}
-                      </span>
-                    </a>
-                    <button
-                      type="button"
-                      data-testid="artifact-index-jump"
-                      aria-label={`Jump to ${link.label} in thread`}
-                      onClick={() => {
-                        handleClose();
-                        onJumpToRow(link.rowKey);
-                      }}
-                      className="touch-target state-transition shrink-0 rounded-xl px-2.5 text-xs font-medium text-[var(--accent)] hover:bg-[var(--accent-subtle)]"
-                    >
-                      Jump
-                    </button>
-                  </div>
-                ))}
-                {linksCappedToRecent ? (
-                  <div className="pt-1.5 pb-1 text-center">
-                    <button
-                      type="button"
-                      data-testid="artifact-index-show-older-links"
-                      onClick={() => setShowOlderLinks(true)}
-                      className="touch-target state-transition rounded-xl px-3 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
-                    >
-                      Show {olderLinkCount} older
-                    </button>
+                        <a
+                          href={link.href}
+                          target="_blank"
+                          rel="noopener noreferrer nofollow"
+                          data-testid="artifact-index-link-open"
+                          onClick={(e) => {
+                            openExternalLinkInNewTab(e, link.href);
+                            handleClose();
+                          }}
+                          className="touch-target flex min-w-0 flex-1 items-center gap-2 rounded-xl px-3 py-2 text-left"
+                        >
+                          <span className="min-w-0 flex-1 truncate text-sm font-medium text-[var(--text-primary)]">
+                            {link.label}
+                          </span>
+                          <span
+                            data-testid="artifact-index-link-host"
+                            className="shrink-0 rounded-md bg-[var(--surface-canvas)] px-1.5 py-0.5 text-xs text-[var(--text-muted)]"
+                          >
+                            {link.displayHost}
+                          </span>
+                        </a>
+                        {totalCount > 1 ? (
+                          <button
+                            type="button"
+                            data-testid="artifact-index-coalesced-toggle"
+                            aria-expanded={isExpanded}
+                            aria-label={`${isExpanded ? "Hide" : "Show"} ${totalCount - 1} earlier ${link.label} links`}
+                            onClick={() => toggleGroupExpanded(groupKey)}
+                            className="touch-target state-transition shrink-0 rounded-lg bg-[var(--surface-canvas)] px-1.5 py-0.5 font-mono text-xs text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
+                          >
+                            ×{totalCount}
+                          </button>
+                        ) : null}
+                        <button
+                          type="button"
+                          data-testid="artifact-index-jump"
+                          aria-label={`Jump to ${link.label} in thread`}
+                          onClick={() => {
+                            handleClose();
+                            onJumpToRow(link.rowKey);
+                          }}
+                          className="touch-target state-transition shrink-0 rounded-xl px-2.5 text-xs font-medium text-[var(--accent)] hover:bg-[var(--accent-subtle)]"
+                        >
+                          Jump
+                        </button>
+                      </div>
+                      {isExpanded && olderLinks
+                        ? olderLinks.map((older) => (
+                            <div
+                              key={`${older.href}:${older.rowKey}`}
+                              data-testid="artifact-index-link-row"
+                              data-link-href={older.href}
+                              data-coalesced-child="true"
+                              className="ml-4 flex items-center gap-1 rounded-xl border-l border-[var(--border-subtle)] pl-1 hover:bg-[var(--surface-subtle)]"
+                            >
+                              <a
+                                href={older.href}
+                                target="_blank"
+                                rel="noopener noreferrer nofollow"
+                                data-testid="artifact-index-link-open"
+                                onClick={(e) => {
+                                  openExternalLinkInNewTab(e, older.href);
+                                  handleClose();
+                                }}
+                                className="touch-target flex min-w-0 flex-1 items-center gap-2 rounded-xl px-2.5 py-1.5 text-left"
+                              >
+                                <span className="min-w-0 flex-1 truncate font-mono text-xs text-[var(--text-secondary)]">
+                                  {older.href}
+                                </span>
+                              </a>
+                              <button
+                                type="button"
+                                data-testid="artifact-index-jump"
+                                aria-label={`Jump to ${older.label} in thread`}
+                                onClick={() => {
+                                  handleClose();
+                                  onJumpToRow(older.rowKey);
+                                }}
+                                className="touch-target state-transition shrink-0 rounded-xl px-2.5 text-xs font-medium text-[var(--accent)] hover:bg-[var(--accent-subtle)]"
+                              >
+                                Jump
+                              </button>
+                            </div>
+                          ))
+                        : null}
+                    </Fragment>
+                  );
+                })}
+                {linksCappedToRecent || linksCappedToDurable ? (
+                  <div className="flex flex-wrap items-center justify-center gap-2 pt-1.5 pb-1">
+                    {linksCappedToRecent ? (
+                      <button
+                        type="button"
+                        data-testid="artifact-index-show-older-links"
+                        onClick={() => setShowOlderLinks(true)}
+                        className="touch-target state-transition rounded-xl px-3 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
+                      >
+                        Show {olderLinkCount} older
+                      </button>
+                    ) : null}
+                    {linksCappedToDurable ? (
+                      <button
+                        type="button"
+                        data-testid="artifact-index-show-ephemeral-links"
+                        onClick={() => setShowEphemeralLinks(true)}
+                        className="touch-target state-transition rounded-xl px-3 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
+                      >
+                        Show {ephemeralLinkCount} ephemeral
+                      </button>
+                    ) : null}
                   </div>
                 ) : null}
               </>
@@ -583,69 +709,156 @@ export const ArtifactIndexSheet = memo(function ArtifactIndexSheet({
               No matching artifacts
             </div>
           ) : (
-            artifactGroups.map((group) => (
-              <Fragment key={group.bucket}>
-                {artifactGroups.length > 1 ? (
-                  <div
-                    data-testid="artifact-index-group-header"
-                    className="px-3 pt-2.5 pb-1 text-xs font-medium text-[var(--text-muted)] first:pt-1"
-                  >
-                    {group.label}
-                  </div>
-                ) : null}
-                {group.items.map(({ artifact, rowKey }) => {
-                  const isMedia = artifact.kind === "image" || artifact.kind === "svg";
-                  return (
+            <>
+              {artifactGroups.map((group) => (
+                <Fragment key={group.bucket}>
+                  {artifactGroups.length > 1 ? (
                     <div
-                      key={artifact.artifactId}
-                      data-testid="artifact-index-row"
-                      data-artifact-id={artifact.artifactId}
-                      data-artifact-kind={artifact.kind}
-                      className="flex items-center gap-1 rounded-xl hover:bg-[var(--surface-subtle)]"
+                      data-testid="artifact-index-group-header"
+                      className="px-3 pt-2.5 pb-1 text-xs font-medium text-[var(--text-muted)] first:pt-1"
                     >
-                      <button
-                        type="button"
-                        data-testid="artifact-index-open"
-                        onClick={() => {
-                          handleClose();
-                          onOpenArtifact(artifact, {
-                            fullscreen: isMedia,
-                            gallery: isMedia && sessionMedia.length > 1 ? sessionMedia : undefined,
-                          });
-                        }}
-                        className="touch-target flex min-w-0 flex-1 items-center gap-2 rounded-xl px-3 py-2 text-left"
-                      >
-                        <span className="min-w-0 flex-1 truncate text-sm font-medium text-[var(--text-primary)]">
-                          {artifact.title}
-                        </span>
-                        <span className="shrink-0 rounded-md bg-[var(--surface-canvas)] px-1.5 py-0.5 text-xs text-[var(--text-muted)]">
-                          {KIND_LABELS[artifact.kind] ?? artifact.kind}
-                        </span>
-                        {artifact.byteSize > 0 ? (
-                          <span className="shrink-0 font-mono text-xs text-[var(--text-muted)]">
-                            {formatByteSize(artifact.byteSize)}
-                          </span>
-                        ) : null}
-                      </button>
-                      {rowKey ? (
-                        <button
-                          type="button"
-                          data-testid="artifact-index-jump"
-                          aria-label={`Jump to ${artifact.title} in thread`}
-                          onClick={() => {
-                            handleClose();
-                            onJumpToRow(rowKey);
-                          }}
-                          className="touch-target state-transition shrink-0 rounded-xl px-2.5 text-xs font-medium text-[var(--accent)] hover:bg-[var(--accent-subtle)]"
-                        >
-                          Jump
-                        </button>
-                      ) : null}
+                      {group.label}
                     </div>
-                  );
-                })}
-              </Fragment>
-            ))
+                  ) : null}
+                  {group.items.map(({ artifact, rowKey, olderEntries }) => {
+                    const isMedia = artifact.kind === "image" || artifact.kind === "svg";
+                    const totalCount = olderEntries ? 1 + olderEntries.length : 1;
+                    const groupKey = `art:${artifact.artifactId}`;
+                    const isExpanded = olderEntries ? expandedGroups.has(groupKey) : false;
+                    return (
+                      <Fragment key={artifact.artifactId}>
+                        <div
+                          data-testid="artifact-index-row"
+                          data-artifact-id={artifact.artifactId}
+                          data-artifact-kind={artifact.kind}
+                          className="flex items-center gap-1 rounded-xl hover:bg-[var(--surface-subtle)]"
+                        >
+                          <button
+                            type="button"
+                            data-testid="artifact-index-open"
+                            onClick={() => {
+                              handleClose();
+                              onOpenArtifact(artifact, {
+                                fullscreen: isMedia,
+                                gallery:
+                                  isMedia && sessionMedia.length > 1 ? sessionMedia : undefined,
+                              });
+                            }}
+                            className="touch-target flex min-w-0 flex-1 items-center gap-2 rounded-xl px-3 py-2 text-left"
+                          >
+                            <span className="min-w-0 flex-1 truncate text-sm font-medium text-[var(--text-primary)]">
+                              {artifact.title}
+                            </span>
+                            <span className="shrink-0 rounded-md bg-[var(--surface-canvas)] px-1.5 py-0.5 text-xs text-[var(--text-muted)]">
+                              {KIND_LABELS[artifact.kind] ?? artifact.kind}
+                            </span>
+                            {artifact.byteSize > 0 ? (
+                              <span className="shrink-0 font-mono text-xs text-[var(--text-muted)]">
+                                {formatByteSize(artifact.byteSize)}
+                              </span>
+                            ) : null}
+                          </button>
+                          {totalCount > 1 ? (
+                            <button
+                              type="button"
+                              data-testid="artifact-index-coalesced-toggle"
+                              aria-expanded={isExpanded}
+                              aria-label={`${isExpanded ? "Hide" : "Show"} ${totalCount - 1} earlier ${artifact.title} items`}
+                              onClick={() => toggleGroupExpanded(groupKey)}
+                              className="touch-target state-transition shrink-0 rounded-lg bg-[var(--surface-canvas)] px-1.5 py-0.5 font-mono text-xs text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
+                            >
+                              ×{totalCount}
+                            </button>
+                          ) : null}
+                          {rowKey ? (
+                            <button
+                              type="button"
+                              data-testid="artifact-index-jump"
+                              aria-label={`Jump to ${artifact.title} in thread`}
+                              onClick={() => {
+                                handleClose();
+                                onJumpToRow(rowKey);
+                              }}
+                              className="touch-target state-transition shrink-0 rounded-xl px-2.5 text-xs font-medium text-[var(--accent)] hover:bg-[var(--accent-subtle)]"
+                            >
+                              Jump
+                            </button>
+                          ) : null}
+                        </div>
+                        {isExpanded && olderEntries
+                          ? olderEntries.map((older) => {
+                              const olderIsMedia =
+                                older.artifact.kind === "image" || older.artifact.kind === "svg";
+                              return (
+                                <div
+                                  key={older.artifact.artifactId}
+                                  data-testid="artifact-index-row"
+                                  data-artifact-id={older.artifact.artifactId}
+                                  data-artifact-kind={older.artifact.kind}
+                                  data-coalesced-child="true"
+                                  className="ml-4 flex items-center gap-1 rounded-xl border-l border-[var(--border-subtle)] pl-1 hover:bg-[var(--surface-subtle)]"
+                                >
+                                  <button
+                                    type="button"
+                                    data-testid="artifact-index-open"
+                                    onClick={() => {
+                                      handleClose();
+                                      onOpenArtifact(older.artifact, {
+                                        fullscreen: olderIsMedia,
+                                        gallery:
+                                          olderIsMedia && sessionMedia.length > 1
+                                            ? sessionMedia
+                                            : undefined,
+                                      });
+                                    }}
+                                    className="touch-target flex min-w-0 flex-1 items-center gap-2 rounded-xl px-2.5 py-1.5 text-left"
+                                  >
+                                    <span className="min-w-0 flex-1 truncate text-xs text-[var(--text-secondary)]">
+                                      {older.artifact.title}
+                                    </span>
+                                    {older.artifact.byteSize > 0 ? (
+                                      <span className="shrink-0 font-mono text-xs text-[var(--text-muted)]">
+                                        {formatByteSize(older.artifact.byteSize)}
+                                      </span>
+                                    ) : null}
+                                  </button>
+                                  {older.rowKey ? (
+                                    <button
+                                      type="button"
+                                      data-testid="artifact-index-jump"
+                                      aria-label={`Jump to ${older.artifact.title} in thread`}
+                                      onClick={() => {
+                                        if (!older.rowKey) return;
+                                        handleClose();
+                                        onJumpToRow(older.rowKey);
+                                      }}
+                                      className="touch-target state-transition shrink-0 rounded-xl px-2.5 text-xs font-medium text-[var(--accent)] hover:bg-[var(--accent-subtle)]"
+                                    >
+                                      Jump
+                                    </button>
+                                  ) : null}
+                                </div>
+                              );
+                            })
+                          : null}
+                      </Fragment>
+                    );
+                  })}
+                </Fragment>
+              ))}
+              {artifactsCappedToDurable ? (
+                <div className="pt-1.5 pb-1 text-center">
+                  <button
+                    type="button"
+                    data-testid="artifact-index-show-ephemeral-artifacts"
+                    onClick={() => setShowEphemeralArtifacts(true)}
+                    className="touch-target state-transition rounded-xl px-3 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
+                  >
+                    Show {ephemeralArtifactCount} ephemeral
+                  </button>
+                </div>
+              ) : null}
+            </>
           )}
         </div>
       </div>
