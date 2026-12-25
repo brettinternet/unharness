@@ -1,9 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import type { DurableEventEnvelope, RunTraceSpan } from "@unharness/protocol";
+import type { DurableEventEnvelope, RunTraceSpan, UsageSummaryResponse } from "@unharness/protocol";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { RunInspectorSheet } from "../components/RunInspectorSheet";
 import { MessageRowView } from "../components/ThreadMessageRows";
+import { UsageSummaryView } from "../components/UsageSheet";
 import {
   buildSpanWaterfall,
   computeCacheHitRatio,
@@ -20,6 +21,7 @@ import {
   subscribeRunTelemetry,
 } from "../lib/theme";
 import { buildSettledTimeline, type MessageRow, type RunTelemetry } from "../lib/timeline";
+import { fetchUsageSummary, getCachedUsageSummary } from "../lib/usage";
 import { stubProperty } from "./helpers/stub-property";
 
 describe("run inspector helpers and timeline telemetry (UNH-91)", () => {
@@ -376,5 +378,108 @@ describe("run inspector helpers and timeline telemetry (UNH-91)", () => {
         capabilities: { run_traces: true },
       }).runTraces,
     ).toBe(false);
+  });
+});
+
+describe("usage view (UNH-106)", () => {
+  test("fetchUsageSummary sends days with bearer auth, validates the payload, and keeps the last response per backend and range", async () => {
+    let seenUrl = "";
+    let seenAuthHeader = "";
+    const payload = { from: "2026-12-18", to: "2026-12-24", totals: { cost_usd: 1.5 } };
+    await fetchUsageSummary("https://acme.example.test", "bk_usage", 7, {
+      auth: { mode: "bearer", token: "tok_secret" },
+      fetchFn: async (input, init) => {
+        seenUrl = String(input);
+        seenAuthHeader = new Headers(init?.headers).get("Authorization") ?? "";
+        return new Response(JSON.stringify(payload), { status: 200 });
+      },
+    });
+    expect(seenUrl).toBe("https://acme.example.test/usp/v1/usage?days=7");
+    expect(seenAuthHeader).toBe("Bearer tok_secret");
+    expect(getCachedUsageSummary("bk_usage", 7)?.totals?.cost_usd).toBe(1.5);
+    expect(getCachedUsageSummary("bk_usage", 30)).toBeUndefined();
+    expect(getCachedUsageSummary("bk_other", 7)).toBeUndefined();
+
+    await expect(
+      fetchUsageSummary("https://acme.example.test", "bk_usage", 7, {
+        auth: { mode: "bearer", token: "tok_secret" },
+        fetchFn: async () => new Response(JSON.stringify({ to: "2026-12-24" }), { status: 200 }),
+      }),
+    ).rejects.toThrow("Invalid /usage payload");
+    // A rejected payload never replaces the last good response.
+    expect(getCachedUsageSummary("bk_usage", 7)?.totals?.cost_usd).toBe(1.5);
+  });
+
+  test("UsageSummaryView renders every section, links only rows with a session_id, and renders unknown dimensions generically", () => {
+    const summary: UsageSummaryResponse = {
+      from: "2026-12-18",
+      to: "2026-12-20",
+      totals: { input_tokens: 100, cache_read_tokens: 300, cost_usd: 1.84, runs: 4 },
+      budgets: [
+        { key: "daily", unit: "usd", used: 6, limit: 5 },
+        { key: "compute", unit: "seconds", used: 30, limit: 120 },
+        { key: "credits", unit: "vendor.credits", used: 2, limit: 10 },
+      ],
+      days: [
+        { date: "2026-12-18", cost_usd: 0 },
+        { date: "2026-12-19", cost_usd: 0.5 },
+        { date: "2026-12-20", cost_usd: 1.34 },
+      ],
+      groups: [
+        {
+          dimension: "caller",
+          truncated: false,
+          rows: [
+            { key: "chat", label: "Chat", session_id: "sess_main", cost_usd: 1 },
+            { key: "schedule", label: "Schedules", cost_usd: 0.84 },
+          ],
+        },
+        { dimension: "model", truncated: false, rows: [{ key: "model-a", cost_usd: 1.84 }] },
+        {
+          dimension: "tool",
+          truncated: false,
+          rows: [{ key: "fs.read", calls: 12, errors: 1, p95_ms: 2300 }],
+        },
+        {
+          dimension: "vendor.region",
+          truncated: true,
+          rows: [{ key: "eu-west", output_tokens: 5000 }],
+        },
+        { dimension: "session", truncated: false, rows: [] },
+      ],
+    };
+    const html = renderToStaticMarkup(
+      createElement(UsageSummaryView, { summary, onSelectSession: () => {} }),
+    );
+
+    expect(html).toContain("$1.84");
+    expect(html).toContain("$6.00 / $5.00");
+    expect(html).toContain("bg-[var(--status-danger)]");
+    expect(html).toContain("30.0s / 2m");
+    expect(html).toContain("2 vendor.credits / 10 vendor.credits");
+    expect(html.match(/data-testid="usage-day"/g)?.length).toBe(3);
+    expect(html).toContain("75%");
+    expect(html).toContain('data-dimension="caller"');
+    expect(html).toContain('data-dimension="tool"');
+    expect(html).toContain("Callers");
+    expect(html).toContain("Tools");
+    expect(html).toContain("2.3s");
+    expect(html).toContain('data-dimension="vendor.region"');
+    expect(html).toContain("vendor.region");
+    expect(html).toContain("5,000");
+    // Empty groups render nothing rather than an empty table.
+    expect(html).not.toContain('data-dimension="session"');
+    // Only the row carrying a session_id is a link.
+    expect(html.match(/<button[^>]*data-testid="usage-row"/g)?.length).toBe(1);
+    expect(html).toContain('data-session-id="sess_main"');
+    expect(html.match(/<div[^>]*data-testid="usage-row"/g)?.length).toBe(4);
+
+    const bare = renderToStaticMarkup(
+      createElement(UsageSummaryView, {
+        summary: { from: "2026-12-20", to: "2026-12-20" },
+        onSelectSession: () => {},
+      }),
+    );
+    expect(bare).toBe("");
   });
 });

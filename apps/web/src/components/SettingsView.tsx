@@ -45,7 +45,7 @@ import {
 import { CLIENT_VERSION } from "../lib/version";
 import type { BackendState } from "../state/store";
 import { DeviceManagementSection } from "./DeviceManagementSection";
-import { ChevronLeftIcon, CloseIcon } from "./Icons";
+import { ChevronLeftIcon, ChevronRightIcon, CloseIcon } from "./Icons";
 import { SecondaryBackendsSection } from "./SecondaryBackendsSection";
 import { CONNECTION_LABEL } from "./SessionSwitcher";
 import { Switch } from "./Switch";
@@ -63,6 +63,10 @@ export interface SettingsViewProps {
     backendId: string,
   ) => Promise<{ ok: true } | { ok: false; error: string }>;
   onRetrySecondaryBackend?: (backendId: string) => void;
+  /** Present only when a connected backend advertises `usage_summary`. */
+  onOpenUsage?: () => void;
+  /** Another overlay (the Usage view) sits on top and owns focus and `Esc`. */
+  covered?: boolean;
   onUnpair: () => void;
   onClose: () => void;
 }
@@ -366,6 +370,8 @@ export function SettingsView({
   onAddSecondaryBackend,
   onRemoveSecondaryBackend,
   onRetrySecondaryBackend,
+  onOpenUsage,
+  covered = false,
   onUnpair,
   onClose,
 }: SettingsViewProps) {
@@ -384,7 +390,7 @@ export function SettingsView({
 
   useFocusTrap(settingsDialogRef, {
     active: true,
-    paused: confirmOpen || deviceSubDialogOpen,
+    paused: confirmOpen || deviceSubDialogOpen || covered,
     fallbackFocusSelector: '[data-testid="nav-drawer-button"]',
   });
 
@@ -396,7 +402,7 @@ export function SettingsView({
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
-      if (deviceSubDialogOpen) return;
+      if (deviceSubDialogOpen || covered) return;
       event.preventDefault();
       event.stopPropagation();
       if (confirmOpen) {
@@ -407,7 +413,7 @@ export function SettingsView({
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [confirmOpen, deviceSubDialogOpen, unpairBusy, onClose]);
+  }, [confirmOpen, covered, deviceSubDialogOpen, unpairBusy, onClose]);
 
   const swipeHandlers = useMemo(
     () =>
@@ -697,6 +703,20 @@ export function SettingsView({
           <NotificationsSection backend={backend} />
 
           <DeviceManagementSection backend={backend} onSubDialogChange={setDeviceSubDialogOpen} />
+
+          {onOpenUsage ? (
+            <Section title="Usage">
+              <button
+                type="button"
+                data-testid="settings-open-usage"
+                onClick={onOpenUsage}
+                className="state-transition flex min-h-11 w-full items-center justify-between gap-4 px-4 py-2 text-left text-sm hover:bg-[var(--surface-subtle)]"
+              >
+                <span className="text-[var(--text-primary)]">Spend and tokens</span>
+                <ChevronRightIcon size={16} className="text-[var(--text-muted)]" />
+              </button>
+            </Section>
+          ) : null}
 
           <Section title="Connection">
             <Row label="Home backend">{backend.displayName}</Row>

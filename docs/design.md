@@ -101,7 +101,7 @@ Mobile                               Desktop (>1 session + artifact open)
   tool-output overflow artifacts referenced only by activity/tool steps stay out of the default
   Artifacts list and remain openable from their expanded activity step. Settings lives in the
   drawer/sidebar footer and opens a dedicated grouped Settings view (Appearance, Notifications with
-  Message previews, Connection, Shortcuts on desktop, About with client build version, and confirmed
+  Message previews, Usage when advertised, Connection, Shortcuts on desktop, About with client build version, and confirmed
   device unpairing).
 - **Empty and loading states carry no copy.** An empty thread is the composer. A cached thread
   renders at once and reconciles underneath; there are no skeletons or full-screen spinners.
@@ -199,6 +199,19 @@ Mobile                               Desktop (>1 session + artifact open)
   **Usage** (prompt-cache hit ratio bar, USD cost, model, thinking level, remaining budget, and
   token breakdown), and **Diffs** (multi-file switcher reusing `DiffView` across all `diff`
   artifacts linked to the run).
+- **Usage view:** For backends advertising `usage_summary` (with `read` scope), Settings → Usage
+  and an `All usage` link under the Run Inspector Usage tab open a lazy-loaded Usage sheet (same
+  sheet shell, its own async chunk, no new chrome in the thread or session list). It answers, without
+  sending a message, what was spent and against which budget, where it went, and whether the prompt
+  cache is healthy: a `Today` / `7 days` / `30 days` range switch, headline cost, CSS budget bars
+  from `budgets[]` (danger color once used reaches the limit), a CSS per-day bar strip from
+  `days[]` (by cost, else tokens; hidden for a single day), the prompt-cache hit ratio, then one
+  table per non-empty `groups[]` entry in the backend's ranking with only the columns its rows
+  report. Rows with a `session_id` open that session; other rows are plain. Unknown dimensions and
+  budget units render generically, and omitted sections leave no placeholder. With several such
+  backends, a backend switcher shows one at a time. Each backend and range is fetched once per open
+  (`GET /usp/v1/usage?days=N`) with no polling; the last response for that backend and range,
+  kept in memory only, renders at once while the refetch runs.
 - **Provider waits & actionable session errors:** When an active run pauses for a provider rate
   limit, subscription quota reset, or automatic retry backoff (`run.wait.updated`), the thread live
   line renders a calm status row (`Waiting for <provider> limit · resets HH:MM` with live countdown

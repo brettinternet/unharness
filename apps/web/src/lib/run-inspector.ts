@@ -158,7 +158,9 @@ export function buildSpanWaterfall(spans: readonly RunTraceSpan[]): SpanWaterfal
  * Prompt-cache hit ratio per `docs/roadmap-2027.md` §3:
  * `cache_read_tokens / (input_tokens + cache_read_tokens)`.
  */
-export function computeCacheHitRatio(usage?: RunUsage): number | null {
+export function computeCacheHitRatio(
+  usage?: Pick<RunUsage, "input_tokens" | "cache_read_tokens">,
+): number | null {
   if (!usage || usage.cache_read_tokens === undefined) return null;
   const denom = (usage.input_tokens ?? 0) + usage.cache_read_tokens;
   if (denom <= 0) return null;

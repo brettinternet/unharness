@@ -119,7 +119,7 @@ console.log(
   `Initial JS bundle: ${(totalGzipBytes / 1024).toFixed(2)} KB gzip (${totalGzipBytes} B / budget ${MAX_INITIAL_JS_GZIP_BYTES} B, ${(totalRawBytes / 1024).toFixed(2)} KB raw)`,
 );
 
-// 4. Verify syntax highlighter, MathML, Mermaid, QR encoder, and Run Inspector are emitted as lazy-loaded async chunks (not in initial JS).
+// 4. Verify syntax highlighter, MathML, Mermaid, QR encoder, Run Inspector, and Usage view are emitted as lazy-loaded async chunks (not in initial JS).
 const assetsDir = resolve(distDir, "assets");
 const assetFiles = existsSync(assetsDir) ? readdirSync(assetsDir) : [];
 
@@ -148,6 +148,11 @@ const requiredLazyChunks: Array<{ label: string; pattern: RegExp; glob: string }
     label: "Run Inspector",
     pattern: /^RunInspectorSheet-[A-Za-z0-9_-]+\.js$/,
     glob: "dist/assets/RunInspectorSheet-*.js",
+  },
+  {
+    label: "Usage view",
+    pattern: /^UsageSheet-[A-Za-z0-9_-]+\.js$/,
+    glob: "dist/assets/UsageSheet-*.js",
   },
 ];
 
