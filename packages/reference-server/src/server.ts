@@ -1386,15 +1386,17 @@ export async function startReferenceServer(
           detail: "Usage summaries are not enabled on this backend",
         });
       }
-      const daysParam = url.searchParams.get("days");
+      const daysParams = url.searchParams.getAll("days");
+      const daysParam = daysParams[0] ?? null;
       const days = daysParam === null ? USAGE_SUMMARY_DAYS_DEFAULT : Number(daysParam);
       if (
+        daysParams.length > 1 ||
         (daysParam !== null && !/^[0-9]+$/.test(daysParam)) ||
         days < 1 ||
         days > USAGE_SUMMARY_DAYS_MAX
       ) {
         return problemResponse(400, "invalid_request", {
-          detail: `days must be an integer from 1 to ${USAGE_SUMMARY_DAYS_MAX}`,
+          detail: `days must be a single integer from 1 to ${USAGE_SUMMARY_DAYS_MAX}`,
         });
       }
       const todayMs = Date.parse(`${new Date(now()).toISOString().slice(0, 10)}T00:00:00Z`);

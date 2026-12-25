@@ -136,7 +136,7 @@ export async function runUsageSummaryChecks(ctx: ConformanceContext): Promise<vo
         "unauthenticated GET /usage",
       );
 
-      for (const bad of ["0", String(USAGE_SUMMARY_DAYS_MAX + 1), "abc"]) {
+      for (const bad of ["0", String(USAGE_SUMMARY_DAYS_MAX + 1), "abc", "1&days=2"]) {
         await assertProblem(
           await getSummary(`?days=${bad}`),
           400,
@@ -183,7 +183,8 @@ export async function runUsageSummaryChecks(ctx: ConformanceContext): Promise<vo
         throw new CheckSkipError("No emitUsageRuns hook to drive known usage into the backend");
       }
 
-      const before = await fetchSummary("?days=1");
+      // Two days so a run that straddles UTC midnight still lands in the window.
+      const before = await fetchSummary("?days=2");
       const count = USAGE_SUMMARY_GROUP_ROWS_MAX + 1;
       const usages: RunUsage[] = Array.from({ length: count }, (_, i) => ({
         input_tokens: 10 + i,
@@ -192,8 +193,8 @@ export async function runUsageSummaryChecks(ctx: ConformanceContext): Promise<vo
         model_id: `conformance-usage-model-${String(i + 1).padStart(2, "0")}`,
       }));
       await ctx.options.emitUsageRuns(ctx.sessionId, usages);
-      const after = await fetchSummary("?days=1");
-      assertSummaryInvariants(after, 1);
+      const after = await fetchSummary("?days=2");
+      assertSummaryInvariants(after, 2);
 
       type SummedField = "input_tokens" | "output_tokens" | "cost_usd" | "runs";
       const delta = (field: SummedField) =>

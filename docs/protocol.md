@@ -803,7 +803,7 @@ history rows in the durable event log):
 holding the `read` scope. Backends without the capability return `501 capability_unsupported`.
 
 - **Window:** `days` is a window of UTC days ending today (integer `1`–`90`, default `7`). Any other
-  value returns `400 invalid_request`. The backend clamps the window to what it retains and reports
+  value, or a repeated `days` parameter, returns `400 invalid_request`. The backend clamps the window to what it retains and reports
   the covered UTC dates in `from` and `to` (`YYYY-MM-DD`, inclusive).
 - **Backend-wide:** the summary is not per session, so it fits a backend with one long-lived chat
   (lean on `days` and the `caller` group) as well as one with many short sessions (the `session`
