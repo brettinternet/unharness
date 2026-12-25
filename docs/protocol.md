@@ -80,6 +80,7 @@ Design lineage:
 | `GET /sessions/:id/events`                                    | Yes                  | Session stream: resumable replay + live events                         |
 | `GET /sessions/:id/history`                                   | Yes                  | Page older durable events (`before_seq`, `limit`)                      |
 | `GET /sessions/:id/runs/:run_id/trace`                        | `run_traces`         | Fetch bounded metadata-only execution spans for a run (`read` scope)   |
+| `GET /usage`                                                  | `usage_summary`      | Fetch a bounded backend-wide metadata-only usage summary (`read`)      |
 | `POST /sessions/:id/search`                                   | `search`             | Search durable history within one session (query in JSON body)         |
 | `POST /search`                                                | `search`             | Search durable history across all sessions (query in JSON body)        |
 | `POST /sessions/:id/messages`                                 | Yes                  | Send; steer or queue while a run is active; answer a question          |
@@ -151,6 +152,7 @@ Backends declare what they support; the client hides controls for anything absen
         "device_admin": true,
         "search": true,
         "run_traces": true,
+        "usage_summary": true,
         "live_voice": {
             "transports": ["websocket", "webrtc"],
             "voices": [{ "id": "ash", "label": "Ash" }],
@@ -793,6 +795,88 @@ history rows in the durable event log):
   these well-known values directly and does not track upstream renames. Backends MAY emit custom
   kinds (for example `memory.recall` or `vendor.guardrail`), and clients MUST tolerate unknown
   values and render them generically.
+
+#### Usage Summary (`GET /usage?days=N`, `usage_summary`)
+
+`run.finished.usage` and the run trace answer what one turn cost. A backend advertising
+`capabilities.usage_summary: true` also serves one backend-wide aggregate across runs to callers
+holding the `read` scope. Backends without the capability return `501 capability_unsupported`.
+
+- **Window:** `days` is a window of UTC days ending today (integer `1`–`90`, default `7`). Any other
+  value returns `400 invalid_request`. The backend clamps the window to what it retains and reports
+  the covered UTC dates in `from` and `to` (`YYYY-MM-DD`, inclusive).
+- **Backend-wide:** the summary is not per session, so it fits a backend with one long-lived chat
+  (lean on `days` and the `caller` group) as well as one with many short sessions (the `session`
+  group). There is no per-session filter, query language, or streaming; per-run detail stays in the
+  run trace.
+- **Optional sections:** a backend reports only what it observes, as with `RunUsage`.
+    - `totals`: `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens`,
+      `cost_usd`, `requests`, and `runs`.
+    - `budgets[]`: `key`, `unit`, `used`, `limit`, optional `resets_at`.
+    - `days[]`: one totals row (plus `date`) per UTC day from `from` to `to`, oldest first, zero
+      days included so clients draw without filling gaps.
+    - `groups[]`: `dimension`, `rows[]`, `truncated`, and optional `from` when the group covers fewer
+      days than the response. A row has `key`, optional `label` and `session_id`, the totals fields,
+      and optional `calls`, `errors`, `p50_ms`, and `p95_ms`.
+- **Open vocabularies:** `dimension` and `unit` are open non-empty strings, like `RunTraceSpan.kind`.
+  Well-known dimensions are `caller`, `model`, `session`, and `tool`; well-known units are `usd` and
+  `seconds`. Clients render unknown values generically.
+- **Attribution:** totals and `session` rows count everything the backend attributes, including work
+  that never produced a `run.finished` in a thread (schedules, compaction, triage), so they can
+  exceed the sum of visible runs. A row without `session_id` holds what belongs to no listable
+  session.
+- **Bounded:** at most `90` day rows and `50` rows per group. Rows are ranked by `cost_usd`, then
+  total tokens; when rows are cut, the group sets `truncated: true`.
+- **Metadata only:** never prompts, tool arguments, tool outputs, or secrets. A `session` row
+  carries only an id and title the caller could already list.
+
+```json
+{
+    "from": "2026-12-18",
+    "to": "2026-12-24",
+    "totals": {
+        "input_tokens": 48200,
+        "output_tokens": 9100,
+        "cache_read_tokens": 31000,
+        "cost_usd": 1.84,
+        "requests": 212,
+        "runs": 64
+    },
+    "budgets": [
+        {
+            "key": "daily",
+            "unit": "usd",
+            "used": 0.42,
+            "limit": 5,
+            "resets_at": "2026-12-25T00:00:00Z"
+        }
+    ],
+    "days": [
+        { "date": "2026-12-18", "cost_usd": 0, "requests": 0, "runs": 0 },
+        { "date": "2026-12-19", "cost_usd": 0.31, "requests": 40, "runs": 12 }
+    ],
+    "groups": [
+        {
+            "dimension": "caller",
+            "truncated": false,
+            "rows": [
+                { "key": "chat", "label": "Chat", "cost_usd": 1.21, "runs": 41 },
+                { "key": "schedule", "label": "Schedules", "cost_usd": 0.63, "runs": 23 }
+            ]
+        },
+        {
+            "dimension": "tool",
+            "from": "2026-12-22",
+            "truncated": false,
+            "rows": [
+                { "key": "web.fetch", "calls": 18, "errors": 1, "p50_ms": 420, "p95_ms": 1900 }
+            ]
+        }
+    ]
+}
+```
+
+The example abbreviates `days[]`; a real response lists every day from `from` to `to`.
 
 ## 5. Content-Bound Approvals
 

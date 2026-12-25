@@ -121,6 +121,16 @@ import {
   RunTraceSpanSchema,
   RunTraceSpanStatusSchema,
 } from "./schemas/traces";
+import {
+  USAGE_SUMMARY_DAYS_DEFAULT,
+  USAGE_SUMMARY_DAYS_MAX,
+  UsageBudgetSchema,
+  UsageDaySchema,
+  UsageGroupRowSchema,
+  UsageGroupSchema,
+  UsageSummaryResponseSchema,
+  UsageTotalsSchema,
+} from "./schemas/usage";
 
 export const JSON_SCHEMA_DRAFT_2020_12 = "https://json-schema.org/draft/2020-12/schema" as const;
 export const OPENAPI_VERSION = "3.2.0" as const;
@@ -277,6 +287,12 @@ export function generateOpenApiDocument(): JsonObject {
     RunTraceSpanStatus: toComponentSchema(RunTraceSpanStatusSchema),
     RunTraceSpan: toComponentSchema(RunTraceSpanSchema),
     RunTraceResponse: toComponentSchema(RunTraceResponseSchema),
+    UsageTotals: toComponentSchema(UsageTotalsSchema),
+    UsageBudget: toComponentSchema(UsageBudgetSchema),
+    UsageDay: toComponentSchema(UsageDaySchema),
+    UsageGroupRow: toComponentSchema(UsageGroupRowSchema),
+    UsageGroup: toComponentSchema(UsageGroupSchema),
+    UsageSummaryResponse: toComponentSchema(UsageSummaryResponseSchema),
     DurableEventEnvelope: toComponentSchema(DurableEventEnvelopeSchema),
   };
 
@@ -652,6 +668,36 @@ export function generateOpenApiDocument(): JsonObject {
             "404": problemErrorResponse("Session not found"),
             "409": problemErrorResponse("No retryable wait active or idempotency conflict"),
             "501": problemErrorResponse("wait_status capability unsupported"),
+            ...defaultAuthErrors,
+          },
+        },
+      },
+      "/usage": {
+        get: {
+          operationId: "getUsageSummary",
+          summary:
+            "Fetch a bounded backend-wide metadata-only usage aggregate (requires usage_summary capability and read scope)",
+          parameters: [
+            {
+              name: "days",
+              in: "query",
+              required: false,
+              description: `Window of UTC days ending today (default ${USAGE_SUMMARY_DAYS_DEFAULT}, max ${USAGE_SUMMARY_DAYS_MAX}); the backend clamps it to what it retains`,
+              schema: {
+                type: "integer",
+                minimum: 1,
+                maximum: USAGE_SUMMARY_DAYS_MAX,
+                default: USAGE_SUMMARY_DAYS_DEFAULT,
+              },
+            },
+          ],
+          responses: {
+            "200": {
+              description: "Bounded metadata-only usage summary",
+              content: jsonContent("UsageSummaryResponse"),
+            },
+            "400": problemErrorResponse("Invalid days window"),
+            "501": problemErrorResponse("usage_summary capability unsupported"),
             ...defaultAuthErrors,
           },
         },

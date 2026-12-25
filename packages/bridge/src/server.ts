@@ -2759,6 +2759,7 @@ export async function startBridgeServer(
       // Unimplemented optional capability routes
       if (
         (method === "POST" && (subPath === "/search" || subPath === "/transcribe")) ||
+        (method === "GET" && subPath === "/usage") ||
         /^\/sessions\/[^/]+\/search$/.test(subPath) ||
         /^\/sessions\/[^/]+\/messages\/[^/]+(\/feedback)?$/.test(subPath)
       ) {

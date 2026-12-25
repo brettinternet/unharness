@@ -11,6 +11,7 @@ import type {
   MessageRole,
   QuestionRequest,
   RunTraceResponse,
+  RunUsage,
   Scope,
   SearchMatch,
   SearchMatchKind,
@@ -19,11 +20,16 @@ import type {
   SessionContextEntry,
   SessionOptionValue,
   SessionStatus,
+  UsageGroup,
+  UsageGroupRow,
+  UsageSummaryResponse,
+  UsageTotals,
 } from "@unharness/protocol";
 import {
   SEARCH_LIMIT_DEFAULT,
   SEARCH_LIMIT_MAX,
   SEARCH_SNIPPET_MAX_LENGTH,
+  USAGE_SUMMARY_GROUP_ROWS_MAX,
 } from "@unharness/protocol";
 import {
   ALL_SCOPES,
@@ -1667,4 +1673,125 @@ export class ReferenceStore {
     }
     return JSON.parse(row.trace_json) as RunTraceResponse;
   }
+
+  // -------------------------------------------------------------------------
+  // Usage summary
+  // -------------------------------------------------------------------------
+
+  /**
+   * Aggregate the `run.finished.usage` of every retained session over the inclusive UTC day
+   * range `[from, to]` (`YYYY-MM-DD`). Each run counts as one model request. Metadata only.
+   */
+  getUsageSummary(from: string, to: string): UsageSummaryResponse {
+    const rows = this.db
+      .query(
+        `SELECT e.session_id, substr(e.ts, 1, 10) AS day, e.data_json, s.title
+         FROM events e
+         JOIN sessions s ON s.id = e.session_id
+         WHERE e.event_type = 'run.finished' AND substr(e.ts, 1, 10) BETWEEN ? AND ?
+         ORDER BY e.ts ASC, e.session_id ASC, e.seq ASC`,
+      )
+      .all(from, to) as Array<{
+      session_id: string;
+      day: string;
+      data_json: string;
+      title: string;
+    }>;
+
+    const totals: UsageTotals = {};
+    const days = new Map<string, UsageTotals>();
+    const models = new Map<string, UsageGroupRow>();
+    const sessions = new Map<string, UsageGroupRow>();
+    for (const row of rows) {
+      const usage = (JSON.parse(row.data_json) as { usage?: RunUsage }).usage ?? {};
+      const modelId = usage.model_id ?? "unknown";
+      let model = models.get(modelId);
+      if (model === undefined) {
+        model = { key: modelId };
+        models.set(modelId, model);
+      }
+      let session = sessions.get(row.session_id);
+      if (session === undefined) {
+        session = { key: row.session_id, label: row.title, session_id: row.session_id };
+        sessions.set(row.session_id, session);
+      }
+      let day = days.get(row.day);
+      if (day === undefined) {
+        day = {};
+        days.set(row.day, day);
+      }
+      for (const target of [totals, day, model, session]) {
+        addRunUsage(target, usage);
+      }
+    }
+
+    const observed = Object.keys(totals) as Array<keyof UsageTotals>;
+    const dayRows: UsageSummaryResponse["days"] = [];
+    for (
+      let ms = Date.parse(`${from}T00:00:00Z`);
+      ms <= Date.parse(`${to}T00:00:00Z`);
+      ms += DAY_MS
+    ) {
+      const date = new Date(ms).toISOString().slice(0, 10);
+      const day = days.get(date) ?? {};
+      const filled: UsageTotals = {};
+      for (const key of observed) {
+        filled[key] = day[key] ?? 0;
+      }
+      dayRows.push({ date, ...filled, runs: day.runs ?? 0, requests: day.requests ?? 0 });
+    }
+
+    return {
+      from,
+      to,
+      totals: { ...totals, runs: totals.runs ?? 0, requests: totals.requests ?? 0 },
+      days: dayRows,
+      groups: [rankedUsageGroup("model", models), rankedUsageGroup("session", sessions)],
+    };
+  }
+}
+
+const DAY_MS = 86_400_000;
+
+const SUMMED_USAGE_FIELDS = [
+  "input_tokens",
+  "output_tokens",
+  "cache_read_tokens",
+  "cache_write_tokens",
+  "cost_usd",
+] as const;
+
+function addRunUsage(target: UsageTotals, usage: RunUsage): void {
+  for (const field of SUMMED_USAGE_FIELDS) {
+    const value = usage[field];
+    if (value !== undefined) {
+      target[field] = (target[field] ?? 0) + value;
+    }
+  }
+  target.runs = (target.runs ?? 0) + 1;
+  target.requests = (target.requests ?? 0) + 1;
+}
+
+function usageTokens(row: UsageTotals): number {
+  return (
+    (row.input_tokens ?? 0) +
+    (row.output_tokens ?? 0) +
+    (row.cache_read_tokens ?? 0) +
+    (row.cache_write_tokens ?? 0)
+  );
+}
+
+/** Rank rows by cost, then tokens (then key for determinism) and cut at the protocol row cap. */
+function rankedUsageGroup(dimension: string, rows: Map<string, UsageGroupRow>): UsageGroup {
+  const ranked = [...rows.values()].sort(
+    (a, b) =>
+      (b.cost_usd ?? 0) - (a.cost_usd ?? 0) ||
+      usageTokens(b) - usageTokens(a) ||
+      a.key.localeCompare(b.key),
+  );
+  return {
+    dimension,
+    rows: ranked.slice(0, USAGE_SUMMARY_GROUP_ROWS_MAX),
+    truncated: ranked.length > USAGE_SUMMARY_GROUP_ROWS_MAX,
+  };
 }

@@ -105,6 +105,13 @@ describe("USP conformance suite against reference-server", () => {
         seedRunTrace: async (sessionId, trace) => {
           handle.store.saveRunTrace(sessionId, trace);
         },
+        emitUsageRuns: async (sessionId, usages) => {
+          const session = handle.hub.getSession(sessionId);
+          if (session === null) {
+            throw new Error(`Unknown session "${sessionId}"`);
+          }
+          handle.simulator.emitUsageRuns(session, usages);
+        },
       });
 
       const failures = report.checks.filter((c) => c.status === "fail");
@@ -169,7 +176,15 @@ describe("USP conformance suite against reference-server", () => {
       ).toBe("pass");
       expect(report.checks.find((c) => c.id === "sessions.delete_session")?.status).toBe("pass");
       expect(report.checks.find((c) => c.id === "sessions.handoff")?.status).toBe("skip");
-      expect(report.summary.passed).toBe(41);
+      for (const id of [
+        "usage_summary.capability_gating",
+        "usage_summary.contract",
+        "usage_summary.totals_and_truncation",
+        "usage_summary.unknown_dimension",
+      ]) {
+        expect(report.checks.find((c) => c.id === id)?.status).toBe("pass");
+      }
+      expect(report.summary.passed).toBe(45);
     } finally {
       handle.stop();
     }
@@ -262,7 +277,8 @@ describe("USP conformance suite against reference-server", () => {
       expect(parsed.checks.find((c) => c.id === "run_traces.unknown_span_kind")?.status).toBe(
         "pass",
       );
-      expect(parsed.summary.passed).toBe(40);
+      expect(parsed.checks.find((c) => c.id === "usage_summary.contract")?.status).toBe("pass");
+      expect(parsed.summary.passed).toBe(43);
     } finally {
       handle.stop();
     }
@@ -276,7 +292,7 @@ describe("USP conformance suite against reference-server", () => {
       scenario: "approval-race",
       stepDelayMs: 15,
       keepaliveIntervalMs: 60_000,
-      capabilities: { run_traces: false },
+      capabilities: { run_traces: false, usage_summary: false },
     });
 
     const proxy = Bun.serve({
@@ -345,6 +361,10 @@ describe("USP conformance suite against reference-server", () => {
         "pass",
       );
       expect(report.checks.find((c) => c.id === "run_traces.contract")?.status).toBe("skip");
+      expect(report.checks.find((c) => c.id === "usage_summary.capability_gating")?.status).toBe(
+        "pass",
+      );
+      expect(report.checks.find((c) => c.id === "usage_summary.contract")?.status).toBe("skip");
       expect(report.checks.find((c) => c.id === "run_traces.unknown_span_kind")?.status).toBe(
         "skip",
       );
