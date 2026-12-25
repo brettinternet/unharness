@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { generateUuidV7 } from "@unharness/protocol";
+import { generateUuidV7, type RunUsage } from "@unharness/protocol";
 import type { BridgeServerHandle } from "../server";
 
 export const FAKE_AGENT_SCRIPT = resolve(import.meta.dirname, "../acp/fake-agent.ts");
@@ -115,4 +115,42 @@ export async function waitUntil(
     await Bun.sleep(intervalMs);
   }
   throw new Error(`waitUntil timed out after ${timeoutMs}ms`);
+}
+
+/**
+ * Wait until no session has an active run or queued follow-up, then finish one run per usage
+ * record, persisting each durable event through the store exactly as the bridge's
+ * `appendDurable` does, so the usage rollup sees them.
+ */
+export async function emitUsageRuns(
+  handle: BridgeServerHandle,
+  sessionId: string,
+  usages: RunUsage[],
+): Promise<void> {
+  const session = handle.hub.getSession(sessionId);
+  if (session === null) throw new Error(`Unknown session ${sessionId}`);
+  await waitUntil(() =>
+    handle.hub
+      .listSessions()
+      .every(
+        (s) =>
+          (handle.hub.getSession(s.id)?.getActiveRuns().length ?? 0) === 0 &&
+          handle.store.listQueuedFollowUps(s.id).length === 0,
+      ),
+  );
+  for (const [i, usage] of usages.entries()) {
+    const runId = `run_usage_${Date.now()}_${i}`;
+    for (const appended of [
+      session.appendDurable("run.started", { run_id: runId, trigger: "user" }),
+      session.appendDurable("run.finished", { run_id: runId, status: "completed", usage }),
+    ]) {
+      handle.store.appendEvent(
+        sessionId,
+        appended.data.seq,
+        appended.event,
+        appended.data.ts,
+        appended.data,
+      );
+    }
+  }
 }

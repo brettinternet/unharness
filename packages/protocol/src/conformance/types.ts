@@ -95,9 +95,10 @@ export interface ConformanceRunnerOptions {
   /** Optional programmatic helper to seed a `RunTraceResponse` (e.g. with custom/unknown span kinds) on the backend under test. */
   seedRunTrace?: (sessionId: string, trace: RunTraceResponse) => Promise<void>;
   /**
-   * Optional programmatic helper that makes the backend under test emit one completed
-   * `run.finished` per usage record in an idle session now, so `usage_summary` checks can verify
-   * totals and the per-group row cap with `truncated`.
+   * Optional programmatic helper that waits until the backend under test is idle, then makes it
+   * emit one completed `run.finished` per usage record in the session, so `usage_summary` checks
+   * can verify totals and the per-group row cap with `truncated`. The check first calls it with
+   * no usages to settle runs left in flight by earlier checks.
    */
   emitUsageRuns?: (sessionId: string, usages: RunUsage[]) => Promise<void>;
   /** Optional explicit session ID to test (defaults to the `default: true` session or first session). */

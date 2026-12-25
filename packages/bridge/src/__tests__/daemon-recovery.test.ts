@@ -1,8 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { generateUuidV7 } from "@unharness/protocol";
+import { generateUuidV7, type RunUsage, UsageSummaryResponseSchema } from "@unharness/protocol";
 import { startBridgeServer } from "../server";
+import { BridgeStore } from "../store";
 import {
   createBridgeSession,
   fakeAgentArgv,
@@ -282,6 +283,104 @@ describe("Daemon mode, session continuity, follow-up queue, crash recovery, and 
       expect(agentState.closedSessionIds.length).toBeGreaterThanOrEqual(1);
     } finally {
       await handle.stop();
+      tmp.cleanup();
+    }
+  });
+
+  test("usage summary totals match run.finished usage across restart and session deletion, served from the rollup alone", async () => {
+    const tmp = makeTempDir();
+    const dbPath = join(tmp.dir, "bridge.sqlite");
+    const config = {
+      db_path: dbPath,
+      web_dist_dir: false as const,
+      roots: [{ id: "repo", label: "Repo", path: tmp.dir }],
+      agents: [
+        {
+          id: "fake-acp",
+          label: "Fake ACP",
+          tier: "acp" as const,
+          argv: fakeAgentArgv(["--version", "2"]),
+          permission_policy: { mode: "safe" as const },
+        },
+      ],
+    };
+    const fields = [
+      "input_tokens",
+      "output_tokens",
+      "cache_read_tokens",
+      "cache_write_tokens",
+      "cost_usd",
+    ] as const;
+    const fetchSummary = async (url: string, token: string) => {
+      const res = await fetch(`${url}/usp/v1/usage?days=1`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      expect(res.status).toBe(200);
+      return UsageSummaryResponseSchema.parse(await res.json());
+    };
+
+    let keptId = "";
+    let deletedId = "";
+    let expected: Record<string, number> = {};
+    const handle1 = await startBridgeServer({ config });
+    try {
+      const token = await pairBearer(handle1);
+      keptId = await createBridgeSession(handle1, token, {
+        agent_id: "fake-acp",
+        context_id: "repo",
+        title: "Kept",
+      });
+      deletedId = await createBridgeSession(handle1, token, {
+        agent_id: "fake-acp",
+        context_id: "repo",
+        title: "Gone",
+      });
+      for (const id of [keptId, deletedId, keptId]) {
+        const before = handle1.store.listEvents(id).filter((e) => e.event === "run.finished");
+        await sendPrompt(handle1, token, id, "usage probe");
+        await waitUntil(
+          () =>
+            handle1.store.listEvents(id).filter((e) => e.event === "run.finished").length >
+            before.length,
+        );
+      }
+
+      const finished = [keptId, deletedId].flatMap((id) =>
+        handle1.store
+          .listEvents(id)
+          .filter((e) => e.event === "run.finished")
+          .map((e) => (e.data as { usage?: RunUsage }).usage ?? {}),
+      );
+      expect(finished).toHaveLength(3);
+      expected = { runs: finished.length };
+      for (const field of fields) {
+        if (finished.some((u) => u[field] !== undefined)) {
+          expected[field] = finished.reduce((acc, u) => acc + (u[field] ?? 0), 0);
+        }
+      }
+      expect(expected.input_tokens).toBeGreaterThan(0);
+      const summary = await fetchSummary(handle1.url, token);
+      expect(summary.totals).toEqual(expected);
+    } finally {
+      await handle1.stop();
+    }
+
+    const raw = new BridgeStore(dbPath);
+    raw.db.query("DELETE FROM sessions WHERE id = ?").run(deletedId);
+    raw.close();
+
+    const handle2 = await startBridgeServer({ config });
+    try {
+      const token = await pairBearer(handle2);
+      // A summary never reads events or spans: wiping both leaves it unchanged.
+      handle2.store.db.run("DELETE FROM events; DELETE FROM run_traces;");
+      const summary = await fetchSummary(handle2.url, token);
+      expect(summary.totals).toEqual(expected);
+      expect(summary.days?.[0]).toEqual({ date: summary.to, ...expected });
+      const sessionGroup = summary.groups?.find((g) => g.dimension === "session");
+      expect(sessionGroup?.rows.map((r) => [r.session_id, r.label])).toEqual([[keptId, "Kept"]]);
+    } finally {
+      await handle2.stop();
       tmp.cleanup();
     }
   });

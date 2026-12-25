@@ -8,12 +8,18 @@ import type {
   DurableEventEnvelope,
   DurableEventType,
   RunTraceResponse,
+  RunUsage,
   Scope,
   SessionCapabilitiesOverride,
   SessionContextEntry,
   SessionOption,
   SessionStatus,
+  UsageGroup,
+  UsageGroupRow,
+  UsageSummaryResponse,
+  UsageTotals,
 } from "@unharness/protocol";
+import { USAGE_SUMMARY_DAYS_MAX, USAGE_SUMMARY_GROUP_ROWS_MAX } from "@unharness/protocol";
 import {
   ALL_SCOPES,
   constantTimeEqual,
@@ -24,6 +30,41 @@ import {
   type PushSubscriptionRecord,
   type PushSubscriptionStore,
 } from "@unharness/protocol/server";
+
+const DAY_MS = 86_400_000;
+const UNKNOWN_MODEL = "unknown";
+
+/** Summed rollup columns; NULL means the field was never observed. */
+const USAGE_TOTAL_COLUMNS = `
+  SUM(input_tokens) AS input_tokens,
+  SUM(output_tokens) AS output_tokens,
+  SUM(cache_read_tokens) AS cache_read_tokens,
+  SUM(cache_write_tokens) AS cache_write_tokens,
+  SUM(cost_usd) AS cost_usd,
+  SUM(runs) AS runs`;
+
+/** Rank by cost, then total tokens, then key for determinism. */
+const USAGE_RANK_ORDER = `
+  COALESCE(SUM(cost_usd), 0) DESC,
+  COALESCE(SUM(input_tokens), 0) + COALESCE(SUM(output_tokens), 0)
+    + COALESCE(SUM(cache_read_tokens), 0) + COALESCE(SUM(cache_write_tokens), 0) DESC,
+  key ASC`;
+
+type UsageTotalsRow = Record<keyof Omit<UsageTotals, "requests">, number | null>;
+
+function usageTotals(row: UsageTotalsRow): UsageTotals {
+  const totals: UsageTotals = {};
+  for (const [field, value] of Object.entries(row) as Array<[keyof UsageTotalsRow, unknown]>) {
+    if (typeof value === "number") {
+      totals[field] = value;
+    }
+  }
+  return totals;
+}
+
+function utcDay(ms: number): string {
+  return new Date(ms).toISOString().slice(0, 10);
+}
 
 const VALID_SCOPES = new Set<string>(ALL_SCOPES);
 
@@ -204,6 +245,20 @@ export class BridgeStore {
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL,
         UNIQUE (device_id, endpoint)
+      );
+
+      -- Per-UTC-day usage rollup. No foreign key: totals survive session deletion.
+      CREATE TABLE IF NOT EXISTS usage_rollup (
+        day TEXT NOT NULL,
+        session_id TEXT NOT NULL,
+        model TEXT NOT NULL,
+        input_tokens INTEGER,
+        output_tokens INTEGER,
+        cache_read_tokens INTEGER,
+        cache_write_tokens INTEGER,
+        cost_usd REAL,
+        runs INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (day, session_id, model)
       );
     `);
 
@@ -387,25 +442,158 @@ export class BridgeStore {
     data: unknown,
     nativeEventKey?: string,
   ): void {
+    this.db.transaction(() => {
+      this.db
+        .query(
+          `
+        INSERT INTO events (session_id, seq, event_type, ts, data_json, native_event_key)
+        VALUES ($session_id, $seq, $event_type, $ts, $data_json, $native_event_key)
+      `,
+        )
+        .run({
+          $session_id: sessionId,
+          $seq: seq,
+          $event_type: eventType,
+          $ts: ts,
+          $data_json: JSON.stringify(data),
+          $native_event_key: nativeEventKey ?? null,
+        });
+
+      this.db
+        .query("UPDATE sessions SET last_seq = MAX(last_seq, ?), updated_at = ? WHERE id = ?")
+        .run(seq, ts, sessionId);
+
+      if (eventType === "run.finished") {
+        this.recordRunUsage(sessionId, ts, (data as { usage?: RunUsage }).usage);
+      }
+    })();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Usage Rollup (per UTC day, session, and model)
+  // ---------------------------------------------------------------------------
+
+  /** Add one finished run to its day/session/model rollup row and prune past the 90-day window. */
+  private recordRunUsage(sessionId: string, ts: string, usage: RunUsage | undefined): void {
+    const day = ts.slice(0, 10);
     this.db
       .query(
         `
-      INSERT INTO events (session_id, seq, event_type, ts, data_json, native_event_key)
-      VALUES ($session_id, $seq, $event_type, $ts, $data_json, $native_event_key)
+      INSERT INTO usage_rollup (
+        day, session_id, model,
+        input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd, runs
+      ) VALUES (
+        $day, $session_id, $model,
+        $input_tokens, $output_tokens, $cache_read_tokens, $cache_write_tokens, $cost_usd, 1
+      )
+      ON CONFLICT(day, session_id, model) DO UPDATE SET
+        input_tokens = COALESCE(input_tokens + excluded.input_tokens, input_tokens, excluded.input_tokens),
+        output_tokens = COALESCE(output_tokens + excluded.output_tokens, output_tokens, excluded.output_tokens),
+        cache_read_tokens = COALESCE(cache_read_tokens + excluded.cache_read_tokens, cache_read_tokens, excluded.cache_read_tokens),
+        cache_write_tokens = COALESCE(cache_write_tokens + excluded.cache_write_tokens, cache_write_tokens, excluded.cache_write_tokens),
+        cost_usd = COALESCE(cost_usd + excluded.cost_usd, cost_usd, excluded.cost_usd),
+        runs = runs + 1
     `,
       )
       .run({
+        $day: day,
         $session_id: sessionId,
-        $seq: seq,
-        $event_type: eventType,
-        $ts: ts,
-        $data_json: JSON.stringify(data),
-        $native_event_key: nativeEventKey ?? null,
+        $model: usage?.model_id ?? UNKNOWN_MODEL,
+        $input_tokens: usage?.input_tokens ?? null,
+        $output_tokens: usage?.output_tokens ?? null,
+        $cache_read_tokens: usage?.cache_read_tokens ?? null,
+        $cache_write_tokens: usage?.cache_write_tokens ?? null,
+        $cost_usd: usage?.cost_usd ?? null,
       });
+    this.pruneUsageRollup(Date.parse(`${day}T00:00:00Z`));
+  }
 
+  /** Drop rollup rows older than the protocol's maximum window ending on the UTC day of `nowMs`. */
+  pruneUsageRollup(nowMs: number): void {
+    const todayMs = Date.parse(`${utcDay(nowMs)}T00:00:00Z`);
     this.db
-      .query("UPDATE sessions SET last_seq = MAX(last_seq, ?), updated_at = ? WHERE id = ?")
-      .run(seq, ts, sessionId);
+      .query("DELETE FROM usage_rollup WHERE day < ?")
+      .run(utcDay(todayMs - (USAGE_SUMMARY_DAYS_MAX - 1) * DAY_MS));
+  }
+
+  /**
+   * Summarize the inclusive UTC day range `[from, to]` from the rollup table alone (joined to
+   * `sessions` only for the `session` group). Totals include deleted sessions; the `session` group
+   * lists only sessions that still exist.
+   */
+  getUsageSummary(from: string, to: string): UsageSummaryResponse {
+    const totals = usageTotals(
+      this.db
+        .query(`SELECT ${USAGE_TOTAL_COLUMNS} FROM usage_rollup WHERE day BETWEEN ? AND ?`)
+        .get(from, to) as UsageTotalsRow,
+    );
+    totals.runs ??= 0;
+
+    const dayRows = this.db
+      .query(
+        `SELECT day, ${USAGE_TOTAL_COLUMNS} FROM usage_rollup
+         WHERE day BETWEEN ? AND ? GROUP BY day`,
+      )
+      .all(from, to) as Array<UsageTotalsRow & { day: string }>;
+    const byDay = new Map(dayRows.map(({ day, ...row }) => [day, usageTotals(row)]));
+    const observed = Object.keys(totals) as Array<keyof UsageTotals>;
+    const days: NonNullable<UsageSummaryResponse["days"]> = [];
+    for (
+      let ms = Date.parse(`${from}T00:00:00Z`);
+      ms <= Date.parse(`${to}T00:00:00Z`);
+      ms += DAY_MS
+    ) {
+      const date = utcDay(ms);
+      const day = byDay.get(date) ?? {};
+      const filled: UsageTotals = {};
+      for (const field of observed) {
+        filled[field] = day[field] ?? 0;
+      }
+      days.push({ date, ...filled });
+    }
+
+    type GroupSqlRow = UsageTotalsRow & { key: string; label?: string };
+    const group = (
+      dimension: string,
+      sql: string,
+      toRow: (row: GroupSqlRow) => UsageGroupRow,
+    ): UsageGroup => {
+      const rows = (
+        this.db.query(sql).all(from, to, USAGE_SUMMARY_GROUP_ROWS_MAX + 1) as GroupSqlRow[]
+      ).map(toRow);
+      return {
+        dimension,
+        rows: rows.slice(0, USAGE_SUMMARY_GROUP_ROWS_MAX),
+        truncated: rows.length > USAGE_SUMMARY_GROUP_ROWS_MAX,
+      };
+    };
+
+    return {
+      from,
+      to,
+      totals,
+      days,
+      groups: [
+        group(
+          "model",
+          `SELECT model AS key, ${USAGE_TOTAL_COLUMNS} FROM usage_rollup
+           WHERE day BETWEEN ? AND ? GROUP BY model ORDER BY ${USAGE_RANK_ORDER} LIMIT ?`,
+          ({ key, ...row }) => ({ key, ...usageTotals(row) }),
+        ),
+        group(
+          "session",
+          `SELECT r.session_id AS key, s.title AS label, ${USAGE_TOTAL_COLUMNS}
+           FROM usage_rollup r JOIN sessions s ON s.id = r.session_id
+           WHERE r.day BETWEEN ? AND ? GROUP BY r.session_id ORDER BY ${USAGE_RANK_ORDER} LIMIT ?`,
+          ({ key, label, ...row }) => ({
+            key,
+            ...(label !== undefined ? { label } : {}),
+            session_id: key,
+            ...usageTotals(row),
+          }),
+        ),
+      ],
+    };
   }
 
   listEvents(sessionId: string): DurableEventEnvelope[] {

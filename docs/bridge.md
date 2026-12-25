@@ -270,6 +270,15 @@ Options for `pair`:
   `GET /usp/v1/sessions/:id/runs/:run_id/trace` (`read` scope). Spans use the well-known OpenTelemetry
   GenAI operation kinds (`chat`, `execute_tool`, `invoke_agent`) and never store raw tool arguments,
   tool outputs, prompts, or secrets.
+- **Usage summary (`capabilities.usage_summary`):** Every persisted `run.finished` adds its
+  `usage` to a per-UTC-day rollup keyed by day, session, and model in SQLite (`usage_rollup`), in
+  the same transaction as the event. `GET /usp/v1/usage?days=N` (`read` scope) reads only that
+  table, never events or spans, and returns `totals`, zero-filled `days`, and the `model` and
+  `session` groups (runs without a `model_id` count under `unknown`). It reports only what the
+  adapters observe: `runs` and the `RunUsage` token and cost fields, with no `requests`, `budgets`,
+  or `tool` group. Totals survive session deletion; the `session` group lists only sessions that
+  still exist. Rows older than the protocol's 90-day maximum window are pruned on write and at
+  startup.
 - **Idle shutdown & crash recovery**: Idle child processes close cleanly after `idle_timeout_ms`
   and lazily resume on the next message. If an agent process crashes mid-run, the run is marked
   failed with a recoverable `agent_crashed` session error and the next message resumes it without
