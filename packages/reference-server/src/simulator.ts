@@ -858,6 +858,19 @@ export class ReferenceSimulator {
     return { retried: true };
   }
 
+  /** Emit one completed scheduled run per usage record (usage summary test/conformance hook). */
+  emitUsageRuns(session: SessionEventLog, usages: readonly RunUsage[]): void {
+    for (const usage of usages) {
+      const runId = this.nextId("run");
+      this.appendDurable(session, "run.started", {
+        run_id: runId,
+        trigger: "schedule",
+        model: usage.model_id,
+      });
+      this.appendDurable(session, "run.finished", { run_id: runId, status: "completed", usage });
+    }
+  }
+
   /** Set or clear an actionable session/agent-health error on a session (non-durable). */
   setSessionError(session: SessionEventLog, error: SessionError | null): void {
     session.setSessionError(error);

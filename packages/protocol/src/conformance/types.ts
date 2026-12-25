@@ -1,4 +1,5 @@
 import type { Scope } from "../schemas/common";
+import type { RunUsage } from "../schemas/events";
 import type {
   PlanRemovedEvent,
   RunWaitKind,
@@ -93,6 +94,12 @@ export interface ConformanceRunnerOptions {
   }) => Promise<string>;
   /** Optional programmatic helper to seed a `RunTraceResponse` (e.g. with custom/unknown span kinds) on the backend under test. */
   seedRunTrace?: (sessionId: string, trace: RunTraceResponse) => Promise<void>;
+  /**
+   * Optional programmatic helper that makes the backend under test emit one completed
+   * `run.finished` per usage record in an idle session now, so `usage_summary` checks can verify
+   * totals and the per-group row cap with `truncated`.
+   */
+  emitUsageRuns?: (sessionId: string, usages: RunUsage[]) => Promise<void>;
   /** Optional explicit session ID to test (defaults to the `default: true` session or first session). */
   sessionId?: string;
   /** Per-request / stream wait timeout in milliseconds (default: 5_000). */

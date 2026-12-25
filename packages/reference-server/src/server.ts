@@ -44,6 +44,8 @@ import {
   StageLiveCallContextRequestSchema,
   StopRequestSchema,
   UpdateSessionRequestSchema,
+  USAGE_SUMMARY_DAYS_DEFAULT,
+  USAGE_SUMMARY_DAYS_MAX,
   USP_BASE_PATH,
   USP_PROTOCOL_VERSION,
 } from "@unharness/protocol";
@@ -161,6 +163,7 @@ export interface ReferenceServerCapabilitiesOverride {
   message_feedback?: boolean;
   message_resolution?: boolean;
   run_traces?: boolean;
+  usage_summary?: boolean;
 }
 
 export interface ReferenceServerOptions {
@@ -448,6 +451,7 @@ export async function startReferenceServer(
   const sessionOptionsCap =
     options.capabilities?.session_options ?? options.scenario === "multi-agent";
   const runTracesCap = options.capabilities?.run_traces ?? true;
+  const usageSummaryCap = options.capabilities?.usage_summary ?? true;
 
   let scenarioClockMs: number | null = null;
   const now = (): number => scenarioClockMs ?? Date.now();
@@ -853,6 +857,7 @@ export async function startReferenceServer(
           device_admin: deviceAdminEnabled,
           search: searchEnabled,
           run_traces: runTracesCap,
+          usage_summary: usageSummaryCap,
           live_voice: liveVoiceEnabled
             ? {
                 transports: [...liveVoiceTransports],
@@ -1364,6 +1369,40 @@ export async function startReferenceServer(
       hub.deleteSession(sessionId);
       store.deleteSession(sessionId);
       return new Response(null, { status: 204 });
+    }
+
+    // GET /usp/v1/usage (scope: read, capability: usage_summary)
+    if (method === "GET" && subPath === "/usage") {
+      const auth = await registry.authenticateRequest(request, {
+        requiredScope: "read",
+        allowedOrigins: getAllowedOrigins(),
+      });
+      if (!auth.ok) {
+        return auth.response();
+      }
+      if (!usageSummaryCap) {
+        return problemResponse(501, "capability_unsupported", {
+          title: "Capability Unsupported",
+          detail: "Usage summaries are not enabled on this backend",
+        });
+      }
+      const daysParams = url.searchParams.getAll("days");
+      const daysParam = daysParams[0] ?? null;
+      const days = daysParam === null ? USAGE_SUMMARY_DAYS_DEFAULT : Number(daysParam);
+      if (
+        daysParams.length > 1 ||
+        (daysParam !== null && !/^[0-9]+$/.test(daysParam)) ||
+        days < 1 ||
+        days > USAGE_SUMMARY_DAYS_MAX
+      ) {
+        return problemResponse(400, "invalid_request", {
+          detail: `days must be a single integer from 1 to ${USAGE_SUMMARY_DAYS_MAX}`,
+        });
+      }
+      const todayMs = Date.parse(`${new Date(now()).toISOString().slice(0, 10)}T00:00:00Z`);
+      const to = new Date(todayMs).toISOString().slice(0, 10);
+      const from = new Date(todayMs - (days - 1) * 86_400_000).toISOString().slice(0, 10);
+      return jsonResponse(store.getUsageSummary(from, to), 200);
     }
 
     // POST /usp/v1/search (scope: read, capability: search)

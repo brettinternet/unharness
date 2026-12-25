@@ -51,7 +51,10 @@ import {
   StageLiveCallContextResponseSchema,
   StopRequestSchema,
   UpdateSessionRequestSchema,
+  USAGE_SUMMARY_DAYS_MAX,
+  USAGE_SUMMARY_GROUP_ROWS_MAX,
   USP_PROTOCOL_VERSION,
+  UsageSummaryResponseSchema,
   WELL_KNOWN_RUN_TRACE_SPAN_KINDS,
 } from "../index";
 
@@ -1456,6 +1459,50 @@ describe("Live Voice additive usp/1 contract schemas", () => {
         })),
       }).success,
     ).toBe(false);
+  });
+});
+
+describe("usage summary (UNH-105)", () => {
+  test("accepts open dimensions and units and rejects windows or groups over the bounds", () => {
+    const day = (i: number) => ({
+      date: new Date(Date.UTC(2026, 0, 1 + i)).toISOString().slice(0, 10),
+    });
+    const row = (i: number) => ({ key: `k${i}` });
+    const summary = UsageSummaryResponseSchema.parse({
+      from: "2026-01-01",
+      to: "2026-01-02",
+      totals: { input_tokens: 10, cost_usd: 0.01, runs: 1, requests: 2 },
+      budgets: [{ key: "daily", unit: "vendor.credits", used: 1, limit: 5, resets_at: VALID_TS }],
+      days: [day(0), day(1)],
+      groups: [
+        {
+          dimension: "vendor.lane",
+          rows: [{ key: "a", session_id: "s1", p95_ms: 9 }],
+          truncated: false,
+        },
+      ],
+    });
+    expect(summary.groups?.[0]?.dimension).toBe("vendor.lane");
+
+    const base = { from: "2026-01-01", to: "2026-01-01" };
+    for (const bad of [
+      { ...base, to: "2026-13-01" },
+      { ...base, days: Array.from({ length: USAGE_SUMMARY_DAYS_MAX + 1 }, (_, i) => day(i)) },
+      {
+        ...base,
+        groups: [
+          {
+            dimension: "model",
+            rows: Array.from({ length: USAGE_SUMMARY_GROUP_ROWS_MAX + 1 }, (_, i) => row(i)),
+            truncated: true,
+          },
+        ],
+      },
+      { ...base, groups: [{ dimension: "", rows: [], truncated: false }] },
+      { ...base, groups: [{ dimension: "model", rows: [] }] },
+    ]) {
+      expect(UsageSummaryResponseSchema.safeParse(bad).success).toBe(false);
+    }
   });
 });
 

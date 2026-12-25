@@ -19,6 +19,7 @@ import {
   STRICT_CSP_HEADER,
   type StopResponse,
   USP_BASE_PATH,
+  UsageSummaryResponseSchema,
   validateStrictCsp,
 } from "@unharness/protocol";
 import {
@@ -1023,6 +1024,91 @@ describe("reference-server simulation features", () => {
       },
     );
     expect(unsupported.status).toBe(501);
+  });
+});
+
+describe("GET /usage (UNH-105)", () => {
+  test("totals, day rows, and session rows equal the run.finished usage emitted in the window", async () => {
+    const handle = trackServer(
+      await startReferenceServer({
+        port: 0,
+        dbPath: ":memory:",
+        scenario: "proactive-briefing",
+        stepDelayMs: 5,
+        webDistDir: false,
+      }),
+    );
+    const user = await pairBearer(handle, "Phone", ["read", "send"]);
+    const headers = { Authorization: `Bearer ${user.token}` };
+
+    const [first] = handle.hub.listSessions();
+    if (first === undefined) throw new Error("Expected a seeded session");
+    const session = handle.hub.getSession(first.id);
+    if (session === null) throw new Error("Expected seeded session log");
+    handle.simulator.emitUsageRuns(session, [
+      {
+        input_tokens: 100,
+        output_tokens: 40,
+        cache_write_tokens: 7,
+        cost_usd: 0.02,
+        model_id: "m-a",
+      },
+      { input_tokens: 5, cost_usd: 0.001, model_id: "m-b" },
+      {},
+    ]);
+    // Outside the window: must not be counted.
+    handle.simulator.appendDurable(
+      session,
+      "run.finished",
+      { run_id: "run_old", status: "completed", usage: { input_tokens: 9_999, cost_usd: 9 } },
+      { ts: new Date(Date.now() - 120 * 86_400_000).toISOString() },
+    );
+
+    const res = await fetch(`${handle.url}${USP_BASE_PATH}/usage?days=90`, { headers });
+    expect(res.status).toBe(200);
+    const summary = UsageSummaryResponseSchema.parse(await res.json());
+
+    const fields = [
+      "input_tokens",
+      "output_tokens",
+      "cache_read_tokens",
+      "cache_write_tokens",
+      "cost_usd",
+    ] as const;
+    const expected: Record<string, number> = { runs: 0 };
+    for (const stored of handle.store.listSessions()) {
+      for (const event of handle.store.listEvents(stored.id)) {
+        const day = event.data.ts.slice(0, 10);
+        if (event.event !== "run.finished" || day < summary.from || day > summary.to) continue;
+        const usage = (event.data as { usage?: Record<string, number> }).usage ?? {};
+        expected.runs = (expected.runs ?? 0) + 1;
+        for (const field of fields) {
+          if (usage[field] !== undefined) expected[field] = (expected[field] ?? 0) + usage[field];
+        }
+      }
+    }
+    expect(expected.runs).toBeGreaterThan(3);
+
+    const totals = summary.totals as Record<string, number>;
+    expect(totals.runs).toBe(expected.runs);
+    expect(totals.requests).toBe(expected.runs);
+    for (const field of fields) {
+      if (expected[field] === undefined) {
+        expect(totals[field]).toBeUndefined();
+      } else {
+        expect(totals[field]).toBeCloseTo(expected[field], 9);
+      }
+    }
+
+    expect(summary.days).toHaveLength(90);
+    const sessionGroup = summary.groups?.find((g) => g.dimension === "session");
+    for (const rows of [summary.days ?? [], sessionGroup?.rows ?? []]) {
+      const runs = rows.reduce((acc, row) => acc + (row.runs ?? 0), 0);
+      const cost = rows.reduce((acc, row) => acc + (row.cost_usd ?? 0), 0);
+      expect(runs).toBe(expected.runs ?? 0);
+      expect(cost).toBeCloseTo(expected.cost_usd ?? 0, 9);
+    }
+    expect(sessionGroup?.rows.find((r) => r.session_id === session.id)?.label).toBe(first.title);
   });
 });
 

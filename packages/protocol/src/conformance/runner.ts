@@ -21,6 +21,7 @@ import { runSearchChecks } from "./checks/search";
 import { runSessionLifecycleChecks } from "./checks/session-lifecycle";
 import { runSessionOptionsChecks } from "./checks/session-options";
 import { runStreamChecks } from "./checks/streams";
+import { runUsageSummaryChecks } from "./checks/usage-summary";
 import { runWaitStatusChecks } from "./checks/wait-status";
 import {
   createConformanceContext,
@@ -111,6 +112,7 @@ export async function runConformanceSuite(
     await runMessageFeedbackCheck(ctx);
     await runSearchChecks(ctx);
     await runRunTracesChecks(ctx);
+    await runUsageSummaryChecks(ctx);
     await runPresenceCheck(ctx);
     await runWaitStatusChecks(ctx);
     await runPlanChecks(ctx);
