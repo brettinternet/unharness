@@ -17,6 +17,7 @@ import {
   randomBase64Url,
   sealPreview,
   signAttentionWebhookPayload,
+  stripMarkdownForPreview,
   truncateSealedPreviewPlaintext,
   validateVapidSubject,
   verifyAttentionWebhookRequest,
@@ -150,6 +151,25 @@ describe("sealed push previews (AES-256-GCM + JCS AAD)", () => {
 
     const sealed = await sealPreview(keyB64, BASE_DOORBELL, truncated);
     expect(await openPreview(keyB64, { ...BASE_DOORBELL, sealed })).toEqual(truncated);
+  });
+
+  test("stripMarkdownForPreview removes formatting noise while preserving technical identifiers", () => {
+    expect(
+      stripMarkdownForPreview(
+        "**acme / 1** (`t113`, supervisor) — **TASK-105 DoD 2**: `f1c6cc8` passes `task ci`",
+      ),
+    ).toBe("acme / 1 (t113, supervisor) — TASK-105 DoD 2: f1c6cc8 passes task ci");
+
+    expect(
+      stripMarkdownForPreview(
+        "## Summary\n> Check [PR #42](https://example.test/pr/42) and ~~old~~ *new* _note_\n```sh\necho ok\n```",
+      ),
+    ).toBe("Summary\nCheck PR #42 and old new note\necho ok");
+
+    // Preserves underscores in identifiers and arithmetic/globs with spaces.
+    expect(stripMarkdownForPreview("Run foo_bar_baz and __init__ for 2 * 3 * 4")).toBe(
+      "Run foo_bar_baz and __init__ for 2 * 3 * 4",
+    );
   });
 });
 
@@ -286,7 +306,10 @@ describe("PushSubscriptionRegistry and PushDispatcher", () => {
       target_id: "appr_01",
       urgency: "high",
       badge: 3,
-      preview: { title: "Send confidential memo", body: "To: board@example.com" },
+      preview: {
+        title: "**Send** `confidential` memo",
+        body: "To: [Board](mailto:board@example.com)",
+      },
     });
 
     expect(summary).toEqual({ attempted: 3, delivered: 2, failed: 1, removedGone: 1 });
@@ -305,7 +328,7 @@ describe("PushSubscriptionRegistry and PushDispatcher", () => {
       expect(keyedDelivery.message.notification.body).not.toContain("board@example.com");
       expect(keyedDelivery.message.notification.data.sealed).toBeDefined();
       const opened = await openPreview(key1, keyedDelivery.message.notification.data);
-      expect(opened).toEqual({ title: "Send confidential memo", body: "To: board@example.com" });
+      expect(opened).toEqual({ title: "Send confidential memo", body: "To: Board" });
     }
 
     // Unkeyed subscription receives content-free doorbell with no sealed field

@@ -498,6 +498,27 @@ async function fetchBoundedPreviewTitle(doorbell, displayName) {
   }
 }
 
+function stripMarkdownForPreview(text) {
+  if (typeof text !== "string") return "";
+  const cleaned = text
+    .replace(/^[ \t]*(?:`{3,}|~{3,})[^\n]*(?:\n|$)/gm, "")
+    .replace(/^[ \t]*(?:[-*_][ \t]*){3,}(?:\n|$)/gm, "")
+    .replace(/^[ \t]{0,3}#{1,6}[ \t]+([^\n]*?)[ \t]*#*[ \t]*$/gm, "$1")
+    .replace(/^[ \t]{0,3}(?:>[ \t]?)+/gm, "")
+    .replace(/!\[([^\]\n]*)\]\([^)\n]+\)/g, "$1")
+    .replace(/\[([^\]\n]+)\]\([^)\n]+\)/g, "$1")
+    .replace(/``([^\n]+?)``/g, (_match, inner) => inner.trim())
+    .replace(/`([^`\n]+)`/g, "$1")
+    .replace(/\*\*(?=\S)((?:[^*\n]|\*(?!\*))+?)(?<=\S)\*\*/g, "$1")
+    .replace(/~~(?=\S)([^~\n]+?)(?<=\S)~~/g, "$1")
+    .replace(/(?<!\w)\*(?=\S)([^*\n]+?)(?<=\S)\*(?!\w)/g, "$1")
+    .replace(/(?<!\w)_(?=\S)([^_\n]+?)(?<=\S)_(?!\w)/g, "$1")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+
+  return cleaned.length > 0 ? cleaned : text.trim();
+}
+
 async function resolveNotificationContent(doorbell, proposedFallback) {
   const backendId =
     doorbell && typeof doorbell.backend_id === "string" ? doorbell.backend_id : null;
@@ -612,8 +633,8 @@ self.addEventListener("push", (event) => {
       // iOS WebKit requires a valid top-level `navigate` URL on showNotification()
       // when replacing a mutable Declarative Web Push notification; omitting it
       // rejects with TypeError and silently falls back to the generic prompt.
-      await self.registration.showNotification(content.title, {
-        body: content.body,
+      await self.registration.showNotification(stripMarkdownForPreview(content.title), {
+        body: stripMarkdownForPreview(content.body),
         tag,
         silent: doorbell?.urgency === "low",
         icon: "/icons/icon-192.png",

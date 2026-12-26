@@ -78,6 +78,41 @@ function truncateUtf8String(text: string, maxBytes: number): string {
 }
 
 /**
+ * Strip common Markdown formatting characters for plain-text OS push notification previews.
+ * Conservative by design: unwraps unambiguous Markdown constructs while leaving technical
+ * identifiers (e.g. `snake_case`, `__init__`), math (`2 * 3`), and punctuation intact.
+ */
+export function stripMarkdownForPreview(text: string): string {
+  const cleaned = text
+    // Remove fenced code block delimiter lines (```lang / ~~~) while keeping inner lines.
+    .replace(/^[ \t]*(?:`{3,}|~{3,})[^\n]*(?:\n|$)/gm, "")
+    // Remove horizontal rule lines (---, ***, ___).
+    .replace(/^[ \t]*(?:[-*_][ \t]*){3,}(?:\n|$)/gm, "")
+    // Strip ATX heading prefixes (# Heading) and optional closing hashes.
+    .replace(/^[ \t]{0,3}#{1,6}[ \t]+([^\n]*?)[ \t]*#*[ \t]*$/gm, "$1")
+    // Strip blockquote prefixes (> text, including nested > > text).
+    .replace(/^[ \t]{0,3}(?:>[ \t]?)+/gm, "")
+    // Images ![alt](url) -> alt, links [label](url) -> label.
+    .replace(/!\[([^\]\n]*)\]\([^)\n]+\)/g, "$1")
+    .replace(/\[([^\]\n]+)\]\([^)\n]+\)/g, "$1")
+    // Inline code (``code`` and `code`) -> inner text.
+    .replace(/``([^\n]+?)``/g, (_match, inner: string) => inner.trim())
+    .replace(/`([^`\n]+)`/g, "$1")
+    // Bold (**text**) -> inner text (supports nested single-* italic inside).
+    .replace(/\*\*(?=\S)((?:[^*\n]|\*(?!\*))+?)(?<=\S)\*\*/g, "$1")
+    // Strikethrough (~~text~~) -> inner text.
+    .replace(/~~(?=\S)([^~\n]+?)(?<=\S)~~/g, "$1")
+    // Italic (*text* and _text_) bounded away from word characters and spaces.
+    .replace(/(?<!\w)\*(?=\S)([^*\n]+?)(?<=\S)\*(?!\w)/g, "$1")
+    .replace(/(?<!\w)_(?=\S)([^_\n]+?)(?<=\S)_(?!\w)/g, "$1")
+    // Collapse excess blank lines created by removed fences/rules.
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+
+  return cleaned.length > 0 ? cleaned : text.trim();
+}
+
+/**
  * Bound a sealed preview `{ title, body }` so its UTF-8 JSON encoding fits within 1 KiB.
  */
 export function truncateSealedPreviewPlaintext(
@@ -760,7 +795,12 @@ export class PushDispatcher {
     });
 
     const boundedPreview =
-      input.preview !== undefined ? truncateSealedPreviewPlaintext(input.preview) : undefined;
+      input.preview !== undefined
+        ? truncateSealedPreviewPlaintext({
+            title: stripMarkdownForPreview(input.preview.title),
+            body: stripMarkdownForPreview(input.preview.body),
+          })
+        : undefined;
 
     await Promise.all(
       subscriptions.map(async (subscription) => {

@@ -733,6 +733,68 @@ describe("Service Worker push doorbell & notificationclick handling (apps/web/pu
     expect(swResilient.shownNotifications[2]?.options.body).toBe("Open to read");
   });
 
+  test("strips markdown formatting from sealed previews and fetched fallback prompts", async () => {
+    const { cryptoKey, base64UrlKey } = await generateSealedPreviewKey();
+    const questionDoorbell: PushDoorbell = {
+      kind: "question",
+      backend_id: "acme-personal",
+      session_id: "main",
+      target_id: "q_md_1",
+      urgency: "normal",
+      badge: 1,
+    };
+    const sealed = await sealPreview(base64UrlKey, questionDoorbell, {
+      title: "**Question** · `Personal Assistant`",
+      body: "**TASK-105 DoD 2** · `pi · t113`\n\nCheck [report](https://example.test/r) and `foo_bar`",
+    });
+    const declarative = buildDeclarativePushMessage({
+      homeOrigin: "https://agent.example.com",
+      displayName: "Personal Assistant",
+      doorbell: { ...questionDoorbell, sealed },
+    });
+
+    const swSealed = loadServiceWorkerHarness({
+      pushState: {
+        backendId: "acme-personal",
+        previewsEnabled: true,
+        previewKey: cryptoKey,
+        displayName: "Personal Assistant",
+      },
+    });
+    await swSealed.dispatch("push", { notification: declarative.notification, data: null });
+    expect(swSealed.shownNotifications[0]?.title).toBe("Question · Personal Assistant");
+    expect(swSealed.shownNotifications[0]?.options.body).toBe(
+      "TASK-105 DoD 2 · pi · t113\n\nCheck report and foo_bar",
+    );
+
+    // Fallback fetch path (no sealed preview) also strips markdown from question prompt.
+    const unsealedDeclarative = buildDeclarativePushMessage({
+      homeOrigin: "https://agent.example.com",
+      displayName: "Personal Assistant",
+      doorbell: questionDoorbell,
+    });
+    const swFetched = loadServiceWorkerHarness({
+      pushState: {
+        backendId: "acme-personal",
+        previewsEnabled: true,
+        previewKey: null,
+        displayName: "Personal Assistant",
+      },
+      fetchImpl: (async () =>
+        new Response(
+          JSON.stringify({
+            open_questions: [{ question_id: "q_md_1", prompt: "**Deploy** `v1.2` to *staging*?" }],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        )) as unknown as typeof fetch,
+    });
+    await swFetched.dispatch("push", {
+      notification: unsealedDeclarative.notification,
+      data: null,
+    });
+    expect(swFetched.shownNotifications[0]?.options.body).toBe("Deploy v1.2 to staging?");
+  });
+
   test("notificationclick focuses existing window and posts open message, or opens new window", async () => {
     let focused = false;
     const posted: unknown[] = [];

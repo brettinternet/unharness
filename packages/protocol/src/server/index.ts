@@ -172,6 +172,7 @@ export {
   SEALED_PREVIEW_KEY_BYTES,
   SEALED_PREVIEW_NONCE_BYTES,
   sealPreview,
+  stripMarkdownForPreview,
   truncateSealedPreviewPlaintext,
   validateVapidSubject,
 } from "./push";
