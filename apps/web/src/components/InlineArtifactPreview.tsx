@@ -130,35 +130,25 @@ const InlineMedia = memo(function InlineMedia({
       className={`relative self-start ${isSvg ? "block w-full max-w-xl" : "w-fit max-w-full"} ${FRAME_CLASS}`}
     >
       {blobUrl ? (
-        <>
-          <button
-            type="button"
-            data-artifact-ref={artifact.artifactId}
-            data-artifact-kind={artifact.kind}
-            aria-label={`View ${artifact.title} full screen`}
-            onClick={() => onOpen(artifact, { fullscreen: true })}
-            className={`block cursor-zoom-in ${isSvg ? "w-full" : ""}`}
-          >
-            <img
-              src={blobUrl}
-              alt={artifact.title}
-              {...imgMarker}
-              className={
-                isSvg
-                  ? "block max-h-80 w-full object-contain"
-                  : "block max-h-80 w-auto max-w-full object-contain"
-              }
-            />
-          </button>
-          <button
-            type="button"
-            aria-label="View full screen"
-            onClick={() => onOpen(artifact, { fullscreen: true })}
-            className="state-transition absolute bottom-2 right-2 flex h-8 w-8 items-center justify-center rounded-full bg-black/55 text-white opacity-80 hover:opacity-100"
-          >
-            <ExpandIcon />
-          </button>
-        </>
+        <button
+          type="button"
+          data-artifact-ref={artifact.artifactId}
+          data-artifact-kind={artifact.kind}
+          aria-label={`View ${artifact.title} full screen`}
+          onClick={() => onOpen(artifact, { fullscreen: true })}
+          className={`block cursor-zoom-in ${isSvg ? "w-full" : ""}`}
+        >
+          <img
+            src={blobUrl}
+            alt={artifact.title}
+            {...imgMarker}
+            className={
+              isSvg
+                ? "block max-h-[85dvh] w-full object-contain"
+                : "block max-h-80 w-auto max-w-full object-contain"
+            }
+          />
+        </button>
       ) : (
         <div
           role="status"

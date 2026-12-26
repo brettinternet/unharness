@@ -240,7 +240,10 @@ briefing`) so unsolicited content is never mistaken for a reply. Messages that a
 - **Inline media & safe previews:** `image` and `svg` artifacts lazy-load inline in the thread
   strictly through `<img src="blob:...">` (never inline `<svg>`) and open into a full-screen
   lightbox on tap with touch pinch-to-zoom, drag pan, download, and previous/next stepping across
-  multi-media messages. Textual artifacts (`diff`, `markdown`, `json`, `text`) with a bounded
+  multi-media messages. The media itself is the only tap target, so nothing overlays its content.
+  An `svg` fills the preview width in its own aspect ratio (up to 85% of the viewport height) so
+  charts and timelines read inline, and an SVG that styles itself under `prefers-color-scheme`
+  follows the app theme, because the root sets `color-scheme`. Textual artifacts (`diff`, `markdown`, `json`, `text`) with a bounded
   `inline_preview` render compact preview cards with Open and full-screen expand controls; opening
   in `ArtifactViewer` provides a collapsible JSON tree (with node counts, copy path/value, and raw
   toggle), sortable CSV/TSV table rendering for `text/csv` and TSV artifacts, and enhanced diffs
