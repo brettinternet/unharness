@@ -27,7 +27,12 @@ const BOTTOM_PAGING_THRESHOLD_PX = 240;
 export const PIN_REENGAGE_THRESHOLD_PX = 40;
 /** Distance from bottom that an upward scroll must cross to break bottom pinning and reveal Jump-to-Latest. */
 export const UNPIN_THRESHOLD_PX = 80;
+/** Cumulative vertical touch movement required before treating a touch as an intentional scroll drag rather than tap jitter. */
+const TOUCH_SCROLL_UP_THRESHOLD_PX = 10;
 const USER_SCROLL_UP_WINDOW_MS = 160;
+/** Window during which an opening disclosure (including CSS grid transitions) guides scroll follow. */
+const DISCLOSURE_FOLLOW_WINDOW_MS = 450;
+export const DISCLOSURE_TOP_PADDING_PX = 12;
 const READ_CURSOR_DEBOUNCE_MS = 120;
 const SEARCH_HIGHLIGHT_MS = 1800;
 
@@ -90,6 +95,65 @@ export function evaluateScrollPinState(input: ScrollPinInput): ScrollPinDecision
   }
 
   return { pinned: distFromBottom <= PIN_REENGAGE_THRESHOLD_PX, shouldRepin: false };
+}
+
+export interface DisclosureFollowInput {
+  currentTop: number;
+  clientHeight: number;
+  scrollHeight: number;
+  /** Disclosure element's top edge relative to the scroll container's visible top edge. */
+  elementTop: number;
+}
+
+export interface DisclosureFollowResult {
+  targetScrollTop: number;
+  pinned: boolean;
+}
+
+/**
+ * Compute the scroll position when a disclosure opens while pinned to latest:
+ * follows growth to the bottom so newly opened content stays above the composer,
+ * clamped so the disclosure's own header never scrolls off the top of the viewport.
+ */
+export function computeDisclosureFollowScroll(
+  input: DisclosureFollowInput,
+): DisclosureFollowResult {
+  const { currentTop, clientHeight, scrollHeight, elementTop } = input;
+  const maxScrollTop = Math.max(0, scrollHeight - clientHeight);
+  const maxTopForHeader = Math.max(
+    currentTop,
+    Math.min(maxScrollTop, currentTop + elementTop - DISCLOSURE_TOP_PADDING_PX),
+  );
+  const targetScrollTop = Math.max(0, Math.min(maxScrollTop, maxTopForHeader));
+  const distFromBottom = Math.max(0, scrollHeight - targetScrollTop - clientHeight);
+  return {
+    targetScrollTop,
+    pinned: distFromBottom <= PIN_REENGAGE_THRESHOLD_PX,
+  };
+}
+
+function resolveDisclosureContainer(target: EventTarget | null): HTMLElement | null {
+  if (!(target instanceof Element)) return null;
+
+  const summary = target.closest("summary");
+  if (summary) {
+    const details = summary.parentElement;
+    if (details instanceof HTMLDetailsElement && !details.open) {
+      return details;
+    }
+    return null;
+  }
+
+  const button = target.closest<HTMLElement>('[aria-expanded="false"]:not([aria-haspopup])');
+  if (
+    !button ||
+    button.hasAttribute("disabled") ||
+    button.getAttribute("aria-disabled") === "true"
+  ) {
+    return null;
+  }
+
+  return button.parentElement ?? button;
 }
 
 export interface ThreadSearchTarget {
@@ -276,7 +340,12 @@ export function useThreadScrollWindow({
   const userScrollingUpRef = useRef(false);
   const scrollbarDraggingRef = useRef(false);
   const userScrollUpTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const touchStartYRef = useRef<number | null>(null);
   const lastTouchYRef = useRef<number | null>(null);
+  const touchDragActiveRef = useRef(false);
+  const activeDisclosureRef = useRef<HTMLElement | null>(null);
+  const activeDisclosureTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const disclosureFollowRafRef = useRef<number | null>(null);
   const containerResizeRafRef = useRef<number | null>(null);
   const lastScrollToBottomSeqRef = useRef(scrollToBottomSeq);
   const anchorRef = useRef<ScrollAnchor | null>(null);
@@ -318,7 +387,20 @@ export function useThreadScrollWindow({
     }
   }, []);
 
+  const clearActiveDisclosure = useCallback(() => {
+    activeDisclosureRef.current = null;
+    if (activeDisclosureTimerRef.current !== null) {
+      clearTimeout(activeDisclosureTimerRef.current);
+      activeDisclosureTimerRef.current = null;
+    }
+    if (disclosureFollowRafRef.current !== null) {
+      cancelAnimationFrame(disclosureFollowRafRef.current);
+      disclosureFollowRafRef.current = null;
+    }
+  }, []);
+
   const markUserScrollUp = useCallback(() => {
+    clearActiveDisclosure();
     userScrollingUpRef.current = true;
     if (userScrollUpTimerRef.current !== null) {
       clearTimeout(userScrollUpTimerRef.current);
@@ -327,7 +409,7 @@ export function useThreadScrollWindow({
       userScrollUpTimerRef.current = null;
       userScrollingUpRef.current = false;
     }, USER_SCROLL_UP_WINDOW_MS);
-  }, []);
+  }, [clearActiveDisclosure]);
 
   // Reset per-session view state synchronously in useLayoutEffect (before landing effect) when switching sessions.
   useLayoutEffect(() => {
@@ -336,8 +418,11 @@ export function useThreadScrollWindow({
     pendingUnreadScrollRef.current = false;
     pinnedToBottomRef.current = true;
     scrollbarDraggingRef.current = false;
+    touchStartYRef.current = null;
     lastTouchYRef.current = null;
+    touchDragActiveRef.current = false;
     clearUserScrollUp();
+    clearActiveDisclosure();
     if (containerResizeRafRef.current !== null) {
       cancelAnimationFrame(containerResizeRafRef.current);
       containerResizeRafRef.current = null;
@@ -618,6 +703,63 @@ export function useThreadScrollWindow({
     [syncScrollMetrics],
   );
 
+  const applyDisclosureFollow = useCallback(
+    (container: HTMLElement): boolean => {
+      const element = activeDisclosureRef.current;
+      if (!element?.isConnected) {
+        clearActiveDisclosure();
+        return false;
+      }
+
+      const containerRect = container.getBoundingClientRect();
+      const elRect = element.getBoundingClientRect();
+      const next = computeDisclosureFollowScroll({
+        currentTop: container.scrollTop,
+        clientHeight: container.clientHeight,
+        scrollHeight: container.scrollHeight,
+        elementTop: elRect.top - containerRect.top,
+      });
+
+      if (Math.abs(next.targetScrollTop - container.scrollTop) > 0.5) {
+        container.scrollTop = next.targetScrollTop;
+        syncScrollMetrics(container, true);
+      } else {
+        syncScrollMetrics(container);
+      }
+
+      const isPinned = atLiveTailRef.current && next.pinned;
+      pinnedToBottomRef.current = isPinned;
+      setShowJumpToLatest(!isPinned);
+      return true;
+    },
+    [clearActiveDisclosure, syncScrollMetrics],
+  );
+
+  const armActiveDisclosure = useCallback(
+    (element: HTMLElement, container: HTMLElement) => {
+      clearUserScrollUp();
+      clearActiveDisclosure();
+      activeDisclosureRef.current = element;
+      activeDisclosureTimerRef.current = setTimeout(() => {
+        activeDisclosureTimerRef.current = null;
+        activeDisclosureRef.current = null;
+      }, DISCLOSURE_FOLLOW_WINDOW_MS);
+      disclosureFollowRafRef.current = requestAnimationFrame(() => {
+        disclosureFollowRafRef.current = null;
+        if (
+          activeDisclosureRef.current !== element ||
+          userScrollingUpRef.current ||
+          scrollbarDraggingRef.current ||
+          touchDragActiveRef.current
+        ) {
+          return;
+        }
+        applyDisclosureFollow(container);
+      });
+    },
+    [applyDisclosureFollow, clearActiveDisclosure, clearUserScrollUp],
+  );
+
   useEffect(() => {
     return () => {
       if (readTimerRef.current !== null) {
@@ -629,12 +771,13 @@ export function useThreadScrollWindow({
         highlightTimerRef.current = null;
       }
       clearUserScrollUp();
+      clearActiveDisclosure();
       if (containerResizeRafRef.current !== null) {
         cancelAnimationFrame(containerResizeRafRef.current);
         containerResizeRafRef.current = null;
       }
     };
-  }, [clearUserScrollUp]);
+  }, [clearActiveDisclosure, clearUserScrollUp]);
 
   // Scroll to active search match, shifting the sliding window first if needed, and briefly highlight.
   useLayoutEffect(() => {
@@ -874,6 +1017,7 @@ export function useThreadScrollWindow({
     lastScrollToBottomSeqRef.current = scrollToBottomSeq;
 
     clearUserScrollUp();
+    clearActiveDisclosure();
     setWindowRange(null);
     pendingUnreadScrollRef.current = false;
     setUnreadDividerAfterSeq((current) =>
@@ -887,6 +1031,7 @@ export function useThreadScrollWindow({
     pinContainerToBottom(container);
     scheduleContainerResizeRepin(container);
   }, [
+    clearActiveDisclosure,
     clearUserScrollUp,
     pinContainerToBottom,
     scheduleContainerResizeRepin,
@@ -937,8 +1082,21 @@ export function useThreadScrollWindow({
     lastScrollHeightRef.current = container.scrollHeight;
     const repin = (containerResized: boolean, fromVisualViewport = false) => {
       const heightChanged = Math.abs(container.clientHeight - lastClientHeightRef.current) > 0.5;
-      lastClientHeightRef.current = container.clientHeight;
-      lastScrollHeightRef.current = container.scrollHeight;
+      if (
+        activeDisclosureRef.current !== null &&
+        !containerResized &&
+        !fromVisualViewport &&
+        atLiveTailRef.current &&
+        landedSessionKeyRef.current === sessionKey &&
+        !scrollbarDraggingRef.current &&
+        !userScrollingUpRef.current &&
+        !touchDragActiveRef.current
+      ) {
+        if (applyDisclosureFollow(container)) {
+          return;
+        }
+      }
+
       if (
         !pinnedToBottomRef.current ||
         !atLiveTailRef.current ||
@@ -946,8 +1104,14 @@ export function useThreadScrollWindow({
         scrollbarDraggingRef.current ||
         (!containerResized && !fromVisualViewport && userScrollingUpRef.current)
       ) {
+        lastClientHeightRef.current = container.clientHeight;
+        if (!pinnedToBottomRef.current) {
+          lastScrollHeightRef.current = container.scrollHeight;
+        }
         return;
       }
+      lastClientHeightRef.current = container.clientHeight;
+      lastScrollHeightRef.current = container.scrollHeight;
       if (containerResized || fromVisualViewport) {
         // Keep the resize guard armed across the next frame so Shell's visualViewport update
         // or any clamped scroll event settles without unpinning.
@@ -971,6 +1135,7 @@ export function useThreadScrollWindow({
       vv?.removeEventListener("resize", onVvResize);
     };
   }, [
+    applyDisclosureFollow,
     contentRef,
     hasVisibleContent,
     pinContainerToBottom,
@@ -1037,34 +1202,95 @@ export function useThreadScrollWindow({
     if (!container) return;
 
     const handleWheel = (event: WheelEvent) => {
+      if (event.deltaY !== 0) clearActiveDisclosure();
       if (event.deltaY < 0) markUserScrollUp();
       else if (event.deltaY > 0) clearUserScrollUp();
     };
     const handleTouchStart = (event: TouchEvent) => {
-      lastTouchYRef.current = event.touches[0]?.clientY ?? null;
+      const y = event.touches[0]?.clientY ?? null;
+      touchStartYRef.current = y;
+      lastTouchYRef.current = y;
+      touchDragActiveRef.current = false;
     };
     const handleTouchMove = (event: TouchEvent) => {
       const y = event.touches[0]?.clientY;
-      if (y !== undefined && lastTouchYRef.current !== null) {
+      if (y !== undefined && lastTouchYRef.current !== null && touchStartYRef.current !== null) {
+        const totalDy = y - touchStartYRef.current;
         const dy = y - lastTouchYRef.current;
-        if (dy > 2) markUserScrollUp();
-        else if (dy < -2) clearUserScrollUp();
+        if (!touchDragActiveRef.current && Math.abs(totalDy) >= TOUCH_SCROLL_UP_THRESHOLD_PX) {
+          touchDragActiveRef.current = true;
+          clearActiveDisclosure();
+        }
+        if (touchDragActiveRef.current) {
+          if (dy > 2 || (dy >= 0 && totalDy >= TOUCH_SCROLL_UP_THRESHOLD_PX)) {
+            markUserScrollUp();
+          } else if (dy < -2) {
+            clearUserScrollUp();
+          }
+        }
       }
       lastTouchYRef.current = y ?? null;
     };
     const handleTouchEnd = () => {
+      touchStartYRef.current = null;
       lastTouchYRef.current = null;
+      touchDragActiveRef.current = false;
     };
     const handlePointerDown = (event: PointerEvent) => {
       if (
         event.target === container &&
         event.clientX >= container.getBoundingClientRect().left + container.clientWidth
       ) {
+        clearActiveDisclosure();
         scrollbarDraggingRef.current = true;
       }
     };
     const handlePointerEnd = () => {
       scrollbarDraggingRef.current = false;
+    };
+    const handleClickCapture = (event: MouseEvent) => {
+      const disclosureEl = resolveDisclosureContainer(event.target);
+      if (!disclosureEl) {
+        if (
+          activeDisclosureRef.current !== null &&
+          event.target instanceof Element &&
+          (event.target.closest("summary") !== null ||
+            event.target.closest('[aria-expanded="true"]:not([aria-haspopup])') !== null)
+        ) {
+          clearActiveDisclosure();
+        }
+        return;
+      }
+      if (
+        !pinnedToBottomRef.current ||
+        !atLiveTailRef.current ||
+        landedSessionKeyRef.current !== sessionKey
+      ) {
+        return;
+      }
+      armActiveDisclosure(disclosureEl, container);
+    };
+    const handleToggleCapture = (event: Event) => {
+      if (!(event.target instanceof HTMLDetailsElement)) return;
+      if (!event.target.open) {
+        if (activeDisclosureRef.current === event.target) {
+          clearActiveDisclosure();
+        }
+        return;
+      }
+      if (activeDisclosureRef.current === event.target) {
+        applyDisclosureFollow(container);
+        return;
+      }
+      if (
+        !pinnedToBottomRef.current ||
+        !atLiveTailRef.current ||
+        landedSessionKeyRef.current !== sessionKey
+      ) {
+        return;
+      }
+      armActiveDisclosure(event.target, container);
+      applyDisclosureFollow(container);
     };
 
     const handleScroll = () => {
@@ -1079,6 +1305,18 @@ export function useThreadScrollWindow({
         return;
       }
       programmaticTargetScrollTopRef.current = null;
+
+      if (
+        activeDisclosureRef.current !== null &&
+        !userScrollingUpRef.current &&
+        !scrollbarDraggingRef.current &&
+        !touchDragActiveRef.current
+      ) {
+        if (applyDisclosureFollow(container)) {
+          scheduleReadCursorCheck();
+          return;
+        }
+      }
 
       const wasPinned = pinnedToBottomRef.current;
       const decision = evaluateScrollPinState({
@@ -1151,6 +1389,7 @@ export function useThreadScrollWindow({
 
     const ac = new AbortController();
     const opts = { passive: true, signal: ac.signal } as const;
+    const captureOpts = { capture: true, passive: true, signal: ac.signal } as const;
     container.addEventListener("scroll", handleScroll, opts);
     container.addEventListener("wheel", handleWheel, opts);
     container.addEventListener("touchstart", handleTouchStart, opts);
@@ -1158,13 +1397,18 @@ export function useThreadScrollWindow({
     container.addEventListener("touchend", handleTouchEnd, opts);
     container.addEventListener("touchcancel", handleTouchEnd, opts);
     container.addEventListener("pointerdown", handlePointerDown, opts);
+    container.addEventListener("click", handleClickCapture, captureOpts);
+    container.addEventListener("toggle", handleToggleCapture, captureOpts);
     window.addEventListener("pointerup", handlePointerEnd, opts);
     window.addEventListener("pointercancel", handlePointerEnd, opts);
     document.addEventListener("visibilitychange", handleFocusOrVisibility, { signal: ac.signal });
     window.addEventListener("focus", handleFocusOrVisibility, { signal: ac.signal });
     return () => ac.abort();
   }, [
+    applyDisclosureFollow,
+    armActiveDisclosure,
     atLiveTail,
+    clearActiveDisclosure,
     clearUserScrollUp,
     effectiveEnd,
     effectiveStart,
@@ -1208,6 +1452,7 @@ export function useThreadScrollWindow({
 
   const handleJumpToLatest = useCallback(() => {
     clearUserScrollUp();
+    clearActiveDisclosure();
     scrollbarDraggingRef.current = false;
     setWindowRange(null);
     pinnedToBottomRef.current = true;
@@ -1224,6 +1469,7 @@ export function useThreadScrollWindow({
     scheduleReadCursorCheck();
   }, [
     backendId,
+    clearActiveDisclosure,
     clearUserScrollUp,
     loadedEventCount,
     pinContainerToBottom,

@@ -715,4 +715,231 @@ describe("E2E: modern composer, + menu, and mobile keyboard pinning", () => {
       },
     );
   }, 30000);
+
+  test("opening disclosures while pinned follows content above the composer and clamps tall disclosures to their header", async () => {
+    const resolvedCard = JSON.stringify({
+      version: 1,
+      title: "Ready for review",
+      subtitle: "acme-bridge · local",
+      blocks: [
+        {
+          type: "fields",
+          items: [
+            { label: "Repo", value: "acme/agent", mono: true },
+            { label: "Branch", value: "feat/disclosure-follow", mono: true },
+            { label: "Status", value: "All checks passed" },
+          ],
+        },
+        {
+          type: "callout",
+          tone: "neutral",
+          text: "Verified bottom scroll pinning on mobile touch taps, header clamping for tall disclosures, and mid-thread stability.",
+        },
+      ],
+    });
+
+    const longDetailsLines = Array.from(
+      { length: 40 },
+      (_, idx) => `- Tall disclosure line ${idx + 1}: verifying header clamp on mobile viewports.`,
+    ).join("\n");
+
+    await withScenario(
+      browser,
+      {
+        viewport: { width: 390, height: 844 },
+        beforeNavigate: async (server) => {
+          const main = server.hub.getSession("main");
+          if (!main) throw new Error("Missing main session");
+          for (let i = 1; i <= 18; i += 1) {
+            main.appendDurable("message.created", {
+              message_id: `msg_disc_pad_${i}`,
+              role: i % 2 === 0 ? "assistant" : "user",
+              origin: "user",
+              parts: [
+                {
+                  type: "text",
+                  text: `Thread history message ${i} to ensure the thread overflows the mobile viewport.`,
+                },
+              ],
+            });
+          }
+
+          main.appendDurable("message.created", {
+            message_id: "msg_disc_details",
+            role: "assistant",
+            origin: "user",
+            parts: [
+              {
+                type: "text",
+                text: [
+                  "<details>",
+                  "<summary>Short diagnostic details</summary>",
+                  "",
+                  "- Line 1 of short details",
+                  "- Line 2 of short details",
+                  "- Line 3 of short details",
+                  "- Line 4 of short details",
+                  "- Line 5 of short details",
+                  "</details>",
+                  "",
+                  "<details>",
+                  "<summary>Very tall diagnostic trace</summary>",
+                  "",
+                  longDetailsLines,
+                  "</details>",
+                ].join("\n"),
+              },
+            ],
+          });
+
+          await server.simulator.createArtifact(main, {
+            artifact_id: "art_disc_card",
+            kind: "card",
+            title: "Ready for review",
+            mime_type: "application/vnd.unharness.card+json",
+            body: resolvedCard,
+            inline_preview: resolvedCard,
+          });
+          main.appendDurable("message.created", {
+            message_id: "msg_disc_card",
+            role: "assistant",
+            origin: "proactive",
+            parts: [{ type: "artifact", artifact_id: "art_disc_card" }],
+          });
+          main.appendDurable("message.resolution", {
+            message_id: "msg_disc_card",
+            state: "done",
+          });
+          main.advanceReadCursor(main.getLastSeq());
+        },
+      },
+      async ({ page }) => {
+        const jump = page.locator('[data-testid="jump-to-latest"]');
+        const cardRow = page.locator('[data-message-id="msg_disc_card"]');
+        await cardRow.waitFor({ state: "visible", timeout: 10000 });
+        await page.waitForFunction(
+          () => {
+            const el = document.querySelector<HTMLElement>('[data-region="thread"]');
+            return el !== null && el.scrollHeight > el.clientHeight + 200;
+          },
+          { timeout: 5000 },
+        );
+        await page.waitForTimeout(150);
+
+        expect(await distFromBottom(page)).toBeLessThanOrEqual(2);
+        expect(await jump.count()).toBe(0);
+
+        // 1. Simulate a 4px downward touch tap jitter right before clicking the resolved card at the bottom.
+        await page.evaluate(() => {
+          const thread = document.querySelector<HTMLElement>('[data-region="thread"]');
+          if (!thread) throw new Error("Missing thread region");
+          const makeTouch = (y: number) =>
+            new Touch({
+              identifier: 1,
+              target: thread,
+              clientX: 180,
+              clientY: y,
+            });
+          thread.dispatchEvent(
+            new TouchEvent("touchstart", { touches: [makeTouch(700)], bubbles: true }),
+          );
+          thread.dispatchEvent(
+            new TouchEvent("touchmove", { touches: [makeTouch(704)], bubbles: true }),
+          );
+          thread.dispatchEvent(new TouchEvent("touchend", { touches: [], bubbles: true }));
+        });
+        await cardRow.locator('[data-card-peek-toggle="true"]').click();
+        await cardRow
+          .locator('[data-card-collapsed="false"]')
+          .waitFor({ state: "visible", timeout: 5000 });
+        await page.waitForTimeout(120);
+
+        const expandedCardGeometry = await page.evaluate(() => {
+          const thread = document.querySelector<HTMLElement>('[data-region="thread"]');
+          const card = document.querySelector<HTMLElement>(
+            '[data-inline-artifact-preview="art_disc_card"]',
+          );
+          if (!thread || !card) throw new Error("Missing thread or card");
+          const tRect = thread.getBoundingClientRect();
+          const cRect = card.getBoundingClientRect();
+          return {
+            distFromBottom: thread.scrollHeight - thread.scrollTop - thread.clientHeight,
+            cardTopInView: cRect.top >= tRect.top,
+            cardBottomInView: cRect.bottom <= tRect.bottom + 1,
+          };
+        });
+        expect(expandedCardGeometry.distFromBottom).toBeLessThanOrEqual(2);
+        expect(expandedCardGeometry.cardTopInView).toBe(true);
+        expect(expandedCardGeometry.cardBottomInView).toBe(true);
+        expect(await jump.count()).toBe(0);
+
+        // Collapse the card back and confirm we stay pinned.
+        await cardRow.locator('[data-card-peek-toggle="true"]').click();
+        await cardRow
+          .locator('[data-card-collapsed="true"]')
+          .waitFor({ state: "visible", timeout: 5000 });
+        await page.waitForTimeout(80);
+        expect(await distFromBottom(page)).toBeLessThanOrEqual(2);
+        expect(await jump.count()).toBe(0);
+
+        // 2. Open the short <details> near the bottom while pinned: scroll follows and stays pinned.
+        const shortDetails = page
+          .locator('[data-markdown-details="true"]')
+          .filter({ hasText: "Short diagnostic details" });
+        await shortDetails.locator("summary").click();
+        await page.waitForTimeout(120);
+
+        const shortDetailsGeometry = await page.evaluate(() => {
+          const thread = document.querySelector<HTMLElement>('[data-region="thread"]');
+          const details = Array.from(
+            document.querySelectorAll<HTMLDetailsElement>('[data-markdown-details="true"]'),
+          ).find((el) => el.textContent?.includes("Short diagnostic details"));
+          if (!thread || !details) throw new Error("Missing thread or short details");
+          const tRect = thread.getBoundingClientRect();
+          const dRect = details.getBoundingClientRect();
+          return {
+            open: details.open,
+            distFromBottom: thread.scrollHeight - thread.scrollTop - thread.clientHeight,
+            topInView: dRect.top >= tRect.top,
+            bottomInView: dRect.bottom <= tRect.bottom + 1,
+          };
+        });
+        expect(shortDetailsGeometry.open).toBe(true);
+        expect(shortDetailsGeometry.distFromBottom).toBeLessThanOrEqual(2);
+        expect(shortDetailsGeometry.topInView).toBe(true);
+        expect(shortDetailsGeometry.bottomInView).toBe(true);
+        expect(await jump.count()).toBe(0);
+
+        // 3. Open the tall <details> exceeding the viewport: header stays near top instead of overshooting to bottom.
+        const tallDetails = page
+          .locator('[data-markdown-details="true"]')
+          .filter({ hasText: "Very tall diagnostic trace" });
+        await tallDetails.locator("summary").click();
+        await page.waitForTimeout(120);
+
+        const tallDetailsGeometry = await page.evaluate(() => {
+          const thread = document.querySelector<HTMLElement>('[data-region="thread"]');
+          const details = Array.from(
+            document.querySelectorAll<HTMLDetailsElement>('[data-markdown-details="true"]'),
+          ).find((el) => el.textContent?.includes("Very tall diagnostic trace"));
+          if (!thread || !details) throw new Error("Missing thread or tall details");
+          const tRect = thread.getBoundingClientRect();
+          const dRect = details.getBoundingClientRect();
+          return {
+            open: details.open,
+            height: dRect.height,
+            viewportHeight: tRect.height,
+            relativeTop: dRect.top - tRect.top,
+            distFromBottom: thread.scrollHeight - thread.scrollTop - thread.clientHeight,
+          };
+        });
+        expect(tallDetailsGeometry.open).toBe(true);
+        expect(tallDetailsGeometry.height).toBeGreaterThan(tallDetailsGeometry.viewportHeight);
+        expect(tallDetailsGeometry.relativeTop).toBeGreaterThanOrEqual(0);
+        expect(tallDetailsGeometry.relativeTop).toBeLessThanOrEqual(32);
+        expect(tallDetailsGeometry.distFromBottom).toBeGreaterThan(40);
+        await jump.waitFor({ state: "visible", timeout: 5000 });
+      },
+    );
+  }, 30000);
 });

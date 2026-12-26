@@ -22,6 +22,8 @@ import {
   formatActivitySummary,
 } from "../lib/timeline";
 import {
+  computeDisclosureFollowScroll,
+  DISCLOSURE_TOP_PADDING_PX,
   evaluateScrollPinState,
   findFirstUnreadRowIndex,
   PIN_REENGAGE_THRESHOLD_PX,
@@ -1671,6 +1673,57 @@ describe("thread scroll pinning hysteresis", () => {
         userScrollingUp: false,
       }),
     ).toEqual({ pinned: true, shouldRepin: false });
+  });
+
+  test("follows disclosures opened while pinned without scrolling their header off the top", () => {
+    // Bottom disclosure expands under the composer (even after a slight upward WebKit shift) and fits: snaps to bottom and stays pinned.
+    expect(
+      computeDisclosureFollowScroll({
+        currentTop: 4975,
+        clientHeight: 650,
+        scrollHeight: 5906,
+        elementTop: 555,
+      }),
+    ).toEqual({ targetScrollTop: 5256, pinned: true });
+
+    // Tall bottom disclosure exceeding the viewport clamps so its header stays visible at top padding and unpins for the remaining tail.
+    expect(
+      computeDisclosureFollowScroll({
+        currentTop: 5000,
+        clientHeight: 650,
+        scrollHeight: 6506,
+        elementTop: 530,
+      }),
+    ).toEqual({
+      targetScrollTop: 5000 + (530 - DISCLOSURE_TOP_PADDING_PX),
+      pinned: false,
+    });
+
+    // Upper-viewport disclosure clamps at its header rather than scrolling off the top to chase the tail.
+    expect(
+      computeDisclosureFollowScroll({
+        currentTop: 5000,
+        clientHeight: 650,
+        scrollHeight: 5950,
+        elementTop: 100,
+      }),
+    ).toEqual({
+      targetScrollTop: 5000 + (100 - DISCLOSURE_TOP_PADDING_PX),
+      pinned: false,
+    });
+
+    // Disclosure whose header is already above top padding never scrolls backward.
+    expect(
+      computeDisclosureFollowScroll({
+        currentTop: 5000,
+        clientHeight: 650,
+        scrollHeight: 5950,
+        elementTop: 4,
+      }),
+    ).toEqual({
+      targetScrollTop: 5000,
+      pinned: false,
+    });
   });
 });
 
