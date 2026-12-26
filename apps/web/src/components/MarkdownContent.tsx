@@ -1,10 +1,12 @@
 import {
+  createContext,
   Fragment,
   lazy,
   memo,
   type ReactNode,
   Suspense,
   useCallback,
+  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -18,6 +20,7 @@ import {
   formatTableAsDelimited,
   type InlineNode,
   type MarkdownBlock,
+  type MessageJumpTarget,
   parseMarkdownBlock,
   parseUserMessageBlocks,
   splitMarkdownBlocks,
@@ -370,6 +373,39 @@ const LINK_CLASS = "group text-[var(--text-link)] no-underline hover:text-[var(-
 const LINK_LABEL_CLASS =
   "underline decoration-[var(--text-link)]/40 underline-offset-2 group-hover:decoration-[var(--text-link-hover)]";
 
+const MessageJumpContext = createContext<((target: MessageJumpTarget) => void) | undefined>(
+  undefined,
+);
+
+function MessageJumpInline({
+  messageId,
+  seq,
+  children,
+}: {
+  messageId: string;
+  seq: number;
+  children: ReactNode;
+}) {
+  const onJumpToMessage = useContext(MessageJumpContext);
+  if (!onJumpToMessage) {
+    return <>{children}</>;
+  }
+  return (
+    <button
+      type="button"
+      data-message-jump-id={messageId}
+      data-message-jump-seq={seq}
+      onClick={(event) => {
+        event.stopPropagation();
+        onJumpToMessage({ messageId, seq });
+      }}
+      className={`${LINK_CLASS} inline cursor-pointer border-0 bg-transparent p-0 font-inherit text-left align-baseline`}
+    >
+      <span className={LINK_LABEL_CLASS}>{children}</span>
+    </button>
+  );
+}
+
 function renderHostPill(host: string): ReactNode {
   return (
     <span className="ml-1 inline-flex items-center gap-0.5 whitespace-nowrap rounded-full border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-1.5 py-0.5 text-xs font-normal leading-tight text-[var(--text-muted)] group-hover:text-[var(--text-secondary)]">
@@ -441,6 +477,16 @@ function renderInlineNodes(
             <span className={LINK_LABEL_CLASS}>{renderInlineNodes(node.children, key, true)}</span>
             {showHost ? renderHostPill(displayHost) : null}
           </a>
+        );
+      }
+      case "message_jump": {
+        if (insideLink) {
+          return <Fragment key={key}>{renderInlineNodes(node.children, key, true)}</Fragment>;
+        }
+        return (
+          <MessageJumpInline key={key} messageId={node.messageId} seq={node.seq}>
+            {renderInlineNodes(node.children, key, true)}
+          </MessageJumpInline>
         );
       }
       case "inert_image": {
@@ -710,6 +756,7 @@ export interface MarkdownContentProps {
   text: string;
   className?: string;
   compact?: boolean;
+  onJumpToMessage?: (target: MessageJumpTarget) => void;
 }
 
 /**
@@ -720,6 +767,7 @@ export const MarkdownContent = memo(function MarkdownContent({
   text,
   className,
   compact = false,
+  onJumpToMessage,
 }: MarkdownContentProps) {
   const blocks = useMemo(() => splitMarkdownBlocks(text), [text]);
 
@@ -727,12 +775,19 @@ export const MarkdownContent = memo(function MarkdownContent({
     return null;
   }
 
-  return (
+  const content = (
     <div className={className}>
       {blocks.map((blockText, index) => (
         <MemoizedMarkdownBlock key={index} blockText={blockText} index={index} compact={compact} />
       ))}
     </div>
+  );
+
+  if (!onJumpToMessage) {
+    return content;
+  }
+  return (
+    <MessageJumpContext.Provider value={onJumpToMessage}>{content}</MessageJumpContext.Provider>
   );
 });
 

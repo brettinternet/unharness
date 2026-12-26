@@ -19,6 +19,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import type { MessageJumpTarget } from "../lib/markdown";
 import { getStoredRunTelemetry, subscribeRunTelemetry } from "../lib/theme";
 import {
   formatDayDividerLabel,
@@ -127,6 +128,7 @@ export interface ThreadViewProps {
   onQuestionInViewChange?: (questionId: string, inView: boolean) => void;
   /** Reports the jump-to-latest action while it applies, null otherwise (Shell renders the floating button). */
   onJumpToLatestChange?: (jump: (() => void) | null) => void;
+  onJumpToMessage?: (target: MessageJumpTarget) => void;
   onUnauthorized?: () => void;
 }
 
@@ -177,6 +179,7 @@ const SettledRowList = memo(function SettledRowList({
   onBindQuestionToComposer,
   onApprovalInViewChange,
   onQuestionInViewChange,
+  onJumpToMessage,
   onUnauthorized,
 }: {
   rows: readonly TimelineRow[];
@@ -204,6 +207,7 @@ const SettledRowList = memo(function SettledRowList({
   onBindQuestionToComposer?: (question: QuestionRequest) => void;
   onApprovalInViewChange?: (approvalId: string, inView: boolean) => void;
   onQuestionInViewChange?: (questionId: string, inView: boolean) => void;
+  onJumpToMessage?: (target: MessageJumpTarget) => void;
   onUnauthorized?: () => void;
 }) {
   let prevDayKey: string | null = null;
@@ -405,6 +409,7 @@ const SettledRowList = memo(function SettledRowList({
                 onResolveMessage={onResolveMessage}
                 showRunTelemetry={showRunTelemetry}
                 onInspectRun={onInspectRun}
+                onJumpToMessage={onJumpToMessage}
               />
             )}
           </Fragment>
@@ -448,6 +453,7 @@ export const ThreadView = memo(function ThreadView({
   onApprovalInViewChange,
   onQuestionInViewChange,
   onJumpToLatestChange,
+  onJumpToMessage,
   onUnauthorized,
 }: ThreadViewProps) {
   const removeOptimisticMessage = useAppStore((s) => s.removeOptimisticMessage);
@@ -823,6 +829,7 @@ export const ThreadView = memo(function ThreadView({
         onBindQuestionToComposer={onBindQuestionToComposer}
         onApprovalInViewChange={onApprovalInViewChange}
         onQuestionInViewChange={onQuestionInViewChange}
+        onJumpToMessage={onJumpToMessage}
         onUnauthorized={onUnauthorized}
       />
 

@@ -8,11 +8,13 @@ import {
   formatTableAsDelimited,
   parseInlineMarkdown,
   parseMarkdownBlock,
+  parseMessageJumpUrl,
   parseUserMessageBlocks,
   sanitizeLinkUrl,
   splitMarkdownBlocks,
   stripRawHtml,
 } from "../lib/markdown";
+import { markdownToCleanHtml, markdownToPlainText } from "../lib/markdown-export";
 import { type MathMlNode, renderLatexToMathTree } from "../lib/math";
 import { sanitizeMermaidSvg } from "../lib/mermaid";
 
@@ -774,5 +776,43 @@ describe("UserMessageContent", () => {
     expect(html).toContain("# comment");
     expect(html).toContain("**bold** *glob* foo_bar_baz");
     expect(html).toContain("&lt;script&gt;x&lt;/script&gt;");
+  });
+});
+
+describe("Internal message jump links (usp-msg)", () => {
+  test("parses valid usp-msg links and rejects malformed or unsafe schemes", () => {
+    expect(parseMessageJumpUrl("usp-msg:msg_abc-1.2?seq=42")).toEqual({
+      messageId: "msg_abc-1.2",
+      seq: 42,
+    });
+    expect(parseMessageJumpUrl("usp-msg:msg_abc?seq=0")).toBeNull();
+    expect(parseMessageJumpUrl("usp-msg:msg/evil?seq=1")).toBeNull();
+    expect(parseMessageJumpUrl("usp-msg:msg_abc?seq=1&extra=2")).toBeNull();
+    expect(parseMessageJumpUrl("javascript:alert(1)")).toBeNull();
+    // sanitizeLinkUrl still rejects usp-msg: (never treated as an external href).
+    expect(sanitizeLinkUrl("usp-msg:msg_abc?seq=42")).toBeNull();
+  });
+
+  test("renders clickable jump button when onJumpToMessage is provided and plain text otherwise", () => {
+    const md = "See [March 12 summary](usp-msg:msg_abc123?seq=42) and [bad](usp-msg:bad/id?seq=1).";
+    const withHandler = renderToStaticMarkup(
+      createElement(MarkdownContent, {
+        text: md,
+        onJumpToMessage: () => {},
+      }),
+    );
+    expect(withHandler).toContain('data-message-jump-id="msg_abc123"');
+    expect(withHandler).toContain('data-message-jump-seq="42"');
+    expect(withHandler).toContain("March 12 summary");
+    expect(withHandler).not.toContain("usp-msg:");
+    expect(withHandler).not.toContain('data-message-jump-id="bad');
+
+    const withoutHandler = renderMd(md);
+    expect(withoutHandler).not.toContain("data-message-jump-id");
+    expect(withoutHandler).not.toContain("usp-msg:");
+    expect(withoutHandler).toContain("March 12 summary");
+
+    expect(markdownToPlainText(md)).toBe("See March 12 summary and bad.");
+    expect(markdownToCleanHtml(md)).not.toContain("usp-msg:");
   });
 });

@@ -31,6 +31,7 @@ import {
   localDraftToSessionSummary,
   mergeSessionsWithLocalDrafts,
 } from "../lib/draft-sessions";
+import type { MessageJumpTarget } from "../lib/markdown";
 import { useAnimatedPresence } from "../lib/motion";
 import { NoticeManager } from "../lib/notices";
 import {
@@ -809,6 +810,20 @@ export function Shell({
       void search.jumpToMatch(match);
     }
   }, [backend.backendId, pendingCrossSessionMatch, search.jumpToMatch, sessionId]);
+
+  const handleJumpToMessage = useCallback(
+    (target: MessageJumpTarget) => {
+      void search.jumpToMatch({
+        session_id: sessionId,
+        seq: target.seq,
+        ts: new Date().toISOString(),
+        kind: "message",
+        message_id: target.messageId,
+        snippet: "",
+      });
+    },
+    [search.jumpToMatch, sessionId],
+  );
 
   const effectiveThreadJumpTarget = search.activeTarget ?? artifacts.jumpTarget;
   const anyOverlayOpen =
@@ -1892,6 +1907,7 @@ export function Shell({
                 onApprovalInViewChange={handleApprovalInViewChange}
                 onQuestionInViewChange={handleQuestionInViewChange}
                 onJumpToLatestChange={handleJumpToLatestChange}
+                onJumpToMessage={handleJumpToMessage}
                 onUnauthorized={onUnauthorized}
               />
             </div>

@@ -9,6 +9,7 @@ import {
   useRef,
   useState,
 } from "react";
+import type { MessageJumpTarget } from "../lib/markdown";
 import {
   copyCleanMessageToClipboard,
   formatFullTimestamp,
@@ -478,6 +479,7 @@ interface CompactMessageRowProps {
   backendId?: string;
   origin?: string;
   onOpenArtifact?: OpenArtifactFn;
+  onJumpToMessage?: (target: MessageJumpTarget) => void;
 }
 
 /**
@@ -497,6 +499,7 @@ function CompactMessageRow({
   backendId,
   origin,
   onOpenArtifact,
+  onJumpToMessage,
 }: CompactMessageRowProps) {
   const rowRef = useRef<HTMLDivElement | null>(null);
   const [mobileActionsOpen, setMobileActionsOpen] = useState(false);
@@ -622,6 +625,7 @@ function CompactMessageRow({
                   <MarkdownContent
                     text={row.text}
                     className="text-xs leading-[var(--leading-ui)] text-[var(--text-secondary)]"
+                    onJumpToMessage={onJumpToMessage}
                   />
                 ) : null}
                 {row.artifactRefs.map((ref) => (
@@ -725,6 +729,7 @@ export const MessageRowView = memo(function MessageRowView({
   onResolveMessage,
   showRunTelemetry = true,
   onInspectRun,
+  onJumpToMessage,
 }: {
   row: MessageRow;
   backendId: string;
@@ -740,6 +745,7 @@ export const MessageRowView = memo(function MessageRowView({
   onResolveMessage?: (messageId: string, body: MessageResolutionRequest) => Promise<void> | void;
   showRunTelemetry?: boolean;
   onInspectRun?: (run: RunTelemetry) => void;
+  onJumpToMessage?: (target: MessageJumpTarget) => void;
 }) {
   const articleRef = useRef<HTMLElement | null>(null);
   const [deleting, setDeleting] = useState(false);
@@ -776,6 +782,7 @@ export const MessageRowView = memo(function MessageRowView({
         backendId={variant === "user" ? backendId : undefined}
         origin={variant === "user" ? origin : undefined}
         onOpenArtifact={variant === "user" || variant === "system" ? onOpenArtifact : undefined}
+        onJumpToMessage={variant === "system" ? onJumpToMessage : undefined}
       />
     );
   }
@@ -837,6 +844,7 @@ export const MessageRowView = memo(function MessageRowView({
           <MarkdownContent
             text={row.text}
             className="text-base leading-[var(--leading-prose)] text-[var(--text-primary)]"
+            onJumpToMessage={onJumpToMessage}
           />
         </div>
       ) : null}

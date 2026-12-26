@@ -15,6 +15,11 @@ export interface SafeUrl {
   protocol: "http:" | "https:" | "mailto:" | "tel:" | "sms:";
 }
 
+export interface MessageJumpTarget {
+  messageId: string;
+  seq: number;
+}
+
 export type InlineNode =
   | { type: "text"; text: string }
   | { type: "code"; text: string }
@@ -23,6 +28,7 @@ export type InlineNode =
   | { type: "em"; children: InlineNode[] }
   | { type: "del"; children: InlineNode[] }
   | { type: "link"; href: string; host: string; children: InlineNode[] }
+  | { type: "message_jump"; messageId: string; seq: number; children: InlineNode[] }
   | { type: "inert_image"; alt: string; href: string | null; host: string | null };
 
 export type CalloutKind = "note" | "tip" | "warning" | "important" | "caution";
@@ -56,6 +62,21 @@ export type MarkdownBlock =
 const ALLOWED_PROTOCOLS = new Set(["http:", "https:", "mailto:", "tel:", "sms:"]);
 const SAFE_PHONE_NUMBER_RE = /^\+?[0-9][0-9().-]*$/;
 const SAFE_TEL_VALUE_RE = /^(\+?[0-9][0-9().-]*)(;ext=[0-9]+)?$/i;
+const MESSAGE_JUMP_URL_RE = /^usp-msg:([A-Za-z0-9._-]{1,128})\?seq=([1-9]\d*)$/i;
+
+/**
+ * Validate an internal in-thread message jump target (`usp-msg:<messageId>?seq=<seq>`).
+ * Returns `null` for any malformed or non-matching input.
+ */
+export function parseMessageJumpUrl(raw: string): MessageJumpTarget | null {
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) return null;
+  const match = MESSAGE_JUMP_URL_RE.exec(trimmed);
+  if (!match?.[1] || !match[2]) return null;
+  const seq = Number(match[2]);
+  if (!Number.isSafeInteger(seq) || seq < 1) return null;
+  return { messageId: match[1], seq };
+}
 
 // Strip ASCII control characters, whitespace, and zero-width characters used to obfuscate schemes.
 // biome-ignore lint/suspicious/noControlCharactersInRegex: intentional stripping of control characters for URL scheme sanitization
@@ -840,6 +861,7 @@ export function extractPlainText(nodes: readonly InlineNode[]): string {
       case "em":
       case "del":
       case "link":
+      case "message_jump":
         out += extractPlainText(node.children);
         break;
       case "inert_image":
@@ -1370,6 +1392,7 @@ function parseInlineNoCode(text: string, depth: number): InlineNode[] {
           const label = text.slice(i + 1, closeBracket);
           const rawUrl = extractUrlFromDestination(text.slice(closeBracket + 2, closeParen));
           const safe = sanitizeLinkUrl(rawUrl);
+          const jump = safe ? null : parseMessageJumpUrl(rawUrl);
           const children = parseInlineNoCode(label, depth + 1);
           if (safe) {
             nodes.push({
@@ -1377,6 +1400,13 @@ function parseInlineNoCode(text: string, depth: number): InlineNode[] {
               href: safe.href,
               host: safe.host,
               children: children.length > 0 ? children : [{ type: "text", text: safe.host }],
+            });
+          } else if (jump && children.length > 0) {
+            nodes.push({
+              type: "message_jump",
+              messageId: jump.messageId,
+              seq: jump.seq,
+              children,
             });
           } else {
             // Strip unsafe URL scheme; preserve visible label text only.

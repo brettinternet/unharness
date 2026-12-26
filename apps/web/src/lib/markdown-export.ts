@@ -55,6 +55,7 @@ function inlineNodesToPlainText(nodes: readonly InlineNode[]): string {
       case "strong":
       case "em":
       case "del":
+      case "message_jump":
         out += inlineNodesToPlainText(node.children);
         break;
       case "link":
@@ -181,6 +182,9 @@ function inlineNodesToCleanHtml(nodes: readonly InlineNode[]): string {
         break;
       case "del":
         out += `<del>${inlineNodesToCleanHtml(node.children)}</del>`;
+        break;
+      case "message_jump":
+        out += inlineNodesToCleanHtml(node.children);
         break;
       case "link":
         out += `<a href="${escapeHtmlText(node.href)}">${inlineNodesToCleanHtml(node.children)}</a>`;
