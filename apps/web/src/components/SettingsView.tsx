@@ -47,6 +47,7 @@ import {
   transitionThemeChange,
 } from "../lib/theme";
 import { CLIENT_VERSION } from "../lib/version";
+import { resolveEffectiveSttModel, saveStoredSttModel } from "../lib/voice";
 import { resolveEffectiveTtsSelection, saveStoredTtsPreference } from "../lib/voice-tts";
 import type { BackendState } from "../state/store";
 import { DeviceManagementSection } from "./DeviceManagementSection";
@@ -285,6 +286,73 @@ function LiveVoiceSettingsSection({ backend }: { backend: BackendState }) {
   );
 }
 
+function DictationSettingsSection({ backend }: { backend: BackendState }) {
+  const modelSelectId = useId();
+  const cap =
+    backend.capabilities.voice_stt && typeof backend.capabilities.voice_stt === "object"
+      ? backend.capabilities.voice_stt
+      : null;
+  const models = cap?.models ?? [];
+  const [model, setModel] = useState(() => resolveEffectiveSttModel(backend.backendId, cap));
+
+  useEffect(() => {
+    setModel(resolveEffectiveSttModel(backend.backendId, cap));
+  }, [backend.backendId, cap]);
+
+  if (models.length < 2 || !model) {
+    return null;
+  }
+
+  return (
+    <Section title="Dictation">
+      <div className="flex items-center justify-between gap-4 px-4 py-3 text-sm">
+        <label htmlFor={modelSelectId} className="shrink-0 text-[var(--text-secondary)]">
+          Model
+        </label>
+        <div className="relative inline-flex min-w-0 items-center">
+          <select
+            id={modelSelectId}
+            aria-label="Dictation model"
+            data-testid="voice-stt-model-picker"
+            value={model}
+            onChange={(event) => {
+              setModel(event.target.value);
+              saveStoredSttModel(backend.backendId, event.target.value);
+            }}
+            className="touch-target state-transition min-h-10 max-w-56 appearance-none truncate rounded-xl border border-[var(--border-strong)] bg-[var(--surface-elevated)] py-1.5 pr-8 pl-3 text-base font-medium text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
+          >
+            {models.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.label}
+              </option>
+            ))}
+          </select>
+          <SelectChevron />
+        </div>
+      </div>
+    </Section>
+  );
+}
+
+function SelectChevron() {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 16 16"
+      fill="none"
+      className="pointer-events-none absolute right-2.5 h-4 w-4 text-[var(--text-secondary)]"
+    >
+      <path
+        d="M4.5 6.5 8 10l3.5-3.5"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
 function ReadAloudSettingsSection({ backend }: { backend: BackendState }) {
   const modelSelectId = useId();
   const voiceSelectId = useId();
@@ -319,22 +387,7 @@ function ReadAloudSettingsSection({ backend }: { backend: BackendState }) {
     return null;
   }
 
-  const chevron = (
-    <svg
-      aria-hidden="true"
-      viewBox="0 0 16 16"
-      fill="none"
-      className="pointer-events-none absolute right-2.5 h-4 w-4 text-[var(--text-secondary)]"
-    >
-      <path
-        d="M4.5 6.5 8 10l3.5-3.5"
-        stroke="currentColor"
-        strokeWidth="1.5"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </svg>
-  );
+  const chevron = <SelectChevron />;
 
   return (
     <Section title="Read Aloud">
@@ -915,6 +968,7 @@ export function SettingsView({
             </div>
           </Section>
 
+          <DictationSettingsSection backend={backend} />
           <ReadAloudSettingsSection backend={backend} />
 
           <LiveVoiceSettingsSection backend={backend} />

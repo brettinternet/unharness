@@ -50,6 +50,7 @@ import {
   USAGE_SUMMARY_DAYS_MAX,
   USP_BASE_PATH,
   USP_PROTOCOL_VERSION,
+  type VoiceSttCapability,
   type VoiceTtsCapability,
 } from "@unharness/protocol";
 import {
@@ -140,6 +141,14 @@ const SUPPORTED_AUDIO_PREFIXES = [
   "audio/x-m4a",
 ];
 
+const DEFAULT_REFERENCE_VOICE_STT: VoiceSttCapability = {
+  models: [
+    { id: "reference/stt-standard", label: "Reference Standard" },
+    { id: "reference/stt-fast", label: "Reference Fast" },
+  ],
+  default_model: "reference/stt-standard",
+};
+
 const DEFAULT_REFERENCE_VOICE_TTS: VoiceTtsCapability = {
   models: [
     {
@@ -165,31 +174,45 @@ const DEFAULT_REFERENCE_VOICE_TTS: VoiceTtsCapability = {
   default_voice: "george",
 };
 
-function createSilentWavBytes(durationMs = 200, sampleRate = 8000): Uint8Array {
-  const numSamples = Math.max(1, Math.floor((sampleRate * durationMs) / 1000));
-  const dataBytes = numSamples * 2;
-  const buf = new ArrayBuffer(44 + dataBytes);
-  const view = new DataView(buf);
-  const writeStr = (offset: number, str: string) => {
-    for (let i = 0; i < str.length; i += 1) view.setUint8(offset + i, str.charCodeAt(i));
-  };
-  writeStr(0, "RIFF");
-  view.setUint32(4, 36 + dataBytes, true);
-  writeStr(8, "WAVE");
-  writeStr(12, "fmt ");
-  view.setUint32(16, 16, true);
-  view.setUint16(20, 1, true);
-  view.setUint16(22, 1, true);
-  view.setUint32(24, sampleRate, true);
-  view.setUint32(28, sampleRate * 2, true);
-  view.setUint16(32, 2, true);
-  view.setUint16(34, 16, true);
-  writeStr(36, "data");
-  view.setUint32(40, dataBytes, true);
-  return new Uint8Array(buf);
-}
+// One silent MPEG-1 Layer III frame (128 kbps, 44.1 kHz, mono): 417 bytes, 1152 samples (~26 ms).
+const SILENT_MP3_FRAME_BYTES = 417;
+const SILENT_MP3_FRAME_MS = (1152 / 44_100) * 1000;
+const SILENT_MP3_FRAME = (() => {
+  const frame = new Uint8Array(SILENT_MP3_FRAME_BYTES);
+  frame.set([0xff, 0xfb, 0x90, 0xc4]);
+  return frame;
+})();
+const SPEECH_FRAMES_PER_CHUNK = 10;
+const SPEECH_CHUNK_INTERVAL_MS = 100;
 
-const REFERENCE_SILENT_WAV = createSilentWavBytes(200, 8000);
+/**
+ * Stream deterministic silent MP3 audio sized to the message text, emitted in chunks faster than
+ * real time so clients exercise progressive playback the way a streaming TTS provider would.
+ */
+function createSilentSpeechStream(text: string): ReadableStream<Uint8Array> {
+  const durationMs = Math.min(8_000, Math.max(1_500, text.length * 50));
+  let remainingFrames = Math.ceil(durationMs / SILENT_MP3_FRAME_MS);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return new ReadableStream<Uint8Array>({
+    pull(controller) {
+      const frames = Math.min(SPEECH_FRAMES_PER_CHUNK, remainingFrames);
+      const chunk = new Uint8Array(frames * SILENT_MP3_FRAME_BYTES);
+      for (let i = 0; i < frames; i += 1) chunk.set(SILENT_MP3_FRAME, i * SILENT_MP3_FRAME_BYTES);
+      controller.enqueue(chunk);
+      remainingFrames -= frames;
+      if (remainingFrames <= 0) {
+        controller.close();
+        return;
+      }
+      return new Promise<void>((resolveDelay) => {
+        timer = setTimeout(resolveDelay, SPEECH_CHUNK_INTERVAL_MS);
+      });
+    },
+    cancel() {
+      clearTimeout(timer);
+    },
+  });
+}
 
 function extractSessionMessageText(
   session: NonNullable<ReturnType<UspSessionHub["getSession"]>>,
@@ -253,7 +276,7 @@ export interface ReferenceServerCapabilitiesOverride {
   questions?: boolean;
   dismiss_question?: boolean;
   artifacts?: boolean;
-  voice_stt?: boolean;
+  voice_stt?: boolean | VoiceSttCapability;
   voice_tts?: boolean | VoiceTtsCapability;
   delete_message?: boolean;
   message_feedback?: boolean;
@@ -950,7 +973,7 @@ export async function startReferenceServer(
           questions: options.capabilities?.questions ?? true,
           dismiss_question: options.capabilities?.dismiss_question ?? true,
           artifacts: options.capabilities?.artifacts ?? true,
-          voice_stt: options.capabilities?.voice_stt ?? true,
+          voice_stt: options.capabilities?.voice_stt ?? DEFAULT_REFERENCE_VOICE_STT,
           voice_tts: options.capabilities?.voice_tts ?? DEFAULT_REFERENCE_VOICE_TTS,
           delete_message: options.capabilities?.delete_message ?? true,
           message_feedback: options.capabilities?.message_feedback ?? true,
@@ -1683,6 +1706,23 @@ export async function startReferenceServer(
       if (!auth.ok) {
         return auth.response();
       }
+      const voiceSttCap = options.capabilities?.voice_stt ?? DEFAULT_REFERENCE_VOICE_STT;
+      if (voiceSttCap === false) {
+        return problemResponse(501, "capability_unsupported", {
+          detail: "voice_stt capability is disabled",
+        });
+      }
+      const requestedSttModel = new URL(request.url).searchParams.get("model");
+      const sttModels = typeof voiceSttCap === "object" ? (voiceSttCap.models ?? []) : [];
+      if (requestedSttModel !== null && !sttModels.some((m) => m.id === requestedSttModel)) {
+        return problemResponse(400, "invalid_request", {
+          detail: `Unsupported STT model "${requestedSttModel}"`,
+        });
+      }
+      const sttModel =
+        requestedSttModel ??
+        (typeof voiceSttCap === "object" ? voiceSttCap.default_model : undefined) ??
+        sttModels[0]?.id;
       const contentType = (request.headers.get("content-type") ?? "").toLowerCase();
       const isSupported = SUPPORTED_AUDIO_PREFIXES.some((prefix) => contentType.startsWith(prefix));
       if (!isSupported) {
@@ -1704,7 +1744,7 @@ export async function startReferenceServer(
       const digest = await sha256Hex(audioBytes);
       return jsonResponse(
         {
-          text: `Check this afternoon's calendar conflicts and draft a reply. [mock-stt:${audioBytes.byteLength}B:${digest.slice(0, 8)}]`,
+          text: `Check this afternoon's calendar conflicts and draft a reply. [mock-stt:${sttModel ? `${sttModel}:` : ""}${audioBytes.byteLength}B:${digest.slice(0, 8)}]`,
         },
         200,
       );
@@ -2440,10 +2480,10 @@ export async function startReferenceServer(
           detail: `Message "${messageId}" has no speakable text`,
         });
       }
-      return new Response(Buffer.from(REFERENCE_SILENT_WAV), {
+      return new Response(createSilentSpeechStream(text), {
         status: 200,
         headers: {
-          "Content-Type": "audio/wav",
+          "Content-Type": "audio/mpeg",
           "Cache-Control": "no-store",
           "X-Content-Type-Options": "nosniff",
         },

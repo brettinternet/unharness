@@ -2,6 +2,7 @@ import {
   type TranscribeResponse,
   TranscribeResponseSchema,
   type UspAuth,
+  type VoiceSttCapability,
 } from "@unharness/protocol";
 import {
   buildAuthRequestInit,
@@ -12,14 +13,49 @@ import {
   UspApiError,
 } from "./api";
 
+const VOICE_STT_PREF_PREFIX = "unharness:voice-stt:";
+
+export function saveStoredSttModel(backendId: string, model: string): void {
+  try {
+    localStorage.setItem(`${VOICE_STT_PREF_PREFIX}${backendId}`, JSON.stringify({ model }));
+  } catch {
+    // Ignore storage errors (private browsing / quota).
+  }
+}
+
+/**
+ * Resolve the Dictation model against a backend's advertised `voice_stt.models`, falling back to
+ * the backend default when a stored choice is no longer offered. `undefined` lets the backend pick.
+ */
+export function resolveEffectiveSttModel(
+  backendId: string,
+  capability: VoiceSttCapability | null,
+): string | undefined {
+  const models = capability?.models ?? [];
+  if (models.length === 0) return undefined;
+  let stored: unknown;
+  try {
+    const raw = localStorage.getItem(`${VOICE_STT_PREF_PREFIX}${backendId}`);
+    stored = raw ? (JSON.parse(raw) as { model?: unknown }).model : undefined;
+  } catch {
+    stored = undefined;
+  }
+  return (
+    models.find((m) => m.id === stored) ??
+    models.find((m) => m.id === capability?.default_model) ??
+    models[0]
+  )?.id;
+}
+
 export async function transcribeAudio(
   origin: string,
   audio: Blob | ArrayBuffer | Uint8Array,
   mimeType: string,
-  options: { signal?: AbortSignal; fetchFn?: FetchLike; auth?: UspAuth } = {},
+  options: { signal?: AbortSignal; fetchFn?: FetchLike; auth?: UspAuth; model?: string } = {},
 ): Promise<TranscribeResponse> {
   const fetchFn = options.fetchFn ?? fetch;
-  const url = buildHomeEndpoint(origin, "/transcribe");
+  const endpoint = buildHomeEndpoint(origin, "/transcribe");
+  const url = options.model ? `${endpoint}?model=${encodeURIComponent(options.model)}` : endpoint;
   const normalizedType = mimeType.trim() || "audio/webm;codecs=opus";
   let body: Blob | ArrayBuffer;
   if (audio instanceof Uint8Array) {

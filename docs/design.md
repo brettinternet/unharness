@@ -485,7 +485,13 @@ backend's sessions, dock, or sends while its own cached sessions stay readable.
   alongside edits and attachments while preserving `client_context.input: "voice"`. If
   `POST /transcribe` fails or returns empty speech, the recorded audio blob is retained locally in
   IndexedDB with one-tap Retry, transient local Play/Save fallback, and Discard, then discarded once
-  transcribed or dismissed. Sent messages stay text-only in the timeline.
+  transcribed or dismissed. Sent messages stay text-only in the timeline. When `voice_stt`
+  advertises more than one model, Settings shows a Dictation model picker remembered per backend.
+- **Read Aloud (`voice_tts`):** A speaker button on settled assistant text starts playback, which
+  begins as soon as the first streamed audio chunk arrives (buffered fallback where Media Source
+  Extensions can't play the type). While active the button becomes pause/resume inside a small
+  pill with a speed chip that cycles 1× → 1.25× → 1.5× → 2× (remembered across sessions and
+  applied immediately) and a stop button. OS media keys and interruptions keep the control in sync.
 - **Live Voice (coexisting with `voice_stt`):** When `capabilities.live_voice` is advertised (with
   `read` + `send` scopes), the existing `🎤` review-first dictation control stays untouched and Live
   Voice enters through the empty-idle composer's rightmost circular action slot (swapping cleanly

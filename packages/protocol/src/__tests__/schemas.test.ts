@@ -1141,6 +1141,26 @@ describe("Live Voice additive usp/1 contract schemas", () => {
       }).success,
     ).toBe(true);
 
+    // voice_stt may advertise selectable models instead of `true`; an empty list is rejected.
+    const sttInfo = (voice_stt: unknown) =>
+      InfoResponseSchema.safeParse({
+        protocol: USP_PROTOCOL_VERSION,
+        backend_id: "acme-personal",
+        display_name: "Personal Assistant",
+        scopes: ["read", "send"],
+        capabilities: { voice_stt },
+      }).success;
+    expect(
+      sttInfo({
+        models: [
+          { id: "whisper/turbo", label: "Whisper Turbo" },
+          { id: "whisper/large", label: "Whisper Large" },
+        ],
+        default_model: "whisper/turbo",
+      }),
+    ).toBe(true);
+    expect(sttInfo({ models: [] })).toBe(false);
+
     // Empty transports array is rejected
     expect(
       InfoResponseSchema.safeParse({

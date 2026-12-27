@@ -98,6 +98,20 @@ export const StopSquareIcon = (p: IconProps) => (
     <rect x="6.5" y="6.5" width="11" height="11" rx="2.5" fill="currentColor" />
   </Svg>
 );
+export const PauseIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <rect x="7" y="5.5" width="3.5" height="13" rx="1.25" fill="currentColor" stroke="none" />
+    <rect x="13.5" y="5.5" width="3.5" height="13" rx="1.25" fill="currentColor" stroke="none" />
+  </Svg>
+);
+export const PlayIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <path
+      d="M8 5.8v12.4a1 1 0 0 0 1.5.86l10-6.2a1 1 0 0 0 0-1.72l-10-6.2A1 1 0 0 0 8 5.8Z"
+      fill="currentColor"
+    />
+  </Svg>
+);
 export const MicIcon = (p: IconProps) => (
   <Svg {...p}>
     <rect x="9" y="3" width="6" height="11" rx="3" />

@@ -2199,7 +2199,7 @@ describe("message feedback (UNH-71)", () => {
           canSend: true,
           scrollContainerRef: { current: null },
           onFeedbackMessage: withFeedback ? () => {} : undefined,
-          onToggleSpeechMessage: withSpeech ? () => {} : undefined,
+          onSpeechCommand: withSpeech ? () => {} : undefined,
         }),
       );
 

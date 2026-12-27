@@ -126,6 +126,7 @@ async function installMockVoiceApis(
 describe("E2E: voice recording and send-scoped Shortcut", () => {
   test("probes codec (audio/mp4 fallback), uploads to /usp/v1/transcribe, reviews transcript in composer, and handles cancel", async () => {
     const transcribeContentTypes: string[] = [];
+    const transcribeModels: (string | null)[] = [];
 
     await withScenario(
       browser,
@@ -136,8 +137,10 @@ describe("E2E: voice recording and send-scoped Shortcut", () => {
           // Simulate Safari/iOS WebKit where only audio/mp4 is supported.
           await installMockVoiceApis(page, { supportedTypes: ["audio/mp4"] });
           page.on("request", (req) => {
-            if (req.url().endsWith("/usp/v1/transcribe") && req.method() === "POST") {
+            const url = new URL(req.url());
+            if (url.pathname.endsWith("/usp/v1/transcribe") && req.method() === "POST") {
               transcribeContentTypes.push(req.headers()["content-type"] ?? "");
+              transcribeModels.push(url.searchParams.get("model"));
             }
           });
         },
@@ -162,7 +165,20 @@ describe("E2E: voice recording and send-scoped Shortcut", () => {
         );
         expect(afterCancel.stoppedTracks).toBeGreaterThanOrEqual(1);
 
+        // Settings Dictation picker selects among the advertised STT models.
+        const visibleSettings = page.locator('[data-testid="open-settings-button"]:visible');
+        if ((await visibleSettings.count()) === 0) {
+          await page.locator('[data-testid="nav-drawer-button"]').click();
+        }
+        await visibleSettings.first().click({ timeout: 5000 });
+        const sttPicker = page.locator('[data-testid="voice-stt-model-picker"]');
+        await sttPicker.waitFor({ state: "visible", timeout: 5000 });
+        expect(await sttPicker.inputValue()).toBe("reference/stt-standard");
+        await sttPicker.selectOption("reference/stt-fast", { timeout: 5000 });
+        await page.locator('[data-testid="settings-back-button"]').click({ timeout: 5000 });
+
         // 2. Tap-to-record -> Done uploads with probed audio/mp4 codec and places transcript in composer for review
+        await micButton.waitFor({ state: "visible", timeout: 5000 });
         await micButton.click();
         await page
           .locator('[data-testid="voice-stop-button"]')
@@ -177,6 +193,7 @@ describe("E2E: voice recording and send-scoped Shortcut", () => {
         });
 
         expect(transcribeContentTypes).toEqual(["audio/mp4"]);
+        expect(transcribeModels).toEqual(["reference/stt-fast"]);
 
         // Transcript is in the composer for review and has NOT been auto-sent yet.
         const reviewedDraft = await textarea.inputValue();
@@ -335,7 +352,7 @@ describe("E2E: voice recording and send-scoped Shortcut", () => {
         serverOptions: { stepDelayMs: 10 },
         beforeNavigate: async (_server, page) => {
           await installMockVoiceApis(page, { supportedTypes: ["audio/mp4"] });
-          await page.route("**/usp/v1/transcribe", async (route) => {
+          await page.route("**/usp/v1/transcribe*", async (route) => {
             transcribeAttempts += 1;
             if (failNextTranscribe) {
               await route.fulfill({
@@ -445,7 +462,7 @@ describe("E2E: voice recording and send-scoped Shortcut", () => {
             supportedTypes: ["audio/webm;codecs=opus"],
             startDelayMs: 120,
           });
-          await page.route("**/usp/v1/transcribe", async (route) => {
+          await page.route("**/usp/v1/transcribe*", async (route) => {
             takeNumber += 1;
             await route.fulfill({
               status: 200,
