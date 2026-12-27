@@ -4163,6 +4163,61 @@
         ],
         "additionalProperties": {}
       },
+      "LiveVoiceModel": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1
+          },
+          "transports": {
+            "minItems": 1,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "webrtc",
+                "websocket"
+              ]
+            }
+          },
+          "voices": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "label": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "id",
+                "label"
+              ],
+              "additionalProperties": {}
+            }
+          },
+          "default_voice": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "voices"
+        ],
+        "additionalProperties": {}
+      },
       "LiveVoiceCapability": {
         "type": "object",
         "properties": {
@@ -4176,6 +4231,69 @@
                 "websocket"
               ]
             }
+          },
+          "models": {
+            "minItems": 1,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "label": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "transports": {
+                  "minItems": 1,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "webrtc",
+                      "websocket"
+                    ]
+                  }
+                },
+                "voices": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "label": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "label"
+                    ],
+                    "additionalProperties": {}
+                  }
+                },
+                "default_voice": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "id",
+                "label",
+                "voices"
+              ],
+              "additionalProperties": {}
+            }
+          },
+          "default_model": {
+            "type": "string",
+            "minLength": 1
           },
           "voices": {
             "type": "array",
@@ -4727,6 +4845,69 @@
                         "websocket"
                       ]
                     }
+                  },
+                  "models": {
+                    "minItems": 1,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "label": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "transports": {
+                          "minItems": 1,
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "webrtc",
+                              "websocket"
+                            ]
+                          }
+                        },
+                        "voices": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "label": {
+                                "type": "string",
+                                "minLength": 1
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "label"
+                            ],
+                            "additionalProperties": {}
+                          }
+                        },
+                        "default_voice": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "label",
+                        "voices"
+                      ],
+                      "additionalProperties": {}
+                    }
+                  },
+                  "default_model": {
+                    "type": "string",
+                    "minLength": 1
                   },
                   "voices": {
                     "type": "array",
@@ -6291,6 +6472,69 @@
                           ]
                         }
                       },
+                      "models": {
+                        "minItems": 1,
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "label": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "transports": {
+                              "minItems": 1,
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "enum": [
+                                  "webrtc",
+                                  "websocket"
+                                ]
+                              }
+                            },
+                            "voices": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "label": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "label"
+                                ],
+                                "additionalProperties": {}
+                              }
+                            },
+                            "default_voice": {
+                              "type": "string",
+                              "minLength": 1
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "label",
+                            "voices"
+                          ],
+                          "additionalProperties": {}
+                        }
+                      },
+                      "default_model": {
+                        "type": "string",
+                        "minLength": 1
+                      },
                       "voices": {
                         "type": "array",
                         "items": {
@@ -6378,6 +6622,10 @@
                 "type": "string",
                 "const": "webrtc"
               },
+              "model": {
+                "type": "string",
+                "minLength": 1
+              },
               "voice": {
                 "type": "string",
                 "minLength": 1
@@ -6405,6 +6653,10 @@
               "transport": {
                 "type": "string",
                 "const": "websocket"
+              },
+              "model": {
+                "type": "string",
+                "minLength": 1
               },
               "voice": {
                 "type": "string",

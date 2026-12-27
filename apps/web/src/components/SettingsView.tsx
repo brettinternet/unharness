@@ -14,6 +14,10 @@ import {
   getEdgeSwipeGuardPx,
   readElementTransformOffset,
 } from "../lib/gestures";
+import {
+  resolveEffectiveLiveVoiceSelection,
+  saveLiveVoicePreference,
+} from "../lib/live-voice-prefs";
 import { useEnterTransition } from "../lib/motion";
 import {
   disablePushNotifications,
@@ -121,80 +125,162 @@ function getShortcuts(): [string, string][] {
   ];
 }
 
-const LIVE_VOICE_PREF_PREFIX = "unharness:live-voice-voice:";
-
 function LiveVoiceSettingsSection({ backend }: { backend: BackendState }) {
-  const selectId = useId();
+  const modelSelectId = useId();
+  const voiceSelectId = useId();
   const cap =
     backend.capabilities.live_voice && typeof backend.capabilities.live_voice === "object"
       ? backend.capabilities.live_voice
       : null;
-  const voices = cap?.voices ?? [];
-  const defaultVoice = cap?.default_voice ?? voices[0]?.id ?? "";
+  const models = cap?.models ?? [];
 
-  const [selectedVoice, setSelectedVoice] = useState<string>(() => {
-    try {
-      const stored = localStorage.getItem(`${LIVE_VOICE_PREF_PREFIX}${backend.backendId}`);
-      if (stored && voices.some((v) => v.id === stored)) {
-        return stored;
-      }
-    } catch {
-      // Ignore storage errors.
-    }
-    return defaultVoice;
-  });
+  const [selection, setSelection] = useState(() =>
+    resolveEffectiveLiveVoiceSelection(backend.backendId, cap),
+  );
 
-  if (voices.length <= 1) {
+  useEffect(() => {
+    setSelection(resolveEffectiveLiveVoiceSelection(backend.backendId, cap));
+  }, [backend.backendId, cap]);
+
+  const activeModel =
+    models.length > 0
+      ? (models.find((m) => m.id === selection.model) ??
+        models.find((m) => m.id === cap?.default_model) ??
+        models[0])
+      : undefined;
+  const voices = activeModel ? activeModel.voices : (cap?.voices ?? []);
+  const activeVoice =
+    voices.length === 0
+      ? ""
+      : (voices.find((v) => v.id === selection.voice)?.id ??
+        activeModel?.default_voice ??
+        cap?.default_voice ??
+        voices[0]?.id ??
+        "");
+
+  const showModelPicker = models.length > 1;
+  const showVoicePicker = voices.length > 1;
+  if (!showModelPicker && !showVoicePicker) {
     return null;
   }
 
-  const effectiveVoice = voices.some((v) => v.id === selectedVoice) ? selectedVoice : defaultVoice;
-
   return (
     <Section title="Live Voice">
-      <div className="flex items-center justify-between gap-4 px-4 py-3 text-sm">
-        <label htmlFor={selectId} className="shrink-0 text-[var(--text-secondary)]">
-          Voice
-        </label>
-        <div className="relative inline-flex items-center">
-          <select
-            id={selectId}
-            aria-label="Live Voice voice"
-            data-testid="live-voice-voice-picker"
-            value={effectiveVoice}
-            onChange={(event) => {
-              const nextVoice = event.target.value;
-              setSelectedVoice(nextVoice);
-              try {
-                localStorage.setItem(`${LIVE_VOICE_PREF_PREFIX}${backend.backendId}`, nextVoice);
-              } catch {
-                // Ignore storage errors.
-              }
-            }}
-            className="touch-target state-transition min-h-10 appearance-none rounded-xl border border-[var(--border-strong)] bg-[var(--surface-elevated)] py-1.5 pr-8 pl-3 text-base font-medium text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
-          >
-            {voices.map((voice) => (
-              <option key={voice.id} value={voice.id} data-testid={`live-voice-option-${voice.id}`}>
-                {voice.label}
-              </option>
-            ))}
-          </select>
-          <svg
-            aria-hidden="true"
-            viewBox="0 0 16 16"
-            fill="none"
-            className="pointer-events-none absolute right-2.5 h-4 w-4 text-[var(--text-secondary)]"
-          >
-            <path
-              d="M4.5 6.5 8 10l3.5-3.5"
-              stroke="currentColor"
-              strokeWidth="1.5"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          </svg>
+      {showModelPicker && activeModel ? (
+        <div
+          className={`flex items-center justify-between gap-4 px-4 py-3 text-sm ${
+            showVoicePicker ? "border-b border-[var(--border-subtle)]" : ""
+          }`}
+        >
+          <label htmlFor={modelSelectId} className="shrink-0 text-[var(--text-secondary)]">
+            Model
+          </label>
+          <div className="relative inline-flex min-w-0 items-center">
+            <select
+              id={modelSelectId}
+              aria-label="Live Voice model"
+              data-testid="live-voice-model-picker"
+              value={activeModel.id}
+              onChange={(event) => {
+                const nextModelId = event.target.value;
+                const nextModel = models.find((m) => m.id === nextModelId);
+                const nextVoice =
+                  nextModel && nextModel.voices.length > 0
+                    ? (nextModel.voices.find((v) => v.id === activeVoice)?.id ??
+                      nextModel.default_voice ??
+                      nextModel.voices[0]?.id)
+                    : undefined;
+                const nextPref = {
+                  model: nextModelId,
+                  ...(nextVoice ? { voice: nextVoice } : {}),
+                };
+                setSelection({
+                  ...nextPref,
+                  transports:
+                    nextModel?.transports && nextModel.transports.length > 0
+                      ? nextModel.transports
+                      : (cap?.transports ?? []),
+                });
+                saveLiveVoicePreference(backend.backendId, nextPref);
+              }}
+              className="touch-target state-transition min-h-10 max-w-56 appearance-none truncate rounded-xl border border-[var(--border-strong)] bg-[var(--surface-elevated)] py-1.5 pr-8 pl-3 text-base font-medium text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
+            >
+              {models.map((model) => (
+                <option
+                  key={model.id}
+                  value={model.id}
+                  data-testid={`live-voice-model-option-${model.id}`}
+                >
+                  {model.label}
+                </option>
+              ))}
+            </select>
+            <svg
+              aria-hidden="true"
+              viewBox="0 0 16 16"
+              fill="none"
+              className="pointer-events-none absolute right-2.5 h-4 w-4 text-[var(--text-secondary)]"
+            >
+              <path
+                d="M4.5 6.5 8 10l3.5-3.5"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+          </div>
         </div>
-      </div>
+      ) : null}
+      {showVoicePicker ? (
+        <div className="flex items-center justify-between gap-4 px-4 py-3 text-sm">
+          <label htmlFor={voiceSelectId} className="shrink-0 text-[var(--text-secondary)]">
+            Voice
+          </label>
+          <div className="relative inline-flex items-center">
+            <select
+              id={voiceSelectId}
+              aria-label="Live Voice voice"
+              data-testid="live-voice-voice-picker"
+              value={activeVoice}
+              onChange={(event) => {
+                const nextVoice = event.target.value;
+                const nextPref = {
+                  ...(activeModel ? { model: activeModel.id } : {}),
+                  voice: nextVoice,
+                };
+                setSelection((prev) => ({ ...prev, ...nextPref }));
+                saveLiveVoicePreference(backend.backendId, nextPref);
+              }}
+              className="touch-target state-transition min-h-10 appearance-none rounded-xl border border-[var(--border-strong)] bg-[var(--surface-elevated)] py-1.5 pr-8 pl-3 text-base font-medium text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
+            >
+              {voices.map((voice) => (
+                <option
+                  key={voice.id}
+                  value={voice.id}
+                  data-testid={`live-voice-option-${voice.id}`}
+                >
+                  {voice.label}
+                </option>
+              ))}
+            </select>
+            <svg
+              aria-hidden="true"
+              viewBox="0 0 16 16"
+              fill="none"
+              className="pointer-events-none absolute right-2.5 h-4 w-4 text-[var(--text-secondary)]"
+            >
+              <path
+                d="M4.5 6.5 8 10l3.5-3.5"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+          </div>
+        </div>
+      ) : null}
     </Section>
   );
 }

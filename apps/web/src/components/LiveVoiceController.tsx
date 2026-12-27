@@ -5,7 +5,7 @@ import {
   endLiveCall,
   LiveVoiceClient,
   type LiveVoiceClientSnapshot,
-  readPreferredLiveVoice,
+  resolveEffectiveLiveVoiceSelection,
   selectLiveVoiceTransport,
   stageLiveCallContext,
   summarizeStagedContextItem,
@@ -163,7 +163,8 @@ export function LiveVoiceController({
       return;
     }
 
-    const transport = selectLiveVoiceTransport(capability);
+    const selection = resolveEffectiveLiveVoiceSelection(backendId, capability);
+    const transport = selectLiveVoiceTransport(capability, undefined, selection.transports);
     if (!transport) {
       onNotice("Live Voice is not supported in this browser");
       return;
@@ -171,13 +172,13 @@ export function LiveVoiceController({
 
     // Synchronously unlock audio inside the user gesture before any await.
     const unlockedGesture = unlockLiveVoiceAudioGesture(transport);
-    const voice = readPreferredLiveVoice(backendId, capability);
 
     const client = new LiveVoiceClient({
       origin,
       sessionId,
       transport,
-      voice,
+      ...(selection.model ? { model: selection.model } : {}),
+      ...(selection.voice ? { voice: selection.voice } : {}),
       unlockedGesture,
       onStateChange: (next) => {
         setSnapshot(next);

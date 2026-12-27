@@ -27,6 +27,7 @@ import {
   isAcceptedAttachmentType,
   LIVE_VOICE_CHANNEL,
   LiveComposerPresenceSchema,
+  type LiveVoiceModel,
   type LiveVoiceTransport,
   type LiveVoiceVoice,
   MessageFeedbackRequestSchema,
@@ -316,6 +317,8 @@ export interface ReferenceServerOptions {
 
 export interface ReferenceServerLiveVoiceOptions {
   transports?: readonly LiveVoiceTransport[];
+  models?: readonly LiveVoiceModel[];
+  defaultModel?: string;
   voices?: readonly LiveVoiceVoice[];
   defaultVoice?: string;
   contextStaging?: boolean;
@@ -602,7 +605,9 @@ export async function startReferenceServer(
     { id: "ash", label: "Ash" },
     { id: "coral", label: "Coral" },
   ];
-  const liveVoiceDefaultVoice = liveVoiceOpts?.defaultVoice ?? "ash";
+  const liveVoiceDefaultVoice = liveVoiceOpts?.defaultVoice ?? liveVoiceVoices[0]?.id;
+  const liveVoiceModels: readonly LiveVoiceModel[] | undefined = liveVoiceOpts?.models;
+  const liveVoiceDefaultModel = liveVoiceOpts?.defaultModel ?? liveVoiceModels?.[0]?.id;
   const liveVoiceContextStaging = liveVoiceOpts?.contextStaging ?? true;
   const liveVoiceAuthTimeoutMs = liveVoiceOpts?.authTimeoutMs;
   const liveVoiceProvider: LiveVoiceProvider | null = liveVoiceEnabled
@@ -957,6 +962,18 @@ export async function startReferenceServer(
           live_voice: liveVoiceEnabled
             ? {
                 transports: [...liveVoiceTransports],
+                ...(liveVoiceModels && liveVoiceModels.length > 0
+                  ? {
+                      models: liveVoiceModels.map((m) => ({
+                        ...m,
+                        voices: [...m.voices],
+                        ...(m.transports ? { transports: [...m.transports] } : {}),
+                      })),
+                      ...(liveVoiceDefaultModel !== undefined
+                        ? { default_model: liveVoiceDefaultModel }
+                        : {}),
+                    }
+                  : {}),
                 voices: [...liveVoiceVoices],
                 ...(liveVoiceDefaultVoice !== undefined
                   ? { default_voice: liveVoiceDefaultVoice }
@@ -1812,7 +1829,31 @@ export async function startReferenceServer(
         });
       }
       const req = parsed.data;
-      if (!liveVoiceTransports.includes(req.transport)) {
+      let selectedLiveModel: LiveVoiceModel | undefined;
+      if (liveVoiceModels && liveVoiceModels.length > 0) {
+        const targetModelId = req.model ?? liveVoiceDefaultModel ?? liveVoiceModels[0]?.id;
+        selectedLiveModel = liveVoiceModels.find((m) => m.id === targetModelId);
+        if (!selectedLiveModel) {
+          return problemResponse(400, "invalid_request", {
+            detail: `Unsupported Live Voice model "${String(targetModelId)}"`,
+          });
+        }
+        const allowedTransports = selectedLiveModel.transports ?? liveVoiceTransports;
+        if (!allowedTransports.includes(req.transport)) {
+          return problemResponse(501, "capability_unsupported", {
+            detail: `Live Voice transport "${req.transport}" is not supported for model "${selectedLiveModel.id}"`,
+          });
+        }
+        if (
+          req.voice !== undefined &&
+          selectedLiveModel.voices.length > 0 &&
+          !selectedLiveModel.voices.some((v) => v.id === req.voice)
+        ) {
+          return problemResponse(400, "invalid_request", {
+            detail: `Unsupported voice "${req.voice}" for model "${selectedLiveModel.id}"`,
+          });
+        }
+      } else if (!liveVoiceTransports.includes(req.transport)) {
         return problemResponse(501, "capability_unsupported", {
           detail: `Live Voice transport "${req.transport}" is not enabled on this backend`,
         });
@@ -1827,7 +1868,11 @@ export async function startReferenceServer(
         req,
         async (): Promise<CreateLiveCallResponse> => {
           const callId = `call_${randomBase64Url(12)}`;
-          const voice = req.voice ?? liveVoiceDefaultVoice;
+          const voice =
+            req.voice ??
+            selectedLiveModel?.default_voice ??
+            selectedLiveModel?.voices[0]?.id ??
+            liveVoiceDefaultVoice;
 
           // Single-call transfer if another call is currently active on this session
           let transferredMemory: LiveCallMemorySnapshot | undefined;

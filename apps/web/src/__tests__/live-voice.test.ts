@@ -14,6 +14,8 @@ import {
   LiveVoiceClient,
   type LiveVoiceNavigatorLike,
   type LiveVoiceWebSocketLike,
+  resolveEffectiveLiveVoiceSelection,
+  saveLiveVoicePreference,
   selectLiveVoiceTransport,
   stageLiveCallContext,
   unlockLiveVoiceAudioGesture,
@@ -1017,5 +1019,110 @@ describe("LiveVoiceProcessor AudioWorklet playback queue", () => {
     processor.port.onmessage?.({ data: { type: "flush" } });
     processor.process([], [[outFrame]]);
     expect(outFrame[0]).toBe(0);
+  });
+});
+
+describe("Live Voice model/voice selection and per-model transport", () => {
+  it("resolves defaults, validates stored prefs, handles fixed-voice models, and respects per-model transports", () => {
+    const store = new Map<string, string>();
+    const prevStorage = (globalThis as { localStorage?: unknown }).localStorage;
+    Object.defineProperty(globalThis, "localStorage", {
+      configurable: true,
+      value: {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: (k: string, v: string) => {
+          store.set(k, v);
+        },
+        removeItem: (k: string) => {
+          store.delete(k);
+        },
+      },
+    });
+    try {
+      const capability: LiveVoiceCapability = {
+        transports: ["webrtc", "websocket"],
+        default_model: "elevenlabs/realtime-v1-max",
+        default_voice: "george",
+        models: [
+          {
+            id: "elevenlabs/realtime-v1-max",
+            label: "ElevenLabs Realtime v1 Max",
+            transports: ["websocket"],
+            default_voice: "george",
+            voices: [
+              { id: "george", label: "George" },
+              { id: "sarah", label: "Sarah" },
+            ],
+          },
+          {
+            id: "openai:gpt-realtime-2.1",
+            label: "OpenAI GPT Realtime 2.1",
+            transports: ["webrtc", "websocket"],
+            default_voice: "marin",
+            voices: [
+              { id: "marin", label: "Marin" },
+              { id: "ash", label: "Ash" },
+            ],
+          },
+          {
+            id: "microsoft/realtime-flash-1",
+            label: "Microsoft Realtime Flash 1",
+            transports: ["websocket"],
+            voices: [],
+          },
+        ],
+      };
+
+      const browserSupport = {
+        hasGetUserMedia: true,
+        hasWebSocket: true,
+        hasAudioContext: true,
+        hasRtcPeerConnection: true,
+      };
+
+      // Default picks ElevenLabs (WebSocket-only even though top-level capability includes webrtc).
+      const def = resolveEffectiveLiveVoiceSelection("bk_1", capability);
+      expect(def).toEqual({
+        model: "elevenlabs/realtime-v1-max",
+        voice: "george",
+        transports: ["websocket"],
+      });
+      expect(selectLiveVoiceTransport(capability, browserSupport, def.transports)).toBe(
+        "websocket",
+      );
+
+      // Selecting direct OpenAI switches transport to webrtc and validates voice.
+      saveLiveVoicePreference("bk_1", { model: "openai:gpt-realtime-2.1", voice: "ash" });
+      const oa = resolveEffectiveLiveVoiceSelection("bk_1", capability);
+      expect(oa).toEqual({
+        model: "openai:gpt-realtime-2.1",
+        voice: "ash",
+        transports: ["webrtc", "websocket"],
+      });
+      expect(selectLiveVoiceTransport(capability, browserSupport, oa.transports)).toBe("webrtc");
+
+      // Fixed-voice model omits voice cleanly.
+      saveLiveVoicePreference("bk_1", { model: "microsoft/realtime-flash-1", voice: "ash" });
+      const ms = resolveEffectiveLiveVoiceSelection("bk_1", capability);
+      expect(ms).toEqual({
+        model: "microsoft/realtime-flash-1",
+        transports: ["websocket"],
+      });
+
+      // Unknown stored model falls back cleanly to default model + voice.
+      saveLiveVoicePreference("bk_1", { model: "removed/model", voice: "sarah" });
+      const fallback = resolveEffectiveLiveVoiceSelection("bk_1", capability);
+      expect(fallback.model).toBe("elevenlabs/realtime-v1-max");
+      expect(fallback.voice).toBe("sarah");
+    } finally {
+      if (prevStorage === undefined) {
+        delete (globalThis as { localStorage?: unknown }).localStorage;
+      } else {
+        Object.defineProperty(globalThis, "localStorage", {
+          configurable: true,
+          value: prevStorage,
+        });
+      }
+    }
   });
 });

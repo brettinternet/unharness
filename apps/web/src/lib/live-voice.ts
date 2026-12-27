@@ -24,6 +24,11 @@ import {
   UspApiError,
 } from "./api";
 import {
+  readStoredLiveVoicePreference,
+  resolveEffectiveLiveVoiceSelection,
+  saveLiveVoicePreference,
+} from "./live-voice-prefs";
+import {
   acquireVoiceWakeLock,
   createAudioLevelMonitor,
   SPEECH_AUDIO_CONSTRAINTS,
@@ -32,13 +37,20 @@ import {
   type WakeLockNavigatorLike,
 } from "./voice";
 
+export {
+  type LiveVoicePreference,
+  type ResolvedLiveVoiceSelection,
+  readStoredLiveVoicePreference,
+  resolveEffectiveLiveVoiceSelection,
+  saveLiveVoicePreference,
+} from "./live-voice-prefs";
+
 /**
  * Same-origin static AudioWorklet module URL.
  * Never inlined as `data:` or `blob:` so strict `script-src 'self'` CSP holds.
  */
 export const LIVE_VOICE_WORKLET_URL = "/worklets/live-voice-processor.js";
 
-const LIVE_VOICE_PREF_PREFIX = "unharness:live-voice-voice:";
 const WEBRTC_ICE_GATHER_TIMEOUT_MS = 350;
 
 export interface LiveVoiceBrowserSupport {
@@ -70,8 +82,11 @@ interface WebkitAudioWindow extends Window {
 export function selectLiveVoiceTransport(
   capability: LiveVoiceCapability | null | undefined,
   support?: LiveVoiceBrowserSupport,
+  modelTransports?: readonly LiveVoiceTransport[],
 ): LiveVoiceTransport | null {
-  if (!capability || !Array.isArray(capability.transports) || capability.transports.length === 0) {
+  const candidates =
+    modelTransports && modelTransports.length > 0 ? modelTransports : capability?.transports;
+  if (!capability || !Array.isArray(candidates) || candidates.length === 0) {
     return null;
   }
 
@@ -92,7 +107,7 @@ export function selectLiveVoiceTransport(
   const hasRtcPeerConnection =
     support?.hasRtcPeerConnection ?? typeof RTCPeerConnection === "function";
 
-  for (const transport of capability.transports) {
+  for (const transport of candidates) {
     if (transport === "webrtc" && hasRtcPeerConnection) {
       return "webrtc";
     }
@@ -107,27 +122,12 @@ export function readPreferredLiveVoice(
   backendId: string,
   capability: LiveVoiceCapability | null | undefined,
 ): string | undefined {
-  const voices = capability?.voices;
-  try {
-    const stored = localStorage.getItem(`${LIVE_VOICE_PREF_PREFIX}${backendId}`);
-    if (stored && (!voices || voices.length === 0 || voices.some((v) => v.id === stored))) {
-      return stored;
-    }
-  } catch {
-    // Ignore storage access errors.
-  }
-  if (capability?.default_voice) {
-    return capability.default_voice;
-  }
-  return voices?.[0]?.id;
+  return resolveEffectiveLiveVoiceSelection(backendId, capability).voice;
 }
 
 export function writePreferredLiveVoice(backendId: string, voiceId: string): void {
-  try {
-    localStorage.setItem(`${LIVE_VOICE_PREF_PREFIX}${backendId}`, voiceId);
-  } catch {
-    // Ignore storage access errors.
-  }
+  const prev = readStoredLiveVoicePreference(backendId);
+  saveLiveVoicePreference(backendId, { ...prev, voice: voiceId });
 }
 
 /**
@@ -548,6 +548,7 @@ export interface LiveVoiceClientOptions {
   origin: string;
   sessionId: string;
   transport: LiveVoiceTransport;
+  model?: string;
   voice?: string;
   unlockedGesture?: UnlockedAudioGesture;
   deps?: LiveVoiceClientDeps;
@@ -771,6 +772,7 @@ export class LiveVoiceClient {
     const response = await this.requestCreateLiveCall({
       idempotency_key: generateUuidV7(),
       transport: "websocket",
+      ...(this.options.model ? { model: this.options.model } : {}),
       ...(this.options.voice ? { voice: this.options.voice } : {}),
     });
     if (this.disposed) {
@@ -1079,6 +1081,7 @@ export class LiveVoiceClient {
     const response = await this.requestCreateLiveCall({
       idempotency_key: generateUuidV7(),
       transport: "webrtc",
+      ...(this.options.model ? { model: this.options.model } : {}),
       ...(this.options.voice ? { voice: this.options.voice } : {}),
       sdp_offer: sdpOffer,
     });

@@ -35,8 +35,19 @@ export const LiveVoiceVoiceSchema = z.looseObject({
 });
 export type LiveVoiceVoice = z.infer<typeof LiveVoiceVoiceSchema>;
 
+export const LiveVoiceModelSchema = z.looseObject({
+  id: NonEmptyStringSchema,
+  label: NonEmptyStringSchema,
+  transports: z.optional(z.array(LiveVoiceTransportSchema).check(z.minLength(1))),
+  voices: z.array(LiveVoiceVoiceSchema),
+  default_voice: z.optional(NonEmptyStringSchema),
+});
+export type LiveVoiceModel = z.infer<typeof LiveVoiceModelSchema>;
+
 export const LiveVoiceCapabilitySchema = z.looseObject({
   transports: z.array(LiveVoiceTransportSchema).check(z.minLength(1)),
+  models: z.optional(z.array(LiveVoiceModelSchema).check(z.minLength(1))),
+  default_model: z.optional(NonEmptyStringSchema),
   voices: z.optional(z.array(LiveVoiceVoiceSchema)),
   default_voice: z.optional(NonEmptyStringSchema),
   context_staging: z.optional(z.boolean()),
@@ -50,6 +61,7 @@ export type LiveVoiceCapability = z.infer<typeof LiveVoiceCapabilitySchema>;
 export const CreateLiveCallWebRtcRequestSchema = z.looseObject({
   idempotency_key: IdempotencyKeySchema,
   transport: z.literal("webrtc"),
+  model: z.optional(NonEmptyStringSchema),
   voice: z.optional(NonEmptyStringSchema),
   sdp_offer: NonEmptyStringSchema,
 });
@@ -58,6 +70,7 @@ export type CreateLiveCallWebRtcRequest = z.infer<typeof CreateLiveCallWebRtcReq
 export const CreateLiveCallWebSocketRequestSchema = z.looseObject({
   idempotency_key: IdempotencyKeySchema,
   transport: z.literal("websocket"),
+  model: z.optional(NonEmptyStringSchema),
   voice: z.optional(NonEmptyStringSchema),
 });
 export type CreateLiveCallWebSocketRequest = z.infer<typeof CreateLiveCallWebSocketRequestSchema>;
