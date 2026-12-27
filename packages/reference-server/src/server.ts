@@ -31,6 +31,7 @@ import {
   type LiveVoiceVoice,
   MessageFeedbackRequestSchema,
   MessageResolutionRequestSchema,
+  MessageSpeechRequestSchema,
   PairRequestSchema,
   type PairResponse,
   PushSubscriptionRequestSchema,
@@ -48,6 +49,7 @@ import {
   USAGE_SUMMARY_DAYS_MAX,
   USP_BASE_PATH,
   USP_PROTOCOL_VERSION,
+  type VoiceTtsCapability,
 } from "@unharness/protocol";
 import {
   ApprovalManager,
@@ -137,6 +139,98 @@ const SUPPORTED_AUDIO_PREFIXES = [
   "audio/x-m4a",
 ];
 
+const DEFAULT_REFERENCE_VOICE_TTS: VoiceTtsCapability = {
+  models: [
+    {
+      id: "reference/tts-standard",
+      label: "Reference Standard",
+      default_voice: "george",
+      voices: [
+        { id: "george", label: "George" },
+        { id: "sarah", label: "Sarah" },
+      ],
+    },
+    {
+      id: "reference/tts-fast",
+      label: "Reference Fast",
+      default_voice: "thalia",
+      voices: [
+        { id: "thalia", label: "Thalia" },
+        { id: "apollo", label: "Apollo" },
+      ],
+    },
+  ],
+  default_model: "reference/tts-standard",
+  default_voice: "george",
+};
+
+function createSilentWavBytes(durationMs = 200, sampleRate = 8000): Uint8Array {
+  const numSamples = Math.max(1, Math.floor((sampleRate * durationMs) / 1000));
+  const dataBytes = numSamples * 2;
+  const buf = new ArrayBuffer(44 + dataBytes);
+  const view = new DataView(buf);
+  const writeStr = (offset: number, str: string) => {
+    for (let i = 0; i < str.length; i += 1) view.setUint8(offset + i, str.charCodeAt(i));
+  };
+  writeStr(0, "RIFF");
+  view.setUint32(4, 36 + dataBytes, true);
+  writeStr(8, "WAVE");
+  writeStr(12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeStr(36, "data");
+  view.setUint32(40, dataBytes, true);
+  return new Uint8Array(buf);
+}
+
+const REFERENCE_SILENT_WAV = createSilentWavBytes(200, 8000);
+
+function extractSessionMessageText(
+  session: NonNullable<ReturnType<UspSessionHub["getSession"]>>,
+  messageId: string,
+): string {
+  let latestText = "";
+  let beforeSeq: number | undefined;
+  for (let page = 0; page < 50; page += 1) {
+    const history = session.getHistory({
+      ...(beforeSeq !== undefined ? { beforeSeq } : {}),
+      limit: 200,
+    });
+    for (const ev of history.events) {
+      if (
+        (ev.event === "message.created" || ev.event === "message.updated") &&
+        ev.data.message_id === messageId &&
+        Array.isArray(ev.data.parts)
+      ) {
+        const parts: unknown[] = ev.data.parts;
+        const text = parts
+          .filter(
+            (p): p is { type: "text"; text: string } =>
+              typeof p === "object" &&
+              p !== null &&
+              (p as { type?: unknown }).type === "text" &&
+              typeof (p as { text?: unknown }).text === "string",
+          )
+          .map((p) => p.text)
+          .join("\n")
+          .trim();
+        if (text.length > 0) latestText = text;
+      }
+    }
+    if (!history.has_more || history.events.length === 0) break;
+    const firstSeq =
+      typeof history.events[0]?.data.seq === "number" ? history.events[0].data.seq : undefined;
+    if (firstSeq === undefined || firstSeq === beforeSeq) break;
+    beforeSeq = firstSeq;
+  }
+  return latestText;
+}
+
 export interface ServerConfig {
   hostname: string;
   port: number;
@@ -159,6 +253,7 @@ export interface ReferenceServerCapabilitiesOverride {
   dismiss_question?: boolean;
   artifacts?: boolean;
   voice_stt?: boolean;
+  voice_tts?: boolean | VoiceTtsCapability;
   delete_message?: boolean;
   message_feedback?: boolean;
   message_resolution?: boolean;
@@ -851,6 +946,7 @@ export async function startReferenceServer(
           dismiss_question: options.capabilities?.dismiss_question ?? true,
           artifacts: options.capabilities?.artifacts ?? true,
           voice_stt: options.capabilities?.voice_stt ?? true,
+          voice_tts: options.capabilities?.voice_tts ?? DEFAULT_REFERENCE_VOICE_TTS,
           delete_message: options.capabilities?.delete_message ?? true,
           message_feedback: options.capabilities?.message_feedback ?? true,
           message_resolution: options.capabilities?.message_resolution ?? true,
@@ -2222,6 +2318,91 @@ export async function startReferenceServer(
         },
         200,
       );
+    }
+
+    // POST /usp/v1/sessions/:id/messages/:message_id/speech (scope: read)
+    const speechMatch = /^\/sessions\/([^/]+)\/messages\/([^/]+)\/speech$/.exec(subPath);
+    if (method === "POST" && speechMatch?.[1] !== undefined && speechMatch[2] !== undefined) {
+      const auth = await registry.authenticateRequest(request, {
+        requiredScope: "read",
+        allowedOrigins: getAllowedOrigins(),
+      });
+      if (!auth.ok) {
+        return auth.response();
+      }
+      const voiceTtsCap = options.capabilities?.voice_tts ?? DEFAULT_REFERENCE_VOICE_TTS;
+      if (voiceTtsCap === false) {
+        return problemResponse(501, "capability_unsupported", {
+          detail: "voice_tts capability is disabled",
+        });
+      }
+      const rawBody = await request.text();
+      let requestedModel: string | undefined;
+      let requestedVoice: string | undefined;
+      if (rawBody.trim().length > 0) {
+        if (Buffer.byteLength(rawBody, "utf8") > 4 * 1024) {
+          return problemResponse(413, "payload_too_large", {
+            detail: "Speech request body exceeds 4 KiB",
+          });
+        }
+        let parsedJson: unknown;
+        try {
+          parsedJson = JSON.parse(rawBody);
+        } catch {
+          return problemResponse(400, "invalid_request", { detail: "Malformed JSON body" });
+        }
+        const parsed = MessageSpeechRequestSchema.safeParse(parsedJson);
+        if (!parsed.success) {
+          return problemResponse(400, "invalid_request", { detail: parsed.error.message });
+        }
+        requestedModel = parsed.data.model;
+        requestedVoice = parsed.data.voice;
+      }
+      if (typeof voiceTtsCap === "object" && voiceTtsCap.models && voiceTtsCap.models.length > 0) {
+        const targetModelId =
+          requestedModel ?? voiceTtsCap.default_model ?? voiceTtsCap.models[0]?.id;
+        const modelEntry = voiceTtsCap.models.find((m) => m.id === targetModelId);
+        if (!modelEntry) {
+          return problemResponse(400, "invalid_request", {
+            detail: `Unsupported TTS model "${String(requestedModel)}"`,
+          });
+        }
+        if (requestedVoice && !modelEntry.voices.some((v) => v.id === requestedVoice)) {
+          return problemResponse(400, "invalid_request", {
+            detail: `Unsupported voice "${requestedVoice}" for model "${modelEntry.id}"`,
+          });
+        }
+      }
+      const sessionId = decodeURIComponent(speechMatch[1]);
+      const messageId = decodeURIComponent(speechMatch[2]);
+      const session = hub.getSession(sessionId);
+      if (session === null) {
+        return problemResponse(404, "not_found", { detail: `Session "${sessionId}" not found` });
+      }
+      if (!session.hasMessage(messageId) || session.isMessageDeleted(messageId)) {
+        return problemResponse(404, "not_found", { detail: `Message "${messageId}" not found` });
+      }
+      if (session.getMessageRole(messageId) !== "assistant") {
+        return problemResponse(409, "invalid_request", {
+          title: "Not An Assistant Message",
+          detail: `Message "${messageId}" is not an assistant message`,
+        });
+      }
+      const text = extractSessionMessageText(session, messageId);
+      if (!text) {
+        return problemResponse(409, "invalid_request", {
+          title: "No Speakable Text",
+          detail: `Message "${messageId}" has no speakable text`,
+        });
+      }
+      return new Response(Buffer.from(REFERENCE_SILENT_WAV), {
+        status: 200,
+        headers: {
+          "Content-Type": "audio/wav",
+          "Cache-Control": "no-store",
+          "X-Content-Type-Options": "nosniff",
+        },
+      });
     }
 
     // DELETE /usp/v1/sessions/:id/messages/:message_id (scopes: read + send)

@@ -153,3 +153,9 @@ export const MessageResolutionResponseSchema = z.looseObject({
   updated_at: TimestampSchema,
 });
 export type MessageResolutionResponse = z.infer<typeof MessageResolutionResponseSchema>;
+
+export const MessageSpeechRequestSchema = z.looseObject({
+  model: z.optional(NonEmptyStringSchema),
+  voice: z.optional(NonEmptyStringSchema),
+});
+export type MessageSpeechRequest = z.infer<typeof MessageSpeechRequestSchema>;

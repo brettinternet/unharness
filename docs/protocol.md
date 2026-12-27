@@ -87,6 +87,7 @@ Design lineage:
 | `DELETE /sessions/:id/messages/:message_id`                   | `delete_message`     | Permanently remove a settled message from the session timeline         |
 | `PUT /sessions/:id/messages/:message_id/feedback`             | `message_feedback`   | Rate (or clear the rating of) a proactive assistant message with +1/-1 |
 | `PUT /sessions/:id/messages/:message_id/resolution`           | `message_resolution` | Mark an assistant message done/snoozed (or clear its resolution state) |
+| `POST /sessions/:id/messages/:message_id/speech`              | `voice_tts`          | Synthesize spoken audio for a settled assistant message (`read` scope) |
 | `DELETE /sessions/:id/questions/:question_id`                 | `dismiss_question`   | Dismiss an open question without answering or starting a turn          |
 | `POST /sessions/:id/read`                                     | Yes                  | Advance the read cursor (syncs badges, acknowledges escalations)       |
 | `POST /sessions`                                              | `create_session`     | Create a session (with optional backend-declared options)              |
@@ -146,6 +147,18 @@ Backends declare what they support; the client hides controls for anything absen
         "dismiss_question": true,
         "artifacts": true,
         "voice_stt": true,
+        "voice_tts": {
+            "models": [
+                {
+                    "id": "elevenlabs/eleven-v4-turbo",
+                    "label": "ElevenLabs v4 Turbo",
+                    "default_voice": "george",
+                    "voices": [{ "id": "george", "label": "George" }]
+                }
+            ],
+            "default_model": "elevenlabs/eleven-v4-turbo",
+            "default_voice": "george"
+        },
         "delete_message": true,
         "message_feedback": true,
         "message_resolution": true,
@@ -1044,11 +1057,19 @@ backend advertises `capabilities.create_session.handoff: true`.
 `GET /artifacts/:id` serves the full body with `ETag`, `X-Content-Type-Options: nosniff`, and
 `Content-Security-Policy: sandbox; default-src 'none'` so direct navigation can never execute it.
 
-## 8. Transcription
+## 8. Transcription & Read Aloud
 
 `POST /transcribe` takes raw audio (`Content-Type: audio/webm;codecs=opus` or `audio/mp4`) and
 returns `{"text": "..."}`. The client places the transcript in the composer for review; sending is
 an ordinary message with `client_context.input: "voice"`.
+
+`POST /sessions/:id/messages/:message_id/speech` (capability-gated by `voice_tts`, `read` scope)
+synthesizes spoken audio for a settled assistant message with non-empty text and returns binary
+audio (`audio/mpeg`, `audio/wav`, or `audio/ogg`) with `Cache-Control: no-store`. An optional JSON
+body `{ "model"?: string, "voice"?: string }` overrides the backend's configured defaults when the
+requested model and voice are listed in `capabilities.voice_tts.models`; unknown or unavailable
+selections fail closed with `400 invalid_request`. Unknown or deleted messages return `404
+not_found`, and non-assistant or textless messages return `409 invalid_request`.
 
 ## 9. Content-Free Push Doorbell
 

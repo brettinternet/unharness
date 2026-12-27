@@ -1,5 +1,6 @@
 import {
   Fragment,
+  type MouseEvent as ReactMouseEvent,
   type ReactNode,
   type RefObject,
   useEffect,
@@ -16,6 +17,8 @@ import {
   MarkdownIcon,
   QuoteIcon,
   ShareIcon,
+  ThumbsDownIcon,
+  ThumbsUpIcon,
   TrashIcon,
 } from "./Icons";
 
@@ -27,6 +30,8 @@ export interface MessageOverflowPopoverProps {
   onCopyPlain?: () => void;
   onCopyMarkdown?: () => void;
   onInspectRun?: () => void;
+  feedbackRating?: "up" | "down";
+  onRate?: (rating: "up" | "down") => void;
   onRemove?: () => void;
   deleting?: boolean;
   onClose: () => void;
@@ -40,6 +45,7 @@ interface MenuEntry {
   label: string;
   testId: string;
   icon: ReactNode;
+  checked?: boolean;
   destructive?: boolean;
   disabled?: boolean;
   preserveSelection?: boolean;
@@ -57,6 +63,8 @@ export function MessageOverflowPopover({
   onCopyPlain,
   onCopyMarkdown,
   onInspectRun,
+  feedbackRating,
+  onRate,
   onRemove,
   deleting = false,
   onClose,
@@ -134,6 +142,24 @@ export function MessageOverflowPopover({
         testId: "inspect-run-menu-item",
         icon: <ActivityIcon size={15} />,
         onSelect: onInspectRun,
+      });
+    }
+    if (onRate) {
+      items.push({
+        id: "feedback-up",
+        label: "Good message",
+        testId: "feedback-up-button",
+        icon: <ThumbsUpIcon size={15} />,
+        checked: feedbackRating === "up",
+        onSelect: () => onRate("up"),
+      });
+      items.push({
+        id: "feedback-down",
+        label: "Bad message",
+        testId: "feedback-down-button",
+        icon: <ThumbsDownIcon size={15} />,
+        checked: feedbackRating === "down",
+        onSelect: () => onRate("down"),
       });
     }
   } else if (hasText && onCopyPlain) {
@@ -251,30 +277,60 @@ export function MessageOverflowPopover({
       }
       className="fixed z-50 w-52 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-composer)] p-1.5 [box-shadow:var(--shadow-float)]"
     >
-      {items.map((item, idx) => (
-        <Fragment key={item.id}>
-          {showDivider && idx === firstDestructiveIdx ? (
-            <hr className="my-1 border-0 border-t border-[var(--border-subtle)]" />
-          ) : null}
-          <button
-            type="button"
-            role="menuitem"
-            data-testid={item.testId}
-            disabled={item.disabled}
-            onMouseDown={item.preserveSelection ? (event) => event.preventDefault() : undefined}
-            onClick={() => {
-              onClose();
-              item.onSelect();
-            }}
-            className={`state-transition flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm hover:bg-[var(--surface-subtle)] disabled:cursor-not-allowed disabled:opacity-50 ${
-              item.destructive ? "text-[var(--attention)]" : "text-[var(--text-primary)]"
-            }`}
-          >
+      {items.map((item, idx) => {
+        const cls = `state-transition flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm hover:bg-[var(--surface-subtle)] disabled:cursor-not-allowed disabled:opacity-50 ${
+          item.destructive ? "text-[var(--attention)]" : "text-[var(--text-primary)]"
+        }`;
+        const onMouseDown = item.preserveSelection
+          ? (event: ReactMouseEvent<HTMLButtonElement>) => event.preventDefault()
+          : undefined;
+        const onClick = () => {
+          onClose();
+          item.onSelect();
+        };
+        const content = (
+          <>
             <span className="shrink-0">{item.icon}</span>
-            <span className="truncate">{item.label}</span>
-          </button>
-        </Fragment>
-      ))}
+            <span className="min-w-0 flex-1 truncate">{item.label}</span>
+            {item.checked ? (
+              <CheckIcon size={14} className="shrink-0 text-[var(--accent)]" />
+            ) : null}
+          </>
+        );
+        return (
+          <Fragment key={item.id}>
+            {showDivider && idx === firstDestructiveIdx ? (
+              <hr className="my-1 border-0 border-t border-[var(--border-subtle)]" />
+            ) : null}
+            {item.checked !== undefined ? (
+              <button
+                type="button"
+                role="menuitemcheckbox"
+                aria-checked={item.checked}
+                data-testid={item.testId}
+                disabled={item.disabled}
+                onMouseDown={onMouseDown}
+                onClick={onClick}
+                className={cls}
+              >
+                {content}
+              </button>
+            ) : (
+              <button
+                type="button"
+                role="menuitem"
+                data-testid={item.testId}
+                disabled={item.disabled}
+                onMouseDown={onMouseDown}
+                onClick={onClick}
+                className={cls}
+              >
+                {content}
+              </button>
+            )}
+          </Fragment>
+        );
+      })}
     </div>
   );
 

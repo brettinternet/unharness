@@ -35,6 +35,9 @@ import {
   CommandInfoSchema,
   InfoResponseSchema,
   PushCapabilitySchema,
+  VoiceTtsCapabilitySchema,
+  VoiceTtsModelSchema,
+  VoiceTtsVoiceSchema,
 } from "./schemas/info";
 import {
   CreateLiveCallRequestSchema,
@@ -55,6 +58,7 @@ import {
   MessagePartSchema,
   MessageResolutionRequestSchema,
   MessageResolutionResponseSchema,
+  MessageSpeechRequestSchema,
   SendMessageRequestSchema,
   SendMessageResponseSchema,
   StopRequestSchema,
@@ -198,6 +202,9 @@ export function generateOpenApiDocument(): JsonObject {
     CommandInfo: toComponentSchema(CommandInfoSchema),
     LiveVoiceVoice: toComponentSchema(LiveVoiceVoiceSchema),
     LiveVoiceCapability: toComponentSchema(LiveVoiceCapabilitySchema),
+    VoiceTtsVoice: toComponentSchema(VoiceTtsVoiceSchema),
+    VoiceTtsModel: toComponentSchema(VoiceTtsModelSchema),
+    VoiceTtsCapability: toComponentSchema(VoiceTtsCapabilitySchema),
     PushCapability: toComponentSchema(PushCapabilitySchema),
     Capabilities: toComponentSchema(CapabilitiesSchema),
     CreateSessionCapability: toComponentSchema(CreateSessionCapabilitySchema),
@@ -255,6 +262,7 @@ export function generateOpenApiDocument(): JsonObject {
     MessageFeedbackResponse: toComponentSchema(MessageFeedbackResponseSchema),
     MessageResolutionRequest: toComponentSchema(MessageResolutionRequestSchema),
     MessageResolutionResponse: toComponentSchema(MessageResolutionResponseSchema),
+    MessageSpeechRequest: toComponentSchema(MessageSpeechRequestSchema),
     StopRequest: toComponentSchema(StopRequestSchema),
     StopResponse: toComponentSchema(StopResponseSchema),
     ApprovalOption: toComponentSchema(ApprovalOptionSchema),
@@ -982,6 +990,50 @@ export function generateOpenApiDocument(): JsonObject {
             "404": problemErrorResponse("Session or message not found, or message deleted"),
             "409": problemErrorResponse("Target is not an assistant message"),
             "501": problemErrorResponse("message_resolution capability unsupported"),
+            ...defaultAuthErrors,
+          },
+        },
+      },
+      "/sessions/{id}/messages/{message_id}/speech": {
+        post: {
+          operationId: "synthesizeMessageSpeech",
+          summary: "Synthesize spoken audio for a settled assistant message",
+          parameters: [
+            sessionIdParam,
+            {
+              name: "message_id",
+              in: "path",
+              required: true,
+              description: "Opaque identifier of the assistant message to read aloud",
+              schema: { type: "string", minLength: 1 },
+            },
+          ],
+          requestBody: {
+            required: false,
+            content: jsonContent("MessageSpeechRequest"),
+          },
+          responses: {
+            "200": {
+              description: "Synthesized spoken audio",
+              content: {
+                "audio/mpeg": {
+                  schema: { type: "string", contentEncoding: "binary" },
+                },
+                "audio/wav": {
+                  schema: { type: "string", contentEncoding: "binary" },
+                },
+                "audio/ogg": {
+                  schema: { type: "string", contentEncoding: "binary" },
+                },
+              },
+            },
+            "400": problemErrorResponse("Invalid speech request or unsupported model/voice"),
+            "404": problemErrorResponse("Session or message not found, or message deleted"),
+            "409": problemErrorResponse(
+              "Target is not an assistant message or has no speakable text",
+            ),
+            "501": problemErrorResponse("voice_tts capability unsupported"),
+            "502": problemErrorResponse("Upstream speech synthesis error"),
             ...defaultAuthErrors,
           },
         },

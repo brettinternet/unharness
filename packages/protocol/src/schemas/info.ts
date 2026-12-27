@@ -40,6 +40,27 @@ export const PushCapabilitySchema = z.looseObject({
 });
 export type PushCapability = z.infer<typeof PushCapabilitySchema>;
 
+export const VoiceTtsVoiceSchema = z.looseObject({
+  id: NonEmptyStringSchema,
+  label: NonEmptyStringSchema,
+});
+export type VoiceTtsVoice = z.infer<typeof VoiceTtsVoiceSchema>;
+
+export const VoiceTtsModelSchema = z.looseObject({
+  id: NonEmptyStringSchema,
+  label: NonEmptyStringSchema,
+  voices: z.array(VoiceTtsVoiceSchema).check(z.minLength(1)),
+  default_voice: z.optional(NonEmptyStringSchema),
+});
+export type VoiceTtsModel = z.infer<typeof VoiceTtsModelSchema>;
+
+export const VoiceTtsCapabilitySchema = z.looseObject({
+  models: z.optional(z.array(VoiceTtsModelSchema)),
+  default_model: z.optional(NonEmptyStringSchema),
+  default_voice: z.optional(NonEmptyStringSchema),
+});
+export type VoiceTtsCapability = z.infer<typeof VoiceTtsCapabilitySchema>;
+
 export const CapabilitiesSchema = z.looseObject({
   create_session: z.optional(z.union([z.boolean(), CreateSessionCapabilitySchema])),
   rename_session: z.optional(z.boolean()),
@@ -57,6 +78,7 @@ export const CapabilitiesSchema = z.looseObject({
   dismiss_question: z.optional(z.boolean()),
   artifacts: z.optional(z.boolean()),
   voice_stt: z.optional(z.boolean()),
+  voice_tts: z.optional(z.union([z.boolean(), VoiceTtsCapabilitySchema])),
   delete_message: z.optional(z.boolean()),
   message_feedback: z.optional(z.boolean()),
   message_resolution: z.optional(z.boolean()),

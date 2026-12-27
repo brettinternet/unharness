@@ -5,6 +5,7 @@ import type {
   CreateSessionCapability,
   LiveVoiceCapability,
   SessionSummary,
+  VoiceTtsCapability,
 } from "@unharness/protocol";
 
 export interface ResolvedSessionCapabilities {
@@ -18,6 +19,7 @@ export interface ResolvedSessionCapabilities {
   dismissQuestion: boolean;
   artifacts: boolean;
   voiceStt: boolean;
+  voiceTts: VoiceTtsCapability | null;
   liveVoice: LiveVoiceCapability | null;
   deleteMessage: boolean;
   messageFeedback: boolean;
@@ -61,6 +63,12 @@ export function resolveSessionCapabilities(
     dismissQuestion: pickBool(override?.dismiss_question, backendCaps.dismiss_question, false),
     artifacts: pickBool(override?.artifacts, backendCaps.artifacts, true),
     voiceStt: backendCaps.voice_stt === true,
+    voiceTts:
+      backendCaps.voice_tts === true
+        ? {}
+        : backendCaps.voice_tts && typeof backendCaps.voice_tts === "object"
+          ? backendCaps.voice_tts
+          : null,
     liveVoice:
       backendCaps.live_voice &&
       typeof backendCaps.live_voice === "object" &&

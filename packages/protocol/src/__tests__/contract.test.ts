@@ -100,6 +100,7 @@ describe("USP generated JSON Schema and OpenAPI 3.2 contract", () => {
       "/sessions/{id}/messages",
       "/sessions/{id}/messages/{message_id}",
       "/sessions/{id}/messages/{message_id}/feedback",
+      "/sessions/{id}/messages/{message_id}/speech",
       "/sessions/{id}/read",
       "/sessions/{id}/stop",
       "/sessions/{id}/live/calls",

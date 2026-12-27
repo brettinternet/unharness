@@ -12,11 +12,14 @@ afterAll(async () => {
   await browser?.close();
 });
 
+const OVERFLOW = '[data-testid="message-overflow-button"]';
+const MENU = '[data-testid="message-overflow-menu"]';
 const UP = '[data-testid="feedback-up-button"]';
 const DOWN = '[data-testid="feedback-down-button"]';
+const SPEECH = '[data-testid="message-speech-button"]';
 
-describe("E2E: proactive message feedback (UNH-71)", () => {
-  test("rates proactive text and artifact-only messages with 1-tap toggle and optional down note, never on user/reply rows, and persists across reload", async () => {
+describe("E2E: proactive message feedback & read aloud", () => {
+  test("tucks thumbs up/down into overflow menu on proactive/scheduled rows, persists across reload, and supports read aloud + settings model/voice picker", async () => {
     await withScenario(
       browser,
       {
@@ -62,14 +65,27 @@ describe("E2E: proactive message feedback (UNH-71)", () => {
       async ({ page, server }) => {
         const textRow = page.locator('[data-message-id="msg_fb_text"]');
         const cardRow = page.locator('[data-message-id="msg_fb_card"]');
+        const replyRow = page.locator('[data-message-id="msg_fb_reply"]');
+        const userRow = page.locator('[data-message-id="msg_fb_user"]');
         await textRow.waitFor({ state: "visible", timeout: 15000 });
         await cardRow.waitFor({ state: "visible", timeout: 15000 });
 
-        // Eligible: proactive text + artifact-only scheduled card. Never reply/user rows.
-        expect(await textRow.locator(UP).count()).toBe(1);
-        expect(await cardRow.locator(UP).count()).toBe(1);
-        expect(await page.locator('[data-message-id="msg_fb_reply"]').locator(UP).count()).toBe(0);
-        expect(await page.locator('[data-message-id="msg_fb_user"]').locator(UP).count()).toBe(0);
+        // Thumbs up/down are tucked in the overflow menu, never inline in the action bar.
+        expect(await page.locator(UP).count()).toBe(0);
+        expect(await page.locator(DOWN).count()).toBe(0);
+
+        // Play button appears on assistant text rows, never artifact-only or user rows.
+        expect(await textRow.locator(SPEECH).count()).toBe(1);
+        expect(await replyRow.locator(SPEECH).count()).toBe(1);
+        expect(await cardRow.locator(SPEECH).count()).toBe(0);
+        expect(await userRow.locator(SPEECH).count()).toBe(0);
+
+        // Reply row overflow menu does NOT include thumbs up/down.
+        await replyRow.locator(OVERFLOW).click();
+        await page.locator(MENU).waitFor({ state: "visible", timeout: 5000 });
+        expect(await page.locator(`${MENU} ${UP}`).count()).toBe(0);
+        await page.keyboard.press("Escape");
+        await page.locator(MENU).waitFor({ state: "detached", timeout: 5000 });
 
         const main = server.hub.getSession("main");
         if (!main) throw new Error("Missing main session");
@@ -79,17 +95,40 @@ describe("E2E: proactive message feedback (UNH-71)", () => {
             .events.filter((ev) => ev.event === "message.feedback")
             .map((ev) => ev.data as { message_id: string; rating: string | null; note?: string });
 
-        // Thumbs up -> pressed; clicking again clears.
-        await textRow.locator(UP).click();
-        await textRow.locator(`${UP}[aria-pressed="true"]`).waitFor({ timeout: 5000 });
-        expect(feedbackEvents().at(-1)).toMatchObject({ message_id: "msg_fb_text", rating: "up" });
-        await textRow.locator(UP).click();
-        await textRow.locator(`${UP}[aria-pressed="false"]`).waitFor({ timeout: 5000 });
-        expect(feedbackEvents().at(-1)).toMatchObject({ message_id: "msg_fb_text", rating: null });
+        const clickOverflowFeedback = async (
+          row: ReturnType<typeof page.locator>,
+          selector: string,
+        ) => {
+          const responsePromise = page.waitForResponse(
+            (res) => res.request().method() === "PUT" && res.url().includes("/feedback"),
+          );
+          await row.locator(OVERFLOW).click();
+          await page.locator(MENU).waitFor({ state: "visible", timeout: 5000 });
+          await page.locator(`${MENU} ${selector}`).click();
+          await page.locator(MENU).waitFor({ state: "detached", timeout: 5000 });
+          await responsePromise;
+        };
 
-        // Thumbs down submits immediately and opens a dismissible note field; Enter saves the note.
-        await textRow.locator(DOWN).click();
-        await textRow.locator(`${DOWN}[aria-pressed="true"]`).waitFor({ timeout: 5000 });
+        // Thumbs up via overflow menu -> checked; clicking again clears.
+        await clickOverflowFeedback(textRow, UP);
+        expect(feedbackEvents().at(-1)).toMatchObject({
+          message_id: "msg_fb_text",
+          rating: "up",
+        });
+        await textRow.locator(OVERFLOW).click();
+        await page.locator(`${MENU} ${UP}[aria-checked="true"]`).waitFor({ timeout: 5000 });
+        const clearPromise = page.waitForResponse(
+          (res) => res.request().method() === "PUT" && res.url().includes("/feedback"),
+        );
+        await page.locator(`${MENU} ${UP}`).click();
+        await clearPromise;
+        expect(feedbackEvents().at(-1)).toMatchObject({
+          message_id: "msg_fb_text",
+          rating: null,
+        });
+
+        // Thumbs down via overflow menu submits immediately and opens note field; Enter saves.
+        await clickOverflowFeedback(textRow, DOWN);
         expect(feedbackEvents().at(-1)).toMatchObject({
           message_id: "msg_fb_text",
           rating: "down",
@@ -97,7 +136,11 @@ describe("E2E: proactive message feedback (UNH-71)", () => {
         const input = textRow.locator('[data-testid="feedback-note-input"]');
         await input.waitFor({ state: "visible", timeout: 5000 });
         await input.fill("too long");
+        const noteSavePromise = page.waitForResponse(
+          (res) => res.request().method() === "PUT" && res.url().includes("/feedback"),
+        );
         await input.press("Enter");
+        await noteSavePromise;
         await textRow.locator('[data-testid="feedback-note"]').waitFor({ timeout: 5000 });
         expect(feedbackEvents().at(-1)).toMatchObject({
           message_id: "msg_fb_text",
@@ -105,27 +148,75 @@ describe("E2E: proactive message feedback (UNH-71)", () => {
           note: "too long",
         });
 
-        // Escape dismisses the note field without clearing the thumbs-down (artifact-only card).
-        await cardRow.locator(DOWN).click();
+        // Artifact-only scheduled card also exposes thumbs down in its overflow menu.
+        await clickOverflowFeedback(cardRow, DOWN);
         const cardInput = cardRow.locator('[data-testid="feedback-note-input"]');
         await cardInput.waitFor({ state: "visible", timeout: 5000 });
         await cardInput.press("Escape");
         await cardInput.waitFor({ state: "detached", timeout: 5000 });
-        expect(await cardRow.locator(`${DOWN}[aria-pressed="true"]`).count()).toBe(1);
+
+        // Read Aloud: capture speech requests and verify model/voice selection from Settings.
+        const speechPayloads: Array<{ url: string; body: Record<string, unknown> }> = [];
+        page.on("request", (req) => {
+          if (req.method() === "POST" && req.url().includes("/speech")) {
+            try {
+              speechPayloads.push({
+                url: req.url(),
+                body: JSON.parse(req.postData() || "{}") as Record<string, unknown>,
+              });
+            } catch {
+              speechPayloads.push({ url: req.url(), body: {} });
+            }
+          }
+        });
+
+        const firstSpeechResponse = page.waitForResponse(
+          (res) => res.url().includes("/msg_fb_reply/speech") && res.status() === 200,
+        );
+        await replyRow.locator(SPEECH).click();
+        await firstSpeechResponse;
+        expect(speechPayloads.at(-1)?.body).toEqual({
+          model: "reference/tts-standard",
+          voice: "george",
+        });
+        await replyRow.locator(`${SPEECH}[data-speech-state="idle"]`).waitFor({ timeout: 5000 });
+
+        // Open Settings -> change Read Aloud model & voice -> Play sends updated selection.
+        await page.locator('[data-testid="open-settings-button"]').click();
+        const modelPicker = page.locator('[data-testid="voice-tts-model-picker"]');
+        await modelPicker.waitFor({ state: "visible", timeout: 5000 });
+        await modelPicker.selectOption("reference/tts-fast");
+        const voicePicker = page.locator('[data-testid="voice-tts-voice-picker"]');
+        await voicePicker.selectOption("apollo");
+        await page.locator('[data-testid="settings-back-button"]').click();
+        await replyRow.waitFor({ state: "visible", timeout: 5000 });
+
+        const secondSpeechResponse = page.waitForResponse(
+          (res) => res.url().includes("/msg_fb_reply/speech") && res.status() === 200,
+        );
+        await replyRow.locator(SPEECH).click();
+        await secondSpeechResponse;
+        expect(speechPayloads.at(-1)?.body).toEqual({
+          model: "reference/tts-fast",
+          voice: "apollo",
+        });
 
         // Ratings and notes survive reload.
         await page.reload();
         await textRow.waitFor({ state: "visible", timeout: 15000 });
-        await textRow.locator(`${DOWN}[aria-pressed="true"]`).waitFor({ timeout: 10000 });
         expect(await textRow.locator('[data-testid="feedback-note"]').textContent()).toContain(
           "too long",
         );
-        expect(await cardRow.locator(`${DOWN}[aria-pressed="true"]`).count()).toBe(1);
+        await textRow.locator(OVERFLOW).click();
+        await page.locator(`${MENU} ${DOWN}[aria-checked="true"]`).waitFor({ timeout: 5000 });
+        await page.keyboard.press("Escape");
+        await cardRow.locator(OVERFLOW).click();
+        await page.locator(`${MENU} ${DOWN}[aria-checked="true"]`).waitFor({ timeout: 5000 });
       },
     );
   }, 45000);
 
-  test("renders no feedback controls when the backend does not advertise message_feedback", async () => {
+  test("renders no feedback or speech controls when capabilities are disabled", async () => {
     await withScenario(
       browser,
       {
@@ -143,7 +234,10 @@ describe("E2E: proactive message feedback (UNH-71)", () => {
           await page.route("**/usp/v1/info", async (route) => {
             const response = await route.fetch();
             const info = (await response.json()) as { capabilities: Record<string, unknown> };
-            if (info.capabilities) info.capabilities.message_feedback = false;
+            if (info.capabilities) {
+              info.capabilities.message_feedback = false;
+              info.capabilities.voice_tts = false;
+            }
             await route.fulfill({ response, json: info });
           });
         },
@@ -152,8 +246,11 @@ describe("E2E: proactive message feedback (UNH-71)", () => {
         const row = page.locator('[data-message-id="msg_fb_gate"]');
         await row.waitFor({ state: "visible", timeout: 15000 });
         await row.locator('[data-testid="message-actions"]').waitFor({ timeout: 5000 });
-        expect(await page.locator(UP).count()).toBe(0);
-        expect(await page.locator(DOWN).count()).toBe(0);
+        expect(await row.locator(SPEECH).count()).toBe(0);
+        await row.locator(OVERFLOW).click();
+        await page.locator(MENU).waitFor({ state: "visible", timeout: 5000 });
+        expect(await page.locator(`${MENU} ${UP}`).count()).toBe(0);
+        expect(await page.locator(`${MENU} ${DOWN}`).count()).toBe(0);
       },
     );
   }, 30000);

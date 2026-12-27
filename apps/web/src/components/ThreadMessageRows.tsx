@@ -17,8 +17,9 @@ import {
 } from "../lib/thread-ergonomics";
 import type { ArtifactRef, MessageRow, RunTelemetry } from "../lib/timeline";
 import { useCopyFeedback } from "../lib/useCopyFeedback";
+import type { MessageSpeechPhase } from "../lib/voice-tts";
 import type { CardActionHandlers } from "./CardArtifactView";
-import { CheckIcon, CopyIcon, MoreHorizontalIcon, ThumbsDownIcon, ThumbsUpIcon } from "./Icons";
+import { CheckIcon, CopyIcon, MoreHorizontalIcon, StopSquareIcon, VolumeIcon } from "./Icons";
 import type { OpenArtifactFn } from "./InlineArtifactPreview";
 import { MarkdownContent, UserMessageContent } from "./MarkdownContent";
 
@@ -142,6 +143,8 @@ function MessageOverflowTrigger({
   onCopyPlain,
   onCopyMarkdown,
   onInspectRun,
+  feedbackRating,
+  onRate,
   onRemove,
   deleting = false,
   copied = false,
@@ -155,6 +158,8 @@ function MessageOverflowTrigger({
   onCopyPlain?: () => void;
   onCopyMarkdown?: () => void;
   onInspectRun?: () => void;
+  feedbackRating?: "up" | "down";
+  onRate?: (rating: "up" | "down") => void;
   onRemove?: () => void;
   deleting?: boolean;
   copied?: boolean;
@@ -205,6 +210,8 @@ function MessageOverflowTrigger({
             onCopyPlain={onCopyPlain}
             onCopyMarkdown={onCopyMarkdown}
             onInspectRun={onInspectRun}
+            feedbackRating={feedbackRating}
+            onRate={onRate}
             onRemove={onRemove}
             deleting={deleting}
             onClose={handleClose}
@@ -278,6 +285,8 @@ function MessageActions({
   deleting = false,
   feedback,
   onFeedback,
+  speechState = "idle",
+  onToggleSpeech,
   runTelemetry,
   showRunTelemetry = true,
   onInspectRun,
@@ -290,6 +299,8 @@ function MessageActions({
   /** Current rating; only meaningful when `onFeedback` is provided. */
   feedback?: MessageRow["feedback"];
   onFeedback?: FeedbackChange;
+  speechState?: MessageSpeechPhase;
+  onToggleSpeech?: () => void;
   runTelemetry?: RunTelemetry;
   showRunTelemetry?: boolean;
   onInspectRun?: (run: RunTelemetry) => void;
@@ -302,7 +313,8 @@ function MessageActions({
   const cleanTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const hasText = text.length > 0;
   const canInspectRun = runTelemetry !== undefined && onInspectRun !== undefined;
-  const hasOverflow = hasText || onRemove !== undefined || canInspectRun;
+  const hasOverflow =
+    hasText || onRemove !== undefined || canInspectRun || onFeedback !== undefined;
 
   useEffect(() => () => clearTimeout(cleanTimerRef.current), []);
 
@@ -321,6 +333,7 @@ function MessageActions({
     "touch-target state-transition flex items-center justify-center rounded-xl hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]";
 
   const showInlineTelemetry = showRunTelemetry && canInspectRun;
+  const showSpeech = hasText && onToggleSpeech !== undefined;
 
   if (!hasText && !hasOverflow && !time && !onFeedback && !showInlineTelemetry) {
     return null;
@@ -363,31 +376,33 @@ function MessageActions({
             {copiedClean ? <CheckIcon size={14} /> : <CopyIcon size={14} />}
           </button>
         ) : null}
-        {onFeedback ? (
-          <>
-            <button
-              type="button"
-              data-testid="feedback-up-button"
-              aria-label="Good message"
-              title="Good message"
-              aria-pressed={rating === "up"}
-              onClick={() => handleRate("up")}
-              className={`${btnCls} ${hasText ? "" : "-ml-2.5"} ${rating === "up" ? activeCls : ""}`}
-            >
-              <ThumbsUpIcon size={14} />
-            </button>
-            <button
-              type="button"
-              data-testid="feedback-down-button"
-              aria-label="Bad message"
-              title="Bad message"
-              aria-pressed={rating === "down"}
-              onClick={() => handleRate("down")}
-              className={`${btnCls} ${rating === "down" ? activeCls : ""}`}
-            >
-              <ThumbsDownIcon size={14} />
-            </button>
-          </>
+        {showSpeech ? (
+          <button
+            type="button"
+            data-testid="message-speech-button"
+            data-speech-state={speechState}
+            aria-label={speechState === "idle" ? "Read aloud" : "Stop reading aloud"}
+            aria-pressed={speechState !== "idle"}
+            aria-busy={speechState === "loading" ? "true" : undefined}
+            title={
+              speechState === "loading"
+                ? "Loading audio..."
+                : speechState === "playing"
+                  ? "Stop"
+                  : "Read aloud"
+            }
+            onClick={onToggleSpeech}
+            className={`${btnCls} ${speechState !== "idle" ? activeCls : ""}`}
+          >
+            {speechState === "playing" ? (
+              <StopSquareIcon size={14} />
+            ) : (
+              <VolumeIcon
+                size={14}
+                className={speechState === "loading" ? "animate-pulse" : undefined}
+              />
+            )}
+          </button>
         ) : null}
         {hasOverflow ? (
           <MessageOverflowTrigger
@@ -397,10 +412,12 @@ function MessageActions({
             onQuote={hasText ? onQuote : undefined}
             onCopyMarkdown={copyMarkdown}
             onInspectRun={canInspectRun ? () => onInspectRun(runTelemetry) : undefined}
+            feedbackRating={rating}
+            onRate={onFeedback ? handleRate : undefined}
             onRemove={onRemove}
             deleting={deleting}
             copied={copiedMarkdown}
-            triggerClassName={`touch-target rounded-xl ${hasText || onFeedback ? "" : "-ml-2.5"}`}
+            triggerClassName={`touch-target rounded-xl ${hasText ? "" : "-ml-2.5"}`}
           />
         ) : null}
         {time ? (
@@ -727,6 +744,8 @@ export const MessageRowView = memo(function MessageRowView({
   onDeleteMessage,
   onFeedbackMessage,
   onResolveMessage,
+  speechState = "idle",
+  onToggleSpeechMessage,
   showRunTelemetry = true,
   onInspectRun,
   onJumpToMessage,
@@ -743,6 +762,8 @@ export const MessageRowView = memo(function MessageRowView({
   onDeleteMessage?: (messageId: string) => Promise<void> | void;
   onFeedbackMessage?: (messageId: string, body: MessageFeedbackRequest) => Promise<void> | void;
   onResolveMessage?: (messageId: string, body: MessageResolutionRequest) => Promise<void> | void;
+  speechState?: MessageSpeechPhase;
+  onToggleSpeechMessage?: (messageId: string) => void;
   showRunTelemetry?: boolean;
   onInspectRun?: (run: RunTelemetry) => void;
   onJumpToMessage?: (target: MessageJumpTarget) => void;
@@ -867,6 +888,12 @@ export const MessageRowView = memo(function MessageRowView({
           deleting={deleting}
           feedback={canRate ? row.feedback : undefined}
           onFeedback={canRate ? (body) => onFeedbackMessage?.(row.messageId, body) : undefined}
+          speechState={speechState}
+          onToggleSpeech={
+            onToggleSpeechMessage && row.text.length > 0
+              ? () => onToggleSpeechMessage(row.messageId)
+              : undefined
+          }
           runTelemetry={row.runTelemetry}
           showRunTelemetry={showRunTelemetry}
           onInspectRun={onInspectRun}

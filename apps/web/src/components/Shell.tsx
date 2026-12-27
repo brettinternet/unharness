@@ -54,6 +54,7 @@ import {
   useShellKeyboardShortcuts,
 } from "../lib/useShellEnvironment";
 import { useThreadSearch } from "../lib/useThreadSearch";
+import type { MessageSpeechPhase, MessageSpeechPlayer } from "../lib/voice-tts";
 import { type BackendState, toPersistedBackendRecord, useAppStore } from "../state/store";
 import { Composer, type ComposerLiveHandle } from "./Composer";
 import { ConnectionBanner } from "./ConnectionBanner";
@@ -598,6 +599,8 @@ export function Shell({
   const canDismissQuestion = activeSessionCaps.dismissQuestion && canRead && canSend;
   const canFeedbackMessage = activeSessionCaps.messageFeedback && canRead && canSend;
   const canResolveMessage = activeSessionCaps.messageResolution && canRead && canSend;
+  const voiceTtsCap = activeSessionCaps.voiceTts;
+  const canReadAloud = voiceTtsCap !== null && canRead;
   const canSearchBackend = backend.capabilities.search === true && canRead;
   const searchBackends = useMemo<readonly PaletteSearchBackend[]>(
     () =>
@@ -633,15 +636,73 @@ export function Shell({
   const liveVoiceActive = localLiveCallId !== null;
   const remoteLiveCall = activeLiveCall !== null && activeLiveCall.callId !== localLiveCallId;
 
+  const [speechState, setSpeechState] = useState<{
+    messageId: string | null;
+    phase: MessageSpeechPhase;
+  }>({ messageId: null, phase: "idle" });
+  const speechPlayerRef = useRef<MessageSpeechPlayer | null>(null);
+  const speechAudioRef = useRef<HTMLAudioElement | null>(null);
+
+  const stopMessageSpeech = useCallback(() => {
+    speechPlayerRef.current?.stop();
+  }, []);
+
+  useEffect(() => {
+    const reset = () => speechPlayerRef.current?.resetSession();
+    reset();
+    return reset;
+  }, [backend.backendId, sessionId]);
+
+  const handleToggleSpeechMessage = useCallback(
+    (messageId: string) => {
+      if (!canReadAloud || !voiceTtsCap) return;
+      if (typeof Audio !== "undefined" && !speechAudioRef.current) {
+        speechAudioRef.current = new Audio();
+      }
+      const audio = speechAudioRef.current ?? undefined;
+      if (speechPlayerRef.current) {
+        speechPlayerRef.current.toggle({
+          backendId: backend.backendId,
+          origin: backend.origin,
+          sessionId,
+          messageId,
+          capability: voiceTtsCap,
+          audio,
+        });
+        return;
+      }
+      void import("../lib/voice-tts").then(({ MessageSpeechPlayer }) => {
+        if (!speechPlayerRef.current) {
+          speechPlayerRef.current = new MessageSpeechPlayer({
+            onStateChange: setSpeechState,
+            onError: (message) => {
+              noticeManager.push({ id: "message-speech-error", message });
+            },
+          });
+        }
+        speechPlayerRef.current.toggle({
+          backendId: backend.backendId,
+          origin: backend.origin,
+          sessionId,
+          messageId,
+          capability: voiceTtsCap,
+          audio,
+        });
+      });
+    },
+    [backend.backendId, backend.origin, canReadAloud, noticeManager, sessionId, voiceTtsCap],
+  );
+
   const handleStartLiveVoice = useCallback(() => {
     if (!canLiveVoice) return;
+    stopMessageSpeech();
     if (liveVoiceControllerRef.current) {
       liveVoiceControllerRef.current.startOrFocus();
       return;
     }
     setLiveVoiceMounted(true);
     setLiveVoiceStartSeq((seq) => seq + 1);
-  }, [canLiveVoice]);
+  }, [canLiveVoice, stopMessageSpeech]);
 
   const handleStageLiveContext = useCallback(
     async (input: { text?: string; attachments?: Attachment[] }) => {
@@ -1900,6 +1961,9 @@ export function Shell({
                 onDeleteMessage={canDeleteMessage ? handleDeleteMessage : undefined}
                 onFeedbackMessage={canFeedbackMessage ? handleFeedbackMessage : undefined}
                 onResolveMessage={canResolveMessage ? handleResolveMessage : undefined}
+                speechMessageId={speechState.messageId}
+                speechPhase={speechState.phase}
+                onToggleSpeechMessage={canReadAloud ? handleToggleSpeechMessage : undefined}
                 onInspectRun={setInspectedRun}
                 onRetryWait={canRetryWait ? handleRetryWait : undefined}
                 onStopWait={canStop ? handleStopWait : undefined}

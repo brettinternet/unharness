@@ -43,6 +43,7 @@ import {
   transitionThemeChange,
 } from "../lib/theme";
 import { CLIENT_VERSION } from "../lib/version";
+import { resolveEffectiveTtsSelection, saveStoredTtsPreference } from "../lib/voice-tts";
 import type { BackendState } from "../state/store";
 import { DeviceManagementSection } from "./DeviceManagementSection";
 import { ChevronLeftIcon, ChevronRightIcon, CloseIcon } from "./Icons";
@@ -194,6 +195,136 @@ function LiveVoiceSettingsSection({ backend }: { backend: BackendState }) {
           </svg>
         </div>
       </div>
+    </Section>
+  );
+}
+
+function ReadAloudSettingsSection({ backend }: { backend: BackendState }) {
+  const modelSelectId = useId();
+  const voiceSelectId = useId();
+  const cap =
+    backend.capabilities.voice_tts && typeof backend.capabilities.voice_tts === "object"
+      ? backend.capabilities.voice_tts
+      : null;
+  const models = cap?.models ?? [];
+
+  const [selection, setSelection] = useState(() =>
+    resolveEffectiveTtsSelection(backend.backendId, cap),
+  );
+
+  useEffect(() => {
+    setSelection(resolveEffectiveTtsSelection(backend.backendId, cap));
+  }, [backend.backendId, cap]);
+
+  const activeModel =
+    models.find((m) => m.id === selection.model) ??
+    models.find((m) => m.id === cap?.default_model) ??
+    models[0];
+  const voices = activeModel?.voices ?? [];
+  const activeVoice =
+    voices.find((v) => v.id === selection.voice)?.id ??
+    activeModel?.default_voice ??
+    voices[0]?.id ??
+    "";
+
+  const showModelPicker = models.length > 1;
+  const showVoicePicker = voices.length > 1;
+  if (!activeModel || (!showModelPicker && !showVoicePicker)) {
+    return null;
+  }
+
+  const chevron = (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 16 16"
+      fill="none"
+      className="pointer-events-none absolute right-2.5 h-4 w-4 text-[var(--text-secondary)]"
+    >
+      <path
+        d="M4.5 6.5 8 10l3.5-3.5"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+
+  return (
+    <Section title="Read Aloud">
+      {showModelPicker ? (
+        <div className="flex items-center justify-between gap-4 px-4 py-3 text-sm">
+          <label htmlFor={modelSelectId} className="shrink-0 text-[var(--text-secondary)]">
+            Model
+          </label>
+          <div className="relative inline-flex items-center">
+            <select
+              id={modelSelectId}
+              aria-label="Read Aloud model"
+              data-testid="voice-tts-model-picker"
+              value={activeModel.id}
+              onChange={(event) => {
+                const nextModelId = event.target.value;
+                const nextModel = models.find((m) => m.id === nextModelId);
+                const nextVoice =
+                  nextModel?.voices.find((v) => v.id === activeVoice)?.id ??
+                  nextModel?.default_voice ??
+                  nextModel?.voices[0]?.id;
+                const next = {
+                  model: nextModelId,
+                  ...(nextVoice ? { voice: nextVoice } : {}),
+                };
+                setSelection(next);
+                saveStoredTtsPreference(backend.backendId, next);
+              }}
+              className="touch-target state-transition min-h-10 appearance-none rounded-xl border border-[var(--border-strong)] bg-[var(--surface-elevated)] py-1.5 pr-8 pl-3 text-base font-medium text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
+            >
+              {models.map((model) => (
+                <option
+                  key={model.id}
+                  value={model.id}
+                  data-testid={`voice-tts-model-option-${model.id}`}
+                >
+                  {model.label}
+                </option>
+              ))}
+            </select>
+            {chevron}
+          </div>
+        </div>
+      ) : null}
+      {showVoicePicker ? (
+        <div className="flex items-center justify-between gap-4 px-4 py-3 text-sm">
+          <label htmlFor={voiceSelectId} className="shrink-0 text-[var(--text-secondary)]">
+            Voice
+          </label>
+          <div className="relative inline-flex items-center">
+            <select
+              id={voiceSelectId}
+              aria-label="Read Aloud voice"
+              data-testid="voice-tts-voice-picker"
+              value={activeVoice}
+              onChange={(event) => {
+                const next = { model: activeModel.id, voice: event.target.value };
+                setSelection(next);
+                saveStoredTtsPreference(backend.backendId, next);
+              }}
+              className="touch-target state-transition min-h-10 appearance-none rounded-xl border border-[var(--border-strong)] bg-[var(--surface-elevated)] py-1.5 pr-8 pl-3 text-base font-medium text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
+            >
+              {voices.map((voice) => (
+                <option
+                  key={voice.id}
+                  value={voice.id}
+                  data-testid={`voice-tts-voice-option-${voice.id}`}
+                >
+                  {voice.label}
+                </option>
+              ))}
+            </select>
+            {chevron}
+          </div>
+        </div>
+      ) : null}
     </Section>
   );
 }
@@ -697,6 +828,8 @@ export function SettingsView({
               </div>
             </div>
           </Section>
+
+          <ReadAloudSettingsSection backend={backend} />
 
           <LiveVoiceSettingsSection backend={backend} />
 

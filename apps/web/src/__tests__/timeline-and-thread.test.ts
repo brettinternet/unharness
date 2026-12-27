@@ -2179,7 +2179,7 @@ describe("message feedback (UNH-71)", () => {
     expect(cleared?.kind === "message" && cleared.feedback).toBeUndefined();
   });
 
-  test("renders thumbs only on settled proactive/scheduled assistant rows (including artifact-only) when enabled", () => {
+  test("tucks feedback into overflow menu (including artifact-only proactive cards) and renders speech button on text assistant rows", () => {
     const events = [
       created(1, "msg_text", "assistant", "proactive", [{ type: "text", text: "Briefing" }]),
       created(2, "msg_card", "assistant", "schedule", [{ type: "artifact", artifact_id: "art_x" }]),
@@ -2187,7 +2187,7 @@ describe("message feedback (UNH-71)", () => {
       created(4, "msg_user", "user", "user", [{ type: "text", text: "Prompt" }]),
       feedback(5, "msg_text", "down", "noisy"),
     ];
-    const render = (withHandler: boolean) =>
+    const render = (withFeedback: boolean, withSpeech = false) =>
       renderToStaticMarkup(
         createElement(ThreadView, {
           backendId: "test",
@@ -2198,17 +2198,26 @@ describe("message feedback (UNH-71)", () => {
           settledResult: buildSettledTimeline(events),
           canSend: true,
           scrollContainerRef: { current: null },
-          onFeedbackMessage: withHandler ? () => {} : undefined,
+          onFeedbackMessage: withFeedback ? () => {} : undefined,
+          onToggleSpeechMessage: withSpeech ? () => {} : undefined,
         }),
       );
 
-    const html = render(true);
-    expect(html.match(/data-testid="feedback-up-button"/g)?.length).toBe(2);
-    expect(html).toContain('aria-pressed="true"');
+    const html = render(true, true);
+    // Thumbs up/down are tucked inside the overflow menu rather than inline in the bar.
+    expect(html).not.toContain("feedback-up-button");
+    expect(html).not.toContain("feedback-down-button");
     expect(html).toContain('data-testid="feedback-note"');
     expect(html).toContain("noisy");
+    // All 3 assistant rows (text proactive, artifact-only scheduled, user reply) + user row get overflow button.
+    expect(html.match(/data-testid="message-overflow-button"/g)?.length).toBe(4);
+    // Play button renders only on assistant rows with text (msg_text + msg_reply, never artifact-only or user).
+    expect(html.match(/data-testid="message-speech-button"/g)?.length).toBe(2);
 
-    expect(render(false)).not.toContain("feedback-up-button");
+    // Without feedback handler, artifact-only card has no overflow actions so only 3 rows show overflow.
+    const withoutFeedback = render(false, false);
+    expect(withoutFeedback.match(/data-testid="message-overflow-button"/g)?.length).toBe(3);
+    expect(withoutFeedback).not.toContain("message-speech-button");
   });
 
   test("user bubbles linkify safe bare URLs while keeping Markdown, unsafe schemes, credentials, and handled commands literal", () => {
