@@ -65,14 +65,15 @@ Mobile                               Desktop (>1 session + artifact open)
   is connected, and a compact backend filter bar sits at the top of the session list. When any
   connected backend with `send` scope advertises `create_session`, a **New Session** control
   appears in the drawer/sidebar header and in `Cmd+K` (disabled while every creatable backend is
-  unreachable): when a single creatable backend declares no creation fields it opens a local draft
-  session immediately and focuses the composer; when multiple creatable backends are connected (or
-  the backend declares creation fields), the creation sheet opens with a `Backend` selector (only
-  shown when more than one creatable backend exists) alongside only that backend's declared fields.
-  New sessions without an initial message stay
-  client-local until the first message is sent: navigating away, closing, or archiving an empty
-  new session discards it cleanly, while a new session with a composer draft persists locally until
-  sent or discarded. Session rows expose an action menu (context menu on
+  unreachable): activating it opens a client-local draft session immediately and focuses the
+  composer (inheriting agent, context, and valid session options from the active session on the same
+  backend, falling back to backend defaults). There is no pre-creation modal: the title stays
+  editable inline in the header or session menu, session options stay editable in the composer
+  control, and when more than one creatable backend, agent, or context is available, compact inline
+  selectors appear directly above the composer until the first message creates the server session.
+  New sessions stay client-local until the first message is sent: navigating away, closing, or
+  archiving an empty new session discards it cleanly, while a new session with a composer draft
+  persists locally until sent or discarded. Session rows expose an action menu (context menu on
   desktop, long-press on touch, or the row's keyboard-focusable `⋯` trigger, which stays collapsed
   until hover or focus on desktop so titles use the full row width) for client-local Pin/Unpin, plus
   in-place rename, archive with an Undo notice, and destructive delete (immediate for empty

@@ -190,18 +190,48 @@ describe("E2E: session options picker, keyboard-only, mobile, live sync, rollbac
           { timeout: 5000 },
         );
 
-        // New Session sheet with initial options -> new session opens with chosen options
+        // New Session opens an immediate local draft inheriting valid options, and edits persist on send
         await page.locator('[data-testid="new-session-button"]').first().click();
-        const newSheet = page.locator('[data-testid="new-session-sheet"]');
-        await newSheet.waitFor({ state: "visible", timeout: 5000 });
-        await newSheet.locator('[data-testid="new-session-title"]').fill("Options Created");
-        await newSheet.locator('[data-testid="new-session-option-model"]').selectOption("opus");
-        await newSheet.locator('[data-testid="new-session-option-fast"]').check();
-        await newSheet.locator('[data-testid="new-session-submit"]').click();
-        await newSheet.waitFor({ state: "detached", timeout: 5000 });
+        await expect(page.locator('[data-testid="new-session-sheet"]').count()).resolves.toBe(0);
+        await page.waitForFunction(
+          () =>
+            document.querySelector("header h1")?.textContent === "New Session" &&
+            document
+              .querySelector('[data-testid="composer-options-button"]')
+              ?.textContent?.includes("High"),
+          { timeout: 5000 },
+        );
+        await page.locator('[data-testid="header-title-button"]').click();
+        const titleInput = page.locator('[data-testid="header-title-input"]');
+        await titleInput.waitFor({ state: "visible", timeout: 5000 });
+        await titleInput.fill("Options Created");
+        await titleInput.press("Enter");
+        await page.locator('[data-testid="composer-options-button"]').click();
+        const draftPicker = page.locator('[data-testid="session-options-picker"]');
+        await draftPicker.waitFor({ state: "visible", timeout: 5000 });
+        await draftPicker.locator('[data-testid="session-option-model-opus"]').click();
+        await draftPicker.locator('[data-testid="session-option-fast"]').click();
+        await page.keyboard.press("Escape");
+        await draftPicker.waitFor({ state: "detached", timeout: 5000 });
         await page.waitForFunction(
           () =>
             document.querySelector("header h1")?.textContent === "Options Created" &&
+            document
+              .querySelector('[data-testid="composer-options-button"]')
+              ?.textContent?.includes("Opus 4") &&
+            document
+              .querySelector('[data-testid="composer-options-button"]')
+              ?.textContent?.includes("Fast mode"),
+          { timeout: 5000 },
+        );
+        // Sending materializes the session on the server with the chosen options
+        await composer.fill("Materialize with chosen options");
+        await composer.press("Enter");
+        await page.waitForFunction(
+          () =>
+            document
+              .querySelector('[data-testid="thread-items"]')
+              ?.textContent?.includes("Materialize with chosen options") &&
             document
               .querySelector('[data-testid="composer-options-button"]')
               ?.textContent?.includes("Opus 4") &&

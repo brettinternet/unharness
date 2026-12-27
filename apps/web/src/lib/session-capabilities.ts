@@ -108,31 +108,24 @@ export function resolveSessionCommands(
 
 export interface CreateSessionSpec {
   supported: boolean;
-  hasFormFields: boolean;
   spec: CreateSessionCapability | null;
 }
 
 /**
  * Inspect `Capabilities.create_session` to determine whether session creation is supported
- * and whether the backend declares any form fields (none means immediate creation).
+ * and return its declared creation spec (if any).
  */
 export function resolveCreateSessionSpec(
   createSessionCap: Capabilities["create_session"],
 ): CreateSessionSpec {
   if (!createSessionCap) {
-    return { supported: false, hasFormFields: false, spec: null };
+    return { supported: false, spec: null };
   }
   if (createSessionCap === true) {
-    return { supported: true, hasFormFields: false, spec: null };
+    return { supported: true, spec: null };
   }
-  const hasAgents = (createSessionCap.agents?.length ?? 0) > 0;
-  const hasContexts = (createSessionCap.contexts?.length ?? 0) > 0;
-  const hasTitle = createSessionCap.allow_title === true;
-  const hasInitialMessage = createSessionCap.allow_initial_message === true;
-  const hasOptions = (createSessionCap.options?.length ?? 0) > 0;
   return {
     supported: true,
-    hasFormFields: hasAgents || hasContexts || hasTitle || hasInitialMessage || hasOptions,
     spec: createSessionCap,
   };
 }

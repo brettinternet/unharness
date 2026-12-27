@@ -17,6 +17,7 @@ import { type ComposerAttachment, revokeAttachmentPreviews } from "../lib/attach
 import { getBackendAuth, registerOriginAuthResolver } from "../lib/auth";
 import {
   clearPersistedLocalDraftSessions,
+  DEFAULT_LOCAL_DRAFT_TITLE,
   isLocalDraftSessionId,
   type LocalDraftSession,
   readPersistedLocalDraftSessions,
@@ -171,8 +172,17 @@ export interface AppStoreState {
   clearLiveCall: (backendId: string, sessionId: string, callId: string) => void;
   setActiveSession: (backendId: string, sessionId: string) => void;
   addLocalDraftSession: (backendId: string, draft: LocalDraftSession) => void;
-  renameLocalDraftSession: (backendId: string, sessionId: string, title: string) => void;
-  removeLocalDraftSession: (backendId: string, sessionId: string) => void;
+  updateLocalDraftSession: (
+    backendId: string,
+    sessionId: string,
+    updater: (current: LocalDraftSession) => LocalDraftSession,
+  ) => void;
+  renameLocalDraftSession: (backendId: string, sessionId: string, title: string | null) => void;
+  removeLocalDraftSession: (
+    backendId: string,
+    sessionId: string,
+    options?: { revokePreviews?: boolean },
+  ) => void;
   togglePinnedSession: (backendId: string, sessionId: string) => void;
   setConnectionState: (backendId: string, connectionState: ConnectionState) => void;
   setConnectionRetrying: (backendId: string, retrying: boolean) => void;
@@ -723,19 +733,12 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       };
     }),
 
-  renameLocalDraftSession: (backendId, sessionId, title) =>
+  updateLocalDraftSession: (backendId, sessionId, updater) =>
     set((state) => {
       const existing = state.backends[backendId];
       const current = existing?.localDraftSessions[sessionId];
       if (!existing || !current) return state;
-      const updated: LocalDraftSession = {
-        ...current,
-        title,
-        createRequest: {
-          ...current.createRequest,
-          title,
-        },
-      };
+      const updated = updater(current);
       const nextDrafts = {
         ...existing.localDraftSessions,
         [sessionId]: updated,
@@ -752,7 +755,16 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       };
     }),
 
-  removeLocalDraftSession: (backendId, sessionId) =>
+  renameLocalDraftSession: (backendId, sessionId, title) =>
+    get().updateLocalDraftSession(backendId, sessionId, (current) => {
+      if (title === null) {
+        const { title: _dropped, ...restRequest } = current.createRequest;
+        return { ...current, title: DEFAULT_LOCAL_DRAFT_TITLE, createRequest: restRequest };
+      }
+      return { ...current, title, createRequest: { ...current.createRequest, title } };
+    }),
+
+  removeLocalDraftSession: (backendId, sessionId, options) =>
     set((state) => {
       const existing = state.backends[backendId];
       if (!existing || !(sessionId in existing.localDraftSessions)) return state;
@@ -764,12 +776,18 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       delete nextComposerDrafts[sessionId];
       const nextComposerAttachments = { ...existing.composerAttachments };
       const removedAttachments = nextComposerAttachments[sessionId];
-      if (removedAttachments && removedAttachments.length > 0) {
+      if (
+        options?.revokePreviews !== false &&
+        removedAttachments &&
+        removedAttachments.length > 0
+      ) {
         revokeAttachmentPreviews(removedAttachments);
       }
       delete nextComposerAttachments[sessionId];
       const nextComposerErrors = { ...existing.composerErrors };
       delete nextComposerErrors[sessionId];
+      const nextThreads = { ...existing.threads };
+      delete nextThreads[sessionId];
       const nextPinned = existing.pinnedSessionIds.filter((id) => id !== sessionId);
       writePersistedLocalDraftSessions(backendId, nextLocalDrafts, nextComposerDrafts);
       return {
@@ -782,6 +800,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
             composerDrafts: nextComposerDrafts,
             composerAttachments: nextComposerAttachments,
             composerErrors: nextComposerErrors,
+            threads: nextThreads,
             pinnedSessionIds: nextPinned,
           },
         },

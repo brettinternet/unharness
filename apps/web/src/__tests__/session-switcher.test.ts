@@ -4,9 +4,10 @@ import { resolve } from "node:path";
 import { parseBackendStreamEvent, type SessionSummary } from "@unharness/protocol";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { NewSessionSheet } from "../components/NewSessionSheet";
+import { DraftSessionBar } from "../components/DraftSessionBar";
 import { SessionStateMark } from "../components/SessionStateMark";
 import { SessionSidebar } from "../components/SessionSwitcher";
+import { buildDraftSessionSetup, resolveDraftSessionOptions } from "../lib/draft-sessions";
 import {
   resolveCreateSessionSpec,
   resolveSessionCapabilities,
@@ -516,51 +517,168 @@ describe("session lifecycle, metadata visibility, and per-session capability ove
 
     expect(resolveCreateSessionSpec(false)).toEqual({
       supported: false,
-      hasFormFields: false,
       spec: null,
     });
     expect(resolveCreateSessionSpec(true)).toEqual({
       supported: true,
-      hasFormFields: false,
       spec: null,
     });
     expect(resolveCreateSessionSpec({})).toEqual({
       supported: true,
-      hasFormFields: false,
       spec: {},
     });
-    expect(resolveCreateSessionSpec({ allow_title: true }).hasFormFields).toBe(true);
+    expect(resolveCreateSessionSpec({ allow_title: true })).toEqual({
+      supported: true,
+      spec: { allow_title: true },
+    });
   });
 
-  test("NewSessionSheet renders Backend picker only when multiple creatable backends are connected (UNH-89)", () => {
+  test("DraftSessionBar renders selectors only for dimensions with multiple choices and uses text-base", () => {
+    const draft = {
+      id: "draft:1",
+      title: "New Session",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      createRequest: { agent_id: "pi", context_id: "homelab" },
+    };
     const singleHtml = renderToStaticMarkup(
-      createElement(NewSessionSheet, {
-        open: true,
-        backends: [{ backendId: "home", displayName: "Home", spec: { allow_title: true } }],
-        initialBackendId: "home",
-        onSubmit: () => {},
-        onClose: () => {},
+      createElement(DraftSessionBar, {
+        setup: {
+          backends: [{ backendId: "home", displayName: "Home", spec: {} }],
+          selectedBackendId: "home",
+          draft,
+          agents: [{ id: "claude", label: "Claude Code" }],
+          contexts: [{ id: "repo-a", label: "repo-a" }],
+        },
       }),
     );
-    expect(singleHtml).not.toContain('data-testid="new-session-backend"');
+    expect(singleHtml).toBe("");
 
     const multiHtml = renderToStaticMarkup(
-      createElement(NewSessionSheet, {
-        open: true,
-        backends: [
-          { backendId: "home", displayName: "Home", spec: { allow_title: true } },
-          { backendId: "bridge", displayName: "Workstation", spec: { allow_title: true } },
-        ],
-        initialBackendId: "bridge",
-        onSubmit: () => {},
-        onClose: () => {},
+      createElement(DraftSessionBar, {
+        setup: {
+          backends: [
+            { backendId: "home", displayName: "Home", spec: {} },
+            { backendId: "bridge", displayName: "Workstation", spec: {} },
+          ],
+          selectedBackendId: "bridge",
+          draft,
+          agents: [
+            { id: "claude", label: "Claude Code" },
+            { id: "pi", label: "Pi" },
+          ],
+          contexts: [
+            { id: "unharness", label: "unharness" },
+            { id: "homelab", label: "homelab" },
+          ],
+        },
       }),
     );
-    expect(multiHtml).toContain('data-testid="new-session-backend"');
+    expect(multiHtml).toContain('data-testid="draft-session-bar"');
+    expect(multiHtml).toContain('data-testid="draft-session-backend"');
+    expect(multiHtml).toContain('data-testid="draft-session-agent"');
+    expect(multiHtml).toContain('data-testid="draft-session-context"');
     expect(multiHtml).toContain("Home");
     expect(multiHtml).toContain("Workstation");
-    // iOS Safari anti-auto-zoom invariant: select uses text-base
-    expect(multiHtml).toContain('id="new-session-backend" data-testid="new-session-backend"');
+    // iOS Safari anti-auto-zoom invariant: every select uses text-base
     expect(multiHtml).toContain("text-base");
+  });
+
+  test("buildDraftSessionSetup inherits valid agent, context, and options and clamps invalid values to defaults", () => {
+    const spec = {
+      agents: [
+        { id: "claude", label: "Claude Code" },
+        { id: "pi", label: "Pi" },
+      ],
+      contexts: [
+        {
+          id: "unharness",
+          label: "unharness",
+          entries: [{ kind: "repo" as const, value: "acme/unharness" }],
+        },
+        {
+          id: "homelab",
+          label: "homelab",
+          entries: [{ kind: "repo" as const, value: "acme/homelab" }],
+        },
+      ],
+      options: [
+        {
+          id: "model",
+          label: "Model",
+          type: "select" as const,
+          value: "sonnet",
+          choices: [
+            { value: "sonnet", label: "Sonnet" },
+            { value: "opus", label: "Opus" },
+          ],
+        },
+        {
+          id: "effort",
+          label: "Thinking",
+          type: "select" as const,
+          value: "medium",
+          choices: [
+            { value: "low", label: "Low" },
+            { value: "medium", label: "Medium" },
+          ],
+        },
+        {
+          id: "fast",
+          label: "Fast",
+          type: "boolean" as const,
+          value: false,
+        },
+      ],
+    };
+
+    const inherited = buildDraftSessionSetup(spec, {
+      session: makeSession({
+        id: "active",
+        agent: { id: "pi", label: "Pi" },
+        context: [{ kind: "repo", value: "acme/homelab" }],
+      }),
+      options: [
+        {
+          id: "model",
+          label: "Model",
+          type: "select",
+          value: "opus",
+          choices: [{ value: "opus", label: "Opus" }],
+        },
+        {
+          id: "effort",
+          label: "Thinking",
+          type: "select",
+          value: "max", // not in spec.options choices -> must clamp back to backend default
+          choices: [{ value: "max", label: "Max" }],
+        },
+        {
+          id: "fast",
+          label: "Fast",
+          type: "boolean",
+          value: true,
+        },
+      ],
+    });
+
+    expect(inherited.createRequest).toEqual({
+      agent_id: "pi",
+      context_id: "homelab",
+      options: { model: "opus", effort: "medium", fast: true },
+    });
+    expect(inherited.agent).toEqual({ id: "pi", label: "Pi" });
+    expect(inherited.context).toEqual([{ kind: "repo", value: "acme/homelab" }]);
+
+    // Fallback to backend defaults when no source is provided
+    const defaults = buildDraftSessionSetup(spec);
+    expect(defaults.createRequest).toEqual({
+      agent_id: "claude",
+      context_id: "unharness",
+      options: { model: "sonnet", effort: "medium", fast: false },
+    });
+
+    // Wrong-type option override falls back to default
+    const clamped = resolveDraftSessionOptions(spec.options, { fast: "yes" as unknown as boolean });
+    expect(clamped.find((o) => o.id === "fast")?.value).toBe(false);
   });
 });

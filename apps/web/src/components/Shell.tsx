@@ -1,6 +1,5 @@
 import {
   type Attachment,
-  type CreateSessionRequest,
   generateUuidV7,
   type LiveComposerPresence,
   type MessageFeedbackRequest,
@@ -25,11 +24,13 @@ import { focusNeedsYouDock } from "../lib/a11y";
 import { UspApiError } from "../lib/api-error";
 import { clearClearedThroughSeq, getClearedThroughSeq, setClearedThroughSeq } from "../lib/clear";
 import {
+  buildDraftSessionSetup,
   DEFAULT_LOCAL_DRAFT_TITLE,
   isLocalDraftSessionId,
   type LocalDraftSession,
   localDraftToSessionSummary,
   mergeSessionsWithLocalDrafts,
+  resolveDraftSessionOptions,
 } from "../lib/draft-sessions";
 import type { MessageJumpTarget } from "../lib/markdown";
 import { useAnimatedPresence } from "../lib/motion";
@@ -58,6 +59,7 @@ import type { MessageSpeechPhase, MessageSpeechPlayer } from "../lib/voice-tts";
 import { type BackendState, toPersistedBackendRecord, useAppStore } from "../state/store";
 import { Composer, type ComposerLiveHandle } from "./Composer";
 import { ConnectionBanner } from "./ConnectionBanner";
+import type { DraftSessionSetup } from "./DraftSessionBar";
 import { EdgeNoticeToast } from "./EdgeNoticeToast";
 import { ArrowDownIcon } from "./Icons";
 import type { LiveVoiceControllerHandle } from "./LiveVoiceController";
@@ -92,9 +94,6 @@ const UsageSheet = lazy(() => import("./UsageSheet").then((m) => ({ default: m.U
 const Dock = lazy(() => import("./Dock").then((m) => ({ default: m.Dock })));
 const SettingsView = lazy(() =>
   import("./SettingsView").then((m) => ({ default: m.SettingsView })),
-);
-const NewSessionSheet = lazy(() =>
-  import("./NewSessionSheet").then((m) => ({ default: m.NewSessionSheet })),
 );
 const DeleteSessionDialog = lazy(() =>
   import("./Dialogs").then((m) => ({ default: m.DeleteSessionDialog })),
@@ -200,9 +199,6 @@ export function Shell({
   const settingsPushedInAppRef = useRef(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
-  const [newSessionOpen, setNewSessionOpen] = useState(false);
-  const [creatingSession, setCreatingSession] = useState(false);
-  const [createSessionError, setCreateSessionError] = useState<string | null>(null);
   const [pendingDeleteSession, setPendingDeleteSession] = useState<{
     backendId: string;
     sessionId: string;
@@ -532,7 +528,6 @@ export function Shell({
                 displayName: candidate.displayName,
                 spec: resolved.spec ?? {},
                 disabled: candidate.connectionState === "unreachable",
-                hasFormFields: resolved.hasFormFields,
               },
             ]
           : [];
@@ -540,7 +535,7 @@ export function Shell({
     [allBackendsList],
   );
   const canCreateSession = creatableBackends.length > 0;
-  const createSessionDisabled = creatingSession || creatableBackends.every((b) => b.disabled);
+  const createSessionDisabled = creatableBackends.every((b) => b.disabled);
   const defaultCreateBackendId = useMemo(
     () =>
       (
@@ -892,7 +887,6 @@ export function Shell({
     usageOpen ||
     drawerOpen ||
     paletteOpen ||
-    newSessionOpen ||
     artifacts.open !== null ||
     artifacts.indexOpen;
 
@@ -1183,7 +1177,6 @@ export function Shell({
   );
 
   const settingsPresence = useAnimatedPresence(settingsOpen);
-  const newSessionPresence = useAnimatedPresence(newSessionOpen && canCreateSession);
 
   const { handleReviseDraft: handleReviseDraftFromViewer, cardActions: viewerCardActions } =
     useArtifactCardActions({
@@ -1221,104 +1214,43 @@ export function Shell({
   );
 
   const openLocalDraftSession = useCallback(
-    (
-      request?: Omit<CreateSessionRequest, "idempotency_key" | "initial_message">,
-      targetBackendId: string = defaultCreateBackendId ?? backend.backendId,
-    ) => {
+    (targetBackendId: string = defaultCreateBackendId ?? backend.backendId) => {
       const entry = creatableBackends.find((c) => c.backendId === targetBackendId);
       const spec = entry?.spec;
-      const agent =
-        request?.agent_id && spec?.agents
-          ? spec.agents.find((a) => a.id === request.agent_id)
+      const store = useAppStore.getState();
+      const source =
+        targetBackendId === backend.backendId
+          ? {
+              session: activeSession,
+              draft: activeLocalDraft,
+              options: store.backends[backend.backendId]?.threads[sessionId]?.options,
+            }
           : undefined;
-      const contextOption =
-        request?.context_id && spec?.contexts
-          ? spec.contexts.find((c) => c.id === request.context_id)
-          : undefined;
-      const title =
-        typeof request?.title === "string" && request.title.trim().length > 0
-          ? request.title.trim()
-          : DEFAULT_LOCAL_DRAFT_TITLE;
+      const built = buildDraftSessionSetup(spec, source);
       const draft: LocalDraftSession = {
         id: `draft:${generateUuidV7()}`,
-        title,
+        title: DEFAULT_LOCAL_DRAFT_TITLE,
         createdAt: new Date().toISOString(),
-        createRequest: { ...(request ?? {}) },
-        ...(agent ? { agent } : {}),
-        ...(contextOption?.entries ? { context: contextOption.entries } : {}),
+        createRequest: built.createRequest,
+        ...(built.agent ? { agent: built.agent } : {}),
+        ...(built.context && built.context.length > 0 ? { context: built.context } : {}),
       };
-      useAppStore.getState().addLocalDraftSession(targetBackendId, draft);
-      if (spec?.options && spec.options.length > 0) {
-        const overrides = request?.options as Record<string, SessionOptionValue> | undefined;
-        const initialOptions = overrides
-          ? spec.options.map((opt) =>
-              Object.hasOwn(overrides, opt.id)
-                ? ({ ...opt, value: overrides[opt.id] } as SessionOption)
-                : opt,
-            )
-          : spec.options;
-        useAppStore.getState().setSessionOptions(targetBackendId, draft.id, initialOptions, false);
+      store.addLocalDraftSession(targetBackendId, draft);
+      if (built.options.length > 0) {
+        store.setSessionOptions(targetBackendId, draft.id, built.options, false);
       }
-      setNewSessionOpen(false);
       handleSelectSession(draft.id, targetBackendId);
       useAppStore.getState().announce(`Started new session ${draft.title}`);
       requestAnimationFrame(() => focusComposerAtEnd());
     },
-    [backend.backendId, creatableBackends, defaultCreateBackendId, handleSelectSession],
-  );
-
-  const handleSubmitNewSession = useCallback(
-    async (
-      request: CreateSessionRequest,
-      targetBackendId: string = defaultCreateBackendId ?? backend.backendId,
-    ) => {
-      const targetBackend = useAppStore.getState().backends[targetBackendId] ?? backend;
-      if (creatingSession || targetBackend.connectionState === "unreachable") return;
-      // When there is no initial message, keep the session client-local until the first send
-      // so closing or navigating away without a composer draft leaves no empty server session.
-      if (!request.initial_message || request.initial_message.trim().length === 0) {
-        const { idempotency_key: _key, initial_message: _msg, ...rest } = request;
-        openLocalDraftSession(rest, targetBackend.backendId);
-        return;
-      }
-      setCreatingSession(true);
-      setCreateSessionError(null);
-      try {
-        const { createSession } = await import("../lib/session-actions");
-        const res = await createSession(targetBackend.origin, request);
-        applySessionSummary(res.session, targetBackend.backendId);
-        setNewSessionOpen(false);
-        handleSelectSession(res.session.id, targetBackend.backendId);
-        useAppStore.getState().announce(`Created session ${res.session.title}`);
-        requestAnimationFrame(() => focusComposerAtEnd());
-      } catch (err) {
-        if (err instanceof UspApiError && err.status === 401) {
-          onUnauthorized?.(targetBackend.backendId);
-          return;
-        }
-        const message = err instanceof Error ? err.message : "Could not create session";
-        if (newSessionOpen) {
-          setCreateSessionError(message);
-        } else {
-          noticeManager.push({
-            id: `create-session-error:${Date.now()}`,
-            message,
-          });
-        }
-      } finally {
-        setCreatingSession(false);
-      }
-    },
     [
-      applySessionSummary,
-      backend,
-      creatingSession,
+      activeLocalDraft,
+      activeSession,
+      backend.backendId,
+      creatableBackends,
       defaultCreateBackendId,
       handleSelectSession,
-      newSessionOpen,
-      noticeManager,
-      onUnauthorized,
-      openLocalDraftSession,
+      sessionId,
     ],
   );
 
@@ -1354,35 +1286,29 @@ export function Shell({
 
   const handleStartNewSession = useCallback(() => {
     if (!canCreateSession || createSessionDisabled) return;
-    const singleTarget = creatableBackends.length === 1 ? creatableBackends[0] : undefined;
-    if (singleTarget && !singleTarget.hasFormFields) {
-      const onlyTargetId = singleTarget.backendId;
-      // Reuse the current empty local draft on that backend instead of stacking multiple empty drafts.
-      if (
-        onlyTargetId === backend.backendId &&
-        isLocalDraftSessionId(sessionId) &&
-        sessionId in backend.localDraftSessions
-      ) {
-        const hasText = (backend.composerDrafts[sessionId]?.trim().length ?? 0) > 0;
-        const hasAttachments = (backend.composerAttachments[sessionId]?.length ?? 0) > 0;
-        if (!hasText && !hasAttachments) {
-          requestAnimationFrame(() => focusComposerAtEnd());
-          return;
-        }
+    const targetBackendId = defaultCreateBackendId ?? backend.backendId;
+    // Reuse the current empty local draft on that backend instead of stacking multiple empty drafts.
+    if (
+      targetBackendId === backend.backendId &&
+      isLocalDraftSessionId(sessionId) &&
+      sessionId in backend.localDraftSessions
+    ) {
+      const hasText = (backend.composerDrafts[sessionId]?.trim().length ?? 0) > 0;
+      const hasAttachments = (backend.composerAttachments[sessionId]?.length ?? 0) > 0;
+      if (!hasText && !hasAttachments) {
+        requestAnimationFrame(() => focusComposerAtEnd());
+        return;
       }
-      openLocalDraftSession(undefined, onlyTargetId);
-      return;
     }
-    setCreateSessionError(null);
-    setNewSessionOpen(true);
+    openLocalDraftSession(targetBackendId);
   }, [
     backend.backendId,
     backend.composerAttachments,
     backend.composerDrafts,
     backend.localDraftSessions,
     canCreateSession,
-    creatableBackends,
     createSessionDisabled,
+    defaultCreateBackendId,
     openLocalDraftSession,
     sessionId,
   ]);
@@ -1393,10 +1319,14 @@ export function Shell({
         (targetBackendId ? useAppStore.getState().backends[targetBackendId] : undefined) ?? backend;
       if (isLocalDraftSessionId(targetSessionId)) {
         const resolvedTitle = nextTitle ?? DEFAULT_LOCAL_DRAFT_TITLE;
+        useAppStore.getState().renameLocalDraftSession(owner.backendId, targetSessionId, nextTitle);
         useAppStore
           .getState()
-          .renameLocalDraftSession(owner.backendId, targetSessionId, resolvedTitle);
-        useAppStore.getState().announce(`Renamed session to ${resolvedTitle}`);
+          .announce(
+            nextTitle === null
+              ? `Reset session title to ${resolvedTitle}`
+              : `Renamed session to ${resolvedTitle}`,
+          );
         return;
       }
       try {
@@ -1601,9 +1531,30 @@ export function Shell({
     ],
   );
 
-  const activeSessionOptions: readonly SessionOption[] = activeSessionCaps.sessionOptions
-    ? (activeThread?.options ?? [])
-    : [];
+  const activeCreateSpec = useMemo(
+    () => creatableBackends.find((c) => c.backendId === backend.backendId)?.spec ?? null,
+    [backend.backendId, creatableBackends],
+  );
+
+  // Hydrate options for a restored persisted local draft once backend capabilities load.
+  useEffect(() => {
+    if (
+      !activeLocalDraft ||
+      activeThread?.options !== undefined ||
+      !activeCreateSpec?.options ||
+      activeCreateSpec.options.length === 0
+    ) {
+      return;
+    }
+    const hydrated = resolveDraftSessionOptions(
+      activeCreateSpec.options,
+      activeLocalDraft.createRequest.options,
+    );
+    useAppStore.getState().setSessionOptions(backend.backendId, sessionId, hydrated, false);
+  }, [activeCreateSpec, activeLocalDraft, activeThread?.options, backend.backendId, sessionId]);
+
+  const activeSessionOptions: readonly SessionOption[] =
+    activeSessionCaps.sessionOptions || isLocalDraftActive ? (activeThread?.options ?? []) : [];
 
   // Populate session options on demand when supported and not yet received via snapshot.
   useEffect(() => {
@@ -1671,9 +1622,24 @@ export function Shell({
       const previousOptions = currentThread?.options;
       if (!previousOptions || previousOptions.length === 0) return;
 
-      const previousVersion = currentThread.optionsVersion ?? 0;
       const optimistic = applyOptimisticOptionValue(previousOptions, optionId, value);
       store.setSessionOptions(backend.backendId, sessionId, optimistic, false);
+
+      if (isLocalDraftSessionId(sessionId)) {
+        store.updateLocalDraftSession(backend.backendId, sessionId, (current) => ({
+          ...current,
+          createRequest: {
+            ...current.createRequest,
+            options: {
+              ...(current.createRequest.options ?? {}),
+              [optionId]: value,
+            },
+          },
+        }));
+        return;
+      }
+
+      const previousVersion = currentThread.optionsVersion ?? 0;
       pendingLocalOptionPutRef.current = {
         sessionId,
         expiresAt: Date.now() + 4000,
@@ -1704,6 +1670,22 @@ export function Shell({
     [backend.backendId, backend.origin, noticeManager, onUnauthorized, sessionId],
   );
 
+  const draftSessionSetup = useMemo<DraftSessionSetup | null>(() => {
+    if (!activeLocalDraft) return null;
+    const agents = activeCreateSpec?.agents ?? [];
+    const contexts = activeCreateSpec?.contexts ?? [];
+    if (creatableBackends.length <= 1 && agents.length <= 1 && contexts.length <= 1) {
+      return null;
+    }
+    return {
+      backends: creatableBackends,
+      selectedBackendId: backend.backendId,
+      draft: activeLocalDraft,
+      agents,
+      contexts,
+    };
+  }, [activeCreateSpec, activeLocalDraft, backend.backendId, creatableBackends]);
+
   const canRenameActiveSession = Boolean(
     activeSession &&
       !activeSession.archived &&
@@ -1723,7 +1705,6 @@ export function Shell({
     onSelectBackendFilter: hasMultipleBackends ? setBackendFilter : undefined,
     canCreateSession,
     createDisabled: createSessionDisabled,
-    creatingSession,
     onCreateSession: handleStartNewSession,
     artifactCount: artifacts.entries.length,
     linkCount: artifacts.links.length,
@@ -2072,6 +2053,7 @@ export function Shell({
             hiddenOnMobile={search.open}
             replyTarget={replyTarget}
             replyTargetSessionTitle={replyTargetSessionTitle}
+            draftSetup={draftSessionSetup}
             optionsOpen={optionsOpen}
             onOptionsOpenChange={setOptionsOpen}
             onChangeSessionOption={handleChangeSessionOption}
@@ -2226,24 +2208,6 @@ export function Shell({
             onSelectSearchMatch={handleSelectPaletteSearchMatch}
             onSelect={handleSelectSession}
             onClose={() => setPaletteOpen(false)}
-          />
-        </Suspense>
-      ) : null}
-      {newSessionPresence.mounted && canCreateSession ? (
-        <Suspense fallback={null}>
-          <NewSessionSheet
-            open={newSessionOpen}
-            visualState={newSessionOpen && newSessionPresence.visible ? "open" : "closed"}
-            backends={creatableBackends}
-            initialBackendId={defaultCreateBackendId}
-            disabled={createSessionDisabled}
-            busy={creatingSession}
-            error={createSessionError}
-            onSubmit={handleSubmitNewSession}
-            onClose={() => {
-              setNewSessionOpen(false);
-              setCreateSessionError(null);
-            }}
           />
         </Suspense>
       ) : null}

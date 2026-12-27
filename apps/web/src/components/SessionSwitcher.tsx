@@ -633,7 +633,6 @@ export interface NavContentProps extends Omit<SessionListProps, "ordered" | "met
   onSelectBackendFilter?: (backendId: string | null) => void;
   canCreateSession?: boolean;
   createDisabled?: boolean;
-  creatingSession?: boolean;
   onCreateSession?: () => void;
   artifactCount?: number;
   linkCount?: number;
@@ -660,7 +659,6 @@ export function NavContent({
   onSelectBackendFilter,
   canCreateSession = false,
   createDisabled: createDisabledProp,
-  creatingSession = false,
   onCreateSession,
   artifactCount = 0,
   linkCount = 0,
@@ -708,7 +706,7 @@ export function NavContent({
       : linkCount > 0
         ? "Session links"
         : "Session artifacts";
-  const createDisabled = createDisabledProp ?? (status === "unreachable" || creatingSession);
+  const createDisabled = createDisabledProp ?? status === "unreachable";
 
   return (
     <>

@@ -85,17 +85,27 @@ describe("E2E: session lifecycle, multi-agent metadata/overrides, keyboard-only,
             await stopBtn.click();
           }
 
-          // New Session with backend-declared fields
+          // New Session opens an immediate local draft with inline agent/context pickers, header rename, and composer options
           await sidebar.locator('[data-testid="new-session-button"]').click();
-          const sheet = page.locator('[data-testid="new-session-sheet"]');
-          await sheet.waitFor({ state: "visible", timeout: 5000 });
-          await sheet.locator('[data-testid="new-session-agent"]').selectOption("pi");
-          await sheet.locator('[data-testid="new-session-context"]').selectOption("homelab");
-          await sheet.locator('[data-testid="new-session-title"]').fill("Lifecycle E2E");
-          await sheet.locator('[data-testid="new-session-option-model"]').selectOption("opus");
-          await sheet.locator('[data-testid="new-session-message"]').fill("Hello new session");
-          await sheet.locator('[data-testid="new-session-submit"]').click();
-          await sheet.waitFor({ state: "detached", timeout: 5000 });
+          await expect(page.locator('[data-testid="new-session-sheet"]').count()).resolves.toBe(0);
+          const draftBar = page.locator('[data-testid="draft-session-bar"]');
+          await draftBar.waitFor({ state: "visible", timeout: 5000 });
+          await draftBar.locator('[data-testid="draft-session-agent"]').selectOption("pi");
+          await draftBar.locator('[data-testid="draft-session-context"]').selectOption("homelab");
+          await page.locator('[data-testid="header-title-button"]').click();
+          const draftTitleInput = page.locator('[data-testid="header-title-input"]');
+          await draftTitleInput.waitFor({ state: "visible", timeout: 5000 });
+          await draftTitleInput.fill("Lifecycle E2E");
+          await draftTitleInput.press("Enter");
+          await page.locator('[data-testid="composer-options-button"]').click();
+          const draftOptionsPicker = page.locator('[data-testid="session-options-picker"]');
+          await draftOptionsPicker.waitFor({ state: "visible", timeout: 5000 });
+          await draftOptionsPicker.locator('[data-testid="session-option-model-opus"]').click();
+          await page.keyboard.press("Escape");
+          await draftOptionsPicker.waitFor({ state: "detached", timeout: 5000 });
+          await composer.fill("Hello new session");
+          await composer.press("Enter");
+          await draftBar.waitFor({ state: "detached", timeout: 5000 });
 
           await page.waitForFunction(
             () => document.querySelector("header h1")?.textContent === "Lifecycle E2E",
@@ -340,23 +350,24 @@ describe("E2E: session lifecycle, multi-agent metadata/overrides, keyboard-only,
           serverOptions: { stepDelayMs: 15 },
         },
         async ({ page }) => {
-          // Open mobile drawer and start New Session
+          // Open mobile drawer and start New Session (opens immediate local draft, no modal)
           await page.locator('[data-testid="nav-drawer-button"]').click();
           const drawer = page.locator('[data-region="nav-drawer"]');
           await drawer.waitFor({ state: "visible", timeout: 5000 });
           await drawer.locator('[data-testid="new-session-button"]').click();
 
-          const sheet = page.locator('[data-testid="new-session-sheet"]');
-          await sheet.waitFor({ state: "visible", timeout: 5000 });
+          await expect(page.locator('[data-testid="new-session-sheet"]').count()).resolves.toBe(0);
+          const draftBar = page.locator('[data-testid="draft-session-bar"]');
+          await draftBar.waitFor({ state: "visible", timeout: 5000 });
 
-          // Regression check: every text-entry control in NewSessionSheet must compute >= 16px
+          // Regression check: every select in DraftSessionBar must compute >= 16px
           // (including under coarse pointer + Small text size) so iOS Safari never auto-zooms.
           const cdp = await page.context().newCDPSession(page);
           await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true });
-          const sheetFontSizes = await page.evaluate(() => {
+          const barFontSizes = await page.evaluate(() => {
             const controls = Array.from(
               document.querySelectorAll<HTMLElement>(
-                '[data-testid="new-session-sheet"] input:not([type="checkbox"]), [data-testid="new-session-sheet"] select, [data-testid="new-session-sheet"] textarea',
+                '[data-testid="draft-session-bar"] select, #composer-input',
               ),
             );
             const defaultSizes = controls.map((el) =>
@@ -369,14 +380,17 @@ describe("E2E: session lifecycle, multi-agent metadata/overrides, keyboard-only,
             delete document.documentElement.dataset.textSize;
             return { count: controls.length, defaultSizes, smallSizes };
           });
-          expect(sheetFontSizes.count).toBeGreaterThanOrEqual(4);
-          for (const size of [...sheetFontSizes.defaultSizes, ...sheetFontSizes.smallSizes]) {
+          expect(barFontSizes.count).toBeGreaterThanOrEqual(3);
+          for (const size of [...barFontSizes.defaultSizes, ...barFontSizes.smallSizes]) {
             expect(size).toBeGreaterThanOrEqual(16);
           }
 
-          await sheet.locator('[data-testid="new-session-title"]').fill("Mobile Session");
-          await sheet.locator('[data-testid="new-session-submit"]').click();
-          await sheet.waitFor({ state: "detached", timeout: 5000 });
+          await page.locator('[data-testid="header-title-button"]').click();
+          const mobileTitleInput = page.locator('[data-testid="header-title-input"]');
+          await mobileTitleInput.waitFor({ state: "visible", timeout: 5000 });
+          await mobileTitleInput.fill("Mobile Session");
+          await mobileTitleInput.press("Enter");
+          await mobileTitleInput.waitFor({ state: "detached", timeout: 5000 });
 
           await page.waitForFunction(
             () => document.querySelector("header h1")?.textContent === "Mobile Session",
@@ -483,28 +497,35 @@ describe("E2E: session lifecycle, multi-agent metadata/overrides, keyboard-only,
           const sidebar = page.locator('[data-region="session-sidebar"]');
           await sidebar.waitFor({ state: "visible", timeout: 5000 });
 
-          // Cmd+K -> filter "New session" -> Enter opens creation sheet
+          // Cmd+K -> filter "New session" -> Enter immediately opens local draft and focuses composer
           await page.keyboard.press("ControlOrMeta+k");
           const palette = page.locator('[data-testid="session-palette"]');
           await palette.waitFor({ state: "visible", timeout: 5000 });
           await page.keyboard.type("New session");
           await page.keyboard.press("Enter");
 
-          const sheet = page.locator('[data-testid="new-session-sheet"]');
-          await sheet.waitFor({ state: "visible", timeout: 5000 });
-          await sheet.locator('[data-testid="new-session-title"]').focus();
+          await expect(page.locator('[data-testid="new-session-sheet"]').count()).resolves.toBe(0);
+          await page.waitForFunction(
+            () => document.querySelector("header h1")?.textContent === "New Session",
+            { timeout: 5000 },
+          );
+          await page.waitForFunction(() => document.activeElement?.id === "composer-input", {
+            timeout: 5000,
+          });
+          // Rename inline via header before sending, then focus composer and send to materialize
+          await page.locator('[data-testid="header-title-button"]').focus();
+          await page.keyboard.press("Enter");
+          await page
+            .locator('[data-testid="header-title-input"]')
+            .waitFor({ state: "visible", timeout: 5000 });
           await page.keyboard.type("Keyboard Session");
           await page.keyboard.press("Enter");
-          await sheet.waitFor({ state: "detached", timeout: 5000 });
 
           await page.waitForFunction(
             () => document.querySelector("header h1")?.textContent === "Keyboard Session",
             { timeout: 5000 },
           );
-          // Wait for post-create composer autofocus to settle, then send a message to materialize the session
-          await page.waitForFunction(() => document.activeElement?.id === "composer-input", {
-            timeout: 5000,
-          });
+          await page.locator("#composer-input").focus();
           await page.keyboard.type("Keyboard turn");
           await page.keyboard.press("Enter");
           await page.waitForFunction(

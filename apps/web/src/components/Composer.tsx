@@ -34,6 +34,7 @@ import {
   validateAttachmentsLimit,
   validateAttachmentsType,
 } from "../lib/attachment-helpers";
+import { isLocalDraftSessionId } from "../lib/draft-sessions";
 import { createSwipeHandlers } from "../lib/gestures";
 import { computeLiveComposerPresence } from "../lib/live-composer-presence";
 import { summarizeMarkdownPrompt } from "../lib/markdown";
@@ -46,9 +47,14 @@ import { useComposerFeatures } from "../lib/useComposerFeatures";
 import { mergeTranscriptIntoDraft } from "../lib/voice-draft";
 import { type BackendState, useAppStore } from "../state/store";
 import { ComposerActionButton } from "./ComposerActionButton";
+import type { DraftSessionSetup } from "./DraftSessionBar";
 import { ChevronDownIcon, CloseIcon, MicIcon, PlusIcon, SlidersIcon } from "./Icons";
 
 type SlashAutocompleteModule = typeof import("./ComposerCommandPalette");
+
+const DraftSessionBar = lazy(() =>
+  import("./DraftSessionBar").then((m) => ({ default: m.DraftSessionBar })),
+);
 
 const AttachmentChips = lazy(() =>
   import("./AttachmentChips").then((m) => ({ default: m.AttachmentChips })),
@@ -96,6 +102,7 @@ export interface ComposerProps {
   hiddenOnMobile?: boolean;
   replyTarget?: QuestionRequest | null;
   replyTargetSessionTitle?: string;
+  draftSetup?: DraftSessionSetup | null;
   optionsOpen?: boolean;
   onOptionsOpenChange?: (open: boolean) => void;
   onChangeSessionOption?: (optionId: string, value: SessionOptionValue) => void;
@@ -123,6 +130,7 @@ export function Composer({
   hiddenOnMobile = false,
   replyTarget = null,
   replyTargetSessionTitle,
+  draftSetup = null,
   optionsOpen: controlledOptionsOpen,
   onOptionsOpenChange,
   onChangeSessionOption,
@@ -193,9 +201,10 @@ export function Composer({
     () => resolveSessionCommands(backend.commands, activeSession),
     [activeSession, backend.commands],
   );
-  const sessionOptions = sessionCaps.sessionOptions
-    ? (activeThread?.options ?? EMPTY_OPTIONS)
-    : EMPTY_OPTIONS;
+  const sessionOptions =
+    sessionCaps.sessionOptions || isLocalDraftSessionId(sessionId)
+      ? (activeThread?.options ?? EMPTY_OPTIONS)
+      : EMPTY_OPTIONS;
   const hasSessionOptions = sessionOptions.length > 0;
   const menuPresence = useAnimatedPresence(menuOpen);
   const optionsPresence = useAnimatedPresence(
@@ -926,6 +935,12 @@ export function Composer({
               <CloseIcon />
             </button>
           </div>
+        ) : null}
+
+        {draftSetup && !voiceActive ? (
+          <Suspense fallback={null}>
+            <DraftSessionBar setup={draftSetup} />
+          </Suspense>
         ) : null}
 
         <div

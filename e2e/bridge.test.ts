@@ -74,15 +74,17 @@ describe("Bridge E2E in apps/web (zero bridge-specific client code)", () => {
       await page.goto(pairLink.url, { waitUntil: "domcontentloaded" });
       await page.locator("#composer-input").waitFor({ state: "visible", timeout: 15_000 });
 
-      // Open session palette (Ctrl+K) and create a new daemon session from configured agent + root
+      // Open session palette (Ctrl+K) and start a new daemon session immediately
       await page.keyboard.press("ControlOrMeta+k");
       await page
         .locator('[data-testid="palette-new-session-button"]')
         .waitFor({ state: "visible", timeout: 10_000 });
       await page.locator('[data-testid="palette-new-session-button"]').click();
-      await page.locator('[data-testid="new-session-sheet"]').waitFor({ state: "visible" });
-      await page.locator('[data-testid="new-session-title"]').fill("Bridge E2E Session");
-      await page.locator('[data-testid="new-session-submit"]').click();
+      await page.locator('[data-testid="header-title-button"]').click();
+      const titleInput = page.locator('[data-testid="header-title-input"]');
+      await titleInput.waitFor({ state: "visible", timeout: 5_000 });
+      await titleInput.fill("Bridge E2E Session");
+      await titleInput.press("Enter");
 
       await page.waitForFunction(
         () => document.querySelector("header h1")?.textContent?.includes("Bridge E2E Session"),
