@@ -7,12 +7,12 @@ import { installChunkErrorRecovery } from "./lib/recovery";
 import { preloadColdStartSnapshot } from "./lib/storage";
 import { registerAppShellServiceWorker } from "./lib/sw";
 import { applyAppearancePreferences } from "./lib/theme";
-import { installTouchFeedback } from "./lib/touch-feedback";
 import "./styles/tokens.css";
 
 // Apply stored appearance overrides before first render (no inline script: strict CSP).
 applyAppearancePreferences();
-installTouchFeedback();
+// Press feedback is an enhancement; load it beside first render instead of in the initial chunk.
+void import("./lib/touch-feedback").then(({ installTouchFeedback }) => installTouchFeedback());
 installChunkErrorRecovery();
 
 try {

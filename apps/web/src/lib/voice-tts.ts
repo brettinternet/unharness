@@ -289,6 +289,12 @@ export class MessageSpeechPlayer {
     this.cache.clear();
   }
 
+  command(command: MessageSpeechCommand, input: MessageSpeechRequestInput): void {
+    if (command === "stop") this.stop();
+    else if (command === "rate") this.cycleRate();
+    else this.toggle(input);
+  }
+
   /** Start reading `messageId`, or pause/resume/cancel it when it is already active. */
   toggle(input: MessageSpeechRequestInput): void {
     if (this.state.messageId === input.messageId) {
@@ -320,8 +326,8 @@ export class MessageSpeechPlayer {
   }
 
   cycleRate(): void {
-    const index = READ_ALOUD_RATES.findIndex((rate) => rate === this.state.rate);
-    const rate = READ_ALOUD_RATES[(index + 1) % READ_ALOUD_RATES.length] ?? 1;
+    const rates: readonly number[] = READ_ALOUD_RATES;
+    const rate = rates[(rates.indexOf(this.state.rate) + 1) % rates.length] ?? 1;
     saveReadAloudRate(rate);
     this.setState({ rate });
     if (this.audio && this.state.phase !== "idle") this.applyRate(this.audio);

@@ -660,19 +660,15 @@ export function Shell({
         speechAudioRef.current = new Audio();
       }
       const audio = speechAudioRef.current ?? undefined;
-      const run = (player: MessageSpeechPlayer) => {
-        if (command === "stop") player.stop();
-        else if (command === "rate") player.cycleRate();
-        else
-          player.toggle({
-            backendId: backend.backendId,
-            origin: backend.origin,
-            sessionId,
-            messageId,
-            capability: voiceTtsCap,
-            audio,
-          });
-      };
+      const run = (player: MessageSpeechPlayer) =>
+        player.command(command, {
+          backendId: backend.backendId,
+          origin: backend.origin,
+          sessionId,
+          messageId,
+          capability: voiceTtsCap,
+          audio,
+        });
       if (speechPlayerRef.current) {
         run(speechPlayerRef.current);
         return;

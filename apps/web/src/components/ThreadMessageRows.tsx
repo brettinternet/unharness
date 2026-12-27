@@ -19,15 +19,7 @@ import type { ArtifactRef, MessageRow, RunTelemetry } from "../lib/timeline";
 import { useCopyFeedback } from "../lib/useCopyFeedback";
 import type { MessageSpeechCommand, MessageSpeechPhase } from "../lib/voice-tts";
 import type { CardActionHandlers } from "./CardArtifactView";
-import {
-  CheckIcon,
-  CopyIcon,
-  MoreHorizontalIcon,
-  PauseIcon,
-  PlayIcon,
-  StopSquareIcon,
-  VolumeIcon,
-} from "./Icons";
+import { CheckIcon, CopyIcon, MoreHorizontalIcon, VolumeIcon } from "./Icons";
 import type { OpenArtifactFn } from "./InlineArtifactPreview";
 import { MarkdownContent, UserMessageContent } from "./MarkdownContent";
 
@@ -285,14 +277,12 @@ function formatRunTelemetryLabel(telemetry: RunTelemetry, includeCache = false):
   return parts.join(" · ");
 }
 
-const SPEECH_MAIN_LABEL: Record<MessageSpeechPhase, string> = {
-  idle: "Read aloud",
-  loading: "Cancel read aloud",
-  playing: "Pause reading aloud",
-  paused: "Resume reading aloud",
-};
+const loadSpeechActiveControls = () => import("./SpeechActiveControls");
+const SpeechActiveControls = lazy(() =>
+  loadSpeechActiveControls().then((m) => ({ default: m.SpeechActiveControls })),
+);
 
-/** Idle: one speaker button. Active: a grouped pill with pause/resume, speed, and stop. */
+/** Idle: one speaker button. Active: the lazily loaded pause/speed/stop pill. */
 function SpeechControls({
   phase,
   rate,
@@ -304,58 +294,33 @@ function SpeechControls({
   buttonClassName: string;
   onCommand: (command: MessageSpeechCommand) => void;
 }) {
-  const active = phase !== "idle";
-  const rateLabel = `${rate}\u00d7`;
-  return (
-    <span
-      data-testid="message-speech-controls"
-      className={`inline-flex items-center rounded-xl ${
-        active ? "bg-[var(--surface-subtle)] text-[var(--text-primary)]" : ""
-      }`}
+  const speakerButton = (
+    <button
+      type="button"
+      data-testid="message-speech-button"
+      data-speech-state={phase}
+      aria-label="Read aloud"
+      aria-busy={phase === "idle" ? undefined : "true"}
+      title="Read aloud"
+      onClick={() => {
+        void loadSpeechActiveControls();
+        onCommand("toggle");
+      }}
+      className={buttonClassName}
     >
-      <button
-        type="button"
-        data-testid="message-speech-button"
-        data-speech-state={phase}
-        aria-label={SPEECH_MAIN_LABEL[phase]}
-        aria-busy={phase === "loading" ? "true" : undefined}
-        title={SPEECH_MAIN_LABEL[phase]}
-        onClick={() => onCommand("toggle")}
-        className={buttonClassName}
-      >
-        {phase === "playing" ? (
-          <PauseIcon size={14} />
-        ) : phase === "paused" ? (
-          <PlayIcon size={14} />
-        ) : (
-          <VolumeIcon size={14} className={phase === "loading" ? "animate-pulse" : undefined} />
-        )}
-      </button>
-      {active ? (
-        <button
-          type="button"
-          data-testid="message-speech-rate"
-          aria-label={`Playback speed ${rateLabel}`}
-          title="Playback speed"
-          onClick={() => onCommand("rate")}
-          className={`${buttonClassName} px-1 text-xs font-medium tabular-nums`}
-        >
-          {rateLabel}
-        </button>
-      ) : null}
-      {phase === "playing" || phase === "paused" ? (
-        <button
-          type="button"
-          data-testid="message-speech-stop"
-          aria-label="Stop reading aloud"
-          title="Stop reading aloud"
-          onClick={() => onCommand("stop")}
-          className={buttonClassName}
-        >
-          <StopSquareIcon size={14} />
-        </button>
-      ) : null}
-    </span>
+      <VolumeIcon size={14} className={phase === "idle" ? undefined : "animate-pulse"} />
+    </button>
+  );
+  if (phase === "idle") return speakerButton;
+  return (
+    <Suspense fallback={speakerButton}>
+      <SpeechActiveControls
+        phase={phase}
+        rate={rate}
+        buttonClassName={buttonClassName}
+        onCommand={onCommand}
+      />
+    </Suspense>
   );
 }
 
