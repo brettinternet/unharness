@@ -170,6 +170,16 @@ describe("E2E: proactive message feedback & read aloud", () => {
           }
         });
 
+        // Count MSE source buffers to prove the streamed (not buffered Blob) path plays audio/mpeg.
+        await page.evaluate(() => {
+          const scope = window as unknown as { __sourceBuffers: number };
+          scope.__sourceBuffers = 0;
+          const original = MediaSource.prototype.addSourceBuffer;
+          MediaSource.prototype.addSourceBuffer = function (this: MediaSource, type: string) {
+            scope.__sourceBuffers += 1;
+            return original.call(this, type);
+          };
+        });
         const firstSpeechResponse = page.waitForResponse(
           (res) => res.url().includes("/msg_fb_reply/speech") && res.status() === 200,
         );
@@ -179,7 +189,28 @@ describe("E2E: proactive message feedback & read aloud", () => {
           model: "reference/tts-standard",
           voice: "george",
         });
-        await replyRow.locator(`${SPEECH}[data-speech-state="idle"]`).waitFor({ timeout: 5000 });
+        await replyRow.locator(`${SPEECH}[data-speech-state="playing"]`).waitFor({ timeout: 5000 });
+        expect(
+          await page.evaluate(
+            () => (window as unknown as { __sourceBuffers: number }).__sourceBuffers,
+          ),
+        ).toBe(1);
+
+        // Speed chip cycles and persists; pause/resume toggles the same button.
+        const rateChip = replyRow.locator('[data-testid="message-speech-rate"]');
+        expect(await rateChip.textContent()).toBe("1×");
+        await rateChip.click();
+        expect(await rateChip.textContent()).toBe("1.25×");
+        expect(await page.evaluate(() => localStorage.getItem("unharness:read-aloud-rate"))).toBe(
+          "1.25",
+        );
+        await replyRow.locator(SPEECH).click();
+        await replyRow.locator(`${SPEECH}[data-speech-state="paused"]`).waitFor({ timeout: 5000 });
+        await replyRow.locator(SPEECH).click();
+        await replyRow.locator(`${SPEECH}[data-speech-state="playing"]`).waitFor({ timeout: 5000 });
+        // Playback runs to the end on its own and collapses back to the idle speaker button.
+        await replyRow.locator(`${SPEECH}[data-speech-state="idle"]`).waitFor({ timeout: 15000 });
+        expect(await rateChip.count()).toBe(0);
 
         // Open Settings -> change Read Aloud model & voice -> Play sends updated selection.
         await page.locator('[data-testid="open-settings-button"]').click();
@@ -200,6 +231,10 @@ describe("E2E: proactive message feedback & read aloud", () => {
           model: "reference/tts-fast",
           voice: "apollo",
         });
+        await replyRow.locator(`${SPEECH}[data-speech-state="playing"]`).waitFor({ timeout: 5000 });
+        expect(await rateChip.textContent()).toBe("1.25×");
+        await replyRow.locator('[data-testid="message-speech-stop"]').click();
+        await replyRow.locator(`${SPEECH}[data-speech-state="idle"]`).waitFor({ timeout: 5000 });
 
         // Ratings and notes survive reload.
         await page.reload();

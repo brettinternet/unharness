@@ -569,6 +569,18 @@ describe("reference-server simulation features", () => {
     expect(sttRes.status).toBe(200);
     const sttBody = (await sttRes.json()) as { text: string };
     expect(sttBody.text).toContain("calendar conflicts");
+
+    // An advertised STT model is honored; an unlisted one fails closed.
+    const sttWithModel = (model: string) =>
+      fetch(`${handle.url}${USP_BASE_PATH}/transcribe?model=${encodeURIComponent(model)}`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "audio/mp4" },
+        body: new Uint8Array([1, 2, 3, 4]),
+      });
+    const fastRes = await sttWithModel("reference/stt-fast");
+    expect(fastRes.status).toBe(200);
+    expect(((await fastRes.json()) as { text: string }).text).toContain("reference/stt-fast");
+    expect((await sttWithModel("reference/unlisted")).status).toBe(400);
   });
 
   test("executes all three approval models and broadcasts cross-device resolution in approval-race", async () => {

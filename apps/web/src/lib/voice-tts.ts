@@ -1,7 +1,8 @@
 import type { MessageSpeechRequest, UspAuth, VoiceTtsCapability } from "@unharness/protocol";
 import type { FetchLike } from "./api";
 
-export type MessageSpeechPhase = "idle" | "loading" | "playing";
+export type MessageSpeechPhase = "idle" | "loading" | "playing" | "paused";
+export type MessageSpeechCommand = "toggle" | "stop" | "rate";
 
 export interface VoiceTtsPreference {
   model?: string;
@@ -79,13 +80,33 @@ export function resolveEffectiveTtsSelection(
   };
 }
 
-export async function synthesizeMessageSpeech(
+export const READ_ALOUD_RATES = [1, 1.25, 1.5, 2] as const;
+const READ_ALOUD_RATE_KEY = "unharness:read-aloud-rate";
+
+export function readStoredReadAloudRate(): number {
+  try {
+    const stored = Number(localStorage.getItem(READ_ALOUD_RATE_KEY));
+    return READ_ALOUD_RATES.find((rate) => rate === stored) ?? 1;
+  } catch {
+    return 1;
+  }
+}
+
+function saveReadAloudRate(rate: number): void {
+  try {
+    localStorage.setItem(READ_ALOUD_RATE_KEY, String(rate));
+  } catch {
+    // Ignore storage errors (private browsing / quota).
+  }
+}
+
+export async function requestMessageSpeech(
   origin: string,
   sessionId: string,
   messageId: string,
   body: MessageSpeechRequest = {},
   options: { signal?: AbortSignal; fetchFn?: FetchLike; auth?: UspAuth } = {},
-): Promise<Blob> {
+): Promise<Response> {
   const { buildAuthRequestInit, buildHomeEndpoint, readProblem, resolveRequestAuth, UspApiError } =
     await import("./api");
   const fetchFn = options.fetchFn ?? fetch;
@@ -118,12 +139,48 @@ export async function synthesizeMessageSpeech(
       problem,
     );
   }
+  return response;
+}
 
-  const blob = await response.blob();
-  if (blob.size === 0) {
-    throw new UspApiError(502, "invalid_response", "Backend returned empty audio");
+/**
+ * The MSE constructor that can progressively play `mimeType`, or `null` to fall back to buffered
+ * Blob playback. iOS Safari only exposes `ManagedMediaSource`.
+ */
+export function streamingMediaSourceFor(mimeType: string): typeof MediaSource | null {
+  if (!mimeType) return null;
+  const scope = globalThis as {
+    ManagedMediaSource?: typeof MediaSource;
+    MediaSource?: typeof MediaSource;
+  };
+  const MediaSourceCtor = scope.ManagedMediaSource ?? scope.MediaSource;
+  if (!MediaSourceCtor || typeof MediaSourceCtor.isTypeSupported !== "function") return null;
+  try {
+    return MediaSourceCtor.isTypeSupported(mimeType) ? MediaSourceCtor : null;
+  } catch {
+    return null;
   }
-  return blob;
+}
+
+function appendChunk(buffer: SourceBuffer, chunk: Uint8Array<ArrayBuffer>): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const settle = (event: Event) => {
+      buffer.removeEventListener("updateend", settle);
+      buffer.removeEventListener("error", settle);
+      buffer.removeEventListener("abort", settle);
+      if (event.type === "updateend") resolve();
+      else reject(new Error("Could not buffer message audio"));
+    };
+    buffer.addEventListener("updateend", settle);
+    buffer.addEventListener("error", settle);
+    buffer.addEventListener("abort", settle);
+    buffer.appendBuffer(chunk);
+  });
+}
+
+class EmptyAudioError extends Error {
+  constructor() {
+    super("Backend returned empty audio");
+  }
 }
 
 let cachedSilentWavUrl: string | null = null;
@@ -157,6 +214,7 @@ function getSilentUnlockWavUrl(): string | null {
 export interface MessageSpeechState {
   messageId: string | null;
   phase: MessageSpeechPhase;
+  rate: number;
 }
 
 export interface MessageSpeechPlayerCallbacks {
@@ -164,43 +222,63 @@ export interface MessageSpeechPlayerCallbacks {
   onError: (message: string) => void;
 }
 
+export interface MessageSpeechRequestInput {
+  backendId: string;
+  origin: string;
+  sessionId: string;
+  messageId: string;
+  capability: VoiceTtsCapability;
+  audio?: HTMLAudioElement;
+}
+
+/**
+ * Plays one assistant message at a time through a single reused `<audio>` element: streamed via
+ * MSE when the browser can play the response type progressively, buffered as a Blob otherwise.
+ * Both paths share pause/resume, playback rate, and the finished-clip cache.
+ */
 export class MessageSpeechPlayer {
   private audio: HTMLAudioElement | null = null;
   private activeUrl: string | null = null;
   private abort: AbortController | null = null;
   private seq = 0;
-  private state: MessageSpeechState = { messageId: null, phase: "idle" };
+  private state: MessageSpeechState;
   private readonly cache = new Map<string, Blob>();
   private readonly callbacks: MessageSpeechPlayerCallbacks;
 
   constructor(callbacks: MessageSpeechPlayerCallbacks) {
     this.callbacks = callbacks;
+    this.state = { messageId: null, phase: "idle", rate: readStoredReadAloudRate() };
   }
 
-  private setState(next: MessageSpeechState): void {
-    this.state = next;
-    this.callbacks.onStateChange(next);
+  private setState(next: Partial<MessageSpeechState>): void {
+    this.state = { ...this.state, ...next };
+    this.callbacks.onStateChange(this.state);
+  }
+
+  private setActiveUrl(url: string | null): void {
+    if (this.activeUrl !== null) URL.revokeObjectURL(this.activeUrl);
+    this.activeUrl = url;
   }
 
   stop(): void {
     this.seq += 1;
     this.abort?.abort();
     this.abort = null;
-    if (this.audio) {
-      this.audio.onended = null;
-      this.audio.onerror = null;
-      this.audio.pause();
+    const audio = this.audio;
+    if (audio) {
+      audio.onended = null;
+      audio.onerror = null;
+      audio.onpause = null;
+      audio.onplay = null;
+      audio.pause();
       try {
-        this.audio.removeAttribute("src");
-        this.audio.load();
+        audio.removeAttribute("src");
+        audio.load();
       } catch {
         // Ignore media reset quirks.
       }
     }
-    if (this.activeUrl !== null) {
-      URL.revokeObjectURL(this.activeUrl);
-      this.activeUrl = null;
-    }
+    this.setActiveUrl(null);
     if (this.state.messageId !== null || this.state.phase !== "idle") {
       this.setState({ messageId: null, phase: "idle" });
     }
@@ -211,20 +289,157 @@ export class MessageSpeechPlayer {
     this.cache.clear();
   }
 
-  toggle(input: {
-    backendId: string;
-    origin: string;
-    sessionId: string;
-    messageId: string;
-    capability: VoiceTtsCapability;
-    audio?: HTMLAudioElement;
-  }): void {
-    const { backendId, origin, sessionId, messageId, capability } = input;
-    if (this.state.messageId === messageId && this.state.phase !== "idle") {
-      this.stop();
-      return;
-    }
+  command(command: MessageSpeechCommand, input: MessageSpeechRequestInput): void {
+    if (command === "stop") this.stop();
+    else if (command === "rate") this.cycleRate();
+    else this.toggle(input);
+  }
 
+  /** Start reading `messageId`, or pause/resume/cancel it when it is already active. */
+  toggle(input: MessageSpeechRequestInput): void {
+    if (this.state.messageId === input.messageId) {
+      if (this.state.phase === "playing") {
+        this.pause();
+        return;
+      }
+      if (this.state.phase === "paused") {
+        this.resume();
+        return;
+      }
+      if (this.state.phase === "loading") {
+        this.stop();
+        return;
+      }
+    }
+    this.start(input);
+  }
+
+  pause(): void {
+    if (this.state.phase !== "playing" || !this.audio) return;
+    this.audio.pause();
+    this.setState({ phase: "paused" });
+  }
+
+  resume(): void {
+    if (this.state.phase !== "paused" || !this.audio) return;
+    this.play(this.audio, this.seq);
+  }
+
+  cycleRate(): void {
+    const rates: readonly number[] = READ_ALOUD_RATES;
+    const rate = rates[(rates.indexOf(this.state.rate) + 1) % rates.length] ?? 1;
+    saveReadAloudRate(rate);
+    this.setState({ rate });
+    if (this.audio && this.state.phase !== "idle") this.applyRate(this.audio);
+  }
+
+  private applyRate(audio: HTMLAudioElement): void {
+    // A new `src` resets `playbackRate` to `defaultPlaybackRate`, so set both.
+    audio.defaultPlaybackRate = this.state.rate;
+    audio.playbackRate = this.state.rate;
+  }
+
+  private play(audio: HTMLAudioElement, requestSeq: number): void {
+    this.applyRate(audio);
+    this.setState({ phase: "playing" });
+    const playPromise = audio.play();
+    if (!playPromise || typeof playPromise.catch !== "function") return;
+    void playPromise.catch((err: unknown) => {
+      if (this.seq !== requestSeq) return;
+      if (err instanceof DOMException && err.name === "NotAllowedError") {
+        // Autoplay was refused (gesture expired); the next tap resumes from a fresh gesture.
+        this.setState({ phase: "paused" });
+        return;
+      }
+      if (err instanceof DOMException && err.name === "AbortError") return;
+      this.stop();
+      this.callbacks.onError(err instanceof Error ? err.message : "Could not play message audio");
+    });
+  }
+
+  private beginPlayback(audio: HTMLAudioElement, requestSeq: number): void {
+    audio.onended = () => {
+      if (this.seq === requestSeq) this.stop();
+    };
+    audio.onerror = () => {
+      if (this.seq !== requestSeq) return;
+      this.stop();
+      this.callbacks.onError("Could not play message audio");
+    };
+    // Keep the control in sync with OS media keys, headset removal, and interruptions.
+    audio.onpause = () => {
+      if (this.seq === requestSeq && this.state.phase === "playing" && !audio.ended) {
+        this.setState({ phase: "paused" });
+      }
+    };
+    audio.onplay = () => {
+      if (this.seq === requestSeq && this.state.phase === "paused") {
+        this.setState({ phase: "playing" });
+      }
+    };
+    this.play(audio, requestSeq);
+  }
+
+  private playBlob(audio: HTMLAudioElement, blob: Blob, requestSeq: number): void {
+    if (this.seq !== requestSeq) return;
+    const url = URL.createObjectURL(blob);
+    this.setActiveUrl(url);
+    audio.src = url;
+    this.beginPlayback(audio, requestSeq);
+  }
+
+  private remember(cacheKey: string, blob: Blob): void {
+    this.cache.set(cacheKey, blob);
+    while (this.cache.size > MAX_CACHED_AUDIO_CLIPS) {
+      const oldestKey = this.cache.keys().next().value;
+      if (oldestKey === undefined) break;
+      this.cache.delete(oldestKey);
+    }
+  }
+
+  private async streamResponse(
+    audio: HTMLAudioElement,
+    body: ReadableStream<Uint8Array<ArrayBuffer>>,
+    mimeType: string,
+    MediaSourceCtor: typeof MediaSource,
+    requestSeq: number,
+  ): Promise<Blob | null> {
+    const mediaSource = new MediaSourceCtor();
+    if (MediaSourceCtor !== (globalThis as { MediaSource?: unknown }).MediaSource) {
+      // `ManagedMediaSource` only opens when AirPlay is disabled or given an alternative source.
+      audio.disableRemotePlayback = true;
+    }
+    this.setActiveUrl(URL.createObjectURL(mediaSource));
+    audio.src = this.activeUrl ?? "";
+    await new Promise<void>((resolve) => {
+      mediaSource.addEventListener("sourceopen", () => resolve(), { once: true });
+    });
+    if (this.seq !== requestSeq) return null;
+
+    const sourceBuffer = mediaSource.addSourceBuffer(mimeType);
+    const reader = body.getReader();
+    const chunks: Uint8Array<ArrayBuffer>[] = [];
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (this.seq !== requestSeq) return null;
+        if (done) break;
+        if (value.byteLength === 0) continue;
+        chunks.push(value);
+        await appendChunk(sourceBuffer, value);
+        if (this.seq !== requestSeq) return null;
+        if (chunks.length === 1) this.beginPlayback(audio, requestSeq);
+      }
+    } finally {
+      if (this.seq !== requestSeq) void reader.cancel().catch(() => {});
+    }
+    if (chunks.length === 0) throw new EmptyAudioError();
+    if (mediaSource.readyState === "open") mediaSource.endOfStream();
+    return new Blob(chunks, { type: mimeType });
+  }
+
+  private start(input: MessageSpeechRequestInput): void {
+    const { backendId, origin, sessionId, messageId, capability } = input;
     this.stop();
     const requestSeq = this.seq;
     const selection = resolveEffectiveTtsSelection(backendId, capability);
@@ -241,44 +456,16 @@ export class MessageSpeechPlayer {
     }
     const audio = this.audio;
 
-    const playBlob = (blob: Blob) => {
-      if (this.seq !== requestSeq) return;
-      const url = URL.createObjectURL(blob);
-      if (this.activeUrl !== null) {
-        URL.revokeObjectURL(this.activeUrl);
-      }
-      this.activeUrl = url;
-      audio.onended = () => {
-        if (this.seq === requestSeq) this.stop();
-      };
-      audio.onerror = () => {
-        if (this.seq === requestSeq) {
-          this.stop();
-          this.callbacks.onError("Could not play message audio");
-        }
-      };
-      audio.src = url;
-      this.setState({ messageId, phase: "playing" });
-      const playPromise = audio.play();
-      if (playPromise && typeof playPromise.catch === "function") {
-        void playPromise.catch((err: unknown) => {
-          if (this.seq !== requestSeq) return;
-          this.stop();
-          this.callbacks.onError(
-            err instanceof Error ? err.message : "Could not play message audio",
-          );
-        });
-      }
-    };
-
     const cached = this.cache.get(cacheKey);
     if (cached) {
       this.cache.delete(cacheKey);
       this.cache.set(cacheKey, cached);
-      playBlob(cached);
+      this.setState({ messageId });
+      this.playBlob(audio, cached, requestSeq);
       return;
     }
 
+    // Unlock the element inside the tap gesture so the later async `play()` is allowed on iOS.
     const silentUrl = getSilentUnlockWavUrl();
     if (silentUrl) {
       try {
@@ -294,32 +481,47 @@ export class MessageSpeechPlayer {
     this.abort = controller;
     this.setState({ messageId, phase: "loading" });
 
-    void synthesizeMessageSpeech(
-      origin,
-      sessionId,
-      messageId,
-      {
-        ...(selection.model ? { model: selection.model } : {}),
-        ...(selection.voice ? { voice: selection.voice } : {}),
-      },
-      { signal: controller.signal },
-    )
-      .then((blob) => {
-        if (this.seq !== requestSeq) return;
-        this.abort = null;
-        this.cache.set(cacheKey, blob);
-        while (this.cache.size > MAX_CACHED_AUDIO_CLIPS) {
-          const oldestKey = this.cache.keys().next().value;
-          if (oldestKey === undefined) break;
-          this.cache.delete(oldestKey);
-        }
-        playBlob(blob);
-      })
-      .catch((err: unknown) => {
-        if (this.seq !== requestSeq) return;
-        if (err instanceof DOMException && err.name === "AbortError") return;
-        this.stop();
-        this.callbacks.onError(err instanceof Error ? err.message : "Could not read message aloud");
-      });
+    const load = async (): Promise<void> => {
+      const response = await requestMessageSpeech(
+        origin,
+        sessionId,
+        messageId,
+        {
+          ...(selection.model ? { model: selection.model } : {}),
+          ...(selection.voice ? { voice: selection.voice } : {}),
+        },
+        { signal: controller.signal },
+      );
+      if (this.seq !== requestSeq) return;
+      const mimeType = (response.headers.get("content-type") ?? "")
+        .split(";")[0]
+        ?.trim()
+        .toLowerCase();
+      const MediaSourceCtor = streamingMediaSourceFor(mimeType ?? "");
+      let blob: Blob | null;
+      if (MediaSourceCtor && mimeType && response.body) {
+        blob = await this.streamResponse(
+          audio,
+          response.body as ReadableStream<Uint8Array<ArrayBuffer>>,
+          mimeType,
+          MediaSourceCtor,
+          requestSeq,
+        );
+      } else {
+        blob = await response.blob();
+        if (blob.size === 0) throw new EmptyAudioError();
+        this.playBlob(audio, blob, requestSeq);
+      }
+      if (this.seq !== requestSeq || blob === null) return;
+      this.abort = null;
+      this.remember(cacheKey, blob);
+    };
+
+    void load().catch((err: unknown) => {
+      if (this.seq !== requestSeq) return;
+      if (err instanceof DOMException && err.name === "AbortError") return;
+      this.stop();
+      this.callbacks.onError(err instanceof Error ? err.message : "Could not read message aloud");
+    });
   }
 }

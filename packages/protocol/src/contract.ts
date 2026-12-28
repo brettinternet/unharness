@@ -35,6 +35,8 @@ import {
   CommandInfoSchema,
   InfoResponseSchema,
   PushCapabilitySchema,
+  VoiceSttCapabilitySchema,
+  VoiceSttModelSchema,
   VoiceTtsCapabilitySchema,
   VoiceTtsModelSchema,
   VoiceTtsVoiceSchema,
@@ -207,6 +209,8 @@ export function generateOpenApiDocument(): JsonObject {
     VoiceTtsVoice: toComponentSchema(VoiceTtsVoiceSchema),
     VoiceTtsModel: toComponentSchema(VoiceTtsModelSchema),
     VoiceTtsCapability: toComponentSchema(VoiceTtsCapabilitySchema),
+    VoiceSttModel: toComponentSchema(VoiceSttModelSchema),
+    VoiceSttCapability: toComponentSchema(VoiceSttCapabilitySchema),
     PushCapability: toComponentSchema(PushCapabilitySchema),
     Capabilities: toComponentSchema(CapabilitiesSchema),
     CreateSessionCapability: toComponentSchema(CreateSessionCapabilitySchema),
@@ -1016,7 +1020,7 @@ export function generateOpenApiDocument(): JsonObject {
           },
           responses: {
             "200": {
-              description: "Synthesized spoken audio",
+              description: "Synthesized spoken audio, streamed as it is synthesized when supported",
               content: {
                 "audio/mpeg": {
                   schema: { type: "string", contentEncoding: "binary" },
@@ -1278,6 +1282,16 @@ export function generateOpenApiDocument(): JsonObject {
         post: {
           operationId: "transcribeAudio",
           summary: "Upload recorded audio and receive a text transcript",
+          parameters: [
+            {
+              name: "model",
+              in: "query",
+              required: false,
+              description:
+                "Optional STT model id listed in capabilities.voice_stt.models; unknown or unavailable models fail closed with 400",
+              schema: { type: "string", minLength: 1 },
+            },
+          ],
           requestBody: {
             required: true,
             content: {
@@ -1294,6 +1308,7 @@ export function generateOpenApiDocument(): JsonObject {
               description: "Transcript text",
               content: jsonContent("TranscribeResponse"),
             },
+            "400": problemErrorResponse("Unsupported audio type or STT model"),
             "413": problemErrorResponse("Audio payload too large"),
             "501": problemErrorResponse("voice_stt capability unsupported"),
             ...defaultAuthErrors,

@@ -223,7 +223,7 @@ export function Composer({
   const canStop = canSend && sessionCaps.stop;
   const canSteer = canSend && sessionCaps.steer;
   const canFollowUp = canSend && sessionCaps.followUp;
-  const canVoice = canSend && sessionCaps.voiceStt;
+  const canVoice = canSend && sessionCaps.voiceStt !== null;
 
   const applyDraft = useCallback(
     (nextValue: string) => {
@@ -1113,6 +1113,7 @@ export function Composer({
                     backendId={backend.backendId}
                     sessionId={sessionId}
                     origin={backend.origin}
+                    capability={sessionCaps.voiceStt}
                     disabled={!canSend}
                     onTranscript={handleVoiceTranscript}
                     onActiveChange={setVoiceActive}

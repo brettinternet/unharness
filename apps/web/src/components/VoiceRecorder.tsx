@@ -1,3 +1,4 @@
+import type { VoiceSttCapability } from "@unharness/protocol";
 import {
   type KeyboardEvent,
   type PointerEvent as ReactPointerEvent,
@@ -16,6 +17,7 @@ import {
   classifyVoiceError,
   formatRecordingDuration,
   type RecordedAudio,
+  resolveEffectiveSttModel,
   startVoiceRecording,
   transcribeAudio,
   type VoiceRecordingSession,
@@ -42,6 +44,7 @@ export interface VoiceRecorderProps {
   backendId: string;
   sessionId: string;
   origin: string;
+  capability: VoiceSttCapability | null;
   disabled?: boolean;
   onTranscript: (text: string) => void;
   onActiveChange?: (active: boolean) => void;
@@ -52,6 +55,7 @@ export function VoiceRecorder({
   backendId,
   sessionId,
   origin,
+  capability,
   disabled = false,
   onTranscript,
   onActiveChange,
@@ -215,8 +219,10 @@ export function VoiceRecorder({
       uploadAbortRef.current = controller;
 
       try {
+        const model = resolveEffectiveSttModel(backendId, capability);
         const result = await transcribeAudio(origin, recorded.blob, recorded.mimeType, {
           signal: controller.signal,
+          ...(model ? { model } : {}),
         });
         if (uploadAbortRef.current === controller) {
           uploadAbortRef.current = null;
@@ -247,7 +253,16 @@ export function VoiceRecorder({
         retainFailedClip(recorded, classified.message);
       }
     },
-    [clearFailedClip, onTranscript, onUnauthorized, origin, retainFailedClip, updatePhase],
+    [
+      backendId,
+      capability,
+      clearFailedClip,
+      onTranscript,
+      onUnauthorized,
+      origin,
+      retainFailedClip,
+      updatePhase,
+    ],
   );
 
   const finishAndTranscribe = useCallback(async () => {

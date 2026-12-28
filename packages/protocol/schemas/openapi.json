@@ -2714,7 +2714,7 @@
         },
         "responses": {
           "200": {
-            "description": "Synthesized spoken audio",
+            "description": "Synthesized spoken audio, streamed as it is synthesized when supported",
             "content": {
               "audio/mpeg": {
                 "schema": {
@@ -3760,6 +3760,18 @@
       "post": {
         "operationId": "transcribeAudio",
         "summary": "Upload recorded audio and receive a text transcript",
+        "parameters": [
+          {
+            "name": "model",
+            "in": "query",
+            "required": false,
+            "description": "Optional STT model id listed in capabilities.voice_stt.models; unknown or unavailable models fail closed with 400",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -3784,6 +3796,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/TranscribeResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Unsupported audio type or STT model",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -4454,6 +4476,56 @@
         },
         "additionalProperties": {}
       },
+      "VoiceSttModel": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "id",
+          "label"
+        ],
+        "additionalProperties": {}
+      },
+      "VoiceSttCapability": {
+        "type": "object",
+        "properties": {
+          "models": {
+            "minItems": 1,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "label": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "id",
+                "label"
+              ],
+              "additionalProperties": {}
+            }
+          },
+          "default_model": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": {}
+      },
       "PushCapability": {
         "type": "object",
         "properties": {
@@ -4734,7 +4806,43 @@
             "type": "boolean"
           },
           "voice_stt": {
-            "type": "boolean"
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "models": {
+                    "minItems": 1,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "label": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "label"
+                      ],
+                      "additionalProperties": {}
+                    }
+                  },
+                  "default_model": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "additionalProperties": {}
+              }
+            ]
           },
           "voice_tts": {
             "anyOf": [
@@ -6360,7 +6468,43 @@
                 "type": "boolean"
               },
               "voice_stt": {
-                "type": "boolean"
+                "anyOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "models": {
+                        "minItems": 1,
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "label": {
+                              "type": "string",
+                              "minLength": 1
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "label"
+                          ],
+                          "additionalProperties": {}
+                        }
+                      },
+                      "default_model": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "additionalProperties": {}
+                  }
+                ]
               },
               "voice_tts": {
                 "anyOf": [

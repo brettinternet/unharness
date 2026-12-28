@@ -146,7 +146,13 @@ Backends declare what they support; the client hides controls for anything absen
         "questions": true,
         "dismiss_question": true,
         "artifacts": true,
-        "voice_stt": true,
+        "voice_stt": {
+            "models": [
+                { "id": "whisper/large-v3-turbo", "label": "Whisper Turbo" },
+                { "id": "whisper/large-v3", "label": "Whisper Large" }
+            ],
+            "default_model": "whisper/large-v3-turbo"
+        },
         "voice_tts": {
             "models": [
                 {
@@ -1061,7 +1067,11 @@ backend advertises `capabilities.create_session.handoff: true`.
 
 `POST /transcribe` takes raw audio (`Content-Type: audio/webm;codecs=opus` or `audio/mp4`) and
 returns `{"text": "..."}`. The client places the transcript in the composer for review; sending is
-an ordinary message with `client_context.input: "voice"`.
+an ordinary message with `client_context.input: "voice"`. `capabilities.voice_stt` is either `true`
+or an object `{ "models"?: [{ "id", "label" }], "default_model"?: string }`; the object form also
+means supported. When models are advertised, the client may pick one with the optional
+`?model=<id>` query parameter (a non-secret model id, never a credential); unlisted models fail
+closed with `400 invalid_request`, and omitting it uses `default_model`.
 
 `POST /sessions/:id/messages/:message_id/speech` (capability-gated by `voice_tts`, `read` scope)
 synthesizes spoken audio for a settled assistant message with non-empty text and returns binary
@@ -1069,7 +1079,11 @@ audio (`audio/mpeg`, `audio/wav`, or `audio/ogg`) with `Cache-Control: no-store`
 body `{ "model"?: string, "voice"?: string }` overrides the backend's configured defaults when the
 requested model and voice are listed in `capabilities.voice_tts.models`; unknown or unavailable
 selections fail closed with `400 invalid_request`. Unknown or deleted messages return `404
-not_found`, and non-assistant or textless messages return `409 invalid_request`.
+not_found`, and non-assistant or textless messages return `409 invalid_request`. Backends should
+stream the audio body as it is synthesized (chunked `audio/mpeg` is the most widely streamable
+type) rather than buffering the whole clip; clients play it progressively through Media Source
+Extensions where the browser supports the response type and fall back to buffered playback
+otherwise.
 
 ## 9. Content-Free Push Doorbell
 

@@ -17,9 +17,9 @@ import {
 } from "../lib/thread-ergonomics";
 import type { ArtifactRef, MessageRow, RunTelemetry } from "../lib/timeline";
 import { useCopyFeedback } from "../lib/useCopyFeedback";
-import type { MessageSpeechPhase } from "../lib/voice-tts";
+import type { MessageSpeechCommand, MessageSpeechPhase } from "../lib/voice-tts";
 import type { CardActionHandlers } from "./CardArtifactView";
-import { CheckIcon, CopyIcon, MoreHorizontalIcon, StopSquareIcon, VolumeIcon } from "./Icons";
+import { CheckIcon, CopyIcon, MoreHorizontalIcon, VolumeIcon } from "./Icons";
 import type { OpenArtifactFn } from "./InlineArtifactPreview";
 import { MarkdownContent, UserMessageContent } from "./MarkdownContent";
 
@@ -277,6 +277,53 @@ function formatRunTelemetryLabel(telemetry: RunTelemetry, includeCache = false):
   return parts.join(" · ");
 }
 
+const loadSpeechActiveControls = () => import("./SpeechActiveControls");
+const SpeechActiveControls = lazy(() =>
+  loadSpeechActiveControls().then((m) => ({ default: m.SpeechActiveControls })),
+);
+
+/** Idle: one speaker button. Active: the lazily loaded pause/speed/stop pill. */
+function SpeechControls({
+  phase,
+  rate,
+  buttonClassName,
+  onCommand,
+}: {
+  phase: MessageSpeechPhase;
+  rate: number;
+  buttonClassName: string;
+  onCommand: (command: MessageSpeechCommand) => void;
+}) {
+  const speakerButton = (
+    <button
+      type="button"
+      data-testid="message-speech-button"
+      data-speech-state={phase}
+      aria-label="Read aloud"
+      aria-busy={phase === "idle" ? undefined : "true"}
+      title="Read aloud"
+      onClick={() => {
+        void loadSpeechActiveControls();
+        onCommand("toggle");
+      }}
+      className={buttonClassName}
+    >
+      <VolumeIcon size={14} className={phase === "idle" ? undefined : "animate-pulse"} />
+    </button>
+  );
+  if (phase === "idle") return speakerButton;
+  return (
+    <Suspense fallback={speakerButton}>
+      <SpeechActiveControls
+        phase={phase}
+        rate={rate}
+        buttonClassName={buttonClassName}
+        onCommand={onCommand}
+      />
+    </Suspense>
+  );
+}
+
 function MessageActions({
   text,
   timestamp,
@@ -285,8 +332,9 @@ function MessageActions({
   deleting = false,
   feedback,
   onFeedback,
-  speechState = "idle",
-  onToggleSpeech,
+  speechPhase = "idle",
+  speechRate = 1,
+  onSpeech,
   runTelemetry,
   showRunTelemetry = true,
   onInspectRun,
@@ -299,8 +347,9 @@ function MessageActions({
   /** Current rating; only meaningful when `onFeedback` is provided. */
   feedback?: MessageRow["feedback"];
   onFeedback?: FeedbackChange;
-  speechState?: MessageSpeechPhase;
-  onToggleSpeech?: () => void;
+  speechPhase?: MessageSpeechPhase;
+  speechRate?: number;
+  onSpeech?: (command: MessageSpeechCommand) => void;
   runTelemetry?: RunTelemetry;
   showRunTelemetry?: boolean;
   onInspectRun?: (run: RunTelemetry) => void;
@@ -333,13 +382,12 @@ function MessageActions({
     "touch-target state-transition flex items-center justify-center rounded-xl hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]";
 
   const showInlineTelemetry = showRunTelemetry && canInspectRun;
-  const showSpeech = hasText && onToggleSpeech !== undefined;
+  const showSpeech = hasText && onSpeech !== undefined;
 
   if (!hasText && !hasOverflow && !time && !onFeedback && !showInlineTelemetry) {
     return null;
   }
 
-  const activeCls = "bg-[var(--surface-subtle)] text-[var(--text-primary)]";
   const handleRate = (next: "up" | "down") => {
     if (!onFeedback) return;
     if (rating === next) {
@@ -377,32 +425,12 @@ function MessageActions({
           </button>
         ) : null}
         {showSpeech ? (
-          <button
-            type="button"
-            data-testid="message-speech-button"
-            data-speech-state={speechState}
-            aria-label={speechState === "idle" ? "Read aloud" : "Stop reading aloud"}
-            aria-pressed={speechState !== "idle"}
-            aria-busy={speechState === "loading" ? "true" : undefined}
-            title={
-              speechState === "loading"
-                ? "Loading audio..."
-                : speechState === "playing"
-                  ? "Stop"
-                  : "Read aloud"
-            }
-            onClick={onToggleSpeech}
-            className={`${btnCls} ${speechState !== "idle" ? activeCls : ""}`}
-          >
-            {speechState === "playing" ? (
-              <StopSquareIcon size={14} />
-            ) : (
-              <VolumeIcon
-                size={14}
-                className={speechState === "loading" ? "animate-pulse" : undefined}
-              />
-            )}
-          </button>
+          <SpeechControls
+            phase={speechPhase}
+            rate={speechRate}
+            buttonClassName={btnCls}
+            onCommand={onSpeech}
+          />
         ) : null}
         {hasOverflow ? (
           <MessageOverflowTrigger
@@ -744,8 +772,9 @@ export const MessageRowView = memo(function MessageRowView({
   onDeleteMessage,
   onFeedbackMessage,
   onResolveMessage,
-  speechState = "idle",
-  onToggleSpeechMessage,
+  speechPhase = "idle",
+  speechRate = 1,
+  onSpeechCommand,
   showRunTelemetry = true,
   onInspectRun,
   onJumpToMessage,
@@ -762,8 +791,9 @@ export const MessageRowView = memo(function MessageRowView({
   onDeleteMessage?: (messageId: string) => Promise<void> | void;
   onFeedbackMessage?: (messageId: string, body: MessageFeedbackRequest) => Promise<void> | void;
   onResolveMessage?: (messageId: string, body: MessageResolutionRequest) => Promise<void> | void;
-  speechState?: MessageSpeechPhase;
-  onToggleSpeechMessage?: (messageId: string) => void;
+  speechPhase?: MessageSpeechPhase;
+  speechRate?: number;
+  onSpeechCommand?: (messageId: string, command: MessageSpeechCommand) => void;
   showRunTelemetry?: boolean;
   onInspectRun?: (run: RunTelemetry) => void;
   onJumpToMessage?: (target: MessageJumpTarget) => void;
@@ -888,10 +918,11 @@ export const MessageRowView = memo(function MessageRowView({
           deleting={deleting}
           feedback={canRate ? row.feedback : undefined}
           onFeedback={canRate ? (body) => onFeedbackMessage?.(row.messageId, body) : undefined}
-          speechState={speechState}
-          onToggleSpeech={
-            onToggleSpeechMessage && row.text.length > 0
-              ? () => onToggleSpeechMessage(row.messageId)
+          speechPhase={speechPhase}
+          speechRate={speechRate}
+          onSpeech={
+            onSpeechCommand && row.text.length > 0
+              ? (command) => onSpeechCommand(row.messageId, command)
               : undefined
           }
           runTelemetry={row.runTelemetry}

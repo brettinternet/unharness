@@ -55,7 +55,11 @@ import {
   useShellKeyboardShortcuts,
 } from "../lib/useShellEnvironment";
 import { useThreadSearch } from "../lib/useThreadSearch";
-import type { MessageSpeechPhase, MessageSpeechPlayer } from "../lib/voice-tts";
+import type {
+  MessageSpeechCommand,
+  MessageSpeechPlayer,
+  MessageSpeechState,
+} from "../lib/voice-tts";
 import { type BackendState, toPersistedBackendRecord, useAppStore } from "../state/store";
 import { Composer, type ComposerLiveHandle } from "./Composer";
 import { ConnectionBanner } from "./ConnectionBanner";
@@ -631,10 +635,11 @@ export function Shell({
   const liveVoiceActive = localLiveCallId !== null;
   const remoteLiveCall = activeLiveCall !== null && activeLiveCall.callId !== localLiveCallId;
 
-  const [speechState, setSpeechState] = useState<{
-    messageId: string | null;
-    phase: MessageSpeechPhase;
-  }>({ messageId: null, phase: "idle" });
+  const [speechState, setSpeechState] = useState<MessageSpeechState>({
+    messageId: null,
+    phase: "idle",
+    rate: 1,
+  });
   const speechPlayerRef = useRef<MessageSpeechPlayer | null>(null);
   const speechAudioRef = useRef<HTMLAudioElement | null>(null);
 
@@ -648,15 +653,15 @@ export function Shell({
     return reset;
   }, [backend.backendId, sessionId]);
 
-  const handleToggleSpeechMessage = useCallback(
-    (messageId: string) => {
+  const handleSpeechCommand = useCallback(
+    (messageId: string, command: MessageSpeechCommand) => {
       if (!canReadAloud || !voiceTtsCap) return;
       if (typeof Audio !== "undefined" && !speechAudioRef.current) {
         speechAudioRef.current = new Audio();
       }
       const audio = speechAudioRef.current ?? undefined;
-      if (speechPlayerRef.current) {
-        speechPlayerRef.current.toggle({
+      const run = (player: MessageSpeechPlayer) =>
+        player.command(command, {
           backendId: backend.backendId,
           origin: backend.origin,
           sessionId,
@@ -664,6 +669,8 @@ export function Shell({
           capability: voiceTtsCap,
           audio,
         });
+      if (speechPlayerRef.current) {
+        run(speechPlayerRef.current);
         return;
       }
       void import("../lib/voice-tts").then(({ MessageSpeechPlayer }) => {
@@ -675,14 +682,7 @@ export function Shell({
             },
           });
         }
-        speechPlayerRef.current.toggle({
-          backendId: backend.backendId,
-          origin: backend.origin,
-          sessionId,
-          messageId,
-          capability: voiceTtsCap,
-          audio,
-        });
+        run(speechPlayerRef.current);
       });
     },
     [backend.backendId, backend.origin, canReadAloud, noticeManager, sessionId, voiceTtsCap],
@@ -1942,9 +1942,8 @@ export function Shell({
                 onDeleteMessage={canDeleteMessage ? handleDeleteMessage : undefined}
                 onFeedbackMessage={canFeedbackMessage ? handleFeedbackMessage : undefined}
                 onResolveMessage={canResolveMessage ? handleResolveMessage : undefined}
-                speechMessageId={speechState.messageId}
-                speechPhase={speechState.phase}
-                onToggleSpeechMessage={canReadAloud ? handleToggleSpeechMessage : undefined}
+                speechState={speechState}
+                onSpeechCommand={canReadAloud ? handleSpeechCommand : undefined}
                 onInspectRun={setInspectedRun}
                 onRetryWait={canRetryWait ? handleRetryWait : undefined}
                 onStopWait={canStop ? handleStopWait : undefined}

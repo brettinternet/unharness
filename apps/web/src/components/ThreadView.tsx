@@ -43,7 +43,7 @@ import {
   type ThreadSearchTarget,
   useThreadScrollWindow,
 } from "../lib/useThreadScrollWindow";
-import type { MessageSpeechPhase } from "../lib/voice-tts";
+import type { MessageSpeechCommand, MessageSpeechState } from "../lib/voice-tts";
 import type { ThreadState } from "../state/reducer";
 import { useAppStore } from "../state/store";
 import type { CardActionHandlers } from "./CardArtifactView";
@@ -119,9 +119,8 @@ export interface ThreadViewProps {
   onDeleteMessage?: (messageId: string) => Promise<void> | void;
   onFeedbackMessage?: (messageId: string, body: MessageFeedbackRequest) => Promise<void> | void;
   onResolveMessage?: (messageId: string, body: MessageResolutionRequest) => Promise<void> | void;
-  speechMessageId?: string | null;
-  speechPhase?: MessageSpeechPhase;
-  onToggleSpeechMessage?: (messageId: string) => void;
+  speechState?: MessageSpeechState;
+  onSpeechCommand?: (messageId: string, command: MessageSpeechCommand) => void;
   onInspectRun?: (run: RunTelemetry) => void;
   onRetryWait?: (runId?: string) => Promise<void> | void;
   onStopWait?: (runId?: string) => Promise<void> | void;
@@ -178,9 +177,8 @@ const SettledRowList = memo(function SettledRowList({
   onDeleteMessage,
   onFeedbackMessage,
   onResolveMessage,
-  speechMessageId,
-  speechPhase,
-  onToggleSpeechMessage,
+  speechState,
+  onSpeechCommand,
   showRunTelemetry,
   onInspectRun,
   onBindQuestionToComposer,
@@ -209,9 +207,8 @@ const SettledRowList = memo(function SettledRowList({
   onDeleteMessage?: (messageId: string) => Promise<void> | void;
   onFeedbackMessage?: (messageId: string, body: MessageFeedbackRequest) => Promise<void> | void;
   onResolveMessage?: (messageId: string, body: MessageResolutionRequest) => Promise<void> | void;
-  speechMessageId?: string | null;
-  speechPhase?: MessageSpeechPhase;
-  onToggleSpeechMessage?: (messageId: string) => void;
+  speechState?: MessageSpeechState;
+  onSpeechCommand?: (messageId: string, command: MessageSpeechCommand) => void;
   showRunTelemetry?: boolean;
   onInspectRun?: (run: RunTelemetry) => void;
   onBindQuestionToComposer?: (question: QuestionRequest) => void;
@@ -417,8 +414,9 @@ const SettledRowList = memo(function SettledRowList({
                 onDeleteMessage={onDeleteMessage}
                 onFeedbackMessage={onFeedbackMessage}
                 onResolveMessage={onResolveMessage}
-                speechState={speechMessageId === row.messageId ? (speechPhase ?? "idle") : "idle"}
-                onToggleSpeechMessage={onToggleSpeechMessage}
+                speechPhase={speechState?.messageId === row.messageId ? speechState.phase : "idle"}
+                speechRate={speechState?.messageId === row.messageId ? speechState.rate : 1}
+                onSpeechCommand={onSpeechCommand}
                 showRunTelemetry={showRunTelemetry}
                 onInspectRun={onInspectRun}
                 onJumpToMessage={onJumpToMessage}
@@ -458,9 +456,8 @@ export const ThreadView = memo(function ThreadView({
   onDeleteMessage,
   onFeedbackMessage,
   onResolveMessage,
-  speechMessageId = null,
-  speechPhase = "idle",
-  onToggleSpeechMessage,
+  speechState,
+  onSpeechCommand,
   onInspectRun,
   onRetryWait,
   onStopWait,
@@ -839,9 +836,8 @@ export const ThreadView = memo(function ThreadView({
         onDeleteMessage={onDeleteMessage}
         onFeedbackMessage={onFeedbackMessage}
         onResolveMessage={onResolveMessage}
-        speechMessageId={speechMessageId}
-        speechPhase={speechPhase}
-        onToggleSpeechMessage={onToggleSpeechMessage}
+        speechState={speechState}
+        onSpeechCommand={onSpeechCommand}
         showRunTelemetry={showRunTelemetry}
         onInspectRun={onInspectRun}
         onBindQuestionToComposer={onBindQuestionToComposer}
