@@ -121,6 +121,19 @@ describe("E2E: secondary cross-origin backends with bearer credentials (UNH-25)"
       // 5. Switch to a Dev Bridge session -> deep link uses /b/dev-bridge/s/...
       await bridgeSessionRow.locator("button").first().click();
       await page.waitForURL(/\/b\/dev-bridge\/s\//, { timeout: 10000 });
+      // Wait for the switched Dev Bridge thread to render its inline approvals and let
+      // IntersectionObserver settle visible-approval suppression in the Dock before measuring.
+      await page
+        .locator('[data-testid="approval-card"]')
+        .first()
+        .waitFor({ state: "visible", timeout: 10000 });
+      await page.waitForFunction(() => {
+        const cards = document.querySelectorAll('[data-testid="approval-card"]').length;
+        const dockRows = document.querySelectorAll(
+          '[data-dock-group="needs_you"][data-backend-id="dev-bridge"]',
+        ).length;
+        return cards > 0 && dockRows < cards;
+      });
 
       // 6. Stop secondary backend -> Dev Bridge shows floating unreachable pill beneath header with
       //    zero layout shift while cached thread stays readable, and switching back to home backend
