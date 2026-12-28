@@ -9,6 +9,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { getPaletteShortcutLabel } from "../lib/a11y";
 import { isLocalDraftSessionId } from "../lib/draft-sessions";
 import { useEnterTransition } from "../lib/motion";
 import {
@@ -741,9 +742,9 @@ export function NavContent({
               data-testid="open-cmd-k"
               aria-label="Switch session"
               onClick={onOpenPalette}
-              className="rounded-lg border border-[var(--border-subtle)] px-2 py-0.5 font-mono text-xs text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
+              className="shrink-0 whitespace-nowrap rounded-lg border border-[var(--border-subtle)] px-1.5 py-0.5 text-[11px] font-medium leading-none text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
             >
-              ⌘K
+              {getPaletteShortcutLabel()}
             </button>
           )
         ) : null}

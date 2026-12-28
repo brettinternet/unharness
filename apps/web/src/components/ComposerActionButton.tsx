@@ -1,4 +1,5 @@
 import { type PointerEvent, type RefObject, useCallback, useEffect, useRef, useState } from "react";
+import { formatAltShortcut } from "../lib/a11y";
 import { ArrowUpIcon, StopSquareIcon, WaveformIcon } from "./Icons";
 
 const LONG_PRESS_MS = 450;
@@ -143,7 +144,7 @@ export function ComposerActionButton({
         isStagingForLiveVoice
           ? "Stage note for Live Voice"
           : isRunActive && canFollowUp
-            ? "Send (Enter) · Hold or Opt+Enter to queue"
+            ? `Send (Enter) · Hold or ${formatAltShortcut("Enter")} to queue`
             : undefined
       }
       onMouseDown={(event) => event.preventDefault()}

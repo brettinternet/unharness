@@ -1,6 +1,6 @@
 import type { SearchMatch, SessionOption, SessionOptionValue } from "@unharness/protocol";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
-import { getSettingsShortcutLabel, useFocusTrap } from "../lib/a11y";
+import { formatPrimaryShortcut, getSettingsShortcutLabel, useFocusTrap } from "../lib/a11y";
 import { useEnterTransition } from "../lib/motion";
 import {
   filterOptionSearchEntries,
@@ -331,7 +331,7 @@ export function SessionPalette({
           : remoteLiveCall
             ? "Take over Live Voice"
             : "Start Live Voice",
-        badge: isCoarsePointerDevice() ? undefined : "Cmd+Shift+L",
+        badge: isCoarsePointerDevice() ? undefined : formatPrimaryShortcut("Shift+L"),
         testId: "palette-live-voice-button",
         run: onStartLiveVoice,
       });

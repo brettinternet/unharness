@@ -8,7 +8,12 @@ import {
   useRef,
   useState,
 } from "react";
-import { getSettingsShortcutLabel, useFocusTrap } from "../lib/a11y";
+import {
+  formatAltShortcut,
+  formatPrimaryShortcut,
+  getSettingsShortcutLabel,
+  useFocusTrap,
+} from "../lib/a11y";
 import {
   createInteractiveDragHandlers,
   getEdgeSwipeGuardPx,
@@ -112,17 +117,17 @@ function getShortcuts(): [string, string][] {
   return [
     ["Send", "Enter"],
     ["New line", "Shift+Enter"],
-    ["Queue follow-up", "Opt+Enter"],
+    ["Queue follow-up", formatAltShortcut("Enter")],
     ["Recall sent prompts", "↑ / ↓"],
     ["Search sent prompts", "Ctrl+R"],
-    ["Stop run", "Cmd+."],
+    ["Stop run", formatPrimaryShortcut(".")],
     ["Focus composer & commands", "/"],
-    ["Search thread", "Cmd+F"],
-    ["Command palette", "Cmd+K"],
+    ["Search thread", formatPrimaryShortcut("F")],
+    ["Command palette", formatPrimaryShortcut("K")],
     ["Settings", getSettingsShortcutLabel()],
-    ["Start or focus Live Voice", "Cmd+Shift+L"],
+    ["Start or focus Live Voice", formatPrimaryShortcut("Shift+L")],
     ["Mute / unmute Live Voice", "Space"],
-    ["Focus Needs You", "Cmd+Shift+Y"],
+    ["Focus Needs You", formatPrimaryShortcut("Shift+Y")],
   ];
 }
 

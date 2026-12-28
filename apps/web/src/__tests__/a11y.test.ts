@@ -3,6 +3,9 @@ import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import {
   focusNeedsYouDock,
+  formatAltShortcut,
+  formatPrimaryShortcut,
+  getPaletteShortcutLabel,
   getSettingsShortcutLabel,
   isFnModifierActive,
   isPrimaryShortcutModifier,
@@ -270,7 +273,18 @@ describe("Settings keyboard shortcut matching and platform label", () => {
     expect(isSettingsShortcut(keyEvent({ ctrlKey: true, key: "w", code: "Comma" }))).toBe(false);
   });
 
-  test("formats Settings shortcut label for Apple vs Windows/Linux platforms", () => {
+  test("formats shortcut labels for Apple vs Windows/Linux platforms", () => {
+    expect(getPaletteShortcutLabel("MacIntel")).toBe("⌘K");
+    expect(getPaletteShortcutLabel("Win32")).toBe("Ctrl+K");
+    expect(getPaletteShortcutLabel("Linux x86_64")).toBe("Ctrl+K");
+
+    expect(formatPrimaryShortcut("K", "MacIntel")).toBe("Cmd+K");
+    expect(formatPrimaryShortcut("K", "Win32")).toBe("Ctrl+K");
+    expect(formatPrimaryShortcut("Shift+L", "Linux x86_64")).toBe("Ctrl+Shift+L");
+
+    expect(formatAltShortcut("Enter", "MacIntel")).toBe("Opt+Enter");
+    expect(formatAltShortcut("Enter", "Win32")).toBe("Alt+Enter");
+
     expect(getSettingsShortcutLabel("MacIntel")).toBe("Cmd+Shift+,");
     expect(getSettingsShortcutLabel("Win32")).toBe("Ctrl+,");
     expect(getSettingsShortcutLabel("Linux x86_64")).toBe("Ctrl+,");

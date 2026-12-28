@@ -311,6 +311,18 @@ export function isPrimaryShortcutModifier(
     : event.ctrlKey && !event.metaKey;
 }
 
+export function formatPrimaryShortcut(key: string, platformSource?: string): string {
+  return isApplePlatform(platformSource) ? `Cmd+${key}` : `Ctrl+${key}`;
+}
+
+export function formatAltShortcut(key: string, platformSource?: string): string {
+  return isApplePlatform(platformSource) ? `Opt+${key}` : `Alt+${key}`;
+}
+
+export function getPaletteShortcutLabel(platformSource?: string): string {
+  return isApplePlatform(platformSource) ? "⌘K" : "Ctrl+K";
+}
+
 export function getSettingsShortcutLabel(platformSource?: string): string {
   return isApplePlatform(platformSource) ? "Cmd+Shift+," : "Ctrl+,";
 }
