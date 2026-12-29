@@ -109,6 +109,37 @@ export function formatAppRoute(route: AppRoute): string {
 }
 
 /**
+ * Format the root-relative deep-link pathname for a settled message.
+ * Omits `/b/<backend_id>` when `backendId` is the home backend (or unspecified).
+ */
+export function formatMessageDeepLinkPath(
+  sessionId: string,
+  messageId: string,
+  backendId?: string,
+  homeBackendId?: string | null,
+): string {
+  return formatAppRoute({
+    kind: "target",
+    sessionId,
+    targetId: messageId,
+    backendId: backendId && homeBackendId && backendId !== homeBackendId ? backendId : undefined,
+  });
+}
+
+/**
+ * Resolve a root-relative app pathname to an absolute URL using the current origin when available.
+ */
+export function buildAbsoluteAppUrl(
+  path: string,
+  origin: string | undefined = typeof window !== "undefined" ? window.location.origin : undefined,
+): string {
+  if (!origin || origin === "null") {
+    return path;
+  }
+  return `${origin.replace(/\/+$/, "")}${path}`;
+}
+
+/**
  * Extract the target backend ID from a backend-scoped route, or `null` when implicit (home) or non-session.
  */
 export function getRouteBackendId(route: AppRoute): string | null {

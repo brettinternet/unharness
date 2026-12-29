@@ -20,6 +20,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import type { MessageJumpTarget } from "../lib/markdown";
+import { formatMessageDeepLinkPath } from "../lib/router";
 import { getStoredRunTelemetry, subscribeRunTelemetry } from "../lib/theme";
 import {
   formatDayDividerLabel,
@@ -163,6 +164,8 @@ const SettledRowList = memo(function SettledRowList({
   activeSearchRowKey,
   highlightedRowKey,
   backendId,
+  homeBackendId,
+  sessionId,
   origin,
   artifacts,
   pendingApprovals,
@@ -193,6 +196,8 @@ const SettledRowList = memo(function SettledRowList({
   activeSearchRowKey: string | null;
   highlightedRowKey: string | null;
   backendId: string;
+  homeBackendId: string | null;
+  sessionId: string;
   origin: string;
   artifacts: Record<string, ArtifactRef>;
   pendingApprovals?: Readonly<Record<string, ApprovalRequest>>;
@@ -406,6 +411,12 @@ const SettledRowList = memo(function SettledRowList({
                 row={row}
                 backendId={backendId}
                 origin={origin}
+                messageHref={formatMessageDeepLinkPath(
+                  sessionId,
+                  row.messageId,
+                  backendId,
+                  homeBackendId,
+                )}
                 searchActive={isSearchActive}
                 searchHighlighted={isSearchHighlighted}
                 onOpenArtifact={onOpenArtifact}
@@ -471,6 +482,7 @@ export const ThreadView = memo(function ThreadView({
   onUnauthorized,
 }: ThreadViewProps) {
   const removeOptimisticMessage = useAppStore((s) => s.removeOptimisticMessage);
+  const homeBackendId = useAppStore((s) => s.homeBackendId);
   const showRunTelemetry = useSyncExternalStore(
     subscribeRunTelemetry,
     getStoredRunTelemetry,
@@ -829,6 +841,8 @@ export const ThreadView = memo(function ThreadView({
         activeSearchRowKey={searchTarget?.rowKey ?? null}
         highlightedRowKey={highlightedRowKey}
         backendId={backendId}
+        homeBackendId={homeBackendId}
+        sessionId={sessionId}
         origin={origin}
         artifacts={settledResult.artifacts}
         pendingApprovals={pendingApprovals}

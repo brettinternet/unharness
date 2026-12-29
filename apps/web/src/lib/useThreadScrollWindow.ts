@@ -360,6 +360,7 @@ export function useThreadScrollWindow({
   const lastSentReadSeqRef = useRef(0);
   const readTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const highlightSourceRef = useRef<"search" | "open_target" | null>(null);
   const lastSearchJumpSeqRef = useRef(0);
   const pendingSearchJumpRef = useRef<ThreadSearchTarget | null>(null);
   const openTargetHistoryKeyRef = useRef<string | null>(null);
@@ -405,6 +406,28 @@ export function useThreadScrollWindow({
     }
   }, []);
 
+  const clearRowHighlight = useCallback(() => {
+    highlightSourceRef.current = null;
+    setHighlightedRowKey(null);
+    if (highlightTimerRef.current !== null) {
+      clearTimeout(highlightTimerRef.current);
+      highlightTimerRef.current = null;
+    }
+  }, []);
+
+  const flashRowHighlight = useCallback((rowKey: string, source: "search" | "open_target") => {
+    highlightSourceRef.current = source;
+    setHighlightedRowKey(rowKey);
+    if (highlightTimerRef.current !== null) {
+      clearTimeout(highlightTimerRef.current);
+    }
+    highlightTimerRef.current = setTimeout(() => {
+      highlightTimerRef.current = null;
+      highlightSourceRef.current = null;
+      setHighlightedRowKey((prev) => (prev === rowKey ? null : prev));
+    }, SEARCH_HIGHLIGHT_MS);
+  }, []);
+
   const markUserScrollUp = useCallback(() => {
     clearActiveDisclosure();
     userScrollingUpRef.current = true;
@@ -441,14 +464,10 @@ export function useThreadScrollWindow({
       reduceUnreadDividerAfterSeq(current, { type: "session_reset" }),
     );
     setShowJumpToLatest(false);
-    setHighlightedRowKey(null);
+    clearRowHighlight();
     onSessionResetRef.current?.();
     pendingSearchJumpRef.current = null;
     lastSearchJumpSeqRef.current = 0;
-    if (highlightTimerRef.current !== null) {
-      clearTimeout(highlightTimerRef.current);
-      highlightTimerRef.current = null;
-    }
     prevHistoryMetaRef.current = {
       sessionKey,
       firstSeq: 0,
@@ -515,6 +534,7 @@ export function useThreadScrollWindow({
   const pendingOpenTarget = useAppStore((state) => state.pendingOpenTarget);
   useEffect(() => {
     if (!pendingOpenTarget || pendingOpenTarget.sessionId !== sessionId) return;
+    if (pendingOpenTarget.backendId && pendingOpenTarget.backendId !== backendId) return;
     const { targetId } = pendingOpenTarget;
     if (
       (pendingApprovals && targetId in pendingApprovals) ||
@@ -527,6 +547,7 @@ export function useThreadScrollWindow({
     if (container) {
       const el = container.querySelector(`[data-message-id="${CSS.escape(targetId)}"]`);
       if (el instanceof HTMLElement) {
+        pendingUnreadScrollRef.current = false;
         pinnedToBottomRef.current = false;
         el.scrollIntoView({ block: "center" });
         syncScrollMetrics(container, true);
@@ -536,6 +557,10 @@ export function useThreadScrollWindow({
         pinnedToBottomRef.current = isAtBottom;
         setShowJumpToLatest(!isAtBottom);
         el.setAttribute("data-open-target", "true");
+        const rowKey = el.dataset.rowKey;
+        if (rowKey) {
+          flashRowHighlight(rowKey, "open_target");
+        }
         openTargetHistoryKeyRef.current = null;
         useAppStore.getState().setPendingOpenTarget(null);
         return;
@@ -607,6 +632,7 @@ export function useThreadScrollWindow({
     backendId,
     effectiveEnd,
     effectiveStart,
+    flashRowHighlight,
     hasFoldedHistory,
     onRevealCleared,
     openQuestions,
@@ -836,10 +862,8 @@ export function useThreadScrollWindow({
   useLayoutEffect(() => {
     if (!searchTarget) {
       pendingSearchJumpRef.current = null;
-      setHighlightedRowKey(null);
-      if (highlightTimerRef.current !== null) {
-        clearTimeout(highlightTimerRef.current);
-        highlightTimerRef.current = null;
+      if (highlightSourceRef.current === "search") {
+        clearRowHighlight();
       }
       return;
     }
@@ -901,19 +925,14 @@ export function useThreadScrollWindow({
     pinnedToBottomRef.current = isAtBottom;
     setShowJumpToLatest(!isAtBottom);
 
-    setHighlightedRowKey(pending.rowKey);
-    if (highlightTimerRef.current !== null) {
-      clearTimeout(highlightTimerRef.current);
-    }
-    highlightTimerRef.current = setTimeout(() => {
-      highlightTimerRef.current = null;
-      setHighlightedRowKey((prev) => (prev === pending.rowKey ? null : prev));
-    }, SEARCH_HIGHLIGHT_MS);
+    flashRowHighlight(pending.rowKey, "search");
   }, [
     allSettledRows,
     atLiveTail,
+    clearRowHighlight,
     effectiveEnd,
     effectiveStart,
+    flashRowHighlight,
     hasFoldedHistory,
     onRevealCleared,
     scrollContainerRef,

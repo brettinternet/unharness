@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import {
+  buildAbsoluteAppUrl,
   formatAppRoute,
+  formatMessageDeepLinkPath,
   getRouteBackendId,
   getRouteSessionId,
   navigateAppRoute,
@@ -102,6 +104,16 @@ describe("client path router", () => {
     expect(
       getRouteBackendId({ kind: "session", backendId: "bridge-1", sessionId: "repo-work" }),
     ).toBe("bridge-1");
+
+    expect(formatMessageDeepLinkPath("main", "msg_01", "home", "home")).toBe("/s/main/msg_01");
+    expect(formatMessageDeepLinkPath("main", "msg/2", "home", null)).toBe("/s/main/msg%2F2");
+    expect(formatMessageDeepLinkPath("repo work", "msg_01", "bridge-1", "home")).toBe(
+      "/b/bridge-1/s/repo%20work/msg_01",
+    );
+    expect(buildAbsoluteAppUrl("/s/main/msg_01", "https://agent.example.test/")).toBe(
+      "https://agent.example.test/s/main/msg_01",
+    );
+    expect(buildAbsoluteAppUrl("/s/main/msg_01", "null")).toBe("/s/main/msg_01");
   });
 
   test("navigateAppRoute pushes/replaces without redundant entries and preserves search/hash", () => {

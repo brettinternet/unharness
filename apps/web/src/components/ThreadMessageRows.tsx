@@ -10,6 +10,7 @@ import {
   useState,
 } from "react";
 import type { MessageJumpTarget } from "../lib/markdown";
+import { buildAbsoluteAppUrl } from "../lib/router";
 import {
   copyCleanMessageToClipboard,
   formatFullTimestamp,
@@ -142,6 +143,7 @@ function MessageOverflowTrigger({
   onQuote,
   onCopyPlain,
   onCopyMarkdown,
+  onCopyLink,
   onInspectRun,
   feedbackRating,
   onRate,
@@ -157,6 +159,7 @@ function MessageOverflowTrigger({
   onQuote?: () => void;
   onCopyPlain?: () => void;
   onCopyMarkdown?: () => void;
+  onCopyLink?: () => void;
   onInspectRun?: () => void;
   feedbackRating?: "up" | "down";
   onRate?: (rating: "up" | "down") => void;
@@ -209,6 +212,7 @@ function MessageOverflowTrigger({
             onQuote={onQuote}
             onCopyPlain={onCopyPlain}
             onCopyMarkdown={onCopyMarkdown}
+            onCopyLink={onCopyLink}
             onInspectRun={onInspectRun}
             feedbackRating={feedbackRating}
             onRate={onRate}
@@ -327,6 +331,9 @@ function SpeechControls({
 function MessageActions({
   text,
   timestamp,
+  messageHref,
+  copiedLink = false,
+  onCopyLink,
   onQuote,
   onRemove,
   deleting = false,
@@ -341,6 +348,9 @@ function MessageActions({
 }: {
   text: string;
   timestamp?: string;
+  messageHref?: string;
+  copiedLink?: boolean;
+  onCopyLink?: () => void;
   onQuote?: () => void;
   onRemove?: () => void;
   deleting?: boolean;
@@ -363,7 +373,11 @@ function MessageActions({
   const hasText = text.length > 0;
   const canInspectRun = runTelemetry !== undefined && onInspectRun !== undefined;
   const hasOverflow =
-    hasText || onRemove !== undefined || canInspectRun || onFeedback !== undefined;
+    hasText ||
+    onCopyLink !== undefined ||
+    onRemove !== undefined ||
+    canInspectRun ||
+    onFeedback !== undefined;
 
   useEffect(() => () => clearTimeout(cleanTimerRef.current), []);
 
@@ -376,8 +390,20 @@ function MessageActions({
     });
   }, [text]);
 
+  const handleTimestampLinkClick = useCallback(
+    (event: ReactMouseEvent<HTMLAnchorElement>) => {
+      if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+        return;
+      }
+      event.preventDefault();
+      onCopyLink?.();
+    },
+    [onCopyLink],
+  );
+
   const time = formatMessageTime(timestamp);
   const fullTime = formatFullTimestamp(timestamp);
+  const linkTitle = copiedLink ? "Link copied" : fullTime ? `${fullTime} · Copy link` : "Copy link";
   const btnCls =
     "touch-target state-transition flex items-center justify-center rounded-xl hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]";
 
@@ -439,20 +465,39 @@ function MessageActions({
             text={text}
             onQuote={hasText ? onQuote : undefined}
             onCopyMarkdown={copyMarkdown}
+            onCopyLink={onCopyLink}
             onInspectRun={canInspectRun ? () => onInspectRun(runTelemetry) : undefined}
             feedbackRating={rating}
             onRate={onFeedback ? handleRate : undefined}
             onRemove={onRemove}
             deleting={deleting}
-            copied={copiedMarkdown}
+            copied={copiedMarkdown || copiedLink}
             triggerClassName={`touch-target rounded-xl ${hasText ? "" : "-ml-2.5"}`}
           />
         ) : null}
         {time ? (
-          <time dateTime={timestamp} title={fullTime ?? undefined} className="ml-1 tabular-nums">
-            <span aria-hidden={fullTime ? "true" : undefined}>{time}</span>
-            {fullTime ? <span className="sr-only">{fullTime}</span> : null}
-          </time>
+          messageHref ? (
+            <a
+              href={messageHref}
+              data-testid="message-link"
+              data-copied={copiedLink ? "true" : undefined}
+              aria-label={linkTitle}
+              title={linkTitle}
+              onClick={handleTimestampLinkClick}
+              className="state-transition ml-0.5 inline-flex min-h-7 items-center gap-1 rounded-lg px-1.5 tabular-nums text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
+            >
+              <time dateTime={timestamp} title={fullTime ?? undefined}>
+                <span aria-hidden={fullTime ? "true" : undefined}>{time}</span>
+                {fullTime ? <span className="sr-only">{fullTime}</span> : null}
+              </time>
+              {copiedLink ? <CheckIcon size={12} className="text-[var(--accent)]" /> : null}
+            </a>
+          ) : (
+            <time dateTime={timestamp} title={fullTime ?? undefined} className="ml-1 tabular-nums">
+              <span aria-hidden={fullTime ? "true" : undefined}>{time}</span>
+              {fullTime ? <span className="sr-only">{fullTime}</span> : null}
+            </time>
+          )
         ) : null}
         {showInlineTelemetry && inlineTelemetryLabel && fullTelemetryLabel ? (
           <>
@@ -514,12 +559,15 @@ function MessageActions({
 interface CompactMessageRowProps {
   row: MessageRow;
   variant: "handled" | "user" | "system";
+  messageHref?: string;
   searchActive?: boolean;
   searchHighlighted?: boolean;
   canRemove: boolean;
   deleting: boolean;
   copiedPlain: boolean;
+  copiedLink: boolean;
   onCopyPlain: () => void;
+  onCopyLink?: () => void;
   onDelete: () => void;
   backendId?: string;
   origin?: string;
@@ -534,12 +582,15 @@ interface CompactMessageRowProps {
 function CompactMessageRow({
   row,
   variant,
+  messageHref,
   searchActive,
   searchHighlighted,
   canRemove,
   deleting,
   copiedPlain,
+  copiedLink,
   onCopyPlain,
+  onCopyLink,
   onDelete,
   backendId,
   origin,
@@ -587,7 +638,7 @@ function CompactMessageRow({
   const seqEnd = Number.isFinite(row.endSeq) ? row.endSeq : undefined;
   const fullTimestamp = formatFullTimestamp(row.timestamp);
   const shortTimestamp = formatMessageTime(row.timestamp);
-  const hasCompactOverflow = row.text.length > 0 || canRemove;
+  const hasCompactOverflow = row.text.length > 0 || canRemove || onCopyLink !== undefined;
   const dispositionLabel = isUserBubble
     ? isCanceled
       ? "canceled"
@@ -702,9 +753,10 @@ function CompactMessageRow({
               align="end"
               text={row.text}
               onCopyPlain={onCopyPlain}
+              onCopyLink={onCopyLink}
               onRemove={canRemove ? handleRemove : undefined}
               deleting={deleting}
-              copied={copiedPlain}
+              copied={copiedPlain || copiedLink}
               onOpenChange={setDesktopMenuOpen}
               triggerClassName={`${
                 isUserBubble ? "h-8 w-8 rounded-xl" : "h-7 w-7 rounded-lg"
@@ -749,6 +801,9 @@ function CompactMessageRow({
             timestamp={row.timestamp}
             shortTime={shortTimestamp}
             fullTime={fullTimestamp}
+            messageHref={messageHref}
+            copiedLink={copiedLink}
+            onCopyLink={onCopyLink}
             hasText={row.text.length > 0}
             copied={copiedPlain}
             onCopy={onCopyPlain}
@@ -765,6 +820,7 @@ export const MessageRowView = memo(function MessageRowView({
   row,
   backendId,
   origin,
+  messageHref,
   searchActive,
   searchHighlighted,
   onOpenArtifact,
@@ -784,6 +840,7 @@ export const MessageRowView = memo(function MessageRowView({
   row: MessageRow;
   backendId: string;
   origin: string;
+  messageHref?: string;
   searchActive?: boolean;
   searchHighlighted?: boolean;
   onOpenArtifact?: OpenArtifactFn;
@@ -803,6 +860,9 @@ export const MessageRowView = memo(function MessageRowView({
   const articleRef = useRef<HTMLElement | null>(null);
   const [deleting, setDeleting] = useState(false);
   const { copied: copiedPlain, copy: copyPlain } = useCopyFeedback(row.text);
+  const { copied: copiedLink, copy: copyLink } = useCopyFeedback(
+    messageHref ? buildAbsoluteAppUrl(messageHref) : "",
+  );
 
   const handleDelete = useCallback(() => {
     if (!onDeleteMessage || deleting) return;
@@ -825,12 +885,15 @@ export const MessageRowView = memo(function MessageRowView({
       <CompactMessageRow
         row={row}
         variant={variant}
+        messageHref={messageHref}
         searchActive={searchActive}
         searchHighlighted={searchHighlighted}
         canRemove={onDeleteMessage !== undefined && !isActivelyQueued}
         deleting={deleting}
         copiedPlain={copiedPlain}
+        copiedLink={copiedLink}
         onCopyPlain={copyPlain}
+        onCopyLink={messageHref ? copyLink : undefined}
         onDelete={handleDelete}
         backendId={variant === "user" ? backendId : undefined}
         origin={variant === "user" ? origin : undefined}
@@ -915,6 +978,9 @@ export const MessageRowView = memo(function MessageRowView({
         <MessageActions
           text={row.text}
           timestamp={row.timestamp}
+          messageHref={messageHref}
+          copiedLink={copiedLink}
+          onCopyLink={messageHref ? copyLink : undefined}
           onQuote={row.text.length > 0 ? handleQuoteMessage : undefined}
           onRemove={onDeleteMessage ? handleDelete : undefined}
           deleting={deleting}

@@ -237,19 +237,69 @@ describe("E2E: path-based deep linking (/s/<id>, /s/<id>/<target>, /s/<id>/artif
         },
       },
       async ({ server, page }) => {
-        // 1. Deep link to message #1 (outside initial 50-event snapshot) pages history and scrolls into view.
+        // 1. Deep link to message #1 (outside initial 50-event snapshot) pages history, scrolls into view, and briefly highlights.
         await page.goto(`${server.url}/s/deep-history/msg_hist_1`, {
           waitUntil: "domcontentloaded",
         });
         const targetMsg = page.locator('[data-message-id="msg_hist_1"]');
         await targetMsg.waitFor({ state: "visible", timeout: 10000 });
         await page.waitForFunction(
-          () =>
-            document
-              .querySelector('[data-message-id="msg_hist_1"]')
-              ?.getAttribute("data-open-target") === "true",
+          () => {
+            const el = document.querySelector('[data-message-id="msg_hist_1"]');
+            return (
+              el?.getAttribute("data-open-target") === "true" &&
+              el?.getAttribute("data-search-highlighted") === "true"
+            );
+          },
           { timeout: 5000 },
         );
+
+        // 1b. Clicking an assistant timestamp copies its full deep link without navigating; overflow Copy link covers user rows too.
+        await page.evaluate(() => {
+          let lastCopied = "";
+          Object.defineProperty(window, "__copiedLink", {
+            get: () => lastCopied,
+            configurable: true,
+          });
+          Object.defineProperty(navigator, "clipboard", {
+            value: {
+              writeText: async (text: string) => {
+                lastCopied = text;
+              },
+            },
+            configurable: true,
+          });
+        });
+
+        const asstLink = page.locator(
+          '[data-message-id="msg_hist_2"] [data-testid="message-link"]',
+        );
+        await asstLink.waitFor({ state: "visible", timeout: 5000 });
+        expect(await asstLink.getAttribute("href")).toBe("/s/deep-history/msg_hist_2");
+        await asstLink.click();
+        await page.waitForFunction(
+          () =>
+            document
+              .querySelector('[data-message-id="msg_hist_2"] [data-testid="message-link"]')
+              ?.getAttribute("data-copied") === "true",
+          { timeout: 3000 },
+        );
+        expect(new URL(page.url()).pathname).toBe("/s/deep-history/msg_hist_1");
+        const copiedAsstUrl = await page.evaluate(
+          () => (window as unknown as { __copiedLink?: string }).__copiedLink ?? "",
+        );
+        expect(copiedAsstUrl).toBe(`${server.url}/s/deep-history/msg_hist_2`);
+
+        await page
+          .locator('[data-message-id="msg_hist_1"] [data-testid="message-overflow-button"]')
+          .click();
+        await page
+          .locator('[data-testid="message-overflow-menu"] [data-testid="copy-link-button"]')
+          .click();
+        const copiedUserUrl = await page.evaluate(
+          () => (window as unknown as { __copiedLink?: string }).__copiedLink ?? "",
+        );
+        expect(copiedUserUrl).toBe(`${server.url}/s/deep-history/msg_hist_1`);
 
         // 2. Deep link to an artifact in main opens ArtifactViewer; closing normalizes URL to /s/main.
         const mainSession = server.hub.getSession("main");

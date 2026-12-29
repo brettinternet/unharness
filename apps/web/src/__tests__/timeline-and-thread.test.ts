@@ -1227,9 +1227,12 @@ describe("timeline builder and activity line collapsing", () => {
     // No permanent mobile action bar rendered at rest on user or system rows.
     expect(html).not.toContain('data-testid="user-message-actions"');
     expect(html).not.toContain('data-testid="system-message-actions"');
-    // Artifact-only assistant message still gets message-actions (with overflow trigger + timestamp).
+    // Artifact-only assistant message still gets message-actions (with overflow trigger + permalink timestamp).
     const actionBarCount = html.match(/data-testid="message-actions"/g)?.length ?? 0;
     expect(actionBarCount).toBe(2);
+    expect(html).toContain('href="/s/main/msg_asst_prose"');
+    expect(html).toContain('href="/s/main/msg_asst_art_only"');
+    expect(html.match(/data-testid="message-link"/g)?.length).toBe(2);
     // All 4 settled rows (prose assistant, artifact-only assistant, user, system) expose an overflow button.
     const overflowBtnCount = html.match(/data-testid="message-overflow-button"/g)?.length ?? 0;
     expect(overflowBtnCount).toBe(4);
@@ -2281,9 +2284,10 @@ describe("message feedback (UNH-71)", () => {
     // Play button renders only on assistant rows with text (msg_text + msg_reply, never artifact-only or user).
     expect(html.match(/data-testid="message-speech-button"/g)?.length).toBe(2);
 
-    // Without feedback handler, artifact-only card has no overflow actions so only 3 rows show overflow.
+    // Without feedback handler, feedback note is omitted while all 4 rows still expose overflow (Copy link).
     const withoutFeedback = render(false, false);
-    expect(withoutFeedback.match(/data-testid="message-overflow-button"/g)?.length).toBe(3);
+    expect(withoutFeedback.match(/data-testid="message-overflow-button"/g)?.length).toBe(4);
+    expect(withoutFeedback).not.toContain('data-testid="feedback-note"');
     expect(withoutFeedback).not.toContain("message-speech-button");
   });
 

@@ -108,9 +108,9 @@ Mobile                               Desktop (>1 session + artifact open)
   renders at once and reconciles underneath; there are no skeletons or full-screen spinners.
 - **Path-based deep linking:** `/` opens the `default` (or last-opened) session, `/s/<session_id>`
   opens a home-backend session (preserving per-tab session selection across reloads and browser
-  Back/Forward), `/s/<session_id>/<target_id>` jumps to a message (paging older history when needed)
-  or focuses a pending approval/question (normalizing ephemeral approval/question targets to
-  `/s/<session_id>`), `/s/<session_id>/artifacts/<artifact_id>` opens a specific artifact when
+  Back/Forward), `/s/<session_id>/<target_id>` jumps to and briefly highlights a message (paging
+  older history when needed) or focuses a pending approval/question (normalizing ephemeral
+  approval/question targets to `/s/<session_id>`), `/s/<session_id>/artifacts/<artifact_id>` opens a specific artifact when
   explicitly navigated to, `/b/<backend_id>/s/<session_id>` (with optional `/<target_id>` or
   `/artifacts/<artifact_id>`) deep-links directly to a named secondary backend while keeping
   existing home-backend links unchanged, and `/settings` opens Settings directly. Single-use
@@ -122,10 +122,11 @@ Mobile                               Desktop (>1 session + artifact open)
 
 - **Prose first:** Assistant responses take visual priority and run full-width without a bubble,
   with a lean action row underneath: quiet clean-copy (plain + rich text), an anchored `⋯` overflow
-  menu (`Quote in reply`, `Copy as Markdown`, native `Share` when supported, `Inspect run` when run
-  telemetry is present, and destructive-tinted `Remove from thread` when the backend advertises
-  `delete_message`), and timestamp (artifact-only assistant messages omit Copy and still expose `⋯`
-  and timestamp). When the backend advertises
+  menu (`Quote in reply`, `Copy as Markdown`, `Copy link`, native `Share` when supported, `Inspect
+run` when run telemetry is present, and destructive-tinted `Remove from thread` when the backend
+  advertises `delete_message`), and a permalink timestamp (plain click copies the full message deep
+  link while modifier clicks and context menus preserve native link navigation; artifact-only
+  assistant messages omit Copy and still expose `⋯` and timestamp). When the backend advertises
   `message_feedback` (and the credential holds `read` + `send`), settled `proactive` and `schedule`
   assistant messages, including artifact-only cards, also show quiet thumbs-up / thumbs-down buttons
   (`aria-pressed` for the active rating; tapping the active one clears it). Thumbs-down submits in
@@ -157,9 +158,9 @@ Mobile                               Desktop (>1 session + artifact open)
   (using the binary metadata + download card for PDFs, archives, and other non-text MIME types), on
   every device and after reload. Optimistic user bubbles show local image thumbnails and file chips
   immediately and reconcile with echoed attachment artifacts without flicker or refetching local
-  bytes. Desktop reveals a quiet `⋯` trigger on hover/`focus-within` (`Copy`, `Remove from thread`)
-  and mobile toggles a compact action bar (`Copy`, `Remove from thread`, and timestamp) on tap
-  without interfering with native text selection. System and handled slash-command rows expose the
+  bytes. Desktop reveals a quiet `⋯` trigger on hover/`focus-within` (`Copy`, `Copy link`, `Remove
+from thread`) and mobile toggles a compact action bar (`Copy`, `Remove from thread`, and permalink
+  timestamp) on tap without interfering with native text selection. System and handled slash-command rows expose the
   same quiet hover/`focus-within` and tap-to-reveal actions. Removing a message removes it live and
   across reload on every connected device, drops it from in-thread search, and removes artifacts and
   links referenced exclusively by that message from the session Artifacts & Links index.

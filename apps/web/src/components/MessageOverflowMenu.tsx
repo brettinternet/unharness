@@ -14,6 +14,7 @@ import {
   ActivityIcon,
   CheckIcon,
   CopyIcon,
+  LinkIcon,
   MarkdownIcon,
   QuoteIcon,
   ShareIcon,
@@ -29,6 +30,7 @@ export interface MessageOverflowPopoverProps {
   onQuote?: () => void;
   onCopyPlain?: () => void;
   onCopyMarkdown?: () => void;
+  onCopyLink?: () => void;
   onInspectRun?: () => void;
   feedbackRating?: "up" | "down";
   onRate?: (rating: "up" | "down") => void;
@@ -62,6 +64,7 @@ export function MessageOverflowPopover({
   onQuote,
   onCopyPlain,
   onCopyMarkdown,
+  onCopyLink,
   onInspectRun,
   feedbackRating,
   onRate,
@@ -124,6 +127,15 @@ export function MessageOverflowPopover({
         onSelect: onCopyMarkdown,
       });
     }
+    if (onCopyLink) {
+      items.push({
+        id: "copy-link",
+        label: "Copy link",
+        testId: "copy-link-button",
+        icon: <LinkIcon size={15} />,
+        onSelect: onCopyLink,
+      });
+    }
     if (hasText && canNativeShare()) {
       items.push({
         id: "share",
@@ -162,14 +174,25 @@ export function MessageOverflowPopover({
         onSelect: () => onRate("down"),
       });
     }
-  } else if (hasText && onCopyPlain) {
-    items.push({
-      id: "copy",
-      label: "Copy",
-      testId: "copy-message-button",
-      icon: <CopyIcon size={15} />,
-      onSelect: onCopyPlain,
-    });
+  } else {
+    if (hasText && onCopyPlain) {
+      items.push({
+        id: "copy",
+        label: "Copy",
+        testId: "copy-message-button",
+        icon: <CopyIcon size={15} />,
+        onSelect: onCopyPlain,
+      });
+    }
+    if (onCopyLink) {
+      items.push({
+        id: "copy-link",
+        label: "Copy link",
+        testId: "copy-link-button",
+        icon: <LinkIcon size={15} />,
+        onSelect: onCopyLink,
+      });
+    }
   }
 
   if (onRemove) {
@@ -346,6 +369,9 @@ export interface CompactMobileActionBarProps {
   timestamp?: string;
   shortTime: string | null;
   fullTime: string | null;
+  messageHref?: string;
+  copiedLink?: boolean;
+  onCopyLink?: () => void;
   hasText: boolean;
   copied: boolean;
   onCopy: () => void;
@@ -359,12 +385,32 @@ export function CompactMobileActionBar({
   timestamp,
   shortTime,
   fullTime,
+  messageHref,
+  copiedLink = false,
+  onCopyLink,
   hasText,
   copied,
   onCopy,
   onRemove,
   deleting,
 }: CompactMobileActionBarProps) {
+  const handleLinkClick = (event: ReactMouseEvent<HTMLAnchorElement>) => {
+    if (
+      event.defaultPrevented ||
+      event.button !== 0 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.altKey
+    ) {
+      return;
+    }
+    event.preventDefault();
+    onCopyLink?.();
+  };
+
+  const linkTitle = copiedLink ? "Link copied" : fullTime ? `${fullTime} · Copy link` : "Copy link";
+
   return (
     <div
       data-testid={testId}
@@ -373,10 +419,28 @@ export function CompactMobileActionBar({
       }`}
     >
       {shortTime ? (
-        <time dateTime={timestamp} title={fullTime ?? undefined} className="mr-1">
-          <span aria-hidden={fullTime ? "true" : undefined}>{shortTime}</span>
-          {fullTime ? <span className="sr-only">{fullTime}</span> : null}
-        </time>
+        messageHref && onCopyLink ? (
+          <a
+            href={messageHref}
+            data-testid="message-link"
+            data-copied={copiedLink ? "true" : undefined}
+            aria-label={linkTitle}
+            title={linkTitle}
+            onClick={handleLinkClick}
+            className="state-transition mr-1 inline-flex min-h-8 items-center gap-1 rounded-lg px-1.5 tabular-nums text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
+          >
+            <time dateTime={timestamp} title={fullTime ?? undefined}>
+              <span aria-hidden={fullTime ? "true" : undefined}>{shortTime}</span>
+              {fullTime ? <span className="sr-only">{fullTime}</span> : null}
+            </time>
+            {copiedLink ? <CheckIcon size={12} className="text-[var(--accent)]" /> : null}
+          </a>
+        ) : (
+          <time dateTime={timestamp} title={fullTime ?? undefined} className="mr-1">
+            <span aria-hidden={fullTime ? "true" : undefined}>{shortTime}</span>
+            {fullTime ? <span className="sr-only">{fullTime}</span> : null}
+          </time>
+        )
       ) : null}
       {hasText ? (
         <button
