@@ -185,6 +185,9 @@ export type UnreadDividerAction =
       type: "message_sent";
     }
   | {
+      type: "dismiss";
+    }
+  | {
       type: "focus_return";
       readSeq: number;
       lastSeq: number;
@@ -204,6 +207,7 @@ export function reduceUnreadDividerAfterSeq(
   switch (action.type) {
     case "session_reset":
     case "message_sent":
+    case "dismiss":
       return null;
     case "session_land":
       return action.readSeq < action.lastSeq && action.hasUnreadRow ? action.readSeq : null;
@@ -287,6 +291,7 @@ export interface UseThreadScrollWindowOptions {
   onRevealCleared?: () => void;
   onJumpToLatestChange?: (jump: (() => void) | null) => void;
   onSessionReset?: () => void;
+  dismissUnreadRef?: RefObject<(() => boolean) | null>;
 }
 
 export interface UseThreadScrollWindowResult {
@@ -320,6 +325,7 @@ export function useThreadScrollWindow({
   onRevealCleared,
   onJumpToLatestChange,
   onSessionReset,
+  dismissUnreadRef,
 }: UseThreadScrollWindowOptions): UseThreadScrollWindowResult {
   const prependThreadHistory = useAppStore((s) => s.prependThreadHistory);
   const trimThreadToTail = useAppStore((s) => s.trimThreadToTail);
@@ -686,6 +692,53 @@ export function useThreadScrollWindow({
       evaluateReadCursor();
     }, READ_CURSOR_DEBOUNCE_MS);
   }, [evaluateReadCursor]);
+
+  // Explicitly mark the active thread read up to `last_seq` and clear the inline Unread divider (`Esc`).
+  const dismissUnread = useCallback((): boolean => {
+    if (!session || session.archived) return false;
+    const hasDivider = unreadDividerAfterSeq !== null;
+    const hasUnread = session.unread_count > 0;
+    if (!hasDivider && !hasUnread) return false;
+
+    if (readTimerRef.current !== null) {
+      clearTimeout(readTimerRef.current);
+      readTimerRef.current = null;
+    }
+    pendingUnreadScrollRef.current = false;
+
+    if (hasDivider) {
+      setUnreadDividerAfterSeq((current) =>
+        reduceUnreadDividerAfterSeq(current, { type: "dismiss" }),
+      );
+    }
+
+    const floorSeq = Math.max(session.read_seq, lastSentReadSeqRef.current);
+    if (session.last_seq > floorSeq) {
+      const targetSeq = session.last_seq;
+      lastSentReadSeqRef.current = targetSeq;
+      void import("./api")
+        .then(({ advanceSessionReadCursor }) =>
+          advanceSessionReadCursor(origin, sessionId, targetSeq),
+        )
+        .catch(() => {
+          if (lastSentReadSeqRef.current === targetSeq) {
+            lastSentReadSeqRef.current = session.read_seq;
+          }
+        });
+    }
+
+    return true;
+  }, [origin, session, sessionId, unreadDividerAfterSeq]);
+
+  useEffect(() => {
+    if (!dismissUnreadRef) return;
+    dismissUnreadRef.current = dismissUnread;
+    return () => {
+      if (dismissUnreadRef.current === dismissUnread) {
+        dismissUnreadRef.current = null;
+      }
+    };
+  }, [dismissUnread, dismissUnreadRef]);
 
   const syncScrollMetrics = useCallback((container: HTMLElement, programmatic = false) => {
     const top = container.scrollTop;

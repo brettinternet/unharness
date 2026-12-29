@@ -21,6 +21,7 @@ import {
   buildSettledTimeline,
   formatActivitySummary,
 } from "../lib/timeline";
+import { canEscapeDismissUnread } from "../lib/useShellEnvironment";
 import {
   computeDisclosureFollowScroll,
   DISCLOSURE_TOP_PADDING_PX,
@@ -1263,11 +1264,77 @@ describe("unread divider lifecycle", () => {
       }),
     ).toBeNull();
 
-    // Sending a message in the active thread clears the inline Unread divider.
+    // Sending a message or explicitly dismissing clears the inline Unread divider.
     expect(reduceUnreadDividerAfterSeq(landed, { type: "message_sent" })).toBeNull();
+    expect(reduceUnreadDividerAfterSeq(landed, { type: "dismiss" })).toBeNull();
 
     // Switching sessions resets the divider.
     expect(reduceUnreadDividerAfterSeq(landed, { type: "session_reset" })).toBeNull();
+  });
+
+  test("canEscapeDismissUnread allows bare Esc in thread or composer and yields to layers and other inputs", () => {
+    const bareEsc = {
+      key: "Escape",
+      metaKey: false,
+      ctrlKey: false,
+      altKey: false,
+      shiftKey: false,
+      defaultPrevented: false,
+      isComposing: false,
+    };
+
+    expect(
+      canEscapeDismissUnread(
+        { ...bareEsc, target: { tagName: "DIV" } },
+        { overlayOpen: false, searchOpen: false, activeElement: { tagName: "BODY" } },
+      ),
+    ).toBe(true);
+
+    expect(
+      canEscapeDismissUnread(
+        { ...bareEsc, target: { id: "composer-input", tagName: "TEXTAREA" } },
+        {
+          overlayOpen: false,
+          searchOpen: false,
+          activeElement: { id: "composer-input", tagName: "TEXTAREA" },
+        },
+      ),
+    ).toBe(true);
+
+    // Yields to higher-priority Esc handlers, overlays, search, menus/modals, modifiers, and other inputs.
+    expect(
+      canEscapeDismissUnread(
+        { ...bareEsc, defaultPrevented: true },
+        { overlayOpen: false, searchOpen: false },
+      ),
+    ).toBe(false);
+    expect(canEscapeDismissUnread(bareEsc, { overlayOpen: true, searchOpen: false })).toBe(false);
+    expect(canEscapeDismissUnread(bareEsc, { overlayOpen: false, searchOpen: true })).toBe(false);
+    expect(
+      canEscapeDismissUnread(bareEsc, {
+        overlayOpen: false,
+        searchOpen: false,
+        hasActiveLayer: true,
+      }),
+    ).toBe(false);
+    expect(
+      canEscapeDismissUnread(
+        { ...bareEsc, shiftKey: true },
+        { overlayOpen: false, searchOpen: false },
+      ),
+    ).toBe(false);
+    expect(
+      canEscapeDismissUnread(
+        { ...bareEsc, target: { tagName: "INPUT" } },
+        { overlayOpen: false, searchOpen: false, activeElement: { tagName: "INPUT" } },
+      ),
+    ).toBe(false);
+    expect(
+      canEscapeDismissUnread(
+        { ...bareEsc, target: { id: "draft-editor", tagName: "TEXTAREA" } },
+        { overlayOpen: false, searchOpen: false },
+      ),
+    ).toBe(false);
   });
 
   test("focus return clears a stale divider only when caught up and preserves unread bookmarks", () => {

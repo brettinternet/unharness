@@ -228,9 +228,11 @@ Mobile                               Desktop (>1 session + artifact open)
   scrolling up from its end. The inline `Unread` divider stays visible as a reading bookmark while
   scrolling through unread messages (never clearing immediately as `read_seq` advances or on a
   timer); it clears on explicit boundaries—switching sessions, sending a message in the active
-  thread, or returning focus/visibility to the active thread when already caught up
-  (`read_seq >= last_seq`)—and updates to the new `read_seq` boundary when new unread events arrive
-  while the window is hidden or unfocused on the active session.
+  thread, pressing `Esc` in the active thread (which also advances `read_seq` to `last_seq` when
+  behind, without touching Needs You items or active runs), or returning focus/visibility to the
+  active thread when already caught up (`read_seq >= last_seq`)—and updates to the new `read_seq`
+  boundary when new unread events arrive while the window is hidden or unfocused on the active
+  session.
 - **Read state follows the eye:** The read cursor advances to the last event actually scrolled into
   view. The badge clears on every device, and an escalation for something not yet seen stays armed.
 - **Origin labels:** Proactive and scheduled messages carry a quiet label (`Scheduled · Morning
@@ -557,20 +559,20 @@ backend's sessions, dock, or sends while its own cached sessions stay readable.
 
 ## 11. Keyboard
 
-| Key                      | Action                                                                   |
-| ------------------------ | ------------------------------------------------------------------------ |
-| `Enter`                  | Send; steer while a run is active                                        |
-| `Shift+Enter`            | Newline                                                                  |
-| `Opt+Enter`              | Queue a follow-up                                                        |
-| `↑` / `↓`                | Recall sent prompts in composer; move through Needs You when focused     |
-| `Ctrl+R`                 | Incremental search over recent sent prompts                              |
-| `Cmd+.`                  | Stop the run                                                             |
-| `/`                      | Focus composer and list commands                                         |
-| `Cmd+F`                  | Search in thread                                                         |
-| `Cmd+K`                  | Command palette (sessions, New Session, session options & quick actions) |
-| `Cmd+Shift+,` / `Ctrl+,` | Open Settings (`Ctrl+Shift+,` also works on Windows/Linux)               |
-| `Cmd+Shift+L`            | Start or focus Live Voice (when advertised)                              |
-| `Space`                  | Mute or unmute microphone during an active Live Voice call (empty input) |
-| `Cmd+Shift+Y`            | Focus the Needs You dock                                                 |
-| `j` / `k` / `v`          | Next/previous diff file and toggle Viewed in ArtifactViewer              |
-| `Esc`                    | Close an overlay or cancel inline rename; never stops a run              |
+| Key                      | Action                                                                                |
+| ------------------------ | ------------------------------------------------------------------------------------- |
+| `Enter`                  | Send; steer while a run is active                                                     |
+| `Shift+Enter`            | Newline                                                                               |
+| `Opt+Enter`              | Queue a follow-up                                                                     |
+| `↑` / `↓`                | Recall sent prompts in composer; move through Needs You when focused                  |
+| `Ctrl+R`                 | Incremental search over recent sent prompts                                           |
+| `Cmd+.`                  | Stop the run                                                                          |
+| `/`                      | Focus composer and list commands                                                      |
+| `Cmd+F`                  | Search in thread                                                                      |
+| `Cmd+K`                  | Command palette (sessions, New Session, session options & quick actions)              |
+| `Cmd+Shift+,` / `Ctrl+,` | Open Settings (`Ctrl+Shift+,` also works on Windows/Linux)                            |
+| `Cmd+Shift+L`            | Start or focus Live Voice (when advertised)                                           |
+| `Space`                  | Mute or unmute microphone during an active Live Voice call (empty input)              |
+| `Cmd+Shift+Y`            | Focus the Needs You dock                                                              |
+| `j` / `k` / `v`          | Next/previous diff file and toggle Viewed in ArtifactViewer                           |
+| `Esc`                    | Close an overlay, cancel inline rename, or mark active thread read; never stops a run |

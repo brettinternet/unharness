@@ -916,6 +916,9 @@ export function Shell({
     useAppStore.getState().setRoute(nextRoute);
   }, []);
 
+  const dismissUnreadRef = useRef<(() => boolean) | null>(null);
+  const handleDismissUnread = useCallback(() => dismissUnreadRef.current?.() ?? false, []);
+
   useShellKeyboardShortcuts({
     backendId: backend.backendId,
     sessionId,
@@ -926,6 +929,7 @@ export function Shell({
     onOpenSearch: search.openSearch,
     onOpenSettings: handleOpenSettings,
     onStartLiveVoice: handleStartLiveVoice,
+    onDismissUnread: handleDismissUnread,
   });
 
   const { drawerOpenDragHandlers, threadSwipeHandlers } = useShellGestures(
@@ -1951,6 +1955,7 @@ export function Shell({
                 onApprovalInViewChange={handleApprovalInViewChange}
                 onQuestionInViewChange={handleQuestionInViewChange}
                 onJumpToLatestChange={handleJumpToLatestChange}
+                dismissUnreadRef={dismissUnreadRef}
                 onJumpToMessage={handleJumpToMessage}
                 onUnauthorized={onUnauthorized}
               />

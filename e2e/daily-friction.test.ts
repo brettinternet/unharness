@@ -376,6 +376,82 @@ describe("E2E: failed-send recovery, DraftCard persistence, and desktop attentio
         await composer.fill("Got it, thanks!");
         await composer.press("Enter");
         await page.locator('[data-testid="unread-divider"]').waitFor({ state: "detached" });
+
+        // Wait for the sent turn + reply to settle and read_seq to catch up.
+        await page.waitForFunction(() => document.body.textContent?.includes("Got it, thanks!"), {
+          timeout: 10000,
+        });
+        const settleDeadline = Date.now() + 5000;
+        while (
+          main.getSummary().read_seq < main.getSummary().last_seq &&
+          Date.now() < settleDeadline
+        ) {
+          await new Promise((r) => setTimeout(r, 50));
+        }
+
+        // Hide again and deliver a tall batch of unread messages so read_seq stays behind after
+        // returning visibility; verify Esc yields to search first, then marks read & clears divider.
+        await page.evaluate(() => {
+          (
+            window as unknown as { __setVisibility: (next: DocumentVisibilityState) => void }
+          ).__setVisibility("hidden");
+        });
+        const tallParagraph = Array.from(
+          { length: 18 },
+          (_, i) => `Line ${i + 1} of tall unread`,
+        ).join("\n\n");
+        main.appendDurable("message.created", {
+          message_id: "msg_unread_esc_1",
+          role: "assistant",
+          origin: "proactive",
+          parts: [{ type: "text", text: `First Esc unread update.\n\n${tallParagraph}` }],
+        });
+        main.appendDurable("message.created", {
+          message_id: "msg_unread_esc_2",
+          role: "assistant",
+          origin: "proactive",
+          parts: [{ type: "text", text: `Second Esc unread update.\n\n${tallParagraph}` }],
+        });
+
+        await page
+          .locator('[data-testid="unread-divider"]')
+          .getByText("Unread")
+          .waitFor({ state: "visible" });
+
+        // Scroll to the very top before returning visibility so the bottom unread message stays off-screen.
+        await page.evaluate(() => {
+          const scroller = document.querySelector('[data-region="thread"]');
+          if (scroller) scroller.scrollTop = 0;
+          (
+            window as unknown as { __setVisibility: (next: DocumentVisibilityState) => void }
+          ).__setVisibility("visible");
+        });
+        await new Promise((r) => setTimeout(r, 300));
+        expect(main.getSummary().read_seq).toBeLessThan(main.getSummary().last_seq);
+        expect(main.getSummary().unread_count).toBeGreaterThan(0);
+
+        // Open thread search and press Esc: closes search WITHOUT clearing the unread divider or read_seq.
+        await page.locator('[data-testid="thread-search-button"]').click();
+        await page.locator('[data-testid="thread-search-input"]').waitFor({ state: "visible" });
+        await page.keyboard.press("Escape");
+        await page.locator('[data-testid="thread-search-input"]').waitFor({ state: "detached" });
+        expect(await page.locator('[data-testid="unread-divider"]').count()).toBe(1);
+        expect(main.getSummary().read_seq).toBeLessThan(main.getSummary().last_seq);
+
+        // Focus the idle composer and press Esc: clears the unread divider AND advances read_seq to last_seq.
+        await composer.focus();
+        await page.keyboard.press("Escape");
+        await page.locator('[data-testid="unread-divider"]').waitFor({ state: "detached" });
+
+        const escReadDeadline = Date.now() + 5000;
+        while (
+          main.getSummary().read_seq < main.getSummary().last_seq &&
+          Date.now() < escReadDeadline
+        ) {
+          await new Promise((r) => setTimeout(r, 50));
+        }
+        expect(main.getSummary().read_seq).toBe(main.getSummary().last_seq);
+        expect(main.getSummary().unread_count).toBe(0);
       },
     );
   }, 45000);

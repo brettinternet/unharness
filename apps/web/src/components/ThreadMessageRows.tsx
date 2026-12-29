@@ -559,6 +559,8 @@ function CompactMessageRow({
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
         setMobileActionsOpen(false);
       }
     };

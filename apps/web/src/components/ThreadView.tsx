@@ -131,6 +131,7 @@ export interface ThreadViewProps {
   onQuestionInViewChange?: (questionId: string, inView: boolean) => void;
   /** Reports the jump-to-latest action while it applies, null otherwise (Shell renders the floating button). */
   onJumpToLatestChange?: (jump: (() => void) | null) => void;
+  dismissUnreadRef?: RefObject<(() => boolean) | null>;
   onJumpToMessage?: (target: MessageJumpTarget) => void;
   onUnauthorized?: () => void;
 }
@@ -465,6 +466,7 @@ export const ThreadView = memo(function ThreadView({
   onApprovalInViewChange,
   onQuestionInViewChange,
   onJumpToLatestChange,
+  dismissUnreadRef,
   onJumpToMessage,
   onUnauthorized,
 }: ThreadViewProps) {
@@ -613,6 +615,7 @@ export const ThreadView = memo(function ThreadView({
     onRevealCleared,
     onJumpToLatestChange,
     onSessionReset: handleSessionReset,
+    dismissUnreadRef,
   });
 
   const handleRetryOptimistic = useCallback(
@@ -735,23 +738,28 @@ export const ThreadView = memo(function ThreadView({
       setSelectionQuote({ text: selectedText, top, left });
     };
 
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setSelectionQuote(null);
-      }
-    };
-
     document.addEventListener("selectionchange", syncSelectionQuote);
     document.addEventListener("pointerup", syncSelectionQuote);
     document.addEventListener("keyup", syncSelectionQuote);
-    window.addEventListener("keydown", handleKeyDown);
     return () => {
       document.removeEventListener("selectionchange", syncSelectionQuote);
       document.removeEventListener("pointerup", syncSelectionQuote);
       document.removeEventListener("keyup", syncSelectionQuote);
-      window.removeEventListener("keydown", handleKeyDown);
     };
   }, [onQuote]);
+
+  useEffect(() => {
+    if (selectionQuote === null) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        setSelectionQuote(null);
+      }
+    };
+    document.addEventListener("keydown", handleKeyDown);
+    return () => document.removeEventListener("keydown", handleKeyDown);
+  }, [selectionQuote]);
 
   // Measure script-start-to-first-paint once when the thread first paints content.
   useLayoutEffect(() => {

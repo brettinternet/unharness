@@ -128,6 +128,7 @@ function getShortcuts(): [string, string][] {
     ["Start or focus Live Voice", formatPrimaryShortcut("Shift+L")],
     ["Mute / unmute Live Voice", "Space"],
     ["Focus Needs You", formatPrimaryShortcut("Shift+Y")],
+    ["Close overlay or mark read", "Esc"],
   ];
 }
 

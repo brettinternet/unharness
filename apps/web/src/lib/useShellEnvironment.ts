@@ -383,6 +383,64 @@ export interface UseShellKeyboardShortcutsOptions {
   onOpenSearch: () => void;
   onOpenSettings: () => void;
   onStartLiveVoice?: () => void;
+  onDismissUnread?: () => boolean;
+}
+
+interface EditableTargetLike {
+  id?: string;
+  tagName?: string;
+  isContentEditable?: boolean;
+}
+
+function isNonComposerEditable(el: EventTarget | EditableTargetLike | null | undefined): boolean {
+  if (!el || typeof el !== "object") return false;
+  const candidate = el as EditableTargetLike;
+  if (candidate.id === "composer-input") return false;
+  const tag = candidate.tagName?.toUpperCase();
+  return (
+    tag === "INPUT" ||
+    tag === "TEXTAREA" ||
+    tag === "SELECT" ||
+    candidate.isContentEditable === true
+  );
+}
+
+function hasVisibleEscapeLayer(doc: Document): boolean {
+  const layers = doc.querySelectorAll('[aria-modal="true"], [role="menu"], [role="listbox"]');
+  for (const el of layers) {
+    if (el.closest('[aria-hidden="true"]') === null) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Returns `true` when an unhandled bare `Escape` keydown should mark the active thread read
+ * and clear its inline `Unread` divider.
+ */
+export function canEscapeDismissUnread(
+  event: Pick<
+    KeyboardEvent,
+    "key" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey" | "defaultPrevented" | "isComposing"
+  > & {
+    target?: EventTarget | EditableTargetLike | null;
+  },
+  options: {
+    overlayOpen: boolean;
+    searchOpen: boolean;
+    activeElement?: EventTarget | EditableTargetLike | null;
+    hasActiveLayer?: boolean;
+  },
+): boolean {
+  if (event.key !== "Escape") return false;
+  if (event.defaultPrevented || event.isComposing) return false;
+  if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return false;
+  if (options.overlayOpen || options.searchOpen || options.hasActiveLayer) return false;
+  if (isNonComposerEditable(event.target) || isNonComposerEditable(options.activeElement)) {
+    return false;
+  }
+  return true;
 }
 
 /**
@@ -413,6 +471,7 @@ export function isSettingsShortcut(
  * - `Cmd/Ctrl+Shift+L`: start or focus Live Voice when advertised
  * - `Cmd/Ctrl+Shift+Y`: focus Needs You dock
  * - `/`: focus composer and seed `/` when empty
+ * - `Esc`: mark active thread read and clear inline Unread divider when no layer handled it
  */
 export function useShellKeyboardShortcuts({
   backendId,
@@ -424,6 +483,7 @@ export function useShellKeyboardShortcuts({
   onOpenSearch,
   onOpenSettings,
   onStartLiveVoice,
+  onDismissUnread,
 }: UseShellKeyboardShortcutsOptions): void {
   useEffect(() => {
     const isEditableElement = (el: EventTarget | null): boolean => {
@@ -482,6 +542,19 @@ export function useShellKeyboardShortcuts({
           void savePersistedDraft(backendId, sessionId, "/");
         }
         focusComposerAtEnd();
+        return;
+      }
+      if (
+        onDismissUnread &&
+        canEscapeDismissUnread(event, {
+          overlayOpen,
+          searchOpen,
+          activeElement: document.activeElement,
+          hasActiveLayer: hasVisibleEscapeLayer(document),
+        }) &&
+        onDismissUnread()
+      ) {
+        event.preventDefault();
       }
     };
 
@@ -490,6 +563,7 @@ export function useShellKeyboardShortcuts({
   }, [
     backendId,
     canLiveVoice,
+    onDismissUnread,
     onOpenSearch,
     onOpenSettings,
     onStartLiveVoice,
