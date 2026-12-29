@@ -471,7 +471,7 @@ function MessageActions({
             onRate={onFeedback ? handleRate : undefined}
             onRemove={onRemove}
             deleting={deleting}
-            copied={copiedMarkdown || copiedLink}
+            copied={copiedMarkdown || (!time && copiedLink)}
             triggerClassName={`touch-target rounded-xl ${hasText ? "" : "-ml-2.5"}`}
           />
         ) : null}

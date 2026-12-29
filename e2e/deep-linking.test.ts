@@ -285,6 +285,13 @@ describe("E2E: path-based deep linking (/s/<id>, /s/<id>/<target>, /s/<id>/artif
           { timeout: 3000 },
         );
         expect(new URL(page.url()).pathname).toBe("/s/deep-history/msg_hist_1");
+        expect(
+          await page
+            .locator(
+              '[data-message-id="msg_hist_2"] [data-testid="message-overflow-button"] circle',
+            )
+            .count(),
+        ).toBe(3);
         const copiedAsstUrl = await page.evaluate(
           () => (window as unknown as { __copiedLink?: string }).__copiedLink ?? "",
         );
