@@ -17,7 +17,7 @@ public final class QueuedOutboundMessage {
     public var attachmentsData: Data?
     public var modeRaw: String?
     public var replyTo: String?
-    public var optionId: String?
+    public var optionIds: [String]?
     public var createdAt: Date
     public var statusRaw: String
     public var lastError: String?
@@ -31,7 +31,7 @@ public final class QueuedOutboundMessage {
         attachmentsData: Data? = nil,
         modeRaw: String? = nil,
         replyTo: String? = nil,
-        optionId: String? = nil,
+        optionIds: [String]? = nil,
         createdAt: Date = Date(),
         statusRaw: String = OutboundMessageStatus.pending.rawValue,
         lastError: String? = nil,
@@ -44,7 +44,7 @@ public final class QueuedOutboundMessage {
         self.attachmentsData = attachmentsData
         self.modeRaw = modeRaw
         self.replyTo = replyTo
-        self.optionId = optionId
+        self.optionIds = optionIds
         self.createdAt = createdAt
         self.statusRaw = statusRaw
         self.lastError = lastError
@@ -87,7 +87,7 @@ public struct QueuedOutboundMessageSnapshot: Sendable, Equatable {
     public let attachments: [Attachment]
     public let mode: BusyMode?
     public let replyTo: String?
-    public let optionId: String?
+    public let optionIds: [String]?
     public let createdAt: Date
     public let status: OutboundMessageStatus
     public let lastError: String?
@@ -100,7 +100,7 @@ public struct QueuedOutboundMessageSnapshot: Sendable, Equatable {
             attachments: attachments.isEmpty ? nil : attachments,
             mode: mode,
             replyTo: replyTo,
-            optionId: optionId,
+            optionIds: optionIds,
             clientContext: clientContext
         )
     }
@@ -226,7 +226,7 @@ public actor OfflineQueueStore {
         attachments: [Attachment] = [],
         mode: BusyMode? = nil,
         replyTo: String? = nil,
-        optionId: String? = nil,
+        optionIds: [String]? = nil,
         clearDraft: Bool = true
     ) throws -> QueuedOutboundMessageSnapshot {
         let idempotencyKey = UUIDv7.generate()
@@ -239,7 +239,7 @@ public actor OfflineQueueStore {
             attachmentsData: encodedAttachments,
             modeRaw: mode?.rawValue,
             replyTo: replyTo,
-            optionId: optionId
+            optionIds: optionIds
         )
         modelContext.insert(record)
         if clearDraft {
@@ -342,7 +342,7 @@ public actor OfflineQueueStore {
             attachments: attachments,
             mode: record.modeRaw.map { BusyMode(openRawValue: $0) },
             replyTo: record.replyTo,
-            optionId: record.optionId,
+            optionIds: record.optionIds,
             createdAt: record.createdAt,
             status: OutboundMessageStatus(rawValue: record.statusRaw) ?? .pending,
             lastError: record.lastError,

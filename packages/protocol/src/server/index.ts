@@ -176,6 +176,7 @@ export {
   truncateSealedPreviewPlaintext,
   validateVapidSubject,
 } from "./push";
+export { type QuestionAnswer, resolveQuestionAnswer } from "./questions";
 export {
   createSseStream,
   DEFAULT_SSE_KEEPALIVE_INTERVAL_MS,

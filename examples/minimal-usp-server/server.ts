@@ -330,7 +330,7 @@ const server = Bun.serve({
           const prompt =
             parsed.data.text && parsed.data.text.length > 0
               ? parsed.data.text
-              : (parsed.data.option_id ??
+              : (parsed.data.option_ids?.join(", ") ??
                 (attachmentCount > 0
                   ? `[${attachmentCount} attachment${attachmentCount === 1 ? "" : "s"}]`
                   : ""));

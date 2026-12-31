@@ -1237,6 +1237,7 @@ export const Dock = memo(function Dock({
               content:
                 renderedQuestion && renderedQuestionEntry ? (
                   <QuestionCard
+                    key={`${renderedQuestionEntry.ownerBackend.backendId}:${renderedQuestion.question_id}`}
                     backendId={renderedQuestionEntry.ownerBackend.backendId}
                     origin={renderedQuestionEntry.ownerBackend.origin}
                     question={renderedQuestion}

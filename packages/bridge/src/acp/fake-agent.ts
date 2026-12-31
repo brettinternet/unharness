@@ -569,7 +569,8 @@ async function runTurn(
   }
 
   let questionSummary = "";
-  if (promptText.includes("[question]")) {
+  const multiQuestion = promptText.includes("[multi-question]");
+  if (multiQuestion || promptText.includes("[question]")) {
     const qRes = (await requestClient("elicitation/create", {
       elicitationId: nextId("elicit"),
       message: "Which target environment?",
@@ -577,7 +578,8 @@ async function runTurn(
         { id: "staging", label: "Staging" },
         { id: "prod", label: "Production" },
       ],
-    })) as { action?: string; content?: { answer?: string } } | undefined;
+      ...(multiQuestion ? { multiSelect: true } : {}),
+    })) as { action?: string; content?: { answer?: string | string[] } } | undefined;
     questionSummary = ` [answer:${qRes?.content?.answer ?? qRes?.action ?? "none"}]`;
   }
 

@@ -76,7 +76,7 @@ export const SendMessageRequestSchema = z
     text: z.optional(z.string()),
     mode: z.optional(BusyModeSchema),
     reply_to: z.optional(NonEmptyStringSchema),
-    option_id: z.optional(NonEmptyStringSchema),
+    option_ids: z.optional(z.array(NonEmptyStringSchema).check(z.minLength(1))),
     attachments: z.optional(z.array(AttachmentSchema)),
     client_context: z.optional(ClientContextSchema),
   })
@@ -84,9 +84,9 @@ export const SendMessageRequestSchema = z
     z.refine(
       (msg) =>
         (msg.text !== undefined && msg.text.length > 0) ||
-        msg.option_id !== undefined ||
+        msg.option_ids !== undefined ||
         (msg.attachments !== undefined && msg.attachments.length > 0),
-      "Message must include non-empty text, an option_id, or at least one attachment",
+      "Message must include non-empty text, option_ids, or at least one attachment",
     ),
   );
 export type SendMessageRequest = z.infer<typeof SendMessageRequestSchema>;

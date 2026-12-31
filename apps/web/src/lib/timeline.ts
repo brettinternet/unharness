@@ -84,6 +84,7 @@ export interface MessageRow {
   channel?: string;
   disposition?: "started" | "steered" | "queued" | "handled";
   queueStatus?: MessageQueueStatus;
+  optionIds?: readonly string[];
   timestamp?: string;
   text: string;
   artifactRefs: ArtifactRef[];
@@ -138,6 +139,7 @@ export interface QuestionRow {
   resolution?: {
     status: QuestionResolutionStatus;
     answerMessageId?: string;
+    optionIds?: readonly string[];
     resolvedBy?: string;
   };
 }
@@ -712,6 +714,7 @@ function applyTimelineEvent(
           origin: env.data.origin,
           channel: env.data.channel,
           disposition: env.data.disposition,
+          optionIds: env.data.option_ids,
           queueStatus: state.messageStatuses.get(env.data.message_id),
           text,
           timestamp: env.data.ts,
@@ -915,12 +918,16 @@ function applyTimelineEvent(
       const existingIdx = state.questionRowIndexById.get(env.data.question_id);
       if (existingIdx !== undefined) {
         const prev = state.rows[existingIdx];
+        const answer = state.rows[
+          state.messageRowIndexById.get(env.data.answer_message_id as string) as number
+        ] as MessageRow | undefined;
         if (prev?.kind === "question") {
           state.rows[existingIdx] = {
             ...prev,
             resolution: {
               status: env.data.status,
               answerMessageId: env.data.answer_message_id,
+              optionIds: answer?.optionIds,
               resolvedBy: env.data.resolved_by,
             },
           };

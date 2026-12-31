@@ -19,6 +19,7 @@ import type {
   AdapterSession,
   AgentAdapter,
   DiscoveredSession,
+  QuestionReply,
   ResolvedRoot,
   ResumeSessionInput,
   StartSessionInput,
@@ -1235,12 +1236,14 @@ class PiRpcAdapterSession implements AdapterSession {
     await this.client.command("abort").catch(() => {});
   }
 
-  async resolveQuestion(requestId: string, answer: string): Promise<void> {
+  async resolveQuestion(requestId: string, reply: QuestionReply): Promise<void> {
     const dialog = this.pendingDialogs.get(requestId);
     if (dialog === undefined) {
       return;
     }
     this.pendingDialogs.delete(requestId);
+    // Pi dialogs are single-value, and our option ids are the values Pi expects.
+    const answer = reply.optionIds[0] ?? reply.text ?? "";
     if (dialog.method === "confirm") {
       const confirmed = /^(y|yes|true|confirm|ok|1)$/i.test(answer.trim());
       this.client.sendRaw({

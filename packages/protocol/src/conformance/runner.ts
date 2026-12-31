@@ -16,6 +16,7 @@ import { runMessageFeedbackCheck } from "./checks/message-feedback";
 import { runMessageChecks } from "./checks/messages";
 import { runPlanChecks } from "./checks/plans";
 import { runPresenceCheck } from "./checks/presence";
+import { runQuestionChecks } from "./checks/questions";
 import { runRunTracesChecks } from "./checks/run-traces";
 import { runSearchChecks } from "./checks/search";
 import { runSessionLifecycleChecks } from "./checks/session-lifecycle";
@@ -120,6 +121,7 @@ export async function runConformanceSuite(
     await runSessionOptionsChecks(ctx);
     await runDeviceAdminChecks(ctx);
     await runApprovalChecks(ctx);
+    await runQuestionChecks(ctx);
     await runLiveVoiceChecks(ctx);
   } finally {
     await ctx.cleanupScopedCredentials();

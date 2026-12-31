@@ -9669,6 +9669,9 @@
                       "label": {
                         "type": "string",
                         "minLength": 1
+                      },
+                      "description": {
+                        "type": "string"
                       }
                     },
                     "required": [
@@ -9677,6 +9680,9 @@
                     ],
                     "additionalProperties": {}
                   }
+                },
+                "multi_select": {
+                  "type": "boolean"
                 },
                 "allow_text": {
                   "type": "boolean"
@@ -9807,9 +9813,13 @@
                               "type": "string",
                               "minLength": 1
                             },
-                            "option_id": {
-                              "type": "string",
-                              "minLength": 1
+                            "option_ids": {
+                              "minItems": 1,
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "minLength": 1
+                              }
                             },
                             "parts": {
                               "type": "array",
@@ -10682,6 +10692,9 @@
                                   "label": {
                                     "type": "string",
                                     "minLength": 1
+                                  },
+                                  "description": {
+                                    "type": "string"
                                   }
                                 },
                                 "required": [
@@ -10690,6 +10703,9 @@
                                 ],
                                 "additionalProperties": {}
                               }
+                            },
+                            "multi_select": {
+                              "type": "boolean"
                             },
                             "allow_text": {
                               "type": "boolean"
@@ -11409,9 +11425,13 @@
             "type": "string",
             "minLength": 1
           },
-          "option_id": {
-            "type": "string",
-            "minLength": 1
+          "option_ids": {
+            "minItems": 1,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
           },
           "attachments": {
             "type": "array",
@@ -12028,6 +12048,9 @@
           "label": {
             "type": "string",
             "minLength": 1
+          },
+          "description": {
+            "type": "string"
           }
         },
         "required": [
@@ -12063,6 +12086,9 @@
                 "label": {
                   "type": "string",
                   "minLength": 1
+                },
+                "description": {
+                  "type": "string"
                 }
               },
               "required": [
@@ -12071,6 +12097,9 @@
               ],
               "additionalProperties": {}
             }
+          },
+          "multi_select": {
+            "type": "boolean"
           },
           "allow_text": {
             "type": "boolean"
@@ -15580,9 +15609,13 @@
                         "type": "string",
                         "minLength": 1
                       },
-                      "option_id": {
-                        "type": "string",
-                        "minLength": 1
+                      "option_ids": {
+                        "minItems": 1,
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1
+                        }
                       },
                       "parts": {
                         "type": "array",
@@ -16455,6 +16488,9 @@
                             "label": {
                               "type": "string",
                               "minLength": 1
+                            },
+                            "description": {
+                              "type": "string"
                             }
                           },
                           "required": [
@@ -16463,6 +16499,9 @@
                           ],
                           "additionalProperties": {}
                         }
+                      },
+                      "multi_select": {
+                        "type": "boolean"
                       },
                       "allow_text": {
                         "type": "boolean"
@@ -17411,9 +17450,13 @@
             "type": "string",
             "minLength": 1
           },
-          "option_id": {
-            "type": "string",
-            "minLength": 1
+          "option_ids": {
+            "minItems": 1,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
           },
           "parts": {
             "type": "array",
@@ -17850,6 +17893,9 @@
                 "label": {
                   "type": "string",
                   "minLength": 1
+                },
+                "description": {
+                  "type": "string"
                 }
               },
               "required": [
@@ -17858,6 +17904,9 @@
               ],
               "additionalProperties": {}
             }
+          },
+          "multi_select": {
+            "type": "boolean"
           },
           "allow_text": {
             "type": "boolean"
@@ -18758,9 +18807,13 @@
                               "type": "string",
                               "minLength": 1
                             },
-                            "option_id": {
-                              "type": "string",
-                              "minLength": 1
+                            "option_ids": {
+                              "minItems": 1,
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "minLength": 1
+                              }
                             },
                             "parts": {
                               "type": "array",
@@ -19633,6 +19686,9 @@
                                   "label": {
                                     "type": "string",
                                     "minLength": 1
+                                  },
+                                  "description": {
+                                    "type": "string"
                                   }
                                 },
                                 "required": [
@@ -19641,6 +19697,9 @@
                                 ],
                                 "additionalProperties": {}
                               }
+                            },
+                            "multi_select": {
+                              "type": "boolean"
                             },
                             "allow_text": {
                               "type": "boolean"
@@ -20216,6 +20275,9 @@
                       "label": {
                         "type": "string",
                         "minLength": 1
+                      },
+                      "description": {
+                        "type": "string"
                       }
                     },
                     "required": [
@@ -20224,6 +20286,9 @@
                     ],
                     "additionalProperties": {}
                   }
+                },
+                "multi_select": {
+                  "type": "boolean"
                 },
                 "allow_text": {
                   "type": "boolean"
@@ -21468,6 +21533,9 @@
                       "label": {
                         "type": "string",
                         "minLength": 1
+                      },
+                      "description": {
+                        "type": "string"
                       }
                     },
                     "required": [
@@ -21476,6 +21544,9 @@
                     ],
                     "additionalProperties": {}
                   }
+                },
+                "multi_select": {
+                  "type": "boolean"
                 },
                 "allow_text": {
                   "type": "boolean"

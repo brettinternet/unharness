@@ -39,6 +39,7 @@ import {
   type CreateApprovalInput,
   type DurableEventPayload,
   problemDetails,
+  resolveQuestionAnswer,
   type SessionEventLog,
   type UspSessionHub,
 } from "@unharness/protocol/server";
@@ -381,6 +382,7 @@ export class ReferenceSimulator {
       question_id?: string;
       prompt: string;
       options: QuestionOption[];
+      multi_select?: boolean;
       allow_text: boolean;
       expires_at?: string;
       run_id?: string;
@@ -395,6 +397,9 @@ export class ReferenceSimulator {
       options: input.options.map((opt) => ({ ...opt })),
       allow_text: input.allow_text,
     };
+    if (input.multi_select !== undefined) {
+      request.multi_select = input.multi_select;
+    }
     if (input.expires_at !== undefined) {
       request.expires_at = input.expires_at;
     }
@@ -694,30 +699,16 @@ export class ReferenceSimulator {
       }
     }
 
-    let matchedOption: QuestionOption | undefined;
-    if (req.option_id !== undefined) {
-      matchedOption = stored.request.options.find((opt) => opt.id === req.option_id);
-      if (matchedOption === undefined) {
-        return {
-          ok: false,
-          status: 400,
-          problem: problemDetails(400, "invalid_request", {
-            detail: `Option "${req.option_id}" is not valid for question "${questionId}"`,
-          }),
-        };
-      }
-    } else if (!stored.request.allow_text) {
+    const answer = resolveQuestionAnswer(stored.request, req);
+    if (!answer.ok) {
       return {
         ok: false,
         status: 400,
-        problem: problemDetails(400, "invalid_request", {
-          detail: `Question "${questionId}" requires selecting a valid option_id`,
-        }),
+        problem: problemDetails(400, "invalid_request", { detail: answer.detail }),
       };
     }
+    const answerText = answer.messageText;
 
-    const answerText =
-      req.text !== undefined && req.text.length > 0 ? req.text : (matchedOption?.label ?? "");
     const messageId = this.nextId("msg");
     const disposition: MessageDisposition = this.activeRuns.has(session.id) ? "handled" : "started";
 
@@ -745,7 +736,7 @@ export class ReferenceSimulator {
       idempotency_key: req.idempotency_key,
       disposition,
       reply_to: questionId,
-      ...(matchedOption !== undefined ? { option_id: matchedOption.id } : {}),
+      ...(answer.optionIds.length > 0 ? { option_ids: answer.optionIds } : {}),
       parts: answerParts,
     });
 
@@ -1966,7 +1957,20 @@ export class ReferenceSimulator {
       );
     }
 
-    if (lower.includes("question")) {
+    if (lower.includes("multi-question")) {
+      this.requestQuestion(session, {
+        run_id: control.runId,
+        prompt: "Which checks should run before the release?",
+        options: [
+          { id: "lint", label: "Lint", description: "Static analysis and formatting." },
+          { id: "tests", label: "Tests", description: "Unit and integration suites." },
+          { id: "e2e", label: "End to end", description: "Browser scenarios. Slowest." },
+        ],
+        multi_select: true,
+        allow_text: !lower.includes("strict"),
+        expires_at: new Date(this.now() + 15 * 60_000).toISOString(),
+      });
+    } else if (lower.includes("question")) {
       this.requestQuestion(session, {
         run_id: control.runId,
         prompt: "Which time works best for the follow-up?",

@@ -264,11 +264,11 @@ describe("USP request, response, and error schemas", () => {
       SendMessageRequestSchema.safeParse({
         idempotency_key: VALID_UUID_V7,
         reply_to: "q_01",
-        option_id: "opt_yes",
+        option_ids: ["opt_yes"],
       }).success,
     ).toBe(true);
 
-    // Rejects empty message with neither text, option_id, nor attachments
+    // Rejects empty message with neither text, option_ids, nor attachments
     expect(
       SendMessageRequestSchema.safeParse({
         idempotency_key: VALID_UUID_V7,

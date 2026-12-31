@@ -1,10 +1,11 @@
 import type { QuestionOption, QuestionRequest } from "@unharness/protocol";
-import { memo, useCallback, useMemo, useState } from "react";
+import { memo, useCallback, useId, useMemo, useState } from "react";
 import { UspApiError } from "../lib/api";
+import { ExpiryBadge, useExpiryCountdown } from "../lib/approvals";
 import { summarizeMarkdownPrompt } from "../lib/markdown";
 import { useAnimatedPresence } from "../lib/motion";
 import type { QuestionRow } from "../lib/timeline";
-import { ChevronDownIcon, ChevronRightIcon, CloseIcon, MinimizeIcon } from "./Icons";
+import { CheckIcon, ChevronDownIcon, ChevronRightIcon, CloseIcon, MinimizeIcon } from "./Icons";
 import { MarkdownContent } from "./MarkdownContent";
 
 export interface QuestionCardProps {
@@ -127,6 +128,38 @@ export function classifyQuestionOptionTones(
   return tones;
 }
 
+function OptionText({
+  option,
+  labelId,
+  descriptionId,
+}: {
+  option: QuestionOption;
+  labelId: string;
+  descriptionId: string;
+}) {
+  return (
+    <span className="flex min-w-0 flex-col gap-0.5 break-words">
+      <span id={labelId} className="font-medium">
+        {option.label}
+      </span>
+      {option.description ? (
+        <span id={descriptionId} className="text-xs font-normal opacity-80">
+          {option.description}
+        </span>
+      ) : null}
+    </span>
+  );
+}
+
+interface AnswerDraft {
+  selectedIds: ReadonlySet<string>;
+  note: string;
+}
+
+const EMPTY_DRAFT: AnswerDraft = { selectedIds: new Set(), note: "" };
+/** Unsent multi-select answers; the card unmounts on minimize, scroll, or surface change. */
+const drafts = new Map<string, AnswerDraft>();
+
 export const QuestionCard = memo(function QuestionCard({
   backendId,
   origin,
@@ -140,20 +173,39 @@ export const QuestionCard = memo(function QuestionCard({
   onUnauthorized,
   onClose,
 }: QuestionCardProps) {
-  const [submittingOptionId, setSubmittingOptionId] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const draftKey = `${backendId}:${question.question_id}`;
+  const [draft, setDraft] = useState(() => drafts.get(draftKey) ?? EMPTY_DRAFT);
+  const { selectedIds, note } = draft;
+  const updateDraft = useCallback(
+    (update: (prev: AnswerDraft) => AnswerDraft) => {
+      setDraft((prev) => {
+        const next = update(prev);
+        drafts.set(draftKey, next);
+        return next;
+      });
+    },
+    [draftKey],
+  );
   const [dismissing, setDismissing] = useState(false);
   const [dismissError, setDismissError] = useState<string | null>(null);
-  const busy = submittingOptionId !== null || dismissing;
+  const busy = submitting || dismissing;
+  const countdown = useExpiryCountdown(question.expires_at);
+  const locked = !canSend || busy || countdown?.expired === true;
+  const multiSelect = question.multi_select === true;
+  const described = question.options.some((option) => option.description);
+  const noteText = question.allow_text ? note.trim() : "";
+  const descriptionIdPrefix = useId();
   const optionTones = useMemo(
     () => classifyQuestionOptionTones(question.options),
     [question.options],
   );
 
-  const handleSelectOption = useCallback(
-    (option: QuestionOption) => {
-      if (!canSend || busy) return;
+  const submitReply = useCallback(
+    (options: readonly QuestionOption[], text: string) => {
+      if (locked) return;
       setDismissError(null);
-      setSubmittingOptionId(option.id);
+      setSubmitting(true);
       void import("../lib/outbox")
         .then(
           ({ sendOrQueueMessage }) =>
@@ -161,17 +213,28 @@ export const QuestionCard = memo(function QuestionCard({
               backendId,
               origin,
               sessionId: question.session_id,
-              text: option.label,
+              text,
               replyTo: question.question_id,
-              optionId: option.id,
+              selection: options.length > 0 ? options : undefined,
               onUnauthorized,
             }).promise,
         )
         .finally(() => {
-          setSubmittingOptionId(null);
+          setSubmitting(false);
         });
     },
-    [backendId, busy, canSend, onUnauthorized, origin, question.question_id, question.session_id],
+    [backendId, locked, onUnauthorized, origin, question.question_id, question.session_id],
+  );
+
+  const toggleOption = useCallback(
+    (optionId: string) => {
+      updateDraft((prev) => {
+        const next = new Set(prev.selectedIds);
+        if (!next.delete(optionId)) next.add(optionId);
+        return { ...prev, selectedIds: next };
+      });
+    },
+    [updateDraft],
   );
 
   const handleDismiss = useCallback(() => {
@@ -210,6 +273,18 @@ export const QuestionCard = memo(function QuestionCard({
     question.session_id,
   ]);
 
+  const dismissButton = canDismiss ? (
+    <button
+      type="button"
+      disabled={!canSend || busy}
+      data-testid="question-dismiss"
+      onClick={handleDismiss}
+      className="touch-target state-transition rounded-xl border border-[var(--border-subtle)] bg-transparent px-3 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-40"
+    >
+      {dismissing ? "Dismissing…" : "Dismiss"}
+    </button>
+  ) : null;
+
   return (
     <article
       data-testid="question-card"
@@ -235,24 +310,90 @@ export const QuestionCard = memo(function QuestionCard({
             className="min-w-0 text-sm leading-[var(--leading-ui)] text-[var(--text-primary)] [&_em]:text-xs [&_em]:text-[var(--text-muted)]"
           />
         </div>
-        {onClose ? (
-          <button
-            type="button"
-            aria-label="Minimize question"
-            onClick={onClose}
-            className="touch-target state-transition -my-2.5 -mr-2 flex shrink-0 items-center justify-center rounded-xl px-2 text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)]"
-          >
-            <CloseIcon className="md:hidden" />
-            <MinimizeIcon className="hidden md:block" />
-          </button>
-        ) : null}
+        <div className="flex shrink-0 items-center gap-2">
+          <ExpiryBadge countdown={countdown} testId="question-countdown" />
+          {onClose ? (
+            <button
+              type="button"
+              aria-label="Minimize question"
+              onClick={onClose}
+              className="touch-target state-transition -my-2.5 -mr-2 flex shrink-0 items-center justify-center rounded-xl px-2 text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)]"
+            >
+              <CloseIcon className="md:hidden" />
+              <MinimizeIcon className="hidden md:block" />
+            </button>
+          ) : null}
+        </div>
       </div>
 
-      {question.options.length > 0 ||
-      (question.allow_text && !isBoundToComposer && onBindToComposer) ||
-      canDismiss ? (
+      {multiSelect ? (
+        <form
+          className="flex flex-col gap-2"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const chosen = question.options.filter((option) => selectedIds.has(option.id));
+            if (chosen.length > 0 || noteText) submitReply(chosen, noteText);
+          }}
+        >
+          <fieldset disabled={locked} className="flex min-w-0 flex-col gap-1.5">
+            <legend className="sr-only">Select one or more options</legend>
+            {question.options.map((option, index) => (
+              <label
+                key={option.id}
+                data-testid="question-option"
+                data-option-id={option.id}
+                className="touch-target state-transition flex cursor-pointer items-start gap-2.5 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-3 py-2.5 text-sm hover:bg-[var(--surface-subtle)] has-checked:border-[var(--accent)] has-disabled:cursor-not-allowed has-disabled:opacity-40"
+              >
+                <input
+                  type="checkbox"
+                  checked={selectedIds.has(option.id)}
+                  onChange={() => toggleOption(option.id)}
+                  aria-labelledby={`${descriptionIdPrefix}-label-${index}`}
+                  aria-describedby={
+                    option.description ? `${descriptionIdPrefix}-${index}` : undefined
+                  }
+                  className="mt-0.5 size-4 shrink-0 accent-[var(--accent)]"
+                />
+                <OptionText
+                  option={option}
+                  labelId={`${descriptionIdPrefix}-label-${index}`}
+                  descriptionId={`${descriptionIdPrefix}-${index}`}
+                />
+              </label>
+            ))}
+          </fieldset>
+          {question.allow_text ? (
+            <input
+              type="text"
+              value={note}
+              disabled={locked}
+              data-testid="question-note"
+              aria-label="Note"
+              placeholder="Add a note"
+              onChange={(event) => {
+                const value = event.target.value;
+                updateDraft((prev) => ({ ...prev, note: value }));
+              }}
+              className="touch-target w-full rounded-xl border border-[var(--border-strong)] bg-[var(--surface-canvas)] px-3 text-base text-[var(--text-primary)] disabled:opacity-40"
+            />
+          ) : null}
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="submit"
+              disabled={locked || (selectedIds.size === 0 && !noteText)}
+              data-testid="question-submit"
+              className="touch-target state-transition rounded-xl bg-[var(--attention)] px-4 text-sm font-semibold text-white hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              Submit
+            </button>
+            {dismissButton}
+          </div>
+        </form>
+      ) : question.options.length > 0 ||
+        (question.allow_text && !isBoundToComposer && onBindToComposer) ||
+        canDismiss ? (
         <div className="flex flex-wrap items-center gap-2">
-          {question.options.map((option) => {
+          {question.options.map((option, index) => {
             const tone = optionTones.get(option.id) ?? "secondary";
             const toneClass =
               tone === "primary"
@@ -264,14 +405,26 @@ export const QuestionCard = memo(function QuestionCard({
               <button
                 key={option.id}
                 type="button"
-                disabled={!canSend || busy}
+                disabled={locked}
                 data-testid="question-option"
                 data-option-id={option.id}
                 data-option-tone={tone}
-                onClick={() => handleSelectOption(option)}
-                className={`touch-target state-transition rounded-xl px-3.5 text-sm disabled:cursor-not-allowed disabled:opacity-40 ${toneClass}`}
+                aria-labelledby={described ? `${descriptionIdPrefix}-label-${index}` : undefined}
+                aria-describedby={
+                  option.description ? `${descriptionIdPrefix}-${index}` : undefined
+                }
+                onClick={() => submitReply([option], "")}
+                className={`touch-target state-transition rounded-xl px-3.5 text-sm disabled:cursor-not-allowed disabled:opacity-40 ${described ? "flex w-full py-2 text-left" : ""} ${toneClass}`}
               >
-                {option.label}
+                {described ? (
+                  <OptionText
+                    option={option}
+                    labelId={`${descriptionIdPrefix}-label-${index}`}
+                    descriptionId={`${descriptionIdPrefix}-${index}`}
+                  />
+                ) : (
+                  option.label
+                )}
               </button>
             );
           })}
@@ -289,17 +442,7 @@ export const QuestionCard = memo(function QuestionCard({
               Reply
             </button>
           ) : null}
-          {canDismiss ? (
-            <button
-              type="button"
-              disabled={!canSend || busy}
-              data-testid="question-dismiss"
-              onClick={handleDismiss}
-              className="touch-target state-transition rounded-xl border border-[var(--border-subtle)] bg-transparent px-3 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-40"
-            >
-              {dismissing ? "Dismissing…" : "Dismiss"}
-            </button>
-          ) : null}
+          {dismissButton}
         </div>
       ) : null}
       {dismissError ? (
@@ -391,16 +534,37 @@ export const CollapsedQuestionRow = memo(function CollapsedQuestionRow({
                   data-testid="question-expanded-options"
                   className="flex flex-wrap items-center gap-1.5"
                 >
-                  {row.question.options.map((option) => (
-                    <span
-                      key={option.id}
-                      data-testid="question-expanded-option"
-                      data-option-id={option.id}
-                      className="inline-flex items-center rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-elevated)] px-2.5 py-1 text-xs font-medium text-[var(--text-secondary)]"
-                    >
-                      {option.label}
-                    </span>
-                  ))}
+                  {row.question.options.map((option) => {
+                    const chosen = row.resolution?.optionIds?.includes(option.id) === true;
+                    return (
+                      <span
+                        key={option.id}
+                        data-testid="question-expanded-option"
+                        data-option-id={option.id}
+                        data-chosen={chosen ? "true" : undefined}
+                        className={`inline-flex items-start gap-1 rounded-lg border bg-[var(--surface-elevated)] px-2.5 py-1 text-xs font-medium ${
+                          chosen
+                            ? "border-[var(--accent)] text-[var(--text-primary)]"
+                            : "border-[var(--border-subtle)] text-[var(--text-secondary)]"
+                        }`}
+                      >
+                        {chosen ? (
+                          <>
+                            <CheckIcon size={12} className="mt-0.5 shrink-0" />
+                            <span className="sr-only">Selected:</span>
+                          </>
+                        ) : null}
+                        <span className="flex min-w-0 flex-col break-words">
+                          {option.label}
+                          {option.description ? (
+                            <span className="font-normal text-[var(--text-muted)]">
+                              {option.description}
+                            </span>
+                          ) : null}
+                        </span>
+                      </span>
+                    );
+                  })}
                 </div>
               ) : null}
 

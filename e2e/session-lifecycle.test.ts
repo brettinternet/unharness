@@ -484,6 +484,43 @@ describe("E2E: session lifecycle, multi-agent metadata/overrides, keyboard-only,
   );
 
   test(
+    "header rename opened right after New Session is not closed by deferred composer focus",
+    async () => {
+      await withScenario(
+        browser,
+        {
+          scenario: "multi-agent",
+          viewport: { width: 1120, height: 740 },
+          beforeNavigate: async (_server, page) => {
+            // Stretch animation frames so a second deferred focus would land after the rename opens.
+            await page.addInitScript(() => {
+              const frames = window as never as { pendingFrames: number };
+              frames.pendingFrames = 0;
+              window.requestAnimationFrame = (callback) => {
+                frames.pendingFrames += 1;
+                return window.setTimeout(() => {
+                  frames.pendingFrames -= 1;
+                  callback(performance.now());
+                }, 200);
+              };
+            });
+          },
+        },
+        async ({ page }) => {
+          await page.locator('[data-testid="new-session-button"]').click();
+          await page.waitForFunction(() => document.activeElement?.id === "composer-input");
+          await page.locator('[data-testid="header-title-button"]').press("Enter");
+          await page.waitForFunction(
+            () => (window as never as { pendingFrames: number }).pendingFrames === 0,
+          );
+          expect(await page.locator('[data-testid="header-title-input"]').count()).toBe(1);
+        },
+      );
+    },
+    { timeout: 25000 },
+  );
+
+  test(
     "keyboard-only operation: Cmd+K -> New Session -> Rename -> Archive -> Restore",
     async () => {
       await withScenario(

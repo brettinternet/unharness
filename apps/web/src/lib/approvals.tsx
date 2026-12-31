@@ -9,6 +9,7 @@ import {
   ResolveApprovalsResponseSchema,
   type UspAuth,
 } from "@unharness/protocol";
+import { useEffect, useState } from "react";
 import {
   buildAuthRequestInit,
   buildHomeEndpoint,
@@ -410,4 +411,43 @@ export function formatResolutionResultMessage(status: ApprovalResolveResultStatu
     case "invalid_option":
       return "Selected option is invalid";
   }
+}
+
+/** Live countdown to `expiresAt`, ticking every second; `null` when there is no deadline. */
+export function useExpiryCountdown(expiresAt: string): ExpiryCountdown;
+export function useExpiryCountdown(expiresAt: string | undefined): ExpiryCountdown | null;
+export function useExpiryCountdown(expiresAt: string | undefined): ExpiryCountdown | null {
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    if (expiresAt === undefined) return;
+    setNowMs(Date.now());
+    const id = setInterval(() => {
+      setNowMs(Date.now());
+    }, 1000);
+    return () => clearInterval(id);
+  }, [expiresAt]);
+  return expiresAt === undefined ? null : formatExpiryCountdown(expiresAt, nowMs);
+}
+
+export function ExpiryBadge({
+  countdown,
+  testId,
+}: {
+  countdown: ExpiryCountdown | null;
+  testId: string;
+}) {
+  if (!countdown?.label) return null;
+  return (
+    <span
+      data-testid={testId}
+      data-expired={countdown.expired ? "true" : "false"}
+      className={`rounded-full px-2 py-0.5 font-mono text-xs font-medium ${
+        countdown.expired
+          ? "bg-[var(--attention)] text-white"
+          : "bg-[var(--attention-subtle)] text-[var(--attention-fg)]"
+      }`}
+    >
+      {countdown.label}
+    </span>
+  );
 }

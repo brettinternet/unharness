@@ -334,7 +334,10 @@ describe("E2E: modern composer, + menu, and mobile keyboard pinning", () => {
         const settingsText = (await settings.textContent()) ?? "";
         expect(settingsText).toContain("Queue follow-up");
         expect(settingsText).not.toContain("Send as steer");
-        expect(settingsText).toContain("Cmd+Shift+Y");
+        // Headless Chromium reports the host platform, which picks the modifier label.
+        expect(settingsText).toContain(
+          process.platform === "darwin" ? "Cmd+Shift+Y" : "Ctrl+Shift+Y",
+        );
         expect(settingsText).toMatch(/Cmd\+Shift\+,|Ctrl\+,/);
 
         // Tab and Shift+Tab stay trapped inside SettingsView.
@@ -556,6 +559,8 @@ describe("E2E: modern composer, + menu, and mobile keyboard pinning", () => {
         await page.keyboard.press("Enter");
         await historySearchInput.waitFor({ state: "detached", timeout: 5000 });
         expect(await input.inputValue()).toBe("alpha steering prompt");
+        // The next frame focuses the composer and collapses any selection, including fill's.
+        await page.waitForFunction(() => document.activeElement?.id === "composer-input");
         await input.fill("");
 
         // 3. Layered quote blocks: stack two quotes (including selection Quote pill),

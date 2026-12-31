@@ -53,8 +53,11 @@ import {
   PushDispatcher,
   PushSubscriptionRegistry,
   type PushTransport,
+  problemDetails,
   problemResponse,
+  type QuestionAnswer,
   randomBase64Url,
+  resolveQuestionAnswer,
   type SessionEventLog,
   type StaticBundleHandler,
   UspSessionHub,
@@ -476,6 +479,15 @@ export async function startBridgeServer(
         updated_at: new Date(now()).toISOString(),
       });
     }
+    // Open questions lost their waiting adapter request with the old process
+    for (const question of log.getOpenQuestions()) {
+      appendDurable(stored.id, "question.resolved", {
+        session_id: stored.id,
+        question_id: question.question_id,
+        status: "withdrawn",
+        resolved_at: new Date(now()).toISOString(),
+      });
+    }
     // Withdraw any stale pending approvals from before restart
     for (const staleAppr of log.getPendingApprovals()) {
       appendDurable(stored.id, "approval.resolved", {
@@ -854,6 +866,7 @@ export async function startBridgeServer(
             ...(ev.runId !== undefined ? { run_id: ev.runId } : {}),
             prompt: ev.prompt,
             options: ev.options,
+            ...(ev.multiSelect === true ? { multi_select: true } : {}),
             allow_text: ev.allowFreeText,
           });
           if (doorbellPolicy.on_question) {
@@ -1029,6 +1042,15 @@ export async function startBridgeServer(
             for (const pending of log.getPendingApprovals()) {
               await hub.approvals.withdrawApproval(pending.approval_id);
             }
+            for (const questionId of entry.questionToElicitRequest.keys()) {
+              appendDurable(sessionId, "question.resolved", {
+                session_id: sessionId,
+                question_id: questionId,
+                status: "withdrawn",
+                resolved_at: new Date(now()).toISOString(),
+              });
+            }
+            entry.questionToElicitRequest.clear();
             log.setSessionError({
               kind: "agent_crashed",
               message:
@@ -2381,7 +2403,30 @@ export async function startBridgeServer(
             );
           }
 
-          const msgText = msgData.text ?? msgData.option_id ?? "";
+          // Answers to open adapter questions are validated before anything is recorded. A replay
+          // of an accepted answer finds the question gone and falls through to idempotency.
+          let answer: Extract<QuestionAnswer, { ok: true }> | undefined;
+          if (
+            msgData.reply_to !== undefined &&
+            liveSessions.get(sessionId)?.questionToElicitRequest.has(msgData.reply_to)
+          ) {
+            const question = s.getOpenQuestions().find((q) => q.question_id === msgData.reply_to);
+            if (question !== undefined) {
+              const resolved = resolveQuestionAnswer(question, msgData);
+              if (!resolved.ok) {
+                return problemResponse(
+                  400,
+                  "invalid_request",
+                  { detail: resolved.detail },
+                  corsHeaders,
+                );
+              }
+              answer = resolved;
+            }
+          }
+
+          const msgText =
+            answer?.messageText ?? msgData.text ?? msgData.option_ids?.join(", ") ?? "";
 
           const idemResult = await idempotency.execute(
             {
@@ -2455,7 +2500,9 @@ export async function startBridgeServer(
                     origin: "user",
                     idempotency_key: msgData.idempotency_key,
                     reply_to: msgData.reply_to,
-                    ...(msgData.option_id !== undefined ? { option_id: msgData.option_id } : {}),
+                    ...(answer !== undefined && answer.optionIds.length > 0
+                      ? { option_ids: answer.optionIds }
+                      : {}),
                     parts: built.parts,
                   });
                   live.questionToElicitRequest.delete(msgData.reply_to);
@@ -2467,12 +2514,22 @@ export async function startBridgeServer(
                     resolved_by: auth.device.device_id,
                     resolved_at: new Date(now()).toISOString(),
                   });
-                  await live.adapterSession.resolveQuestion?.(elicitId, msgText);
+                  await live.adapterSession.resolveQuestion?.(elicitId, {
+                    optionIds: answer?.optionIds ?? [],
+                    text: answer !== undefined ? answer.text : msgData.text,
+                  });
                   return {
                     status: 202,
                     body: { message_id: messageId, disposition: "handled" as const },
                   };
                 }
+                // Never hand a stale answer to the agent as an ordinary prompt.
+                return {
+                  status: 409,
+                  body: problemDetails(409, "question_closed", {
+                    detail: `Question "${msgData.reply_to}" is not open`,
+                  }),
+                };
               }
 
               const hasActiveRun =
@@ -2632,6 +2689,9 @@ export async function startBridgeServer(
 
           if (idemResult.status === "conflict") {
             return sendProblem(idemResult.problem, corsHeaders);
+          }
+          if (idemResult.value.status === 409) {
+            return sendProblem(idemResult.value.body as ProblemDetails, corsHeaders);
           }
           return jsonResponse(idemResult.value.body, idemResult.value.status, corsHeaders);
         }

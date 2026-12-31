@@ -266,7 +266,7 @@ describe("Pi RPC adapter (docs/protocol.md §10.3)", () => {
       // Answer question
       const answerRes = await sendPrompt(handle, token, sessionId, "yes", {
         reply_to: openQ?.question_id,
-        option_id: "yes",
+        option_ids: ["yes"],
       });
       expect(answerRes.status).toBe(202);
       expect(answerRes.body.disposition).toBe("handled");

@@ -1,6 +1,7 @@
 import type {
   CommandInfo,
   MessagePart,
+  QuestionOption,
   RunUsage,
   SessionCapabilitiesOverride,
   SessionOption,
@@ -14,6 +15,7 @@ import type {
   AdapterSession,
   AgentAdapter,
   DiscoveredSession,
+  QuestionReply,
   ResolvedRoot,
   ResumeSessionInput,
   StartSessionInput,
@@ -93,6 +95,7 @@ interface PendingPermission {
 
 interface PendingQuestion {
   resolve: (result: unknown) => void;
+  multiSelect: boolean;
 }
 
 interface MergedSubagentState {
@@ -1200,7 +1203,7 @@ class AcpAdapterSession implements AdapterSession {
             ? rec.prompt.trim()
             : "Agent requested input";
       const rawOptions = Array.isArray(rec.options) ? rec.options : [];
-      const options: Array<{ id: string; label: string }> = [];
+      const options: QuestionOption[] = [];
       for (const item of rawOptions) {
         if (typeof item === "object" && item !== null) {
           const o = item as Record<string, unknown>;
@@ -1208,13 +1211,18 @@ class AcpAdapterSession implements AdapterSession {
           const label =
             typeof o.label === "string" ? o.label : typeof o.name === "string" ? o.name : id;
           if (id.length > 0 && label.length > 0) {
-            options.push({ id, label });
+            options.push({
+              id,
+              label,
+              ...(typeof o.description === "string" ? { description: o.description } : {}),
+            });
           }
         }
       }
 
+      const multiSelect = rec.multiSelect === true;
       const responsePromise = new Promise<unknown>((resolve) => {
-        this.pendingQuestions.set(requestId, { resolve });
+        this.pendingQuestions.set(requestId, { resolve, multiSelect });
       });
 
       this.queue.push({
@@ -1223,6 +1231,7 @@ class AcpAdapterSession implements AdapterSession {
         runId: this.activeRunId ?? undefined,
         prompt,
         options,
+        multiSelect,
         allowFreeText: options.length === 0 || rec.allowFreeText !== false,
       });
 
@@ -1389,16 +1398,19 @@ class AcpAdapterSession implements AdapterSession {
     });
   }
 
-  async resolveQuestion(requestId: string, answer: string): Promise<void> {
+  async resolveQuestion(requestId: string, reply: QuestionReply): Promise<void> {
     const pending = this.pendingQuestions.get(requestId);
     if (pending === undefined) {
       return;
     }
     this.pendingQuestions.delete(requestId);
-    pending.resolve({
-      action: "accept",
-      content: { answer },
-    });
+    // Multi-select answers are an id array; text sent alongside selections travels as `text`.
+    const selected = pending.multiSelect ? reply.optionIds : reply.optionIds[0];
+    const content =
+      reply.optionIds.length === 0
+        ? { answer: reply.text ?? "" }
+        : { answer: selected, ...(reply.text !== undefined ? { text: reply.text } : {}) };
+    pending.resolve({ action: "accept", content });
   }
 
   async setOption(optionId: string, value: SessionOptionValue): Promise<SessionOption[]> {
