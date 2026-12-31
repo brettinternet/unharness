@@ -151,6 +151,15 @@ function OptionText({
   );
 }
 
+interface AnswerDraft {
+  selectedIds: ReadonlySet<string>;
+  note: string;
+}
+
+const EMPTY_DRAFT: AnswerDraft = { selectedIds: new Set(), note: "" };
+/** Unsent multi-select answers; the card unmounts on minimize, scroll, or surface change. */
+const drafts = new Map<string, AnswerDraft>();
+
 export const QuestionCard = memo(function QuestionCard({
   backendId,
   origin,
@@ -165,8 +174,19 @@ export const QuestionCard = memo(function QuestionCard({
   onClose,
 }: QuestionCardProps) {
   const [submitting, setSubmitting] = useState(false);
-  const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(() => new Set<string>());
-  const [note, setNote] = useState("");
+  const draftKey = `${backendId}:${question.question_id}`;
+  const [draft, setDraft] = useState(() => drafts.get(draftKey) ?? EMPTY_DRAFT);
+  const { selectedIds, note } = draft;
+  const updateDraft = useCallback(
+    (update: (prev: AnswerDraft) => AnswerDraft) => {
+      setDraft((prev) => {
+        const next = update(prev);
+        drafts.set(draftKey, next);
+        return next;
+      });
+    },
+    [draftKey],
+  );
   const [dismissing, setDismissing] = useState(false);
   const [dismissError, setDismissError] = useState<string | null>(null);
   const busy = submitting || dismissing;
@@ -206,13 +226,16 @@ export const QuestionCard = memo(function QuestionCard({
     [backendId, locked, onUnauthorized, origin, question.question_id, question.session_id],
   );
 
-  const toggleOption = useCallback((optionId: string) => {
-    setSelectedIds((prev) => {
-      const next = new Set(prev);
-      if (!next.delete(optionId)) next.add(optionId);
-      return next;
-    });
-  }, []);
+  const toggleOption = useCallback(
+    (optionId: string) => {
+      updateDraft((prev) => {
+        const next = new Set(prev.selectedIds);
+        if (!next.delete(optionId)) next.add(optionId);
+        return { ...prev, selectedIds: next };
+      });
+    },
+    [updateDraft],
+  );
 
   const handleDismiss = useCallback(() => {
     if (!canDismiss || !canSend || busy) return;
@@ -347,7 +370,10 @@ export const QuestionCard = memo(function QuestionCard({
               data-testid="question-note"
               aria-label="Note"
               placeholder="Add a note"
-              onChange={(event) => setNote(event.target.value)}
+              onChange={(event) => {
+                const value = event.target.value;
+                updateDraft((prev) => ({ ...prev, note: value }));
+              }}
               className="touch-target w-full rounded-xl border border-[var(--border-strong)] bg-[var(--surface-canvas)] px-3 text-base text-[var(--text-primary)] disabled:opacity-40"
             />
           ) : null}

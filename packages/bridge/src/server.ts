@@ -53,6 +53,7 @@ import {
   PushDispatcher,
   PushSubscriptionRegistry,
   type PushTransport,
+  problemDetails,
   problemResponse,
   type QuestionAnswer,
   randomBase64Url,
@@ -476,6 +477,15 @@ export async function startBridgeServer(
         hint: "Send a message to resume the session.",
         recoverable: true,
         updated_at: new Date(now()).toISOString(),
+      });
+    }
+    // Open questions lost their waiting adapter request with the old process
+    for (const question of log.getOpenQuestions()) {
+      appendDurable(stored.id, "question.resolved", {
+        session_id: stored.id,
+        question_id: question.question_id,
+        status: "withdrawn",
+        resolved_at: new Date(now()).toISOString(),
       });
     }
     // Withdraw any stale pending approvals from before restart
@@ -1032,6 +1042,15 @@ export async function startBridgeServer(
             for (const pending of log.getPendingApprovals()) {
               await hub.approvals.withdrawApproval(pending.approval_id);
             }
+            for (const questionId of entry.questionToElicitRequest.keys()) {
+              appendDurable(sessionId, "question.resolved", {
+                session_id: sessionId,
+                question_id: questionId,
+                status: "withdrawn",
+                resolved_at: new Date(now()).toISOString(),
+              });
+            }
+            entry.questionToElicitRequest.clear();
             log.setSessionError({
               kind: "agent_crashed",
               message:
@@ -2504,6 +2523,13 @@ export async function startBridgeServer(
                     body: { message_id: messageId, disposition: "handled" as const },
                   };
                 }
+                // Never hand a stale answer to the agent as an ordinary prompt.
+                return {
+                  status: 409,
+                  body: problemDetails(409, "question_closed", {
+                    detail: `Question "${msgData.reply_to}" is not open`,
+                  }),
+                };
               }
 
               const hasActiveRun =
@@ -2663,6 +2689,9 @@ export async function startBridgeServer(
 
           if (idemResult.status === "conflict") {
             return sendProblem(idemResult.problem, corsHeaders);
+          }
+          if (idemResult.value.status === 409) {
+            return sendProblem(idemResult.value.body as ProblemDetails, corsHeaders);
           }
           return jsonResponse(idemResult.value.body, idemResult.value.status, corsHeaders);
         }

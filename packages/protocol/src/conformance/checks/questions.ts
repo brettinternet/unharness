@@ -60,6 +60,10 @@ export async function runQuestionChecks(ctx: ConformanceContext): Promise<void> 
 
         const accepted = await answer(multiSelect ? [first, second] : [first]);
         assert(accepted.status === 202, `Valid option_ids returned HTTP ${accepted.status}`);
+        const late = await answer([first]);
+        assert(late.status === 409, `Answering a closed question returned HTTP ${late.status}`);
+        const closed = ProblemDetailsSchema.parse(await late.json());
+        assert(closed.code === "question_closed", `Closed question: code "${closed.code}"`);
         answered.push(multiSelect ? "multi-select" : "single-select");
       }
 
