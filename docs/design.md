@@ -320,7 +320,8 @@ It holds, in this order:
    their label as plain text, a card with a deadline shows the time left, and dismissing the bar sends an unrelated message without closing the question.
    A grouped question is one item and one card: a button per question header (marked once
    answered) moves between them, `Next` steps forward, and one `Submit` sends everything once
-   every question is answered. The card keeps one height across questions, and unsent answers
+   every question is answered. Choosing a selected radio again clears it, a reply queued offline
+   locks the card, the card keeps one height across questions, and unsent answers
    survive minimizing it.
    Items from another session show that session's title and resolve without switching threads.
 2. **Background work:** The active session's current agent plan and any subagents or deep workers
