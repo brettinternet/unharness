@@ -304,6 +304,10 @@ describe("E2E: grouped questions", () => {
   test("the thread card submits by keyboard, shows each choice in history, and closes on a second device", async () => {
     await withScenario(browser, { viewport: { width: 1024, height: 800 } }, async (session) => {
       const { server, page, context } = session;
+      // The service worker must control the page for the offline reload below.
+      await page.evaluate(() => navigator.serviceWorker.ready.then(() => true));
+      await page.reload();
+      await page.waitForFunction(() => navigator.serviceWorker.controller !== null);
       const card = await ask(server, page, "grouped-question");
       const other = await context.newPage();
       await other.goto(page.url(), { waitUntil: "domcontentloaded" });
@@ -338,6 +342,12 @@ describe("E2E: grouped questions", () => {
       await card.getByText("Waiting to send").waitFor({ state: "visible" });
       expect(await card.locator('[data-testid="question-submit"]').isDisabled()).toBe(true);
       expect(await notes.isDisabled()).toBe(true);
+      // A reload drops the unsent draft; the locked card still shows what is queued.
+      await page.reload();
+      await card.getByText("Waiting to send").waitFor({ state: "visible", timeout: 15000 });
+      expect(await card.getByRole("radio", { name: "Staging" }).isChecked()).toBe(true);
+      expect(await card.locator('input[aria-label="Notes"]').inputValue()).toBe("None.");
+      expect(await card.locator('[data-testid="question-step"][data-answered]').count()).toBe(4);
       await context.setOffline(false);
 
       const history = page.locator('[data-row-kind="question"][data-question-status="answered"]');

@@ -164,7 +164,7 @@ export const QuestionCard = memo(function QuestionCard({
     question.questions
       ? state.backends[backendId]?.threads[question.session_id]?.optimisticMessages.find(
           (message) => message.replyTo === question.question_id && message.status !== "failed",
-        )?.status
+        )
       : undefined,
   );
   const locked = !canSend || busy || queued !== undefined || countdown?.expired === true;
@@ -303,7 +303,23 @@ export const QuestionCard = memo(function QuestionCard({
       {question.questions ? (
         <QuestionGroupForm
           items={question.questions}
-          state={draftState}
+          // After a reload only the outbox still holds what was answered.
+          state={
+            queued?.answers
+              ? {
+                  ...draftState,
+                  draft: {
+                    ...draftState.draft,
+                    entries: new Map(
+                      queued.answers.map((answer) => [
+                        answer.id,
+                        { selectedIds: new Set(answer.option_ids), note: answer.text ?? "" },
+                      ]),
+                    ),
+                  },
+                }
+              : draftState
+          }
           locked={locked}
           onSubmit={(answers, text) => send({ answers, text })}
           actions={dismissButton}
@@ -402,7 +418,7 @@ export const QuestionCard = memo(function QuestionCard({
           {dismissButton}
         </div>
       ) : null}
-      {queued === "waiting" ? (
+      {queued?.status === "waiting" ? (
         <p role="status" className="text-xs text-[var(--text-muted)]">
           Waiting to send
         </p>
@@ -447,7 +463,7 @@ function ResolvedOptions({
                 <span className="sr-only">Selected:</span>
               </>
             ) : null}
-            <span className="flex min-w-0 flex-col break-words">
+            <span className="flex min-w-0 flex-col">
               {option.label}
               {option.description ? (
                 <span className="font-normal text-[var(--text-muted)]">{option.description}</span>
@@ -523,7 +539,7 @@ export const CollapsedQuestionRow = memo(function CollapsedQuestionRow({
           <div className="collapse-grid-inner">
             <div
               data-testid="question-expanded-detail"
-              className="flex flex-col gap-2 border-t border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-3 py-2.5 text-xs text-[var(--text-secondary)]"
+              className="flex flex-col gap-2 border-t border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-3 py-2.5 text-xs text-[var(--text-secondary)] [overflow-wrap:anywhere]"
             >
               {row.question.prompt.trim().length > 0 ? (
                 <div data-testid="question-expanded-prompt">
@@ -549,7 +565,7 @@ export const CollapsedQuestionRow = memo(function CollapsedQuestionRow({
                       <MarkdownContent text={item.prompt} compact className="min-w-0 text-sm" />
                       <ResolvedOptions options={item.options} chosenIds={answer?.option_ids} />
                       {answer?.text ? (
-                        <span className="break-words whitespace-pre-wrap">{answer.text}</span>
+                        <span className="whitespace-pre-wrap">{answer.text}</span>
                       ) : null}
                     </div>
                   );
