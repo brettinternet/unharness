@@ -10,10 +10,12 @@ blocked_by:
   - UNH-83
   - UNH-98
   - UNH-99
+  - UNH-109
+  - UNH-110
 related: [UNH-85, UNH-90, UNH-91, UNH-92, UNH-95, UNH-96, UNH-97]
 rank: j
 created: 2026-12-17T19:47:46Z
-updated: 2026-12-19T22:13:08Z
+updated: 2026-12-31T19:44:49Z
 ---
 
 `usp/1` is pre-release: it changes in place, with no version bump or compatibility shims, while development is single-user (`AGENTS.md`, `docs/protocol.md` Status). The first public release ends that. From the freeze on, every change within `usp/1` is additive and capability-gated, and third parties can build on the contract. Do this only after the Live Voice and general-client gates close, the shared client fixtures exist (UNH-98), and the client set is declared ready to publicize (UNH-99). Each of those can still change the contract, and the release waits for clients worth publicizing, not for a date.
