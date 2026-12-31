@@ -559,6 +559,8 @@ describe("E2E: modern composer, + menu, and mobile keyboard pinning", () => {
         await page.keyboard.press("Enter");
         await historySearchInput.waitFor({ state: "detached", timeout: 5000 });
         expect(await input.inputValue()).toBe("alpha steering prompt");
+        // The next frame focuses the composer and collapses any selection, including fill's.
+        await page.waitForFunction(() => document.activeElement?.id === "composer-input");
         await input.fill("");
 
         // 3. Layered quote blocks: stack two quotes (including selection Quote pill),
