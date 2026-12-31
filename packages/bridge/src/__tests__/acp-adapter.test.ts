@@ -1,5 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { generateUuidV7, RunTraceResponseSchema, RunUsageSchema } from "@unharness/protocol";
+import {
+  DurableEventEnvelopeSchema,
+  generateUuidV7,
+  RunTraceResponseSchema,
+  RunUsageSchema,
+} from "@unharness/protocol";
 import {
   ACP_V2_PREVIEW_SCHEMA_TAG,
   extractDiffsFromToolContent,
@@ -116,6 +121,7 @@ describe("ACP adapter v2 and v1 fallback mapping (docs/protocol.md §10)", () =>
         await waitUntil(() => handle.hub.getSession(sessionId)?.getActiveRuns().length === 0);
 
         const events = handle.hub.getSession(sessionId)?.getHistory({ limit: 100 }).events ?? [];
+        for (const e of events) DurableEventEnvelopeSchema.parse(e);
         const eventTypes = new Set(events.map((e) => e.event));
         expect(eventTypes.has("run.started")).toBe(true);
         expect(eventTypes.has("run.finished")).toBe(true);

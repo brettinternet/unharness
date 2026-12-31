@@ -1,7 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { generateUuidV7, RunTraceResponseSchema, RunUsageSchema } from "@unharness/protocol";
+import {
+  DurableEventEnvelopeSchema,
+  generateUuidV7,
+  RunTraceResponseSchema,
+  RunUsageSchema,
+} from "@unharness/protocol";
 import { BridgeConfigError, validateBridgeConfig } from "../config";
 import { encodePiSessionDirName, PiRpcAdapter } from "../pi/adapter";
 import { LfJsonlSplitter } from "../pi/jsonl";
@@ -271,6 +276,9 @@ describe("Pi RPC adapter (docs/protocol.md §10.3)", () => {
             .length > qCountBefore,
       );
       const allAfterQ = log?.getHistory({ limit: 200 }).events ?? [];
+      // Clients drop any event that fails the public schema, so a drifted payload loses the question.
+      expect(allAfterQ.some((e) => e.event === "question.requested")).toBe(true);
+      for (const e of allAfterQ) DurableEventEnvelopeSchema.parse(e);
       expect(
         allAfterQ.some(
           (e) =>

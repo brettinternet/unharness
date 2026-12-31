@@ -50,10 +50,12 @@ import { randomBase64Url } from "./crypto";
 import type { ExtraHeaders } from "./problem";
 import { createSseStream, type SseStreamHandle, type SseStreamOptions } from "./sse";
 
-export type DurableEventPayload<T extends DurableEventType> = Omit<
-  DurableEventDataMap[T],
-  "seq" | "ts"
->;
+/** Key remapping instead of `Omit`, which erases known keys on loose (index-signature) types. */
+export type DurableEventPayload<T extends DurableEventType> = {
+  [K in keyof DurableEventDataMap[T] as K extends "seq" | "ts"
+    ? never
+    : K]: DurableEventDataMap[T][K];
+};
 
 export interface SessionEventLogOptions {
   id: string;

@@ -955,12 +955,12 @@ class AcpAdapterSession implements AdapterSession {
                   : "end_turn";
               const completedStatus =
                 stopReason === "cancelled" || stopReason === "canceled"
-                  ? "stopped"
+                  ? "canceled"
                   : stopReason === "error" || stopReason === "failed"
                     ? "error"
                     : "ok";
               const defaultSummary =
-                completedStatus === "stopped"
+                completedStatus === "canceled"
                   ? `${entry.label} stopped`
                   : completedStatus === "error"
                     ? `${entry.label} failed`
@@ -1031,7 +1031,7 @@ class AcpAdapterSession implements AdapterSession {
               type: "subagent.completed",
               runId: this.activeRunId ?? undefined,
               subagentId,
-              status: "stopped",
+              status: "canceled",
               summary: `${entry.label} stopped`,
             });
           }

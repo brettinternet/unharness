@@ -58,6 +58,7 @@ const approvals = new ApprovalManager({
       session.appendDurable("message.created", {
         message_id: `msg_${randomBase64Url(8)}`,
         role: "assistant",
+        origin: "user",
         parts: [{ type: "text", text: `Executed \`${approval.tool_name}\` with verified args.` }],
       });
     }
@@ -84,7 +85,7 @@ await hub.requestApproval({
 async function runAgentTurn(prompt: string): Promise<void> {
   const runId = `run_${randomBase64Url(8)}`;
   const messageId = `msg_${randomBase64Url(8)}`;
-  mainSession.appendDurable("run.started", { run_id: runId, origin: "user" });
+  mainSession.appendDurable("run.started", { run_id: runId, trigger: "user" });
 
   // Demonstrate a content-bound approval card when asked.
   if (prompt.trim().toLowerCase() === "approve") {
@@ -110,8 +111,9 @@ async function runAgentTurn(prompt: string): Promise<void> {
   mainSession.appendDurable("tool.started", {
     run_id: runId,
     tool_call_id: toolId,
-    tool_name: "echo_lookup",
-    title: "Inspecting prompt",
+    name: "echo_lookup",
+    label: "Inspecting prompt",
+    args_preview: "",
   });
   await Bun.sleep(150);
   mainSession.appendDurable("tool.completed", {
@@ -131,6 +133,7 @@ async function runAgentTurn(prompt: string): Promise<void> {
     message_id: messageId,
     run_id: runId,
     role: "assistant",
+    origin: "user",
     parts: [{ type: "text", text: reply }],
   });
   mainSession.appendDurable("run.finished", { run_id: runId, status: "completed" });
@@ -334,6 +337,7 @@ const server = Bun.serve({
           session.appendDurable("message.created", {
             message_id: messageId,
             role: "user",
+            origin: "user",
             parts: [{ type: "text", text: prompt }],
             idempotency_key: parsed.data.idempotency_key,
           });

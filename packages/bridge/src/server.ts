@@ -736,7 +736,7 @@ export async function startBridgeServer(
               tool_call_id: ev.toolCallId,
               name: ev.name,
               label: ev.label,
-              ...(ev.argsPreview !== undefined ? { args_preview: ev.argsPreview } : {}),
+              args_preview: ev.argsPreview ?? "",
             },
             { nativeEventKey: ev.nativeEventKey },
           );
@@ -854,7 +854,7 @@ export async function startBridgeServer(
             ...(ev.runId !== undefined ? { run_id: ev.runId } : {}),
             prompt: ev.prompt,
             options: ev.options,
-            allow_free_text: ev.allowFreeText,
+            allow_text: ev.allowFreeText,
           });
           if (doorbellPolicy.on_question) {
             notifyDoorbellAndWebhook({
@@ -975,8 +975,7 @@ export async function startBridgeServer(
             const open = trace.openSubagentSpans.get(ev.subagentId);
             trace.openSubagentSpans.delete(ev.subagentId);
             const startedAtMs = open?.startedAtMs ?? completedAtMs;
-            const spanStatus: RunTraceSpanStatus =
-              ev.status === "ok" ? "ok" : ev.status === "stopped" ? "canceled" : "error";
+            const spanStatus: RunTraceSpanStatus = ev.status;
             pushChildSpan(trace, {
               span_id: open?.spanId ?? `span_${randomBase64Url(8)}`,
               parent_span_id: trace.rootSpanId,

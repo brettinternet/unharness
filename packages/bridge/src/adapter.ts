@@ -3,6 +3,7 @@ import type {
   ApprovalRisk,
   CommandInfo,
   MessagePart,
+  RunTrigger,
   RunUsage,
   RunWait,
   SessionCapabilitiesOverride,
@@ -11,6 +12,7 @@ import type {
   SessionOption,
   SessionOptionValue,
   SessionPlan,
+  SubagentCompletedStatus,
   ToolCompletedStatus,
 } from "@unharness/protocol";
 
@@ -66,7 +68,7 @@ export type AdapterEvent =
   | {
       type: "run.started";
       runId: string;
-      trigger: "user" | "scheduled" | "system";
+      trigger: RunTrigger;
       model?: string;
     }
   | {
@@ -210,7 +212,7 @@ export type AdapterEvent =
       type: "subagent.completed";
       runId?: string;
       subagentId: string;
-      status: "ok" | "error" | "stopped";
+      status: SubagentCompletedStatus;
       summary: string;
       nativeEventKey?: string;
     }

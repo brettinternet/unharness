@@ -231,11 +231,13 @@ describe("SessionEventLog durable/live split, replay, snapshot fallback, resume 
       run_id: "run_1",
       name: "status",
       label: "Check status",
+      args_preview: "",
     });
     session.appendDurable("tool.completed", {
       tool_call_id: "tc_1",
       run_id: "run_1",
       status: "ok",
+      summary: "",
     });
     session.appendDurable("marker.created", { marker_id: "m1", kind: "context_compacted" });
     expect(session.getSummary().unread_count).toBe(0);
