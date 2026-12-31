@@ -8,6 +8,7 @@ import type {
   CommandInfo,
   DurableEventEnvelope,
   MessageQueueStatus,
+  QuestionItemAnswer,
   QuestionRequest,
   Scope,
   SessionSummary,
@@ -124,6 +125,7 @@ export interface PersistedOutboxRecord {
   mode?: BusyMode;
   replyTo?: string;
   optionIds?: string[];
+  answers?: QuestionItemAnswer[];
   answerNote?: string;
   createdAt: string;
   clientContext?: ClientContext;

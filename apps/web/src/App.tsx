@@ -61,12 +61,23 @@ export function App() {
     streamManagersRef.current.delete(backendId);
   }, []);
 
-  const exchangePairingCode = useCallback(
-    async (code: string) => {
-      const { exchangePairingCode } = await import("./lib/pairing-actions");
-      await exchangePairingCode(code, closeStream);
+  /** The actions report their own failures; this covers their chunk failing to load. */
+  const runPairing = useCallback(
+    async (run: (actions: typeof import("./lib/pairing-actions")) => Promise<void>) => {
+      try {
+        await run(await import("./lib/pairing-actions"));
+      } catch (err) {
+        const store = useAppStore.getState();
+        store.setPairError(err instanceof Error ? err.message : "Pairing failed");
+        if (store.homeBackendId === null) store.setPhase("unpaired");
+      }
     },
-    [closeStream],
+    [],
+  );
+
+  const exchangePairingCode = useCallback(
+    (code: string) => runPairing((actions) => actions.exchangePairingCode(code, closeStream)),
+    [closeStream, runPairing],
   );
 
   const refreshHomeBackend = useCallback(
@@ -411,11 +422,8 @@ export function App() {
   }, []);
 
   const handleManualPair = useCallback(
-    async (rawInput: string) => {
-      const { pairFromInput } = await import("./lib/pairing-actions");
-      await pairFromInput(rawInput, closeStream);
-    },
-    [closeStream],
+    (rawInput: string) => runPairing((actions) => actions.pairFromInput(rawInput, closeStream)),
+    [closeStream, runPairing],
   );
 
   const handleConfirmReplaceCredential = useCallback(() => {
@@ -444,24 +452,39 @@ export function App() {
 
   const handleAddSecondaryBackend = useCallback(
     async (rawInput: string) => {
-      const { addSecondaryBackend } = await import("./lib/pairing-actions");
-      return addSecondaryBackend(rawInput, closeStream);
+      try {
+        const { addSecondaryBackend } = await import("./lib/pairing-actions");
+        return await addSecondaryBackend(rawInput, closeStream);
+      } catch (err) {
+        return { ok: false as const, error: String(err) };
+      }
     },
     [closeStream],
   );
 
   const handleRemoveSecondaryBackend = useCallback(
     async (backendId: string) => {
-      const { removeSecondaryBackend } = await import("./lib/pairing-actions");
-      return removeSecondaryBackend(backendId, closeStream);
+      try {
+        const { removeSecondaryBackend } = await import("./lib/pairing-actions");
+        return await removeSecondaryBackend(backendId, closeStream);
+      } catch (err) {
+        return { ok: false as const, error: String(err) };
+      }
     },
     [closeStream],
   );
 
   const handleUnpair = useCallback(async () => {
     if (!homeBackendId) return;
-    const { unpairHome } = await import("./lib/pairing-actions");
-    await unpairHome(homeBackendId, closeStream);
+    const store = useAppStore.getState();
+    store.setUnpairBusy(true);
+    try {
+      const { unpairHome } = await import("./lib/pairing-actions");
+      await unpairHome(homeBackendId, closeStream);
+    } catch (err) {
+      store.setUnpairError(String(err));
+      store.setUnpairBusy(false);
+    }
   }, [closeStream, homeBackendId]);
 
   const handleUnauthorized = useCallback((targetBackendId?: string) => {

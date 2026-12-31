@@ -761,8 +761,9 @@ export const Dock = memo(function Dock({
       const { question, sessionTitle } = entry;
       const summary = summarizeMarkdownPrompt(question.prompt);
       const opensThreadCard = !isMobile && isActiveThreadQuestion(entry);
-      const actionCue =
-        question.options.length > 0
+      const actionCue = question.questions
+        ? `${question.questions.length} questions`
+        : question.options.length > 0
           ? `${question.options.length} ${question.options.length === 1 ? "choice" : "choices"}`
           : "Reply";
 

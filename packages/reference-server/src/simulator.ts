@@ -110,6 +110,57 @@ function truncateUtf8(text: string, maxBytes: number): string {
   return text.slice(0, end);
 }
 
+/** The `grouped-question` reply: one member of each kind a group can hold. */
+export function sampleQuestionGroup() {
+  const members: QuestionItem[] = [
+    {
+      id: "target",
+      header: "Target",
+      prompt: "Where should this release go?",
+      options: [
+        { id: "staging", label: "Staging", description: "Internal users only." },
+        { id: "prod", label: "Production", description: "Everyone." },
+      ],
+      allow_text: false,
+    },
+    {
+      id: "checks",
+      header: "Checks",
+      prompt: "Which checks should run first?",
+      options: [
+        { id: "lint", label: "Lint" },
+        { id: "tests", label: "Tests" },
+        { id: "e2e", label: "End to end" },
+      ],
+      multi_select: true,
+      allow_text: false,
+    },
+    {
+      id: "timing",
+      header: "Timing",
+      prompt: "When?",
+      options: [
+        { id: "now", label: "Now" },
+        { id: "later", label: "Tonight" },
+      ],
+      allow_text: true,
+    },
+    {
+      id: "notes",
+      header: "Notes",
+      prompt: "Anything to watch?",
+      options: [],
+      allow_text: true,
+    },
+  ];
+  return {
+    prompt: "How should I ship this release?",
+    options: [],
+    allow_text: false,
+    questions: members,
+  };
+}
+
 /**
  * Deterministic USP simulation engine for the reference server.
  *
@@ -1963,7 +2014,13 @@ export class ReferenceSimulator {
       );
     }
 
-    if (lower.includes("multi-question")) {
+    if (lower.includes("grouped-question")) {
+      this.requestQuestion(session, {
+        run_id: control.runId,
+        ...sampleQuestionGroup(),
+        expires_at: new Date(this.now() + 15 * 60_000).toISOString(),
+      });
+    } else if (lower.includes("multi-question")) {
       this.requestQuestion(session, {
         run_id: control.runId,
         prompt: "Which checks should run before the release?",
