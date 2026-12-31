@@ -1245,7 +1245,7 @@ export function Shell({
       }
       handleSelectSession(draft.id, targetBackendId);
       useAppStore.getState().announce(`Started new session ${draft.title}`);
-      requestAnimationFrame(() => focusComposerAtEnd());
+      focusComposerAtEnd(true);
     },
     [
       activeLocalDraft,
@@ -1300,7 +1300,7 @@ export function Shell({
       const hasText = (backend.composerDrafts[sessionId]?.trim().length ?? 0) > 0;
       const hasAttachments = (backend.composerAttachments[sessionId]?.length ?? 0) > 0;
       if (!hasText && !hasAttachments) {
-        requestAnimationFrame(() => focusComposerAtEnd());
+        focusComposerAtEnd(true);
         return;
       }
     }
