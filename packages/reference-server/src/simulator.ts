@@ -15,6 +15,7 @@ import type {
   PlanEntry,
   PlanRemovedEvent,
   ProblemDetails,
+  QuestionItem,
   QuestionOption,
   QuestionRequest,
   RetryWaitResponse,
@@ -384,6 +385,7 @@ export class ReferenceSimulator {
       options: QuestionOption[];
       multi_select?: boolean;
       allow_text: boolean;
+      questions?: QuestionItem[];
       expires_at?: string;
       run_id?: string;
       ts?: string;
@@ -399,6 +401,9 @@ export class ReferenceSimulator {
     };
     if (input.multi_select !== undefined) {
       request.multi_select = input.multi_select;
+    }
+    if (input.questions !== undefined) {
+      request.questions = structuredClone(input.questions);
     }
     if (input.expires_at !== undefined) {
       request.expires_at = input.expires_at;
@@ -737,6 +742,7 @@ export class ReferenceSimulator {
       disposition,
       reply_to: questionId,
       ...(answer.optionIds.length > 0 ? { option_ids: answer.optionIds } : {}),
+      ...(answer.answers !== undefined ? { answers: answer.answers } : {}),
       parts: answerParts,
     });
 

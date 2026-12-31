@@ -85,7 +85,12 @@ import {
   SealedPreviewPlaintextSchema,
   SealedPreviewSchema,
 } from "./schemas/push";
-import { QuestionOptionSchema, QuestionRequestSchema } from "./schemas/questions";
+import {
+  QuestionItemAnswerSchema,
+  QuestionItemSchema,
+  QuestionOptionSchema,
+  QuestionRequestSchema,
+} from "./schemas/questions";
 import {
   SearchMatchKindSchema,
   SearchMatchSchema,
@@ -279,6 +284,8 @@ export function generateOpenApiDocument(): JsonObject {
     ApprovalResolutionResult: toComponentSchema(ApprovalResolutionResultSchema),
     ResolveApprovalsResponse: toComponentSchema(ResolveApprovalsResponseSchema),
     QuestionOption: toComponentSchema(QuestionOptionSchema),
+    QuestionItem: toComponentSchema(QuestionItemSchema),
+    QuestionItemAnswer: toComponentSchema(QuestionItemAnswerSchema),
     QuestionRequest: toComponentSchema(QuestionRequestSchema),
     ArtifactDraft: toComponentSchema(ArtifactDraftSchema),
     ArtifactMetadata: toComponentSchema(ArtifactMetadataSchema),

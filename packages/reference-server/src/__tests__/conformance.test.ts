@@ -26,6 +26,24 @@ describe("USP conformance suite against reference-server", () => {
       liveVoice: { authTimeoutMs: 150 },
     });
 
+    const requestGroup = (sessionId: string, expiresAt?: string) =>
+      handle.simulator.requestQuestion(handle.hub.getSession(sessionId) as SessionEventLog, {
+        prompt: "Conformance group",
+        options: [],
+        allow_text: false,
+        questions: [
+          {
+            id: "pick",
+            header: "Pick",
+            prompt: "Pick one",
+            options: [{ id: "a", label: "A" }],
+            allow_text: false,
+          },
+          { id: "note", header: "Note", prompt: "Say why", options: [], allow_text: true },
+        ],
+        expires_at: expiresAt,
+      });
+
     try {
       const primaryLink = await handle.mintPairingCode({
         scopes: ["read", "send", "approve"],
@@ -49,6 +67,11 @@ describe("USP conformance suite against reference-server", () => {
             allow_text: false,
           });
         },
+        createQuestionGroup: async (sessionId) => {
+          requestGroup(sessionId);
+        },
+        createExpiredQuestionGroup: async (sessionId) =>
+          requestGroup(sessionId, new Date(Date.now() - 1_000).toISOString()),
         createExpiredApproval: async (sessionId) => {
           const req = await handle.simulator.requestApproval(
             {
@@ -152,6 +175,9 @@ describe("USP conformance suite against reference-server", () => {
       expect(report.checks.find((c) => c.id === "questions.option_ids")?.detail).toBe(
         "answered single-select and multi-select",
       );
+      expect(report.checks.find((c) => c.id === "questions.group")?.detail).toBe(
+        "answered, dismissed, expired",
+      );
       expect(report.checks.find((c) => c.id === "run_traces.capability_gating")?.status).toBe(
         "pass",
       );
@@ -199,7 +225,7 @@ describe("USP conformance suite against reference-server", () => {
       ]) {
         expect(report.checks.find((c) => c.id === id)?.status).toBe("pass");
       }
-      expect(report.summary.passed).toBe(46);
+      expect(report.summary.passed).toBe(47);
     } finally {
       handle.stop();
     }

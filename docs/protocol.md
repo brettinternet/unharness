@@ -427,25 +427,25 @@ durable message text, artifact titles, and activity summaries within one session
 
 Durable events (persisted in the session log; all carry `seq`, `ts`, and SSE `id: <epoch>:<seq>`):
 
-| Event Type           | Key Fields                                                                                                                                                                                                            |
-| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `message.created`    | `message_id`, `role` (`user\|assistant\|system`), `origin` (`user\|schedule\|proactive`), `channel?`, `idempotency_key?`, `disposition?` (`started\|steered\|queued\|handled`), `reply_to?`, `option_ids?`, `parts[]` |
-| `message.updated`    | `message_id`, `status` (`started\|canceled`)                                                                                                                                                                          |
-| `message.feedback`   | `message_id`, `rating` (`up\|down\|null`), `note?`, `updated_by?`                                                                                                                                                     |
-| `message.resolution` | `message_id`, `state` (`done\|snoozed\|null`), `snooze_until?`, `updated_by?`                                                                                                                                         |
-| `message.deleted`    | `message_id`                                                                                                                                                                                                          |
-| `run.started`        | `run_id`, `trigger` (`user\|schedule\|event`), `model?`                                                                                                                                                               |
-| `tool.started`       | `tool_call_id`, `name`, `label`, `args_preview`, `run_id?`, `approval_id?`, `subagent_id?`                                                                                                                            |
-| `tool.completed`     | `tool_call_id`, `status` (`ok\|error\|denied\|canceled`), `summary`, `run_id?`, `approval_id?`, `artifact_id?`                                                                                                        |
-| `subagent.started`   | `subagent_id`, `label`, `run_id?`, `tier?` (`fast\|deep`), `model?`                                                                                                                                                   |
-| `subagent.completed` | `subagent_id`, `status` (`ok\|error\|canceled`), `summary`, `run_id?`, `artifact_id?`                                                                                                                                 |
-| `approval.requested` | `session_id`, `approval_id`, `tool_name`, `args`, `action_hash`, `title`, `risk` (`normal\|high`), `host_badge?`, `warnings[]`, `provenance?`, `expires_at`, `options[]`, `run_id?`                                   |
-| `approval.resolved`  | `session_id`, `approval_id`, `option_id?`, `status` (`resolved\|expired\|withdrawn`), `resolved_by?`, `resolved_at`                                                                                                   |
-| `question.requested` | `session_id`, `question_id`, `prompt`, `options[]` (`id`, `label`, `description?`), `multi_select?`, `allow_text`, `expires_at?`, `run_id?`                                                                           |
-| `question.resolved`  | `session_id`, `question_id`, `status` (`answered\|expired\|withdrawn`), `answer_message_id?`, `resolved_by?`                                                                                                          |
-| `artifact.created`   | `artifact_id`, `message_id?`, `run_id?`, `kind`, `title`, `mime_type`, `byte_size`, `inline_preview?`, `draft?`                                                                                                       |
-| `run.finished`       | `run_id`, `status` (`completed\|stopped\|failed`), `usage?` (§4.5), `error?`                                                                                                                                          |
-| `marker.created`     | `marker_id`, `kind` (`context_reset\|context_compacted`), `label?`                                                                                                                                                    |
+| Event Type           | Key Fields                                                                                                                                                                                                                          |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `message.created`    | `message_id`, `role` (`user\|assistant\|system`), `origin` (`user\|schedule\|proactive`), `channel?`, `idempotency_key?`, `disposition?` (`started\|steered\|queued\|handled`), `reply_to?`, `option_ids?`, `answers?[]`, `parts[]` |
+| `message.updated`    | `message_id`, `status` (`started\|canceled`)                                                                                                                                                                                        |
+| `message.feedback`   | `message_id`, `rating` (`up\|down\|null`), `note?`, `updated_by?`                                                                                                                                                                   |
+| `message.resolution` | `message_id`, `state` (`done\|snoozed\|null`), `snooze_until?`, `updated_by?`                                                                                                                                                       |
+| `message.deleted`    | `message_id`                                                                                                                                                                                                                        |
+| `run.started`        | `run_id`, `trigger` (`user\|schedule\|event`), `model?`                                                                                                                                                                             |
+| `tool.started`       | `tool_call_id`, `name`, `label`, `args_preview`, `run_id?`, `approval_id?`, `subagent_id?`                                                                                                                                          |
+| `tool.completed`     | `tool_call_id`, `status` (`ok\|error\|denied\|canceled`), `summary`, `run_id?`, `approval_id?`, `artifact_id?`                                                                                                                      |
+| `subagent.started`   | `subagent_id`, `label`, `run_id?`, `tier?` (`fast\|deep`), `model?`                                                                                                                                                                 |
+| `subagent.completed` | `subagent_id`, `status` (`ok\|error\|canceled`), `summary`, `run_id?`, `artifact_id?`                                                                                                                                               |
+| `approval.requested` | `session_id`, `approval_id`, `tool_name`, `args`, `action_hash`, `title`, `risk` (`normal\|high`), `host_badge?`, `warnings[]`, `provenance?`, `expires_at`, `options[]`, `run_id?`                                                 |
+| `approval.resolved`  | `session_id`, `approval_id`, `option_id?`, `status` (`resolved\|expired\|withdrawn`), `resolved_by?`, `resolved_at`                                                                                                                 |
+| `question.requested` | `session_id`, `question_id`, `prompt`, `options[]` (`id`, `label`, `description?`), `multi_select?`, `allow_text`, `questions?[]` (§6), `expires_at?`, `run_id?`                                                                    |
+| `question.resolved`  | `session_id`, `question_id`, `status` (`answered\|expired\|withdrawn`), `answer_message_id?`, `resolved_by?`                                                                                                                        |
+| `artifact.created`   | `artifact_id`, `message_id?`, `run_id?`, `kind`, `title`, `mime_type`, `byte_size`, `inline_preview?`, `draft?`                                                                                                                     |
+| `run.finished`       | `run_id`, `status` (`completed\|stopped\|failed`), `usage?` (§4.5), `error?`                                                                                                                                                        |
+| `marker.created`     | `marker_id`, `kind` (`context_reset\|context_compacted`), `label?`                                                                                                                                                                  |
 
 Live & control events (never persisted in the durable log, never allocate a new `seq`, never
 replayed):
@@ -542,7 +542,8 @@ client replays all golden streams against their expected snapshots and verifies 
 - The response is `202` with `{"message_id": "...", "disposition": "started" | "steered" |
 "queued" | "handled"}`. Clients never need to know the run state in advance, so a scheduled run
   that starts a moment before the user sends cannot cause an error.
-- `reply_to` (plus `option_ids[]` for a quick reply) answers an open question (§6). Question answers
+- `reply_to` (plus `option_ids[]` for a quick reply, or `answers[]` for a grouped question)
+  answers an open question (§6). Question answers
   bypass busy `mode` checks and MUST NOT fail with `409 run_active` even when `steer: false` and
   `follow_up: false`.
 - `attachments` are inline base64, bounded by `max_attachment_bytes` (decoded binary size per
@@ -1025,6 +1026,72 @@ thread and work from any client:
 
 The first answer wins and is broadcast as `question.resolved` on both the session stream and
 `GET /events`; later answers return `409 question_closed`.
+
+### Grouped questions
+
+An agent that has several related questions MAY ask them together. A grouped question is one
+question: one `question_id`, one `expires_at`, one entry in `open_questions`, one doorbell, and one
+`question.resolved`. It is answered, dismissed, or expired as a whole, and never partly.
+
+`questions[]` holds 2 to 4 members, each with an `id` unique within the group, a short plain-text
+`header`, and its own `prompt`, `options[]`, `multi_select?`, and `allow_text`, which mean what
+they mean on a plain question. The top-level `prompt` summarizes the group for compact lines and
+previews, `options` is empty, `allow_text` is `false`, and `multi_select` is omitted. A single
+question MUST be sent without `questions`.
+
+```json
+{
+    "session_id": "s_01",
+    "question_id": "q_02",
+    "prompt": "How should I ship this?",
+    "options": [],
+    "allow_text": false,
+    "questions": [
+        {
+            "id": "target",
+            "header": "Target",
+            "prompt": "Where should it go?",
+            "options": [
+                { "id": "staging", "label": "Staging" },
+                { "id": "prod", "label": "Production" }
+            ],
+            "allow_text": false
+        },
+        {
+            "id": "notes",
+            "header": "Notes",
+            "prompt": "Anything to watch?",
+            "options": [],
+            "allow_text": true
+        }
+    ]
+}
+```
+
+One message answers the whole group with `answers[]`, one entry per member:
+
+```json
+{
+    "idempotency_key": "01945c90-7a10-7000-8000-000000000003",
+    "reply_to": "q_02",
+    "answers": [
+        { "id": "target", "option_ids": ["staging"] },
+        { "id": "notes", "text": "The migration is slow." }
+    ]
+}
+```
+
+- Each entry follows the `option_ids[]` and `text` rules above for its member, and MUST carry a
+  selected option or, where `allow_text` is `true`, non-empty `text`.
+- A missing, repeated, or unknown member, an entry that breaks its member's rules, a top-level
+  `option_ids[]` or `text`, or `answers[]` sent to a plain question returns `400 invalid_request`.
+  A rejected reply records nothing and the question stays open.
+- The echoed `message.created` carries `answers[]` in member order (without ignored `text`) and no
+  `option_ids`. Its text part has one block per member: `header: ` followed by the labels and text
+  as for a plain question.
+
+A channel that can only ask one thing at a time MAY present the members in turn, collecting answers
+on the backend and resolving the group once all are in.
 
 ## 7. Artifacts
 

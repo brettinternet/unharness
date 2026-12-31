@@ -5,6 +5,7 @@ import {
   NonEmptyStringSchema,
   TimestampSchema,
 } from "./common";
+import { QuestionItemAnswerSchema } from "./questions";
 
 export const TextPartSchema = z.looseObject({
   type: z.literal("text"),
@@ -77,6 +78,8 @@ export const SendMessageRequestSchema = z
     mode: z.optional(BusyModeSchema),
     reply_to: z.optional(NonEmptyStringSchema),
     option_ids: z.optional(z.array(NonEmptyStringSchema).check(z.minLength(1))),
+    /** The reply to a grouped question: one entry per member, with `reply_to`. */
+    answers: z.optional(z.array(QuestionItemAnswerSchema).check(z.minLength(1))),
     attachments: z.optional(z.array(AttachmentSchema)),
     client_context: z.optional(ClientContextSchema),
   })
@@ -85,8 +88,13 @@ export const SendMessageRequestSchema = z
       (msg) =>
         (msg.text !== undefined && msg.text.length > 0) ||
         msg.option_ids !== undefined ||
+        msg.answers !== undefined ||
         (msg.attachments !== undefined && msg.attachments.length > 0),
-      "Message must include non-empty text, option_ids, or at least one attachment",
+      "Message must include non-empty text, option_ids, answers, or at least one attachment",
+    ),
+    z.refine(
+      (msg) => msg.answers === undefined || msg.reply_to !== undefined,
+      "answers require reply_to",
     ),
   );
 export type SendMessageRequest = z.infer<typeof SendMessageRequestSchema>;
