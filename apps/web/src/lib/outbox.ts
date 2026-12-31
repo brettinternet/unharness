@@ -31,7 +31,7 @@ export interface SendMessageParams extends OutboxDeliveryOptions {
   mode?: BusyMode;
   input?: ClientContext["input"];
   replyTo?: string;
-  optionId?: string;
+  optionIds?: string[];
 }
 
 type DeliveryOutcome = "delivered" | "retry" | "failed" | "unauthorized";
@@ -119,8 +119,8 @@ async function deliverOutboxRecord(
     }
     if (record.replyTo !== undefined) {
       request.reply_to = record.replyTo;
-      if (record.optionId !== undefined) {
-        request.option_id = record.optionId;
+      if (record.optionIds !== undefined) {
+        request.option_ids = record.optionIds;
       }
     } else if (record.mode !== undefined) {
       request.mode = record.mode;
@@ -223,7 +223,7 @@ export function sendOrQueueMessage(params: SendMessageParams): {
     attachments,
     mode: params.replyTo !== undefined ? undefined : params.mode,
     replyTo: params.replyTo,
-    optionId: params.optionId,
+    optionIds: params.optionIds,
     createdAt,
     clientContext,
   };
@@ -239,7 +239,7 @@ export function sendOrQueueMessage(params: SendMessageParams): {
     attachments,
     mode: record.mode,
     replyTo: params.replyTo,
-    optionId: params.optionId,
+    optionIds: params.optionIds,
     clientContext,
     createdAt,
     status: isOffline ? "waiting" : "sending",
@@ -289,7 +289,7 @@ export async function retryFailedOptimisticMessage(
     attachments: item.attachments && item.attachments.length > 0 ? item.attachments : undefined,
     mode: item.replyTo !== undefined ? undefined : item.mode,
     replyTo: item.replyTo,
-    optionId: item.optionId,
+    optionIds: item.optionIds,
     createdAt: item.createdAt,
     clientContext: item.clientContext,
   };
@@ -388,7 +388,7 @@ export function flushOutboxForBackend(
                     attachments: opt.attachments,
                     mode: opt.mode,
                     replyTo: opt.replyTo,
-                    optionId: opt.optionId,
+                    optionIds: opt.optionIds,
                     clientContext: opt.clientContext,
                     createdAt: opt.createdAt,
                   },
@@ -425,7 +425,7 @@ export function flushOutboxForBackend(
             attachments: rec.attachments,
             mode: rec.mode,
             replyTo: rec.replyTo,
-            optionId: rec.optionId,
+            optionIds: rec.optionIds,
             createdAt: rec.createdAt,
             status: "sending",
           });

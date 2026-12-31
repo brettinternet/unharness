@@ -62,7 +62,7 @@ export const MessageCreatedEventSchema = z.looseObject({
   idempotency_key: z.optional(IdempotencyKeySchema),
   disposition: z.optional(MessageDispositionSchema),
   reply_to: z.optional(NonEmptyStringSchema),
-  option_id: z.optional(NonEmptyStringSchema),
+  option_ids: z.optional(z.array(NonEmptyStringSchema).check(z.minLength(1))),
   parts: z.array(MessagePartSchema),
 });
 export type MessageCreatedEvent = z.infer<typeof MessageCreatedEventSchema>;

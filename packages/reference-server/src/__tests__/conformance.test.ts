@@ -7,6 +7,7 @@ import {
   runConformanceCli,
   runConformanceSuite,
 } from "@unharness/protocol/conformance";
+import type { SessionEventLog } from "@unharness/protocol/server";
 import { checkGoldenStreams, GOLDEN_DIR, type GoldenFrameRecord } from "../generate-golden";
 import { NAMED_SCENARIOS } from "../scenarios";
 import { startReferenceServer } from "../server";
@@ -36,6 +37,17 @@ describe("USP conformance suite against reference-server", () => {
         mintPairingCode: async (opts) => {
           const minted = await handle.mintPairingCode(opts);
           return { code: minted.code, scopes: minted.scopes };
+        },
+        createQuestion: async (sessionId, { multiSelect }) => {
+          handle.simulator.requestQuestion(handle.hub.getSession(sessionId) as SessionEventLog, {
+            prompt: "Conformance question",
+            options: [
+              { id: "a", label: "A" },
+              { id: "b", label: "B" },
+            ],
+            multi_select: multiSelect,
+            allow_text: false,
+          });
         },
         createExpiredApproval: async (sessionId) => {
           const req = await handle.simulator.requestApproval(
@@ -137,6 +149,9 @@ describe("USP conformance suite against reference-server", () => {
         "pass",
       );
       expect(report.checks.find((c) => c.id === "search.contract")?.status).toBe("pass");
+      expect(report.checks.find((c) => c.id === "questions.option_ids")?.detail).toBe(
+        "answered single-select and multi-select",
+      );
       expect(report.checks.find((c) => c.id === "run_traces.capability_gating")?.status).toBe(
         "pass",
       );
@@ -184,7 +199,7 @@ describe("USP conformance suite against reference-server", () => {
       ]) {
         expect(report.checks.find((c) => c.id === id)?.status).toBe("pass");
       }
-      expect(report.summary.passed).toBe(45);
+      expect(report.summary.passed).toBe(46);
     } finally {
       handle.stop();
     }

@@ -332,7 +332,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
               attachments: item.attachments,
               mode: item.mode,
               replyTo: item.replyTo,
-              optionId: item.optionId,
+              optionIds: item.optionIds,
               createdAt: item.createdAt,
               status: "waiting",
             },

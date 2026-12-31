@@ -53,7 +53,7 @@ export interface OptimisticMessage {
   attachments?: Attachment[];
   mode?: BusyMode;
   replyTo?: string;
-  optionId?: string;
+  optionIds?: string[];
   clientContext?: ClientContext;
   createdAt: string;
   status: OptimisticMessageStatus;

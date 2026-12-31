@@ -28,6 +28,9 @@
           "label": {
             "type": "string",
             "minLength": 1
+          },
+          "description": {
+            "type": "string"
           }
         },
         "required": [
@@ -36,6 +39,9 @@
         ],
         "additionalProperties": {}
       }
+    },
+    "multi_select": {
+      "type": "boolean"
     },
     "allow_text": {
       "type": "boolean"

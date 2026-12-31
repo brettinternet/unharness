@@ -906,7 +906,7 @@ describe("reference-server simulation features", () => {
       body: JSON.stringify({
         idempotency_key: nextUuidV7(),
         reply_to: "q_pb_01",
-        option_id: "move_pat",
+        option_ids: ["move_pat"],
       }),
     });
     expect(answerA.status).toBe(202);
@@ -921,7 +921,7 @@ describe("reference-server simulation features", () => {
       body: JSON.stringify({
         idempotency_key: nextUuidV7(),
         reply_to: "q_pb_01",
-        option_id: "skip_sync",
+        option_ids: ["skip_sync"],
       }),
     });
     expect(answerB.status).toBe(409);
@@ -1014,7 +1014,7 @@ describe("reference-server simulation features", () => {
       body: JSON.stringify({
         idempotency_key: nextUuidV7(),
         reply_to: "q_pb_01",
-        option_id: "move_pat",
+        option_ids: ["move_pat"],
       }),
     });
     expect(answerAfterDismiss.status).toBe(409);

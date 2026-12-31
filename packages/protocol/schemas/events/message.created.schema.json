@@ -56,9 +56,13 @@
       "type": "string",
       "minLength": 1
     },
-    "option_id": {
-      "type": "string",
-      "minLength": 1
+    "option_ids": {
+      "minItems": 1,
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
     },
     "parts": {
       "type": "array",

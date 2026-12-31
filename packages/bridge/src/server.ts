@@ -54,7 +54,9 @@ import {
   PushSubscriptionRegistry,
   type PushTransport,
   problemResponse,
+  type QuestionAnswer,
   randomBase64Url,
+  resolveQuestionAnswer,
   type SessionEventLog,
   type StaticBundleHandler,
   UspSessionHub,
@@ -854,6 +856,7 @@ export async function startBridgeServer(
             ...(ev.runId !== undefined ? { run_id: ev.runId } : {}),
             prompt: ev.prompt,
             options: ev.options,
+            ...(ev.multiSelect === true ? { multi_select: true } : {}),
             allow_text: ev.allowFreeText,
           });
           if (doorbellPolicy.on_question) {
@@ -2381,7 +2384,30 @@ export async function startBridgeServer(
             );
           }
 
-          const msgText = msgData.text ?? msgData.option_id ?? "";
+          // Answers to open adapter questions are validated before anything is recorded. A replay
+          // of an accepted answer finds the question gone and falls through to idempotency.
+          let answer: Extract<QuestionAnswer, { ok: true }> | undefined;
+          if (
+            msgData.reply_to !== undefined &&
+            liveSessions.get(sessionId)?.questionToElicitRequest.has(msgData.reply_to)
+          ) {
+            const question = s.getOpenQuestions().find((q) => q.question_id === msgData.reply_to);
+            if (question !== undefined) {
+              const resolved = resolveQuestionAnswer(question, msgData);
+              if (!resolved.ok) {
+                return problemResponse(
+                  400,
+                  "invalid_request",
+                  { detail: resolved.detail },
+                  corsHeaders,
+                );
+              }
+              answer = resolved;
+            }
+          }
+
+          const msgText =
+            answer?.messageText ?? msgData.text ?? msgData.option_ids?.join(", ") ?? "";
 
           const idemResult = await idempotency.execute(
             {
@@ -2455,7 +2481,9 @@ export async function startBridgeServer(
                     origin: "user",
                     idempotency_key: msgData.idempotency_key,
                     reply_to: msgData.reply_to,
-                    ...(msgData.option_id !== undefined ? { option_id: msgData.option_id } : {}),
+                    ...(answer !== undefined && answer.optionIds.length > 0
+                      ? { option_ids: answer.optionIds }
+                      : {}),
                     parts: built.parts,
                   });
                   live.questionToElicitRequest.delete(msgData.reply_to);
@@ -2467,7 +2495,10 @@ export async function startBridgeServer(
                     resolved_by: auth.device.device_id,
                     resolved_at: new Date(now()).toISOString(),
                   });
-                  await live.adapterSession.resolveQuestion?.(elicitId, msgText);
+                  await live.adapterSession.resolveQuestion?.(elicitId, {
+                    optionIds: answer?.optionIds ?? [],
+                    text: answer !== undefined ? answer.text : msgData.text,
+                  });
                   return {
                     status: 202,
                     body: { message_id: messageId, disposition: "handled" as const },

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { runConformanceSuite } from "@unharness/protocol/conformance";
+import { generateUuidV7, runConformanceSuite } from "@unharness/protocol/conformance";
 import { startBridgeServer } from "../server";
 import {
   createBridgeSession,
@@ -83,6 +83,29 @@ describe("USP conformance suite against BridgeServer as home backend", () => {
             ],
           });
         },
+        createQuestion: async (sessionId, { multiSelect }) => {
+          const res = await fetch(`${handle.url}/usp/v1/sessions/${sessionId}/messages`, {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${bootstrapToken}`,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+              idempotency_key: generateUuidV7(),
+              text: multiSelect ? "[multi-question]" : "[question]",
+              mode: "follow_up",
+            }),
+          });
+          expect(res.status).toBe(202);
+          const session = handle.hub.getSession(sessionId);
+          const deadline = Date.now() + 3000;
+          while (
+            !session?.getOpenQuestions().some((q) => (q.multi_select === true) === multiSelect) &&
+            Date.now() < deadline
+          ) {
+            await Bun.sleep(10);
+          }
+        },
         createExpiredApproval: async (sessionId) => {
           const req = await handle.hub.requestApproval({
             session_id: sessionId,
@@ -158,6 +181,9 @@ describe("USP conformance suite against BridgeServer as home backend", () => {
       expect(failures).toEqual([]);
       expect(report.ok).toBe(true);
       expect(report.summary.failed).toBe(0);
+      expect(report.checks.find((c) => c.id === "questions.option_ids")?.detail).toBe(
+        "answered single-select and multi-select",
+      );
       expect(report.checks.find((c) => c.id === "sessions.create_session")?.status).toBe("pass");
       expect(report.checks.find((c) => c.id === "sessions.handoff")?.status).toBe("pass");
       expect(report.checks.find((c) => c.id === "sessions.rename_session")?.status).toBe("pass");

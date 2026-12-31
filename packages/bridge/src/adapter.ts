@@ -3,6 +3,7 @@ import type {
   ApprovalRisk,
   CommandInfo,
   MessagePart,
+  QuestionOption,
   RunTrigger,
   RunUsage,
   RunWait,
@@ -17,6 +18,12 @@ import type {
 } from "@unharness/protocol";
 
 export type AdapterTier = "acp" | "pi_rpc" | "exec";
+
+/** A validated question answer: the selected option ids plus any free-form text. */
+export interface QuestionReply {
+  optionIds: string[];
+  text: string | undefined;
+}
 
 export interface ResolvedRoot {
   readonly id: string;
@@ -164,7 +171,8 @@ export type AdapterEvent =
       requestId: string;
       runId?: string;
       prompt: string;
-      options: Array<{ id: string; label: string }>;
+      options: QuestionOption[];
+      multiSelect?: boolean;
       allowFreeText: boolean;
     }
   | {
@@ -252,7 +260,7 @@ export interface AdapterSession {
   followUp?(input: AdapterPromptInput): Promise<AdapterPromptResult>;
   cancel(target?: { toolCallId?: string; messageId?: string }): Promise<void>;
   resolvePermission?(requestId: string, optionId: string): Promise<void>;
-  resolveQuestion?(requestId: string, answer: string): Promise<void>;
+  resolveQuestion?(requestId: string, reply: QuestionReply): Promise<void>;
   setOption?(optionId: string, value: SessionOptionValue): Promise<SessionOption[]>;
   setTitle?(title: string): Promise<void>;
   close(): Promise<void>;

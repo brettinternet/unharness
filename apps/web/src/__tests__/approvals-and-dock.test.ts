@@ -522,7 +522,7 @@ describe("timeline approval/question rows and question reply_to delivery", () =>
     }
   });
 
-  test("sendOrQueueMessage sends reply_to and option_id without busy mode for question answers", async () => {
+  test("sendOrQueueMessage sends reply_to and option_ids without busy mode for question answers", async () => {
     useAppStore.getState().resetAll();
     useAppStore.getState().upsertHomeBackendFromInfo("http://127.0.0.1:4174", {
       protocol: "usp/1",
@@ -548,7 +548,7 @@ describe("timeline approval/question rows and question reply_to delivery", () =>
       text: "Move Pat's 1:1 to 15:30 UTC",
       mode: "steer",
       replyTo: "q_pb_01",
-      optionId: "move_pat",
+      optionIds: ["move_pat"],
       fetchFn: mockFetch,
     });
     await promise;
@@ -556,7 +556,7 @@ describe("timeline approval/question rows and question reply_to delivery", () =>
     const capturedBody = capturedBodies[0];
     expect(capturedBody).toBeDefined();
     expect(capturedBody?.reply_to).toBe("q_pb_01");
-    expect(capturedBody?.option_id).toBe("move_pat");
+    expect(capturedBody?.option_ids).toEqual(["move_pat"]);
     expect(capturedBody?.mode).toBeUndefined();
 
     useAppStore.getState().resetAll();

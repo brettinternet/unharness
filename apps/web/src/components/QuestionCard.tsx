@@ -163,7 +163,7 @@ export const QuestionCard = memo(function QuestionCard({
               sessionId: question.session_id,
               text: option.label,
               replyTo: question.question_id,
-              optionId: option.id,
+              optionIds: [option.id],
               onUnauthorized,
             }).promise,
         )
