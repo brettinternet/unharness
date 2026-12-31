@@ -1,6 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef } from "react";
 import { Shell } from "./components/Shell";
-import { UspApiError } from "./lib/api-error";
 import { hydrateDraftEdits } from "./lib/artifact-helpers";
 import { consumeOpenTargetFragment, type OpenTarget } from "./lib/open-target";
 import { checkHomeOriginTransport, consumePairingFragment } from "./lib/pairing-boot";
@@ -57,62 +56,18 @@ export function App() {
     .map((b) => `${b.backendId}|${b.origin}|${b.isHome ? "home" : "sec"}|${b.bearerToken ?? ""}`)
     .join(";");
 
-  const exchangePairingCode = useCallback(async (code: string) => {
-    const origin = window.location.origin;
-    const store = useAppStore.getState();
-    if (store.pairBusy) return;
-    store.setPairBusy(true);
-    store.setPairError(null);
-    store.setPairRetryAfterUntil(null);
-
-    try {
-      const [{ detectDeviceName, pairHomeBackend }, { fetchHomeInfo }] = await Promise.all([
-        import("./lib/pairing"),
-        import("./lib/api"),
-      ]);
-      const pairRes = await pairHomeBackend(origin, {
-        code,
-        deviceName: detectDeviceName(),
-      });
-      const infoRes = await fetchHomeInfo(origin);
-      if (infoRes.status !== "ok") {
-        throw new Error(
-          infoRes.status === "unreachable"
-            ? infoRes.message
-            : "Paired, but backend rejected the session cookie",
-        );
-      }
-
-      const previousId = useAppStore.getState().homeBackendId;
-      if (previousId && previousId !== infoRes.info.backend_id) {
-        streamManagersRef.current.get(previousId)?.close();
-        streamManagersRef.current.delete(previousId);
-        await purgeBackendStorage(previousId);
-        useAppStore.getState().purgeBackend(previousId);
-      }
-
-      const updated = useAppStore.getState().upsertHomeBackendFromInfo(origin, infoRes.info, {
-        deviceId: pairRes.device_id,
-        connectionState: "reconnecting",
-      });
-      useAppStore.getState().setPendingPair(null, false);
-      await savePersistedBackend(toPersistedBackendRecord(updated));
-    } catch (err) {
-      const message =
-        err instanceof UspApiError || err instanceof Error ? err.message : "Pairing failed";
-      const nextStore = useAppStore.getState();
-      nextStore.setPairError(message);
-      if (err instanceof UspApiError && (err.status === 429 || err.code === "rate_limited")) {
-        const waitSeconds = err.retryAfterSeconds ?? 15;
-        nextStore.setPairRetryAfterUntil(Date.now() + waitSeconds * 1000);
-      }
-      if (nextStore.homeBackendId === null) {
-        nextStore.setPhase("unpaired");
-      }
-    } finally {
-      useAppStore.getState().setPairBusy(false);
-    }
+  const closeStream = useCallback((backendId: string) => {
+    streamManagersRef.current.get(backendId)?.close();
+    streamManagersRef.current.delete(backendId);
   }, []);
+
+  const exchangePairingCode = useCallback(
+    async (code: string) => {
+      const { exchangePairingCode } = await import("./lib/pairing-actions");
+      await exchangePairingCode(code, closeStream);
+    },
+    [closeStream],
+  );
 
   const refreshHomeBackend = useCallback(
     async (incomingPairCode: string | null = null) => {
@@ -457,15 +412,10 @@ export function App() {
 
   const handleManualPair = useCallback(
     async (rawInput: string) => {
-      const { parsePairingInput } = await import("./lib/pairing");
-      const parsed = parsePairingInput(rawInput, window.location.origin);
-      if (!parsed.ok) {
-        useAppStore.getState().setPairError(parsed.message);
-        return;
-      }
-      await exchangePairingCode(parsed.code);
+      const { pairFromInput } = await import("./lib/pairing-actions");
+      await pairFromInput(rawInput, closeStream);
     },
-    [exchangePairingCode],
+    [closeStream],
   );
 
   const handleConfirmReplaceCredential = useCallback(() => {
@@ -493,110 +443,26 @@ export function App() {
   );
 
   const handleAddSecondaryBackend = useCallback(
-    async (rawInput: string): Promise<{ ok: true } | { ok: false; error: string }> => {
-      try {
-        const [
-          { detectDeviceName, pairSecondaryBackend, parseSecondaryPairingInput },
-          { fetchBackendInfo },
-        ] = await Promise.all([import("./lib/pairing"), import("./lib/api")]);
-        const parsed = parseSecondaryPairingInput(rawInput, window.location.origin);
-        if (!parsed.ok) {
-          return { ok: false, error: parsed.message };
-        }
-        const pairRes = await pairSecondaryBackend(parsed.origin, {
-          code: parsed.code,
-          deviceName: detectDeviceName(),
-        });
-        const infoRes = await fetchBackendInfo(parsed.origin, fetch, {
-          mode: "bearer",
-          token: pairRes.token,
-        });
-        if (infoRes.status !== "ok") {
-          return {
-            ok: false,
-            error:
-              infoRes.status === "unreachable"
-                ? infoRes.message
-                : "Paired, but secondary backend rejected the bearer token",
-          };
-        }
-        if (infoRes.info.backend_id === useAppStore.getState().homeBackendId) {
-          return {
-            ok: false,
-            error: "Secondary backend ID collides with your home backend",
-          };
-        }
-        // If re-pairing an existing secondary backend ID, close its prior stream manager first.
-        const existingManager = streamManagersRef.current.get(infoRes.info.backend_id);
-        if (existingManager) {
-          existingManager.close();
-          streamManagersRef.current.delete(infoRes.info.backend_id);
-        }
-        const updated = useAppStore
-          .getState()
-          .upsertSecondaryBackendFromInfo(parsed.origin, infoRes.info, {
-            bearerToken: pairRes.token,
-            deviceId: pairRes.device_id,
-            connectionState: "reconnecting",
-          });
-        await savePersistedBackend(toPersistedBackendRecord(updated));
-        return { ok: true };
-      } catch (err) {
-        return {
-          ok: false,
-          error: err instanceof Error ? err.message : "Failed to add secondary backend",
-        };
-      }
+    async (rawInput: string) => {
+      const { addSecondaryBackend } = await import("./lib/pairing-actions");
+      return addSecondaryBackend(rawInput, closeStream);
     },
-    [],
+    [closeStream],
   );
 
   const handleRemoveSecondaryBackend = useCallback(
-    async (backendId: string): Promise<{ ok: true } | { ok: false; error: string }> => {
-      const target = useAppStore.getState().backends[backendId];
-      if (!target || target.isHome) {
-        return { ok: false, error: "Backend not found" };
-      }
-      try {
-        streamManagersRef.current.get(backendId)?.close();
-        streamManagersRef.current.delete(backendId);
-        if (target.bearerToken) {
-          const { unpairSecondaryBackend } = await import("./lib/pairing");
-          await unpairSecondaryBackend(target.origin, target.bearerToken);
-        }
-        await purgeBackendStorage(backendId);
-        useAppStore.getState().purgeBackend(backendId);
-        return { ok: true };
-      } catch (err) {
-        return {
-          ok: false,
-          error: err instanceof Error ? err.message : "Failed to remove secondary backend",
-        };
-      }
+    async (backendId: string) => {
+      const { removeSecondaryBackend } = await import("./lib/pairing-actions");
+      return removeSecondaryBackend(backendId, closeStream);
     },
-    [],
+    [closeStream],
   );
 
   const handleUnpair = useCallback(async () => {
     if (!homeBackendId) return;
-    const store = useAppStore.getState();
-    store.setUnpairBusy(true);
-    store.setUnpairError(null);
-
-    try {
-      streamManagersRef.current.get(homeBackendId)?.close();
-      streamManagersRef.current.delete(homeBackendId);
-      const { unpairHomeBackend } = await import("./lib/pairing");
-      await unpairHomeBackend(window.location.origin);
-      await purgeBackendStorage(homeBackendId);
-      useAppStore.getState().purgeBackend(homeBackendId);
-    } catch (err) {
-      const message = err instanceof Error ? err.message : "Failed to revoke device credential";
-      useAppStore.getState().setUnpairError(message);
-    } finally {
-      useAppStore.getState().setUnpairBusy(false);
-    }
-  }, [homeBackendId]);
+    const { unpairHome } = await import("./lib/pairing-actions");
+    await unpairHome(homeBackendId, closeStream);
+  }, [closeStream, homeBackendId]);
 
   const handleUnauthorized = useCallback((targetBackendId?: string) => {
     const id =
