@@ -545,10 +545,10 @@ describe("timeline approval/question rows and question reply_to delivery", () =>
       backendId: "b_q",
       origin: "http://127.0.0.1:4174",
       sessionId: "main",
-      text: "Move Pat's 1:1 to 15:30 UTC",
+      text: "",
       mode: "steer",
       replyTo: "q_pb_01",
-      optionIds: ["move_pat"],
+      selection: [{ id: "move_pat", label: "Move Pat's 1:1 to 15:30 UTC" }],
       fetchFn: mockFetch,
     });
     await promise;

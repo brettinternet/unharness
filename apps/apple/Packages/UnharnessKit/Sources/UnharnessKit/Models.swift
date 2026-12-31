@@ -1061,7 +1061,7 @@ public struct SendMessageRequest: Codable, Sendable, Equatable {
     public let attachments: [Attachment]?
     public let mode: BusyMode?
     public let replyTo: String?
-    public let optionId: String?
+    public let optionIds: [String]?
     public let clientContext: ClientContext?
 
     public init(
@@ -1070,7 +1070,7 @@ public struct SendMessageRequest: Codable, Sendable, Equatable {
         attachments: [Attachment]? = nil,
         mode: BusyMode? = nil,
         replyTo: String? = nil,
-        optionId: String? = nil,
+        optionIds: [String]? = nil,
         clientContext: ClientContext? = nil
     ) {
         self.idempotencyKey = idempotencyKey
@@ -1078,7 +1078,7 @@ public struct SendMessageRequest: Codable, Sendable, Equatable {
         self.attachments = attachments
         self.mode = mode
         self.replyTo = replyTo
-        self.optionId = optionId
+        self.optionIds = optionIds
         self.clientContext = clientContext
     }
 
@@ -1088,7 +1088,7 @@ public struct SendMessageRequest: Codable, Sendable, Equatable {
         case attachments
         case mode
         case replyTo = "reply_to"
-        case optionId = "option_id"
+        case optionIds = "option_ids"
         case clientContext = "client_context"
     }
 }
@@ -1207,10 +1207,13 @@ public struct ApprovalRequest: Codable, Sendable, Equatable {
 public struct QuestionOption: Codable, Sendable, Equatable {
     public let id: String
     public let label: String
+    /// Untrusted plain text shown next to the option.
+    public let description: String?
 
-    public init(id: String, label: String) {
+    public init(id: String, label: String, description: String? = nil) {
         self.id = id
         self.label = label
+        self.description = description
     }
 }
 
@@ -1219,6 +1222,7 @@ public struct QuestionRequest: Codable, Sendable, Equatable {
     public let questionId: String
     public let prompt: String
     public let options: [QuestionOption]
+    public let multiSelect: Bool?
     public let allowText: Bool
     public let expiresAt: String?
     public let runId: String?
@@ -1228,6 +1232,7 @@ public struct QuestionRequest: Codable, Sendable, Equatable {
         questionId: String,
         prompt: String,
         options: [QuestionOption],
+        multiSelect: Bool? = nil,
         allowText: Bool,
         expiresAt: String? = nil,
         runId: String? = nil
@@ -1236,6 +1241,7 @@ public struct QuestionRequest: Codable, Sendable, Equatable {
         self.questionId = questionId
         self.prompt = prompt
         self.options = options
+        self.multiSelect = multiSelect
         self.allowText = allowText
         self.expiresAt = expiresAt
         self.runId = runId
@@ -1246,6 +1252,7 @@ public struct QuestionRequest: Codable, Sendable, Equatable {
         case questionId = "question_id"
         case prompt
         case options
+        case multiSelect = "multi_select"
         case allowText = "allow_text"
         case expiresAt = "expires_at"
         case runId = "run_id"

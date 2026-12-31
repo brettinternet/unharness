@@ -18,8 +18,8 @@ import {
 import { usePrefersReducedMotion } from "../lib/a11y";
 import { UspApiError } from "../lib/api-error";
 import {
+  ExpiryBadge,
   extractBoundArgsFields,
-  formatExpiryCountdown,
   formatResolutionResultMessage,
   getApprovalVerificationKey,
   HOLD_TO_APPROVE_MS,
@@ -29,6 +29,7 @@ import {
   parsePlanApprovalArgs,
   requiresHighRiskConfirmation,
   resolveApprovals,
+  useExpiryCountdown,
 } from "../lib/approvals";
 import { BoundArgsView } from "./BoundArgsView";
 import { HighlightedCode } from "./HighlightedCode";
@@ -243,7 +244,6 @@ export const ApprovalCard = memo(function ApprovalCard({
 }: ApprovalCardProps) {
   const [hashStatus, setHashStatus] = useState<HashVerificationState>("verifying");
   const [collapsedSteps, setCollapsedSteps] = useState<Record<number, boolean>>({});
-  const [nowMs, setNowMs] = useState(() => Date.now());
   const [busy, setBusy] = useState(false);
   const [resultStatus, setResultStatus] = useState<ApprovalResolveResultStatus | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -306,19 +306,7 @@ export const ApprovalCard = memo(function ApprovalCard({
     verificationKey,
   ]);
 
-  // Live expiry countdown.
-  useEffect(() => {
-    setNowMs(Date.now());
-    const id = setInterval(() => {
-      setNowMs(Date.now());
-    }, 1000);
-    return () => clearInterval(id);
-  }, [approval.expires_at]);
-
-  const countdown = useMemo(
-    () => formatExpiryCountdown(approval.expires_at, nowMs),
-    [approval.expires_at, nowMs],
-  );
+  const countdown = useExpiryCountdown(approval.expires_at);
 
   const allFieldsShown = true;
   const allStepsShown =
@@ -439,19 +427,7 @@ export const ApprovalCard = memo(function ApprovalCard({
           </h3>
         </div>
         <div className="flex shrink-0 items-center gap-2">
-          {countdown.label ? (
-            <span
-              data-testid="approval-countdown"
-              data-expired={countdown.expired ? "true" : "false"}
-              className={`rounded-full px-2 py-0.5 font-mono text-xs font-medium ${
-                countdown.expired
-                  ? "bg-[var(--attention)] text-white"
-                  : "bg-[var(--attention-subtle)] text-[var(--attention-fg)]"
-              }`}
-            >
-              {countdown.label}
-            </span>
-          ) : null}
+          <ExpiryBadge countdown={countdown} testId="approval-countdown" />
           {onClose ? (
             <button
               type="button"

@@ -333,6 +333,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
               mode: item.mode,
               replyTo: item.replyTo,
               optionIds: item.optionIds,
+              answerNote: item.answerNote,
               createdAt: item.createdAt,
               status: "waiting",
             },

@@ -54,6 +54,7 @@ export interface OptimisticMessage {
   mode?: BusyMode;
   replyTo?: string;
   optionIds?: string[];
+  answerNote?: string;
   clientContext?: ClientContext;
   createdAt: string;
   status: OptimisticMessageStatus;

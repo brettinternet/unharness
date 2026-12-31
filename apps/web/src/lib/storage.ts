@@ -124,6 +124,7 @@ export interface PersistedOutboxRecord {
   mode?: BusyMode;
   replyTo?: string;
   optionIds?: string[];
+  answerNote?: string;
   createdAt: string;
   clientContext?: ClientContext;
 }

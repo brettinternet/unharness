@@ -314,8 +314,10 @@ It holds, in this order:
    its line without resolving it, and a new item never opens its card on its own. Question cards
    render safe Markdown (with collapsible code blocks and subtle option hierarchy) and quick-reply
    buttons; pure free-text questions auto-bind a dismissible "Answering: …" bar above the composer,
-   while option cards with `allow_text` bind only when the user taps `Reply` so the composer stays
-   uncluttered, and dismissing the bar sends an unrelated message without closing the question.
+   while single-select option cards with `allow_text` bind only when the user taps `Reply` so the
+   composer stays uncluttered. A single-select option answers in one tap. Multi-select options are
+   checkboxes with one `Submit`, plus a note field when `allow_text`. Option descriptions sit under
+   their label as plain text, a card with a deadline shows the time left, and dismissing the bar sends an unrelated message without closing the question.
    Items from another session show that session's title and resolve without switching threads.
 2. **Background work:** The active session's current agent plan and any subagents or deep workers
    still running after their turn ended (each with its own stop control). The plan is one collapsed

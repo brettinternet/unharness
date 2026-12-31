@@ -31,7 +31,8 @@ export interface SendMessageParams extends OutboxDeliveryOptions {
   mode?: BusyMode;
   input?: ClientContext["input"];
   replyTo?: string;
-  optionIds?: string[];
+  /** Quick-reply options picked for `replyTo`; `text` is then the optional free-form note. */
+  selection?: ReadonlyArray<{ id: string; label: string }>;
 }
 
 type DeliveryOutcome = "delivered" | "retry" | "failed" | "unauthorized";
@@ -111,8 +112,10 @@ async function deliverOutboxRecord(
     const request: SendMessageRequest = {
       idempotency_key: record.idempotencyKey,
     };
-    if (record.text.length > 0) {
-      request.text = record.text;
+    // A selection reply shows the labels but sends only what the user typed.
+    const text = record.optionIds ? (record.answerNote ?? "") : record.text;
+    if (text.length > 0) {
+      request.text = text;
     }
     if (record.attachments && record.attachments.length > 0) {
       request.attachments = record.attachments;
@@ -215,15 +218,23 @@ export function sendOrQueueMessage(params: SendMessageParams): {
     params.attachments && params.attachments.length > 0 ? params.attachments : undefined;
   const attachmentNames = attachments ? attachments.map((a) => a.name) : undefined;
 
+  const picked = params.selection;
+  const optionIds = picked?.map((option) => option.id);
+  const answerNote = picked && params.text;
+  const text = picked
+    ? [picked.map((option) => option.label).join(", "), params.text].filter(Boolean).join("\n")
+    : params.text;
+
   const record: PersistedOutboxRecord = {
     backendId: params.backendId,
     sessionId: params.sessionId,
     idempotencyKey,
-    text: params.text,
+    text,
     attachments,
     mode: params.replyTo !== undefined ? undefined : params.mode,
     replyTo: params.replyTo,
-    optionIds: params.optionIds,
+    optionIds,
+    answerNote,
     createdAt,
     clientContext,
   };
@@ -234,12 +245,13 @@ export function sendOrQueueMessage(params: SendMessageParams): {
   useAppStore.getState().addOptimisticMessage(params.backendId, params.sessionId, {
     idempotencyKey,
     sessionId: params.sessionId,
-    text: params.text,
+    text,
     attachmentNames,
     attachments,
     mode: record.mode,
     replyTo: params.replyTo,
-    optionIds: params.optionIds,
+    optionIds,
+    answerNote,
     clientContext,
     createdAt,
     status: isOffline ? "waiting" : "sending",
@@ -290,6 +302,7 @@ export async function retryFailedOptimisticMessage(
     mode: item.replyTo !== undefined ? undefined : item.mode,
     replyTo: item.replyTo,
     optionIds: item.optionIds,
+    answerNote: item.answerNote,
     createdAt: item.createdAt,
     clientContext: item.clientContext,
   };
@@ -389,6 +402,7 @@ export function flushOutboxForBackend(
                     mode: opt.mode,
                     replyTo: opt.replyTo,
                     optionIds: opt.optionIds,
+                    answerNote: opt.answerNote,
                     clientContext: opt.clientContext,
                     createdAt: opt.createdAt,
                   },
@@ -426,6 +440,7 @@ export function flushOutboxForBackend(
             mode: rec.mode,
             replyTo: rec.replyTo,
             optionIds: rec.optionIds,
+            answerNote: rec.answerNote,
             createdAt: rec.createdAt,
             status: "sending",
           });

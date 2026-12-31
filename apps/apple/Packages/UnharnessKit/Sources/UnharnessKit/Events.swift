@@ -12,7 +12,7 @@ public struct MessageCreatedEvent: Codable, Sendable, Equatable {
     public let idempotencyKey: String?
     public let disposition: MessageDisposition?
     public let replyTo: String?
-    public let optionId: String?
+    public let optionIds: [String]?
     public let parts: [MessagePart]
 
     private enum CodingKeys: String, CodingKey {
@@ -22,7 +22,7 @@ public struct MessageCreatedEvent: Codable, Sendable, Equatable {
         case idempotencyKey = "idempotency_key"
         case disposition
         case replyTo = "reply_to"
-        case optionId = "option_id"
+        case optionIds = "option_ids"
         case parts
     }
 }
@@ -237,6 +237,7 @@ public struct QuestionRequestedEvent: Codable, Sendable, Equatable {
     public let questionId: String
     public let prompt: String
     public let options: [QuestionOption]
+    public let multiSelect: Bool?
     public let allowText: Bool
     public let expiresAt: String?
     public let runId: String?
@@ -246,6 +247,7 @@ public struct QuestionRequestedEvent: Codable, Sendable, Equatable {
         case sessionId = "session_id"
         case questionId = "question_id"
         case prompt, options
+        case multiSelect = "multi_select"
         case allowText = "allow_text"
         case expiresAt = "expires_at"
         case runId = "run_id"
@@ -257,6 +259,7 @@ public struct QuestionRequestedEvent: Codable, Sendable, Equatable {
             questionId: questionId,
             prompt: prompt,
             options: options,
+            multiSelect: multiSelect,
             allowText: allowText,
             expiresAt: expiresAt,
             runId: runId
