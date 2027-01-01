@@ -122,8 +122,9 @@ function unharnessPwaPlugin(
         "/icons/apple-touch-icon.png",
       ]);
 
-      // Precache only entry chunks, their static imports, and non-JS assets (e.g. CSS).
-      // Lazy async chunks (syntax highlighter, MathML, Mermaid) are cached on demand by sw.js.
+      // Precache entry chunks, what ThreadView itself loads lazily (a thread cannot be shown offline
+      // without its rows), the static imports of both, and non-JS assets (e.g. CSS). Other lazy chunks
+      // (syntax highlighter, MathML, Mermaid, sheets) are cached on demand by sw.js.
       const staticChunks = new Set<string>();
       const collectStaticImports = (fileName: string) => {
         if (staticChunks.has(fileName)) return;
@@ -135,10 +136,20 @@ function unharnessPwaPlugin(
         }
       };
 
+      const threadView = [...this.getModuleIds()].find((id) =>
+        id.endsWith("/components/ThreadView.tsx"),
+      );
+      const threadRows = new Set(
+        threadView ? this.getModuleInfo(threadView)?.dynamicallyImportedIds : [],
+      );
+      if (threadRows.size === 0) {
+        this.error("No lazy ThreadView imports found to precache for offline use");
+      }
+
       for (const [fileName, item] of Object.entries(bundle)) {
         if (fileName.endsWith(".map")) continue;
         if (item.type === "chunk") {
-          if (item.isEntry) {
+          if (item.isEntry || item.moduleIds.some((id) => threadRows.has(id))) {
             collectStaticImports(fileName);
           }
         } else {

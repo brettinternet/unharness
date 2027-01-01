@@ -2503,6 +2503,7 @@ export async function startBridgeServer(
                     ...(answer !== undefined && answer.optionIds.length > 0
                       ? { option_ids: answer.optionIds }
                       : {}),
+                    ...(answer?.answers !== undefined ? { answers: answer.answers } : {}),
                     parts: built.parts,
                   });
                   live.questionToElicitRequest.delete(msgData.reply_to);

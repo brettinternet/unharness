@@ -15,6 +15,7 @@ import type {
   PlanEntry,
   PlanRemovedEvent,
   ProblemDetails,
+  QuestionItem,
   QuestionOption,
   QuestionRequest,
   RetryWaitResponse,
@@ -107,6 +108,57 @@ function truncateUtf8(text: string, maxBytes: number): string {
     end -= 1;
   }
   return text.slice(0, end);
+}
+
+/** The `grouped-question` reply: one member of each kind a group can hold. */
+export function sampleQuestionGroup() {
+  const members: QuestionItem[] = [
+    {
+      id: "target",
+      header: "Target",
+      prompt: "Where should this release go?",
+      options: [
+        { id: "staging", label: "Staging", description: "Internal users only." },
+        { id: "prod", label: "Production", description: "Everyone." },
+      ],
+      allow_text: false,
+    },
+    {
+      id: "checks",
+      header: "Checks",
+      prompt: "Which checks should run first?",
+      options: [
+        { id: "lint", label: "Lint" },
+        { id: "tests", label: "Tests" },
+        { id: "e2e", label: "End to end" },
+      ],
+      multi_select: true,
+      allow_text: false,
+    },
+    {
+      id: "timing",
+      header: "Timing",
+      prompt: "When?",
+      options: [
+        { id: "now", label: "Now" },
+        { id: "later", label: "Tonight" },
+      ],
+      allow_text: true,
+    },
+    {
+      id: "notes",
+      header: "Notes",
+      prompt: "Anything to watch?",
+      options: [],
+      allow_text: true,
+    },
+  ];
+  return {
+    prompt: "How should I ship this release?",
+    options: [],
+    allow_text: false,
+    questions: members,
+  };
 }
 
 /**
@@ -384,6 +436,7 @@ export class ReferenceSimulator {
       options: QuestionOption[];
       multi_select?: boolean;
       allow_text: boolean;
+      questions?: QuestionItem[];
       expires_at?: string;
       run_id?: string;
       ts?: string;
@@ -399,6 +452,9 @@ export class ReferenceSimulator {
     };
     if (input.multi_select !== undefined) {
       request.multi_select = input.multi_select;
+    }
+    if (input.questions !== undefined) {
+      request.questions = structuredClone(input.questions);
     }
     if (input.expires_at !== undefined) {
       request.expires_at = input.expires_at;
@@ -737,6 +793,7 @@ export class ReferenceSimulator {
       disposition,
       reply_to: questionId,
       ...(answer.optionIds.length > 0 ? { option_ids: answer.optionIds } : {}),
+      ...(answer.answers !== undefined ? { answers: answer.answers } : {}),
       parts: answerParts,
     });
 
@@ -1957,7 +2014,13 @@ export class ReferenceSimulator {
       );
     }
 
-    if (lower.includes("multi-question")) {
+    if (lower.includes("grouped-question")) {
+      this.requestQuestion(session, {
+        run_id: control.runId,
+        ...sampleQuestionGroup(),
+        expires_at: new Date(this.now() + 15 * 60_000).toISOString(),
+      });
+    } else if (lower.includes("multi-question")) {
       this.requestQuestion(session, {
         run_id: control.runId,
         prompt: "Which checks should run before the release?",

@@ -3,6 +3,7 @@ import {
   type BusyMode,
   type ClientContext,
   generateUuidV7,
+  type QuestionItemAnswer,
   type SendMessageRequest,
 } from "@unharness/protocol";
 import { hasDurableMessageByKey } from "../state/reducer";
@@ -33,6 +34,8 @@ export interface SendMessageParams extends OutboxDeliveryOptions {
   replyTo?: string;
   /** Quick-reply options picked for `replyTo`; `text` is then the optional free-form note. */
   selection?: ReadonlyArray<{ id: string; label: string }>;
+  /** A grouped question's answers; `text` is then only what the thread shows. */
+  answers?: QuestionItemAnswer[];
 }
 
 type DeliveryOutcome = "delivered" | "retry" | "failed" | "unauthorized";
@@ -113,7 +116,7 @@ async function deliverOutboxRecord(
       idempotency_key: record.idempotencyKey,
     };
     // A selection reply shows the labels but sends only what the user typed.
-    const text = record.optionIds ? (record.answerNote ?? "") : record.text;
+    const text = record.answers ? "" : record.optionIds ? (record.answerNote ?? "") : record.text;
     if (text.length > 0) {
       request.text = text;
     }
@@ -125,6 +128,7 @@ async function deliverOutboxRecord(
       if (record.optionIds !== undefined) {
         request.option_ids = record.optionIds;
       }
+      request.answers = record.answers;
     } else if (record.mode !== undefined) {
       request.mode = record.mode;
     }
@@ -235,6 +239,7 @@ export function sendOrQueueMessage(params: SendMessageParams): {
     replyTo: params.replyTo,
     optionIds,
     answerNote,
+    answers: params.answers,
     createdAt,
     clientContext,
   };
@@ -252,6 +257,7 @@ export function sendOrQueueMessage(params: SendMessageParams): {
     replyTo: params.replyTo,
     optionIds,
     answerNote,
+    answers: params.answers,
     clientContext,
     createdAt,
     status: isOffline ? "waiting" : "sending",
@@ -303,6 +309,7 @@ export async function retryFailedOptimisticMessage(
     replyTo: item.replyTo,
     optionIds: item.optionIds,
     answerNote: item.answerNote,
+    answers: item.answers,
     createdAt: item.createdAt,
     clientContext: item.clientContext,
   };
@@ -403,6 +410,7 @@ export function flushOutboxForBackend(
                     replyTo: opt.replyTo,
                     optionIds: opt.optionIds,
                     answerNote: opt.answerNote,
+                    answers: opt.answers,
                     clientContext: opt.clientContext,
                     createdAt: opt.createdAt,
                   },
@@ -441,6 +449,7 @@ export function flushOutboxForBackend(
             replyTo: rec.replyTo,
             optionIds: rec.optionIds,
             answerNote: rec.answerNote,
+            answers: rec.answers,
             createdAt: rec.createdAt,
             status: "sending",
           });

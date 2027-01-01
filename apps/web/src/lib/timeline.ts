@@ -10,6 +10,7 @@ import {
   type MessagePart,
   type MessageQueueStatus,
   type MessageResolutionState,
+  type QuestionItemAnswer,
   type QuestionRequest,
   type QuestionResolutionStatus,
   type RunFinishedStatus,
@@ -85,6 +86,7 @@ export interface MessageRow {
   disposition?: "started" | "steered" | "queued" | "handled";
   queueStatus?: MessageQueueStatus;
   optionIds?: readonly string[];
+  answers?: readonly QuestionItemAnswer[];
   timestamp?: string;
   text: string;
   artifactRefs: ArtifactRef[];
@@ -140,6 +142,7 @@ export interface QuestionRow {
     status: QuestionResolutionStatus;
     answerMessageId?: string;
     optionIds?: readonly string[];
+    answers?: readonly QuestionItemAnswer[];
     resolvedBy?: string;
   };
 }
@@ -715,6 +718,7 @@ function applyTimelineEvent(
           channel: env.data.channel,
           disposition: env.data.disposition,
           optionIds: env.data.option_ids,
+          answers: env.data.answers,
           queueStatus: state.messageStatuses.get(env.data.message_id),
           text,
           timestamp: env.data.ts,
@@ -928,6 +932,7 @@ function applyTimelineEvent(
               status: env.data.status,
               answerMessageId: env.data.answer_message_id,
               optionIds: answer?.optionIds,
+              answers: answer?.answers,
               resolvedBy: env.data.resolved_by,
             },
           };

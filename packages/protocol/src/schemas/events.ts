@@ -26,7 +26,11 @@ import {
   MessageResolutionStateSchema,
   MessageRoleSchema,
 } from "./messages";
-import { QuestionRequestSchema, QuestionResolutionStatusSchema } from "./questions";
+import {
+  QuestionItemAnswerSchema,
+  QuestionRequestSchema,
+  QuestionResolutionStatusSchema,
+} from "./questions";
 import {
   PlanRemovedEventSchema,
   RunWaitSchema,
@@ -63,6 +67,7 @@ export const MessageCreatedEventSchema = z.looseObject({
   disposition: z.optional(MessageDispositionSchema),
   reply_to: z.optional(NonEmptyStringSchema),
   option_ids: z.optional(z.array(NonEmptyStringSchema).check(z.minLength(1))),
+  answers: z.optional(z.array(QuestionItemAnswerSchema).check(z.minLength(1))),
   parts: z.array(MessagePartSchema),
 });
 export type MessageCreatedEvent = z.infer<typeof MessageCreatedEventSchema>;

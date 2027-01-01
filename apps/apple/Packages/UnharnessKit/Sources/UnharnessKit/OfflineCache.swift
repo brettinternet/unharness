@@ -18,6 +18,7 @@ public final class QueuedOutboundMessage {
     public var modeRaw: String?
     public var replyTo: String?
     public var optionIds: [String]?
+    public var answersData: Data?
     public var createdAt: Date
     public var statusRaw: String
     public var lastError: String?
@@ -32,6 +33,7 @@ public final class QueuedOutboundMessage {
         modeRaw: String? = nil,
         replyTo: String? = nil,
         optionIds: [String]? = nil,
+        answersData: Data? = nil,
         createdAt: Date = Date(),
         statusRaw: String = OutboundMessageStatus.pending.rawValue,
         lastError: String? = nil,
@@ -45,6 +47,7 @@ public final class QueuedOutboundMessage {
         self.modeRaw = modeRaw
         self.replyTo = replyTo
         self.optionIds = optionIds
+        self.answersData = answersData
         self.createdAt = createdAt
         self.statusRaw = statusRaw
         self.lastError = lastError
@@ -88,6 +91,7 @@ public struct QueuedOutboundMessageSnapshot: Sendable, Equatable {
     public let mode: BusyMode?
     public let replyTo: String?
     public let optionIds: [String]?
+    public let answers: [QuestionItemAnswer]?
     public let createdAt: Date
     public let status: OutboundMessageStatus
     public let lastError: String?
@@ -101,6 +105,7 @@ public struct QueuedOutboundMessageSnapshot: Sendable, Equatable {
             mode: mode,
             replyTo: replyTo,
             optionIds: optionIds,
+            answers: answers,
             clientContext: clientContext
         )
     }
@@ -227,6 +232,7 @@ public actor OfflineQueueStore {
         mode: BusyMode? = nil,
         replyTo: String? = nil,
         optionIds: [String]? = nil,
+        answers: [QuestionItemAnswer]? = nil,
         clearDraft: Bool = true
     ) throws -> QueuedOutboundMessageSnapshot {
         let idempotencyKey = UUIDv7.generate()
@@ -239,7 +245,8 @@ public actor OfflineQueueStore {
             attachmentsData: encodedAttachments,
             modeRaw: mode?.rawValue,
             replyTo: replyTo,
-            optionIds: optionIds
+            optionIds: optionIds,
+            answersData: try answers.map { try JSONEncoder().encode($0) }
         )
         modelContext.insert(record)
         if clearDraft {
@@ -343,6 +350,7 @@ public actor OfflineQueueStore {
             mode: record.modeRaw.map { BusyMode(openRawValue: $0) },
             replyTo: record.replyTo,
             optionIds: record.optionIds,
+            answers: record.answersData.flatMap { try? JSONDecoder().decode([QuestionItemAnswer].self, from: $0) },
             createdAt: record.createdAt,
             status: OutboundMessageStatus(rawValue: record.statusRaw) ?? .pending,
             lastError: record.lastError,

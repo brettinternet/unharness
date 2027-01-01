@@ -1062,6 +1062,7 @@ public struct SendMessageRequest: Codable, Sendable, Equatable {
     public let mode: BusyMode?
     public let replyTo: String?
     public let optionIds: [String]?
+    public let answers: [QuestionItemAnswer]?
     public let clientContext: ClientContext?
 
     public init(
@@ -1071,6 +1072,7 @@ public struct SendMessageRequest: Codable, Sendable, Equatable {
         mode: BusyMode? = nil,
         replyTo: String? = nil,
         optionIds: [String]? = nil,
+        answers: [QuestionItemAnswer]? = nil,
         clientContext: ClientContext? = nil
     ) {
         self.idempotencyKey = idempotencyKey
@@ -1079,6 +1081,7 @@ public struct SendMessageRequest: Codable, Sendable, Equatable {
         self.mode = mode
         self.replyTo = replyTo
         self.optionIds = optionIds
+        self.answers = answers
         self.clientContext = clientContext
     }
 
@@ -1089,6 +1092,7 @@ public struct SendMessageRequest: Codable, Sendable, Equatable {
         case mode
         case replyTo = "reply_to"
         case optionIds = "option_ids"
+        case answers
         case clientContext = "client_context"
     }
 }
@@ -1217,6 +1221,57 @@ public struct QuestionOption: Codable, Sendable, Equatable {
     }
 }
 
+/// One member of a grouped question.
+public struct QuestionItem: Codable, Sendable, Equatable {
+    public let id: String
+    public let header: String
+    public let prompt: String
+    public let options: [QuestionOption]
+    public let multiSelect: Bool?
+    public let allowText: Bool
+
+    public init(
+        id: String,
+        header: String,
+        prompt: String,
+        options: [QuestionOption],
+        multiSelect: Bool? = nil,
+        allowText: Bool
+    ) {
+        self.id = id
+        self.header = header
+        self.prompt = prompt
+        self.options = options
+        self.multiSelect = multiSelect
+        self.allowText = allowText
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, header, prompt, options
+        case multiSelect = "multi_select"
+        case allowText = "allow_text"
+    }
+}
+
+/// The answer to one member of a grouped question.
+public struct QuestionItemAnswer: Codable, Sendable, Equatable {
+    public let id: String
+    public let optionIds: [String]?
+    public let text: String?
+
+    public init(id: String, optionIds: [String]? = nil, text: String? = nil) {
+        self.id = id
+        self.optionIds = optionIds
+        self.text = text
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id
+        case optionIds = "option_ids"
+        case text
+    }
+}
+
 public struct QuestionRequest: Codable, Sendable, Equatable {
     public let sessionId: String
     public let questionId: String
@@ -1224,6 +1279,7 @@ public struct QuestionRequest: Codable, Sendable, Equatable {
     public let options: [QuestionOption]
     public let multiSelect: Bool?
     public let allowText: Bool
+    public let questions: [QuestionItem]?
     public let expiresAt: String?
     public let runId: String?
 
@@ -1234,6 +1290,7 @@ public struct QuestionRequest: Codable, Sendable, Equatable {
         options: [QuestionOption],
         multiSelect: Bool? = nil,
         allowText: Bool,
+        questions: [QuestionItem]? = nil,
         expiresAt: String? = nil,
         runId: String? = nil
     ) {
@@ -1243,6 +1300,7 @@ public struct QuestionRequest: Codable, Sendable, Equatable {
         self.options = options
         self.multiSelect = multiSelect
         self.allowText = allowText
+        self.questions = questions
         self.expiresAt = expiresAt
         self.runId = runId
     }
@@ -1254,6 +1312,7 @@ public struct QuestionRequest: Codable, Sendable, Equatable {
         case options
         case multiSelect = "multi_select"
         case allowText = "allow_text"
+        case questions
         case expiresAt = "expires_at"
         case runId = "run_id"
     }

@@ -76,6 +76,10 @@ export interface ConformanceRunnerOptions {
   createPendingApproval?: (sessionId: string) => Promise<void>;
   /** Optional programmatic helper to open a question with at least two options in the session. */
   createQuestion?: (sessionId: string, options: { multiSelect: boolean }) => Promise<void>;
+  /** Optional programmatic helper to open a grouped question (`questions[]`) in the session. */
+  createQuestionGroup?: (sessionId: string) => Promise<void>;
+  /** Optional programmatic helper to open an already-expired grouped question. */
+  createExpiredQuestionGroup?: (sessionId: string) => Promise<{ question_id: string }>;
   /** Optional programmatic helper to create an already-expired approval for `expired` status checks. */
   createExpiredApproval?: (sessionId: string) => Promise<ExpiredApprovalHandle>;
   /** Optional programmatic helper to start a run in a provider wait state (returns `run_id`). */

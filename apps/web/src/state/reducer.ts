@@ -14,6 +14,7 @@ import {
   type MessageQueueStatus,
   type ParsedBackendStreamEvent,
   type ParsedSessionStreamEvent,
+  type QuestionItemAnswer,
   type QuestionRequest,
   type SessionOption,
   type SessionOptionsChangedBy,
@@ -55,6 +56,7 @@ export interface OptimisticMessage {
   replyTo?: string;
   optionIds?: string[];
   answerNote?: string;
+  answers?: QuestionItemAnswer[];
   clientContext?: ClientContext;
   createdAt: string;
   status: OptimisticMessageStatus;
