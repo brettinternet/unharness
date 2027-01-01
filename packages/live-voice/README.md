@@ -19,6 +19,16 @@ provider sample rates.
 
 ---
 
+## Backend Contract (`LiveCallBackendBridge`)
+
+`answerQuestion` must reject (throw) when the answer was not recorded, for example because the
+question is closed or expired or the answer is invalid. On a rejection, or when the method is not
+provided, the voice model receives `ok: false` and is told to have the user answer on screen. Any
+other backend action that throws is also reported as `ok: false`. Backend error text is never
+forwarded to the voice model, and the call continues.
+
+---
+
 ## Gemini Live (`GeminiLiveProvider`)
 
 Connects to Google's `BidiGenerateContent` WebSocket API over `transport: "websocket"`.

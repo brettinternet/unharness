@@ -25,6 +25,7 @@ function createTestHarness(
     composerPullTimeoutMs?: number;
     initialMemory?: ReturnType<LiveCallController["exportMemory"]>;
     now?: () => number;
+    answerQuestion?: () => Promise<void>;
   } = {},
 ) {
   const provider = new FakeLiveVoiceProvider();
@@ -80,6 +81,7 @@ function createTestHarness(
         },
         answerQuestion(input) {
           answeredQuestions.push(input);
+          return options.answerQuestion?.();
         },
         getStatus() {
           return {
@@ -143,6 +145,38 @@ function createTestHarness(
 }
 
 describe("LiveCallController", () => {
+  test("never reports a rejected spoken answer as recorded or forwards the backend error", async () => {
+    const h = createTestHarness({
+      answerQuestion: () => Promise.reject(new Error("BACKEND_DETAIL question expired")),
+    });
+    const { controller, session } = await h.init();
+    const outputs: string[] = [];
+    Object.assign(session, {
+      sendActionResult: (input: { output: string }) => {
+        outputs.push(input.output);
+      },
+    });
+
+    session.emit({
+      type: "input_transcript",
+      text: "Pick the first one",
+      finalized: true,
+      turnId: "turn_1",
+    });
+    session.emit({
+      type: "action",
+      action: { kind: "answer_question", questionId: "q_1", answer: "first" },
+      turnId: "turn_1",
+      callId: "fc_1",
+    });
+    await Bun.sleep(5);
+
+    expect(outputs.map((output) => JSON.parse(output).ok)).toEqual([false]);
+    expect(outputs[0]).not.toContain("BACKEND_DETAIL");
+    expect(controller.isEnded()).toBe(false);
+    await controller.end("ended");
+  });
+
   test("handles delegation queueing, steering, cancellation, staged text/image forwarding, and durable trace", async () => {
     const h = createTestHarness();
     const { controller, session } = await h.init();
