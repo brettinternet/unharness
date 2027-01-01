@@ -104,8 +104,19 @@ const swContent = readFileSync(swPath, "utf8");
 if (swContent.includes("unharness-shell-dev")) {
   fail("dist/sw.js still contains dev cache name; precache injection did not run");
 }
+const precacheList = swContent.match(/const PRECACHE_URLS = (\[[\s\S]*?\]);/)?.[1];
+if (!precacheList) {
+  fail("dist/sw.js has no precache list");
+}
+const precacheUrls = new Set(JSON.parse(precacheList) as string[]);
+// One URL the server cannot answer makes cache.addAll reject, and the worker never installs.
+for (const url of precacheUrls) {
+  if (!existsSync(resolve(distDir, url === "/" ? "index.html" : url.slice(1)))) {
+    fail(`dist/sw.js precaches a file missing from dist: ${url}`);
+  }
+}
 for (const assetUrl of jsAssetPaths) {
-  if (!swContent.includes(assetUrl)) {
+  if (!precacheUrls.has(assetUrl)) {
     fail(`dist/sw.js precache list is missing initial JS asset ${assetUrl}`);
   }
 }
@@ -165,6 +176,9 @@ for (const { label, pattern, glob } of requiredLazyChunks) {
     const chunkUrl = `/assets/${chunk}`;
     if (jsAssetPaths.has(chunkUrl)) {
       fail(`${label} chunk ${chunkUrl} must be lazy-loaded, not in initial JS`);
+    }
+    if (precacheUrls.has(chunkUrl)) {
+      fail(`${label} chunk ${chunkUrl} must be loaded on demand, not precached`);
     }
     const chunkRaw = readFileSync(resolve(assetsDir, chunk));
     const chunkGzip = Bun.gzipSync(chunkRaw, { level: 9 });

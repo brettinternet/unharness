@@ -31,6 +31,18 @@ function resolveClientVersion(): string {
   return "dev";
 }
 
+/** Large renderers and sheets the user has to open: never needed to start or to show a thread. */
+const ON_DEMAND_MODULES = [
+  "/lib/highlight.ts",
+  "/lib/math.ts",
+  "/lib/mermaid.ts",
+  "/components/ArtifactIndexSheet.tsx",
+  "/components/ArtifactViewer.tsx",
+  "/components/RunInspectorSheet.tsx",
+  "/components/SettingsView.tsx",
+  "/components/UsageSheet.tsx",
+];
+
 function unharnessPwaPlugin(
   config: ReturnType<typeof readWebServerConfig>,
   clientVersion: string,
@@ -122,41 +134,36 @@ function unharnessPwaPlugin(
         "/icons/apple-touch-icon.png",
       ]);
 
-      // Precache entry chunks, what ThreadView itself loads lazily (a thread cannot be shown offline
-      // without its rows), the static imports of both, and non-JS assets (e.g. CSS). Other lazy chunks
-      // (syntax highlighter, MathML, Mermaid, sheets) are cached on demand by sw.js.
-      const staticChunks = new Set<string>();
-      const collectStaticImports = (fileName: string) => {
-        if (staticChunks.has(fileName)) return;
+      // Precache what startup can reach: the entry chunks' static and dynamic imports, stopping at
+      // what is loaded on demand. sw.js caches that when it is first used.
+      const chunks = new Set<string>();
+      const onDemand = new Set<string>();
+      const addChunk = (fileName: string) => {
         const item = bundle[fileName];
-        if (item?.type !== "chunk") return;
-        staticChunks.add(fileName);
-        for (const dep of item.imports) {
-          collectStaticImports(dep);
+        if (item?.type !== "chunk" || chunks.has(fileName)) return;
+        chunks.add(fileName);
+        item.imports.forEach(addChunk);
+        for (const dep of item.dynamicImports) {
+          const target = bundle[dep];
+          const skipped = ON_DEMAND_MODULES.filter(
+            (suffix) =>
+              target?.type === "chunk" && target.moduleIds.some((id) => id.endsWith(suffix)),
+          );
+          for (const suffix of skipped) onDemand.add(suffix);
+          if (skipped.length === 0) addChunk(dep);
         }
       };
 
-      const threadView = [...this.getModuleIds()].find((id) =>
-        id.endsWith("/components/ThreadView.tsx"),
-      );
-      const threadRows = new Set(
-        threadView ? this.getModuleInfo(threadView)?.dynamicallyImportedIds : [],
-      );
-      if (threadRows.size === 0) {
-        this.error("No lazy ThreadView imports found to precache for offline use");
-      }
-
       for (const [fileName, item] of Object.entries(bundle)) {
         if (fileName.endsWith(".map")) continue;
-        if (item.type === "chunk") {
-          if (item.isEntry || item.moduleIds.some((id) => threadRows.has(id))) {
-            collectStaticImports(fileName);
-          }
-        } else {
-          precache.add(`/${fileName}`);
-        }
+        if (item.type !== "chunk") precache.add(`/${fileName}`);
+        else if (item.isEntry) addChunk(fileName);
       }
-      for (const chunkFile of staticChunks) {
+      const missing = ON_DEMAND_MODULES.filter((suffix) => !onDemand.has(suffix));
+      if (chunks.size === 0 || missing.length > 0) {
+        this.error(`Cannot tell what to precache for offline use: ${missing.join(", ")}`);
+      }
+      for (const chunkFile of chunks) {
         precache.add(`/${chunkFile}`);
       }
 
