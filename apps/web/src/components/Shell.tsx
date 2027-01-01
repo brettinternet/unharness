@@ -60,6 +60,7 @@ import type {
   MessageSpeechPlayer,
   MessageSpeechState,
 } from "../lib/voice-tts";
+import { findQueuedReply } from "../state/reducer";
 import { type BackendState, toPersistedBackendRecord, useAppStore } from "../state/store";
 import { Composer, type ComposerLiveHandle } from "./Composer";
 import { ConnectionBanner } from "./ConnectionBanner";
@@ -940,16 +941,19 @@ export function Shell({
   );
 
   const replyTarget = useMemo<QuestionRequest | null>(() => {
+    const open = (question: QuestionRequest | undefined) =>
+      question?.allow_text &&
+      !findQueuedReply(backend.threads[question.session_id], question.question_id);
     if (explicitReplyQuestionId) {
       const explicit = backend.openQuestions[explicitReplyQuestionId];
-      if (explicit?.allow_text) {
-        return explicit;
+      if (open(explicit)) {
+        return explicit ?? null;
       }
     }
     for (const question of Object.values(backend.openQuestions)) {
       if (
         question.session_id === sessionId &&
-        question.allow_text &&
+        open(question) &&
         question.options.length === 0 &&
         !dismissedQuestionIds.has(question.question_id)
       ) {
@@ -957,7 +961,13 @@ export function Shell({
       }
     }
     return null;
-  }, [backend.openQuestions, dismissedQuestionIds, explicitReplyQuestionId, sessionId]);
+  }, [
+    backend.openQuestions,
+    backend.threads,
+    dismissedQuestionIds,
+    explicitReplyQuestionId,
+    sessionId,
+  ]);
 
   const replyTargetSessionTitle =
     replyTarget && replyTarget.session_id !== sessionId

@@ -363,3 +363,106 @@ describe("E2E: grouped questions", () => {
     });
   }, 60_000);
 });
+
+describe("E2E: queued answers to plain questions", () => {
+  for (const viewport of [
+    { width: 1200, height: 900 },
+    { width: 390, height: 844 },
+  ]) {
+    test(`at ${viewport.width}px: a queued answer locks its card through an offline reload and is sent once; a rejected one unlocks it`, async () => {
+      await withScenario(browser, { viewport }, async ({ server, context, page }) => {
+        // The service worker must control the page for the offline reload below.
+        await page.evaluate(() => navigator.serviceWorker.ready.then(() => true));
+        await page.reload();
+        await page.waitForFunction(() => navigator.serviceWorker.controller !== null);
+        await page.locator('[data-testid="thread-items"]').waitFor({ timeout: 15000 });
+
+        const session = server.hub.getSession("main");
+        if (!session) throw new Error("Missing main session");
+        const options = [
+          { id: "one", label: "One" },
+          { id: "two", label: "Two" },
+        ];
+        const ask = (prompt: string, extra: object) =>
+          server.simulator.requestQuestion(session, {
+            prompt,
+            options,
+            allow_text: false,
+            ...extra,
+          }).question_id;
+        const single = ask("Pick one", {});
+        const multi = ask("Pick some", { multi_select: true, allow_text: true });
+        const text = ask("Say something", { options: [], allow_text: true });
+        const card = (id: string) =>
+          page.locator(`[data-question-surface="thread"][data-question-id="${id}"]`);
+        const composer = page.locator("#composer-input");
+        const bound = page.locator(`[data-reply-to="${text}"]`);
+        for (const id of [single, multi, text]) {
+          await card(id).waitFor({ state: "attached", timeout: 15000 });
+        }
+        await bound.waitFor();
+
+        await context.setOffline(true);
+        await card(single).getByRole("button", { name: "Two" }).click();
+        await card(multi).getByRole("checkbox", { name: "One" }).check();
+        await card(multi).getByRole("textbox", { name: "Note" }).fill("and more");
+        await card(multi).getByRole("button", { name: "Submit" }).click();
+        await composer.fill("typed answer");
+        await composer.press("Enter");
+
+        const expectQueued = async () => {
+          for (const id of [single, multi, text]) {
+            await card(id).getByText("Waiting to send").waitFor({ timeout: 15000 });
+          }
+          const picked = card(single).getByRole("button", { name: "Two", pressed: true });
+          expect(await picked.isDisabled()).toBe(true);
+          expect(await card(single).getByRole("button", { name: "One" }).isDisabled()).toBe(true);
+          expect(await card(multi).getByRole("checkbox", { name: "One" }).isChecked()).toBe(true);
+          const note = card(multi).locator('[data-testid="question-note"]');
+          expect(await note.inputValue()).toBe("and more");
+          expect(await card(multi).getByRole("button", { name: "Submit" }).isDisabled()).toBe(true);
+          const typed = card(text).locator('[data-testid="question-queued-reply"]');
+          expect(await typed.textContent()).toBe("typed answer");
+          // The composer no longer answers a question that already has its answer.
+          expect(await bound.count()).toBe(0);
+        };
+        await expectQueued();
+        await page.reload();
+        await expectQueued();
+
+        await context.setOffline(false);
+        await page
+          .locator('[data-row-kind="question"][data-question-status="answered"]')
+          .nth(2)
+          .waitFor({ timeout: 15000 });
+        const replies = (id: string) =>
+          session
+            .getHistory({ limit: 200 })
+            .events.filter((e) => e.event === "message.created" && e.data.reply_to === id);
+        for (const id of [single, multi, text]) expect(replies(id)).toHaveLength(1);
+        expect(await page.locator('[data-optimistic-status="failed"]').count()).toBe(0);
+
+        // A rejected reply leaves the still-open question answerable again.
+        const again = ask("Pick again", {});
+        await card(again).waitFor({ timeout: 15000 });
+        await page.route(
+          "**/sessions/main/messages",
+          (route) =>
+            route.fulfill({
+              status: 422,
+              contentType: "application/problem+json",
+              body: JSON.stringify({ status: 422, code: "invalid_request", detail: "Not now" }),
+            }),
+          { times: 1 },
+        );
+        await card(again).getByRole("button", { name: "One" }).click();
+        const failed = page.locator('[data-optimistic-status="failed"]');
+        await failed.getByTestId("optimistic-retry").waitFor();
+        await failed.getByTestId("optimistic-edit").waitFor();
+        await card(again).getByRole("button", { name: "Two" }).click();
+        await card(again).waitFor({ state: "detached", timeout: 15000 });
+        expect(replies(again)).toHaveLength(1);
+      });
+    }, 60_000);
+  }
+});
