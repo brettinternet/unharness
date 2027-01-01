@@ -22,9 +22,14 @@ export function PairingScreen({
   retryAfterUntil = null,
   onSubmitPairing,
 }: PairingScreenProps) {
-  const [input, setInput] = useState(() => keptPairingInput() ?? "");
+  const kept = keptPairingInput();
+  const [input, setInput] = useState(kept ?? "");
+  // A link opened while this screen is up replaces what it shows.
+  useEffect(() => {
+    if (kept !== null) setInput(kept);
+  }, [kept]);
   // After the recovery reload only the kept input says that loading failed.
-  const shownError = error ?? (keptPairingInput() === null ? null : PAIR_LOAD_ERROR);
+  const shownError = error ?? (kept === null ? null : PAIR_LOAD_ERROR);
   const [cooldownSeconds, setCooldownSeconds] = useState(() =>
     remainingCooldownSeconds(retryAfterUntil, Date.now()),
   );

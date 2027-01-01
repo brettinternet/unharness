@@ -73,6 +73,8 @@ export function App() {
       input: string,
       run: (actions: typeof import("./lib/pairing-actions")) => Promise<void>,
     ) => {
+      // A new attempt drops the old error, so a second failure renders the screen again.
+      useAppStore.getState().setPairError(null);
       try {
         await run(await import("./lib/pairing-actions"));
       } catch {
@@ -164,7 +166,6 @@ export function App() {
         nextStore.setConnectionState(currentHomeId, "unreachable");
         nextStore.setPhase("ready");
       } else {
-        if (incomingPairCode !== null) keepPairingInput(incomingPairCode);
         useAppStore.getState().setPhase("unpaired");
         useAppStore.getState().setPairError(infoRes.message);
       }
@@ -439,10 +440,11 @@ export function App() {
     [closeStream, runPairing],
   );
 
+  // A kept input may be a whole link, so confirm it the way typed input is read.
   const handleConfirmReplaceCredential = useCallback(() => {
     if (!pendingPairCode) return;
-    void exchangePairingCode(pendingPairCode);
-  }, [exchangePairingCode, pendingPairCode]);
+    void handleManualPair(pendingPairCode);
+  }, [handleManualPair, pendingPairCode]);
 
   const handleCancelReplaceCredential = useCallback(() => {
     keepPairingInput(null);
