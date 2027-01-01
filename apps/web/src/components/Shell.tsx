@@ -34,7 +34,7 @@ import {
 } from "../lib/draft-sessions";
 import type { MessageJumpTarget } from "../lib/markdown";
 import { useAnimatedPresence } from "../lib/motion";
-import { NoticeManager } from "../lib/notices";
+import { edgeNotices as noticeManager } from "../lib/notices";
 import {
   type AppRoute,
   getRouteBackendId,
@@ -295,10 +295,9 @@ export function Shell({
   const [clearedThroughSeq, setClearedThroughSeqState] = useState<number>(() =>
     getClearedThroughSeq(backend.backendId, sessionId),
   );
-  const noticeManager = useMemo(() => new NoticeManager(), []);
   const notices = useSyncExternalStore(noticeManager.subscribe, noticeManager.getSnapshot);
 
-  useEffect(() => () => noticeManager.clear(), [noticeManager]);
+  useEffect(() => () => noticeManager.clear(), []);
 
   // Surface newly precached PWA builds without interrupting an active session, and apply
   // automatically when returning to the tab if idle (no live voice call or focused input).
@@ -339,7 +338,7 @@ export function Shell({
       unsubscribe();
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
-  }, [noticeManager]);
+  }, []);
 
   // Sync local `/clear` fold watermark when switching backend or session.
   useEffect(() => {
@@ -686,7 +685,7 @@ export function Shell({
         run(speechPlayerRef.current);
       });
     },
-    [backend.backendId, backend.origin, canReadAloud, noticeManager, sessionId, voiceTtsCap],
+    [backend.backendId, backend.origin, canReadAloud, sessionId, voiceTtsCap],
   );
 
   const handleStartLiveVoice = useCallback(() => {
@@ -723,7 +722,7 @@ export function Shell({
         ...(action ? { action } : {}),
       });
     },
-    [noticeManager],
+    [],
   );
 
   const handleFocusNeedsYou = useCallback(() => {
@@ -1059,7 +1058,6 @@ export function Shell({
     activeThread?.events,
     activeThread?.lastSeq,
     backend.backendId,
-    noticeManager,
     sessionId,
   ]);
 
@@ -1067,7 +1065,7 @@ export function Shell({
     clearClearedThroughSeq(backend.backendId, sessionId);
     setClearedThroughSeqState(0);
     noticeManager.dismiss(`clear:${backend.backendId}:${sessionId}`);
-  }, [backend.backendId, noticeManager, sessionId]);
+  }, [backend.backendId, sessionId]);
 
   const handleQuoteText = useCallback(
     (rawText: string) => {
@@ -1106,7 +1104,7 @@ export function Shell({
         });
       }
     },
-    [backend.origin, noticeManager, onUnauthorized, sessionId],
+    [backend.origin, onUnauthorized, sessionId],
   );
 
   const handleFeedbackMessage = useCallback(
@@ -1125,7 +1123,7 @@ export function Shell({
         });
       }
     },
-    [backend.origin, noticeManager, onUnauthorized, sessionId],
+    [backend.origin, onUnauthorized, sessionId],
   );
 
   const handleResolveMessage = useCallback(
@@ -1145,7 +1143,7 @@ export function Shell({
         throw err;
       }
     },
-    [backend.origin, noticeManager, onUnauthorized, sessionId],
+    [backend.origin, onUnauthorized, sessionId],
   );
 
   const handleRetryWait = useCallback(
@@ -1166,7 +1164,7 @@ export function Shell({
         });
       }
     },
-    [backend.origin, noticeManager, onUnauthorized, sessionId],
+    [backend.origin, onUnauthorized, sessionId],
   );
 
   const handleStopWait = useCallback(
@@ -1187,7 +1185,7 @@ export function Shell({
         });
       }
     },
-    [backend.origin, noticeManager, onUnauthorized, sessionId],
+    [backend.origin, onUnauthorized, sessionId],
   );
 
   const settingsPresence = useAnimatedPresence(settingsOpen);
@@ -1365,7 +1363,7 @@ export function Shell({
         });
       }
     },
-    [applySessionSummary, backend, noticeManager, onUnauthorized],
+    [applySessionSummary, backend, onUnauthorized],
   );
 
   const handleRestoreSession = useCallback(
@@ -1388,7 +1386,7 @@ export function Shell({
         });
       }
     },
-    [applySessionSummary, backend, noticeManager, onUnauthorized],
+    [applySessionSummary, backend, onUnauthorized],
   );
 
   const selectFallbackSessionAfterRemoval = useCallback(
@@ -1446,7 +1444,7 @@ export function Shell({
         });
       }
     },
-    [backend, noticeManager, onUnauthorized, selectFallbackSessionAfterRemoval],
+    [backend, onUnauthorized, selectFallbackSessionAfterRemoval],
   );
 
   const handleDeleteSession = useCallback(
@@ -1627,7 +1625,7 @@ export function Shell({
         message: update.summary,
       });
     }
-  }, [activeThread?.lastOptionsUpdate, noticeManager, sessionId]);
+  }, [activeThread?.lastOptionsUpdate, sessionId]);
 
   const handleChangeSessionOption = useCallback(
     async (optionId: string, value: SessionOptionValue) => {
@@ -1681,7 +1679,7 @@ export function Shell({
         });
       }
     },
-    [backend.backendId, backend.origin, noticeManager, onUnauthorized, sessionId],
+    [backend.backendId, backend.origin, onUnauthorized, sessionId],
   );
 
   const draftSessionSetup = useMemo<DraftSessionSetup | null>(() => {

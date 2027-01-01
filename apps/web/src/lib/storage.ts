@@ -129,6 +129,8 @@ export interface PersistedOutboxRecord {
   answerNote?: string;
   createdAt: string;
   clientContext?: ClientContext;
+  /** Why the backend rejected it. Such a record is kept, never resent, until the user acts. */
+  error?: string;
 }
 
 export interface BackendColdStartEntry {

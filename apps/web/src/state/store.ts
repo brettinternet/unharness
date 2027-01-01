@@ -336,7 +336,8 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
               answers: item.answers,
               answerNote: item.answerNote,
               createdAt: item.createdAt,
-              status: "waiting",
+              status: item.error ? "failed" : "waiting",
+              error: item.error,
             },
           ],
         };

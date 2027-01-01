@@ -10,6 +10,8 @@ import { hasDurableMessageByKey } from "../state/reducer";
 import { useAppStore } from "../state/store";
 import { type FetchLike, getBackendAuth, sendSessionMessage, UspApiError } from "./api";
 import { restoreComposerAttachments } from "./attachment-helpers";
+import { edgeNotices } from "./notices";
+import { type AppRoute, navigateAppRoute } from "./router";
 import {
   deletePersistedOutboxItem,
   loadPersistedOutbox,
@@ -47,6 +49,45 @@ const inMemoryOutbox = new Map<string, PersistedOutboxRecord>();
 
 function outboxRecordKey(backendId: string, idempotencyKey: string): string {
   return `${backendId}:${idempotencyKey}`;
+}
+
+/** Rejected replies already announced, so reconnect flushes do not repeat a dismissed notice. */
+const announced = new Set<string>();
+
+const rejectedNoticeId = (idempotencyKey: string) => `rejected:${idempotencyKey}`;
+
+/** Tell the user about a rejected answer whose thread is not on screen, and take them to it. */
+function announceRejectedReply(record: PersistedOutboxRecord, reason: string): void {
+  const { activeBackendId, backends } = useAppStore.getState();
+  const { backendId, sessionId, idempotencyKey } = record;
+  const backend = backends[backendId];
+  // A session deleted since has nowhere left to take them.
+  const session = backend?.sessions[sessionId];
+  if (!record.replyTo || !session || announced.has(idempotencyKey)) return;
+  if (activeBackendId === backendId && backend.activeSessionId === sessionId) return;
+  announced.add(idempotencyKey);
+  edgeNotices.push({
+    id: rejectedNoticeId(idempotencyKey),
+    message: `${session.title || sessionId}: ${reason}`,
+    // The only sign of it on this screen, so it stays until acted on.
+    durationMs: 2 ** 31 - 1,
+    action: {
+      label: "View",
+      onAction: () => {
+        const route: AppRoute = backend.isHome
+          ? { kind: "session", sessionId }
+          : { kind: "session", backendId, sessionId };
+        navigateAppRoute(route, "push");
+        useAppStore.getState().setRoute(route);
+      },
+    },
+  });
+}
+
+/** Forget a failed message once the user has retried, edited, or discarded it. */
+function forgetFailedMessage(idempotencyKey: string): void {
+  announced.delete(idempotencyKey);
+  edgeNotices.dismiss(rejectedNoticeId(idempotencyKey));
 }
 
 export function clearInMemoryOutbox(): void {
@@ -180,17 +221,19 @@ async function deliverOutboxRecord(
             ? "Attachment type is not accepted by this backend"
             : "Attachments exceed the server payload limit";
         latest.setComposerError(record.backendId, record.sessionId, err.message || fallbackMessage);
+        announceRejectedReply(record, err.message || fallbackMessage);
         return "failed";
       }
       if (isPermanentClientError(err)) {
         inMemoryOutbox.delete(key);
-        await deletePersistedOutboxItem(record.backendId, record.idempotencyKey);
+        await savePersistedOutboxItem({ ...record, error: err.message });
         useAppStore
           .getState()
           .updateOptimisticMessage(record.backendId, record.sessionId, record.idempotencyKey, {
             status: "failed",
             error: err.message,
           });
+        announceRejectedReply(record, err.message);
         return "failed";
       }
     }
@@ -315,6 +358,7 @@ export async function retryFailedOptimisticMessage(
   };
 
   inMemoryOutbox.set(outboxRecordKey(params.backendId, item.idempotencyKey), record);
+  forgetFailedMessage(item.idempotencyKey);
   store.updateOptimisticMessage(params.backendId, params.sessionId, item.idempotencyKey, {
     status: isOffline ? "waiting" : "sending",
     error: undefined,
@@ -328,6 +372,18 @@ export async function retryFailedOptimisticMessage(
     fetchFn: params.fetchFn,
     onUnauthorized: params.onUnauthorized,
   });
+}
+
+/** Drop a failed optimistic message for good. */
+export function discardFailedOptimisticMessage(
+  backendId: string,
+  sessionId: string,
+  idempotencyKey: string,
+): void {
+  inMemoryOutbox.delete(outboxRecordKey(backendId, idempotencyKey));
+  forgetFailedMessage(idempotencyKey);
+  void deletePersistedOutboxItem(backendId, idempotencyKey);
+  useAppStore.getState().removeOptimisticMessage(backendId, sessionId, idempotencyKey);
 }
 
 /**
@@ -344,9 +400,7 @@ export function editFailedOptimisticMessage(
   const item = thread?.optimisticMessages.find((m) => m.idempotencyKey === idempotencyKey);
   if (!item) return false;
 
-  inMemoryOutbox.delete(outboxRecordKey(backendId, idempotencyKey));
-  void deletePersistedOutboxItem(backendId, idempotencyKey);
-  store.removeOptimisticMessage(backendId, sessionId, idempotencyKey);
+  discardFailedOptimisticMessage(backendId, sessionId, idempotencyKey);
 
   const latest = useAppStore.getState();
   if (item.text.length > 0) {
@@ -451,8 +505,13 @@ export function flushOutboxForBackend(
             answerNote: rec.answerNote,
             answers: rec.answers,
             createdAt: rec.createdAt,
-            status: "sending",
+            status: rec.error ? "failed" : "sending",
+            error: rec.error,
           });
+          if (rec.error) {
+            announceRejectedReply(rec, rec.error);
+            continue;
+          }
           useAppStore
             .getState()
             .updateOptimisticMessage(backendId, rec.sessionId, rec.idempotencyKey, {

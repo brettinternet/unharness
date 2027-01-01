@@ -407,7 +407,9 @@ reflect pending Needs You and unread attention counts, clearing automatically on
 - **Same-frame optimistic feedback:** User messages appear immediately with a client-generated
   `idempotency_key` and reconcile when echoed on the SSE stream. If a send fails with a client
   error, the bubble offers Retry (reusing the same `idempotency_key`), Edit in composer (restoring
-  text and attachments), and Dismiss.
+  text and attachments), and Dismiss. The failed bubble survives reloads until one of those is used.
+  A rejected answer to a question in a session that is not on screen also raises an edge notice with
+  the reason and `View`, which stays until dismissed or the message is dealt with.
 - **Nothing typed is lost:** Unsent text persists per session across reloads, and messages sent
   offline wait in an IndexedDB outbox and retry with the same `idempotency_key` when the network
   returns.

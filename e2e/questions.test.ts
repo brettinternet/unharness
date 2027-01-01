@@ -466,3 +466,79 @@ describe("E2E: queued answers to plain questions", () => {
     }, 60_000);
   }
 });
+
+describe("E2E: late answers from another session's card", () => {
+  for (const viewport of [
+    { width: 1200, height: 844 },
+    { width: 390, height: 844 },
+  ]) {
+    test(`at ${viewport.width}px: the rejection is announced on screen and the text survives reloads until edited`, async () => {
+      await withScenario(
+        browser,
+        { scenario: "proactive-briefing", viewport },
+        async ({ server, context, page }) => {
+          const alerts = server.hub.getSession("alerts");
+          if (!alerts) throw new Error("Missing alerts session");
+          const questionId = server.simulator.requestQuestion(alerts, {
+            prompt: "Which checks?",
+            options: [{ id: "lint", label: "Lint" }],
+            multi_select: true,
+            allow_text: true,
+          }).question_id;
+          await page
+            .locator(`[data-testid="dock-question-row"][data-question-id="${questionId}"]`)
+            .click();
+          const card = page.locator(
+            `[data-testid="question-card"][data-question-surface="dock"][data-question-id="${questionId}"]`,
+          );
+          await card.getByRole("checkbox", { name: "Lint" }).check();
+          await card.getByRole("textbox", { name: "Note" }).fill("Typed too late.");
+
+          // Queued offline, then another device wins the race.
+          await context.setOffline(true);
+          await card.getByRole("button", { name: "Submit" }).click();
+          await card.getByText("Waiting to send").waitFor();
+          const token = await mintBearerToken(server);
+          const won = await fetch(`${server.url}/usp/v1/sessions/alerts/messages`, {
+            method: "POST",
+            headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+            body: JSON.stringify({
+              idempotency_key: generateUuidV7(),
+              reply_to: questionId,
+              option_ids: ["lint"],
+            }),
+          });
+          expect(won.status).toBe(202);
+          await context.setOffline(false);
+
+          const notice = page.locator('[data-testid="edge-notice-toast"]', {
+            hasText: "already answered",
+          });
+          await notice.waitFor({ timeout: 15000 });
+          expect(await notice.textContent()).toContain(alerts.getSummary().title);
+          // Not yet looked at: a reload keeps both the text and the way to it.
+          await page.reload();
+          await notice.waitFor({ timeout: 15000 });
+          await notice.getByTestId("edge-notice-action").click();
+
+          const failed = page.locator('[data-optimistic-status="failed"]');
+          await failed.waitFor({ timeout: 15000 });
+          expect(await failed.textContent()).toContain("Typed too late.");
+          expect(await notice.count()).toBe(0);
+          await failed.getByTestId("optimistic-edit").click();
+          const restored = () =>
+            page.waitForFunction(
+              () =>
+                (document.querySelector("#composer-input") as HTMLTextAreaElement | null)?.value ===
+                "Lint\nTyped too late.",
+            );
+          await restored();
+          await page.reload();
+          await restored();
+          expect(await failed.count()).toBe(0);
+          expect(await notice.count()).toBe(0);
+        },
+      );
+    }, 60_000);
+  }
+});
