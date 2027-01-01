@@ -159,16 +159,20 @@ export function App() {
       }
 
       // Unreachable / offline: keep cached thread readable and composer unlocked.
-      const currentHomeId = useAppStore.getState().homeBackendId;
+      if (incomingPairCode !== null) keepPairingInput(incomingPairCode);
+      const keptCode = keptPairingInput();
+      const nextStore = useAppStore.getState();
+      const currentHomeId = nextStore.homeBackendId;
       if (currentHomeId) {
-        const nextStore = useAppStore.getState();
         nextStore.setConnectionRetrying(currentHomeId, false);
         nextStore.setConnectionState(currentHomeId, "unreachable");
         nextStore.setPhase("ready");
       } else {
-        useAppStore.getState().setPhase("unpaired");
-        useAppStore.getState().setPairError(infoRes.message);
+        nextStore.setPhase("unpaired");
       }
+      // A kept code stays on screen for the user to send again: confirmed when already paired.
+      if (keptCode !== null) nextStore.setPendingPair(keptCode, currentHomeId !== null);
+      if (keptCode !== null || !currentHomeId) nextStore.setPairError(infoRes.message);
     },
     [exchangePairingCode],
   );
