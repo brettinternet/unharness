@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from "bun:test";
 import {
   generateUuidV7,
   IdempotencyKeySchema,
+  parseBackendStreamEvent,
   SendMessageRequestSchema,
 } from "@unharness/protocol";
 import { IdempotencyStore, jsonResponse } from "@unharness/protocol/server";
@@ -30,6 +31,59 @@ import { useAppStore } from "../state/store";
 
 afterEach(() => {
   useAppStore.getState().resetAll();
+});
+
+describe("outbox records of a session the list no longer has", () => {
+  it("are deleted only on the backend's own not_found, never a proxy's 404 page", async () => {
+    const store = useAppStore.getState();
+    store.upsertHomeBackendFromInfo("http://127.0.0.1:4174", {
+      protocol: "usp/1",
+      backend_id: "test-backend",
+      display_name: "Test",
+      default_busy_mode: "steer",
+      scopes: ["read", "send"],
+      commands: [],
+      capabilities: {
+        create_session: false,
+        steer: true,
+        follow_up: true,
+        stop: true,
+        approvals: false,
+        batch_approvals: false,
+        questions: false,
+        artifacts: false,
+        voice_stt: false,
+        push: false,
+      },
+    });
+    const snapshot = parseBackendStreamEvent("sessions.snapshot", {
+      sessions: [],
+      pending_approvals: [],
+      open_questions: [],
+    });
+    if (!snapshot.ok) throw new Error("Invalid snapshot");
+    store.applyStreamEvent("test-backend", { stream: "backend", event: snapshot.value });
+
+    let history = () => new Response("<h1>Not Found</h1>", { status: 404 });
+    const fetchFn: FetchLike = async (input) =>
+      String(input).includes("/history") ? history() : new Response("{}", { status: 500 });
+    await sendOrQueueMessage({
+      backendId: "test-backend",
+      origin: "http://127.0.0.1:4174",
+      sessionId: "gone",
+      text: "typed words",
+      fetchFn,
+    }).promise;
+    const kept = () =>
+      useAppStore.getState().backends["test-backend"]?.threads.gone?.optimisticMessages.length;
+
+    await flushOutboxForBackend("test-backend", "http://127.0.0.1:4174", { fetchFn });
+    expect(kept()).toBe(1);
+
+    history = () => jsonResponse({ title: "Not Found", status: 404, code: "not_found" }, 404);
+    await flushOutboxForBackend("test-backend", "http://127.0.0.1:4174", { fetchFn });
+    expect(kept()).toBe(0);
+  });
 });
 
 describe("UUIDv7 idempotency keys", () => {

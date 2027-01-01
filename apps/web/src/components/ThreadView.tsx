@@ -558,6 +558,7 @@ export const ThreadView = memo(function ThreadView({
     }
     return raw.filter(
       (opt) =>
+        opt.status !== "elsewhere" &&
         !settledKeys.has(opt.idempotencyKey) &&
         (opt.messageId === undefined || !settledIds.has(opt.messageId)),
     );

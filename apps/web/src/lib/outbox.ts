@@ -40,7 +40,7 @@ export interface SendMessageParams extends OutboxDeliveryOptions {
   answers?: QuestionItemAnswer[];
 }
 
-type DeliveryOutcome = "delivered" | "retry" | "failed" | "unauthorized";
+type DeliveryOutcome = "delivered" | "retry" | "failed" | "unauthorized" | "busy";
 
 // IndexedDB is the one record of what is queued. Tabs announce each change and re-read it.
 
@@ -65,6 +65,33 @@ const changes =
 
 function outboxRecordKey(backendId: string, idempotencyKey: string): string {
   return `${backendId}:${idempotencyKey}`;
+}
+
+// Web Locks need a secure context; without them only this tab's own sends are excluded.
+const locks = typeof navigator === "undefined" ? undefined : navigator.locks;
+const lockName = (key: string) => `unharness-outbox:${key}`;
+
+/** Run `send` unless the record is already being sent: `busy` when another tab is doing it. */
+async function withRecordLock(
+  key: string,
+  send: () => Promise<DeliveryOutcome>,
+): Promise<DeliveryOutcome> {
+  if (inFlightKeys.has(key)) return "delivered";
+  inFlightKeys.add(key);
+  try {
+    if (!locks) return await send();
+    return await locks.request(lockName(key), { ifAvailable: true }, (lock) =>
+      lock ? send() : "busy",
+    );
+  } finally {
+    inFlightKeys.delete(key);
+  }
+}
+
+/** Only asks: taking the lock, even briefly, could turn away the tab about to send. */
+async function isLocked(key: string): Promise<boolean> {
+  const state = await locks?.query();
+  return state?.held?.some((lock) => lock.name === lockName(key)) ?? false;
 }
 
 async function readRecords(backendId: string): Promise<PersistedOutboxRecord[]> {
@@ -142,29 +169,40 @@ function announceRejectedReply(record: PersistedOutboxRecord, reason: string): v
 }
 
 function toOptimisticFields(record: PersistedOutboxRecord) {
-  const { backendId: _, error: __, ...fields } = record;
+  const { backendId: _, error: __, firstSend: ___, ...fields } = record;
   return { ...fields, attachmentNames: record.attachments?.map((a) => a.name) };
 }
 
+function rowStatus(backendId: string, sessionId: string, idempotencyKey: string) {
+  return useAppStore
+    .getState()
+    .backends[backendId]?.threads[sessionId]?.optimisticMessages.find(
+      (message) => message.idempotencyKey === idempotencyKey,
+    )?.status;
+}
+
 /** Make the thread agree with a stored record, which this or another tab may have written. */
-function showRecord(record: PersistedOutboxRecord): void {
-  const { backendId, sessionId, idempotencyKey, error } = record;
+async function showRecord(seen: PersistedOutboxRecord): Promise<void> {
+  const { backendId, sessionId, idempotencyKey } = seen;
+  const key = outboxRecordKey(backendId, idempotencyKey);
+  let record: PersistedOutboxRecord | undefined = seen;
+  let elsewhere = false;
+  if (seen.firstSend && seen.error === undefined) {
+    elsewhere = await isLocked(key);
+    // Released: the sender has finished, so what was read before may be stale.
+    if (!elsewhere) record = await readRecord(backendId, idempotencyKey);
+  }
+  // This tab's own send paints itself.
+  if (!record || inFlightKeys.has(key)) return;
+  const { error } = record;
+  const status = error !== undefined ? "failed" : elsewhere ? "elsewhere" : "waiting";
   const store = useAppStore.getState();
-  const status = error === undefined ? "waiting" : "failed";
   store.addOptimisticMessage(backendId, sessionId, {
     ...toOptimisticFields(record),
     status,
     error,
   });
-  const shown = useAppStore
-    .getState()
-    .backends[backendId]?.threads[sessionId]?.optimisticMessages.find(
-      (message) => message.idempotencyKey === idempotencyKey,
-    );
-  // A message being sent right now stays that way until its own outcome.
-  if (shown && (error !== undefined || shown.status === "failed")) {
-    store.updateOptimisticMessage(backendId, sessionId, idempotencyKey, { status, error });
-  }
+  store.updateOptimisticMessage(backendId, sessionId, idempotencyKey, { status, error });
   if (error === undefined) {
     forgetNotice(idempotencyKey);
   } else {
@@ -186,23 +224,30 @@ async function applyChange(change: OutboxChange): Promise<void> {
   const { backendId, sessionId, idempotencyKey, delivered } = change;
   const record = await readRecord(backendId, idempotencyKey);
   if (record) {
-    showRecord(record);
+    await showRecord(record);
     const origin = useAppStore.getState().backends[backendId]?.origin;
     // The tab that queued it may be closed before it gets through.
     if (record.error === undefined && origin) scheduleRetry(backendId, origin);
   } else if (delivered) {
     forgetNotice(idempotencyKey);
-    useAppStore.getState().updateOptimisticMessage(backendId, sessionId, idempotencyKey, {
-      status: "sent",
-      error: undefined,
-    });
+    // A hidden row stays hidden until the thread has the message itself.
+    if (rowStatus(backendId, sessionId, idempotencyKey) !== "elsewhere") {
+      useAppStore.getState().updateOptimisticMessage(backendId, sessionId, idempotencyKey, {
+        status: "sent",
+        error: undefined,
+      });
+    }
   } else {
     dropMessage(backendId, sessionId, idempotencyKey);
   }
 }
 
 if (changes) {
-  changes.onmessage = (event: MessageEvent<OutboxChange>) => void applyChange(event.data);
+  // In order, so a slow read cannot paint over a later change.
+  let applying = Promise.resolve();
+  changes.onmessage = ({ data }: MessageEvent<OutboxChange>) => {
+    applying = applying.then(() => applyChange(data)).catch(reportError);
+  };
 }
 
 /** One pending retry per backend, backing off; nothing runs while nothing is waiting. */
@@ -238,7 +283,8 @@ async function dropDeletedSessions(backendId: string, fetchFn?: FetchLike): Prom
       const auth = getBackendAuth(backend);
       await fetchSessionHistory(backend.origin, sessionId, { limit: 1 }, fetchFn, auth);
     } catch (err) {
-      if (!(err instanceof UspApiError && err.status === 404)) continue;
+      // Only the backend's own answer: a proxy's 404 page must not delete what was typed.
+      if (!(err instanceof UspApiError && err.status === 404 && err.code === "not_found")) continue;
       for (const record of orphans.filter((orphan) => orphan.sessionId === sessionId)) {
         await removeRecord(record);
         dropMessage(backendId, sessionId, record.idempotencyKey);
@@ -259,7 +305,7 @@ async function syncBackend(backendId: string): Promise<void> {
   }
   await dropDeletedSessions(backendId);
   for (const record of await readRecords(backendId)) {
-    showRecord(record);
+    await showRecord(record);
   }
 }
 
@@ -326,37 +372,53 @@ function isPermanentClientError(err: UspApiError): boolean {
   return err.status >= 400 && err.status < 500 && err.status !== 408 && err.status !== 429;
 }
 
-async function deliverOutboxRecord(
+/** A send that did not get through is waiting, which every tab shows. */
+async function endFirstSend({ backendId, idempotencyKey }: PersistedOutboxRecord): Promise<void> {
+  const current = await readRecord(backendId, idempotencyKey);
+  if (current?.firstSend) await putRecord({ ...current, firstSend: false });
+}
+
+/** Send one record. The caller holds its lock. */
+async function sendRecord(
   record: PersistedOutboxRecord,
   origin: string,
   options: OutboxDeliveryOptions = {},
 ): Promise<DeliveryOutcome> {
-  const key = outboxRecordKey(record.backendId, record.idempotencyKey);
-  if (inFlightKeys.has(key)) {
-    return "delivered";
-  }
-
-  const store = useAppStore.getState();
-  const thread = store.backends[record.backendId]?.threads[record.sessionId];
-  if (thread && hasDurableMessageByKey(thread.events, record.idempotencyKey)) {
+  const { backendId, sessionId, idempotencyKey } = record;
+  const thread = useAppStore.getState().backends[backendId]?.threads[sessionId];
+  if (thread && hasDurableMessageByKey(thread.events, idempotencyKey)) {
     await removeRecord(record, true);
-    useAppStore
-      .getState()
-      .removeOptimisticMessage(record.backendId, record.sessionId, record.idempotencyKey);
+    useAppStore.getState().removeOptimisticMessage(backendId, sessionId, idempotencyKey);
     return "delivered";
   }
 
-  inFlightKeys.add(key);
   try {
-    const stored = await readRecord(record.backendId, record.idempotencyKey);
+    const stored = await readRecord(backendId, idempotencyKey);
     if (!stored) {
-      dropMessage(record.backendId, record.sessionId, record.idempotencyKey);
+      // A hidden row may be a delivered answer still holding its question.
+      if (rowStatus(backendId, sessionId, idempotencyKey) !== "elsewhere") {
+        dropMessage(backendId, sessionId, idempotencyKey);
+      }
       return "delivered";
     }
     if (stored.error !== undefined) {
-      showRecord(stored);
+      useAppStore.getState().updateOptimisticMessage(backendId, sessionId, idempotencyKey, {
+        status: "failed",
+        error: stored.error,
+      });
+      announceRejectedReply(stored, stored.error);
       return "failed";
     }
+    const store = useAppStore.getState();
+    store.addOptimisticMessage(backendId, sessionId, {
+      ...toOptimisticFields(stored),
+      status: "sending",
+    });
+    store.updateOptimisticMessage(backendId, sessionId, idempotencyKey, {
+      status: "sending",
+      error: undefined,
+    });
+
     const request: SendMessageRequest = {
       idempotency_key: record.idempotencyKey,
     };
@@ -398,6 +460,7 @@ async function deliverOutboxRecord(
   } catch (err) {
     if (err instanceof UspApiError) {
       if (err.status === 401) {
+        await endFirstSend(record);
         options.onUnauthorized?.();
         return "unauthorized";
       }
@@ -447,6 +510,7 @@ async function deliverOutboxRecord(
       }
     }
 
+    await endFirstSend(record);
     useAppStore
       .getState()
       .updateOptimisticMessage(record.backendId, record.sessionId, record.idempotencyKey, {
@@ -454,8 +518,6 @@ async function deliverOutboxRecord(
       });
     scheduleRetry(record.backendId, origin, options);
     return "retry";
-  } finally {
-    inFlightKeys.delete(key);
   }
 }
 
@@ -495,6 +557,7 @@ export function sendOrQueueMessage(params: SendMessageParams): {
     answers: params.answers,
     createdAt,
     clientContext,
+    firstSend: !isOffline,
   };
 
   // Same-frame optimistic bubble before any async I/O.
@@ -514,17 +577,14 @@ export function sendOrQueueMessage(params: SendMessageParams): {
     status: isOffline ? "waiting" : "sending",
   });
 
-  const stored = putRecord(record);
-  const promise = (async () => {
-    await stored;
-    if (isOffline) {
-      return;
-    }
-    await deliverOutboxRecord(record, params.origin, {
+  const promise = withRecordLock(outboxRecordKey(params.backendId, idempotencyKey), async () => {
+    await putRecord(record);
+    if (isOffline) return "retry";
+    return sendRecord(record, params.origin, {
       fetchFn: params.fetchFn,
       onUnauthorized: params.onUnauthorized,
     });
-  })();
+  }).then(() => {});
 
   return { idempotencyKey, promise };
 }
@@ -544,28 +604,29 @@ export async function retryFailedOptimisticMessage(
   params: RetryOptimisticMessageParams,
 ): Promise<void> {
   const { backendId, sessionId, idempotencyKey } = params;
-  const failed = await readRecord(backendId, idempotencyKey);
-  if (!failed) {
-    dropMessage(backendId, sessionId, idempotencyKey);
-    return;
-  }
-  if (failed.error === undefined) return;
+  await withRecordLock(outboxRecordKey(backendId, idempotencyKey), async () => {
+    const failed = await readRecord(backendId, idempotencyKey);
+    if (!failed) {
+      dropMessage(backendId, sessionId, idempotencyKey);
+      return "delivered";
+    }
+    if (failed.error === undefined) return "delivered";
 
-  const isOffline = typeof navigator !== "undefined" && navigator.onLine === false;
-  const { error: _, ...record } = failed;
-  forgetNotice(idempotencyKey);
-  useAppStore.getState().updateOptimisticMessage(backendId, sessionId, idempotencyKey, {
-    status: isOffline ? "waiting" : "sending",
-    error: undefined,
-  });
+    const isOffline = typeof navigator !== "undefined" && navigator.onLine === false;
+    const { error: _, ...rest } = failed;
+    const record = { ...rest, firstSend: !isOffline };
+    forgetNotice(idempotencyKey);
+    useAppStore.getState().updateOptimisticMessage(backendId, sessionId, idempotencyKey, {
+      status: isOffline ? "waiting" : "sending",
+      error: undefined,
+    });
 
-  await putRecord(record);
-  if (isOffline) {
-    return;
-  }
-  await deliverOutboxRecord(record, params.origin, {
-    fetchFn: params.fetchFn,
-    onUnauthorized: params.onUnauthorized,
+    await putRecord(record);
+    if (isOffline) return "retry";
+    return sendRecord(record, params.origin, {
+      fetchFn: params.fetchFn,
+      onUnauthorized: params.onUnauthorized,
+    });
   });
 }
 
@@ -636,7 +697,7 @@ export function flushOutboxForBackend(
         const records = await readRecords(backendId);
         // Rejections first, before any send: the user may act on one while others are sending.
         for (const rec of records) {
-          if (rec.error !== undefined) showRecord(rec);
+          if (rec.error !== undefined) await showRecord(rec);
         }
 
         for (const rec of records) {
@@ -653,15 +714,17 @@ export function flushOutboxForBackend(
             continue;
           }
 
-          // Ensure optimistic bubble is visible while flushing (e.g. cold-start recovery).
-          showRecord(rec);
-          useAppStore
-            .getState()
-            .updateOptimisticMessage(backendId, rec.sessionId, rec.idempotencyKey, {
-              status: "sending",
-            });
-
-          const outcome = await deliverOutboxRecord(rec, origin, options);
+          // Ensure it is visible while flushing (e.g. cold-start recovery).
+          await showRecord(rec);
+          const outcome = await withRecordLock(outboxRecordKey(backendId, rec.idempotencyKey), () =>
+            sendRecord(rec, origin, options),
+          );
+          if (outcome === "busy") {
+            // Look again soon: that tab may close before its send gets through.
+            clearRetry(backendId);
+            scheduleRetry(backendId, origin, options);
+            return;
+          }
           if (outcome === "retry" || outcome === "unauthorized") {
             return;
           }

@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import type { Browser, Locator, Page } from "playwright";
+import type { Browser, Locator, Page, Route } from "playwright";
 import { generateUuidV7 } from "../packages/protocol/src/conformance";
 import { openPreview, randomBase64Url } from "../packages/protocol/src/server";
 import type { ReferenceServerHandle } from "../packages/reference-server/src/server";
@@ -694,6 +694,35 @@ describe("E2E: one outbox across tabs", () => {
     });
   }, 60_000);
 
+  test("a slow send is posted once and the other tab does not show it as waiting", async () => {
+    await withScenario(browser, {}, async ({ server, context, page }) => {
+      const other = await secondTab(page);
+      await other.evaluate(() => {
+        const seen = window as unknown as { optimisticRows: number };
+        seen.optimisticRows = 0;
+        new MutationObserver(() => {
+          seen.optimisticRows += document.querySelectorAll("[data-optimistic-status]").length;
+        }).observe(document.body, { subtree: true, childList: true });
+      });
+      let posts = 0;
+      // Longer than the first retry, which is when the other tab looks.
+      await context.route("**/messages", async (route) => {
+        posts++;
+        await Bun.sleep(3000);
+        await route.continue();
+      });
+      await send(page, "slow");
+      await until(() => sent(server).length > 0);
+      await page.locator("[data-optimistic-status]").waitFor({ state: "detached" });
+      expect(posts).toBe(1);
+      expect(
+        await other.evaluate(
+          () => (window as unknown as { optimisticRows: number }).optimisticRows,
+        ),
+      ).toBe(0);
+    });
+  }, 60_000);
+
   test("a message that fails once while online is retried without a reconnect", async () => {
     // A stream that stays up: a reconnect would flush the outbox and hide a missing retry.
     await withScenario(
@@ -713,10 +742,18 @@ describe("E2E: one outbox across tabs", () => {
     await withScenario(browser, {}, async ({ server, context, page }) => {
       const other = await secondTab(page);
       const failed = (tab: Page) => tab.locator('[data-optimistic-status="failed"]');
-      await rejectOnce(page, 422);
+      // Both tabs: whichever sends it must be rejected, as a real backend would.
+      const reject = (route: Route) =>
+        route.fulfill({
+          status: 422,
+          contentType: "application/problem+json",
+          body: JSON.stringify({ status: 422, code: "invalid_request", detail: "Not now" }),
+        });
+      await context.route("**/messages", reject);
       await send(page, "doomed");
       await failed(other).getByTestId("optimistic-dismiss").click();
       await failed(page).waitFor({ state: "detached" });
+      await context.unroute("**/messages", reject);
 
       // Reconnecting flushes both tabs.
       await context.setOffline(true);
