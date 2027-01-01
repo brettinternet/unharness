@@ -2,11 +2,7 @@ import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } fro
 import type { DrawerDragHandle } from "../components/SessionDrawer";
 import { useAppStore } from "../state/store";
 import { focusNeedsYouDock, isFnModifierActive, isPrimaryShortcutModifier } from "./a11y";
-import {
-  enqueueAttachmentWork,
-  extractFilesFromDataTransfer,
-  hasFilesInDataTransfer,
-} from "./attachment-helpers";
+import { enqueueAttachmentWork } from "./attachment-helpers";
 import type { DesktopAttentionBadgeManager } from "./attention";
 import {
   attachStandaloneEdgeSwipeGuard,
@@ -101,7 +97,6 @@ export function useShellEnvironment({
   );
   const [dropActive, setDropActive] = useState(false);
 
-  const dragDepthRef = useRef(0);
   const attentionManagerRef = useRef<DesktopAttentionBadgeManager | null>(null);
   const presenceReporterRef = useRef<DevicePresenceReporter | null>(null);
   const presenceSessionIdRef = useRef<string | null>(sessionId || null);
@@ -278,66 +273,18 @@ export function useShellEnvironment({
   // Full-window file drag-and-drop attaches files to the active session composer.
   useEffect(() => {
     if (!canSend || settingsOpen) {
-      dragDepthRef.current = 0;
       setDropActive(false);
       return;
     }
-
-    const onDragEnter = (event: DragEvent) => {
-      if (!hasFilesInDataTransfer(event.dataTransfer)) return;
-      event.preventDefault();
-      dragDepthRef.current += 1;
-      setDropActive(true);
-    };
-
-    const onDragOver = (event: DragEvent) => {
-      if (!hasFilesInDataTransfer(event.dataTransfer)) return;
-      event.preventDefault();
-      if (event.dataTransfer) {
-        event.dataTransfer.dropEffect = "copy";
-      }
-    };
-
-    const resetDrop = () => {
-      dragDepthRef.current = 0;
-      setDropActive(false);
-    };
-
-    const onDragLeave = (event: DragEvent) => {
-      if (event.relatedTarget === null) {
-        resetDrop();
-        return;
-      }
-      if (!hasFilesInDataTransfer(event.dataTransfer)) return;
-      dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
-      if (dragDepthRef.current === 0) {
-        setDropActive(false);
-      }
-    };
-
-    const onDrop = (event: DragEvent) => {
-      resetDrop();
-      const files = extractFilesFromDataTransfer(event.dataTransfer);
-      if (files.length === 0) return;
-      event.preventDefault();
-      void handleAttachDroppedFiles(files);
-    };
-
-    const listeners: Array<[keyof WindowEventMap, EventListener]> = [
-      ["dragenter", onDragEnter as EventListener],
-      ["dragover", onDragOver as EventListener],
-      ["dragleave", onDragLeave as EventListener],
-      ["drop", onDrop as EventListener],
-      ["dragend", resetDrop],
-      ["blur", resetDrop],
-    ];
-    for (const [type, handler] of listeners) {
-      window.addEventListener(type, handler);
-    }
+    let cancelled = false;
+    let uninstall: (() => void) | undefined;
+    void import("./file-intake").then(({ installFileDrop }) => {
+      if (cancelled) return;
+      uninstall = installFileDrop(setDropActive, handleAttachDroppedFiles);
+    });
     return () => {
-      for (const [type, handler] of listeners) {
-        window.removeEventListener(type, handler);
-      }
+      cancelled = true;
+      uninstall?.();
     };
   }, [canSend, handleAttachDroppedFiles, settingsOpen]);
 

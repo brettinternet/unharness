@@ -148,6 +148,25 @@ export async function stopRunAndRecoverQueued(params: {
   return { stopped: runStop.stopped, recovered };
 }
 
+/** Stop the active run, returning the queued follow-ups it canceled first. */
+export async function stopRun(
+  origin: string,
+  sessionId: string,
+  dockItems: ReadonlyArray<{ group: string; targetId?: string; text?: string }>,
+): Promise<RecoveredQueuedMessage[]> {
+  const queuedItems = dockItems.flatMap((item) =>
+    item.group === "queued" && item.targetId
+      ? [{ targetId: item.targetId, text: item.text ?? "" }]
+      : [],
+  );
+  if (queuedItems.length > 0) {
+    return (await stopRunAndRecoverQueued({ origin, sessionId, queuedItems })).recovered;
+  }
+  const { stopSessionWork } = await import("./session-actions");
+  await stopSessionWork(origin, sessionId, { idempotency_key: generateUuidV7() });
+  return [];
+}
+
 export function sendRecoveredQueuedMessages(params: {
   backendId: string;
   origin: string;
