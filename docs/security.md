@@ -98,7 +98,9 @@ Primary threats considered in design:
   seconds and is delivered in a URL **fragment** (`#pair=...`), which never appears in a request
   line or proxy log. The client strips it from history immediately and exchanges it over HTTPS
   `POST /usp/v1/pair`. If the home origin is already paired, the client asks for confirmation before
-  replacing the active credential.
+  replacing the active credential. If the code cannot be exchanged because the client failed to load
+  or reach the backend, it is kept in tab-scoped `sessionStorage` so a reload does not lose it,
+  dropped when pairing next runs, and never submitted without the user.
 - **Cookie for the home backend, bearer for the rest:** The backend that serves the client issues
   a persistent `HttpOnly; Secure; SameSite=Strict` cookie (`Path=/usp`, default 365-day `Max-Age`),
   so even a successful XSS cannot read and exfiltrate the credential and browser/PWA restarts do

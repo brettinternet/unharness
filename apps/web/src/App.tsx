@@ -2,7 +2,13 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef } from "react";
 import { Shell } from "./components/Shell";
 import { hydrateDraftEdits } from "./lib/artifact-helpers";
 import { consumeOpenTargetFragment, type OpenTarget } from "./lib/open-target";
-import { checkHomeOriginTransport, consumePairingFragment } from "./lib/pairing-boot";
+import {
+  checkHomeOriginTransport,
+  consumePairingFragment,
+  keepPairingInput,
+  keptPairingInput,
+  PAIR_LOAD_ERROR,
+} from "./lib/pairing-boot";
 import { isChunkLoadError, recoverFromChunkError } from "./lib/recovery";
 import {
   type AppRoute,
@@ -63,12 +69,16 @@ export function App() {
 
   /** The actions report their own failures; this covers their chunk failing to load. */
   const runPairing = useCallback(
-    async (run: (actions: typeof import("./lib/pairing-actions")) => Promise<void>) => {
+    async (
+      input: string,
+      run: (actions: typeof import("./lib/pairing-actions")) => Promise<void>,
+    ) => {
       try {
         await run(await import("./lib/pairing-actions"));
-      } catch (err) {
+      } catch {
+        keepPairingInput(input);
         const store = useAppStore.getState();
-        store.setPairError(err instanceof Error ? err.message : "Pairing failed");
+        store.setPairError(PAIR_LOAD_ERROR);
         if (store.homeBackendId === null) store.setPhase("unpaired");
       }
     },
@@ -76,7 +86,7 @@ export function App() {
   );
 
   const exchangePairingCode = useCallback(
-    (code: string) => runPairing((actions) => actions.exchangePairingCode(code, closeStream)),
+    (code: string) => runPairing(code, (actions) => actions.exchangePairingCode(code, closeStream)),
     [closeStream, runPairing],
   );
 
@@ -120,10 +130,11 @@ export function App() {
           flushOutboxForBackend(infoRes.info.backend_id, origin),
         );
 
-        if (incomingPairCode !== null) {
+        const pairCode = incomingPairCode ?? keptPairingInput();
+        if (pairCode !== null) {
           // Active credential already exists: ask for confirmation before replacing it.
-          useAppStore.getState().setPairError(null);
-          useAppStore.getState().setPendingPair(incomingPairCode, true);
+          useAppStore.getState().setPairError(incomingPairCode ? null : PAIR_LOAD_ERROR);
+          useAppStore.getState().setPendingPair(pairCode, true);
         }
         return;
       }
@@ -153,6 +164,7 @@ export function App() {
         nextStore.setConnectionState(currentHomeId, "unreachable");
         nextStore.setPhase("ready");
       } else {
+        if (incomingPairCode !== null) keepPairingInput(incomingPairCode);
         useAppStore.getState().setPhase("unpaired");
         useAppStore.getState().setPairError(infoRes.message);
       }
@@ -422,7 +434,8 @@ export function App() {
   }, []);
 
   const handleManualPair = useCallback(
-    (rawInput: string) => runPairing((actions) => actions.pairFromInput(rawInput, closeStream)),
+    (rawInput: string) =>
+      runPairing(rawInput, (actions) => actions.pairFromInput(rawInput, closeStream)),
     [closeStream, runPairing],
   );
 
@@ -432,6 +445,7 @@ export function App() {
   }, [exchangePairingCode, pendingPairCode]);
 
   const handleCancelReplaceCredential = useCallback(() => {
+    keepPairingInput(null);
     useAppStore.getState().setPendingPair(null, false);
     useAppStore.getState().setPairError(null);
   }, []);

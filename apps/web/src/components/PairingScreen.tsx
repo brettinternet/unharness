@@ -1,4 +1,5 @@
 import { type FormEvent, useEffect, useState } from "react";
+import { keptPairingInput, PAIR_LOAD_ERROR } from "../lib/pairing-boot";
 
 export interface PairingScreenProps {
   busy: boolean;
@@ -21,7 +22,9 @@ export function PairingScreen({
   retryAfterUntil = null,
   onSubmitPairing,
 }: PairingScreenProps) {
-  const [input, setInput] = useState("");
+  const [input, setInput] = useState(() => keptPairingInput() ?? "");
+  // After the recovery reload only the kept input says that loading failed.
+  const shownError = error ?? (keptPairingInput() === null ? null : PAIR_LOAD_ERROR);
   const [cooldownSeconds, setCooldownSeconds] = useState(() =>
     remainingCooldownSeconds(retryAfterUntil, Date.now()),
   );
@@ -75,9 +78,9 @@ export function PairingScreen({
             disabled={busy}
             className="touch-target w-full rounded-xl border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-3.5 text-base text-[var(--text-primary)] placeholder:text-[var(--text-muted)] disabled:opacity-60"
           />
-          {error ? (
+          {shownError ? (
             <p role="alert" className="text-sm text-[var(--attention)]">
-              {error}
+              {shownError}
             </p>
           ) : null}
           <button
