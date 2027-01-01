@@ -1878,7 +1878,7 @@ export async function seedScenario(
     simulator: ReferenceSimulator;
     setClock: (ms: number | null) => void;
   },
-): Promise<void> {
+): Promise<() => void> {
   let clockMs = BASE_SCENARIO_TIME_MS;
   options.setClock(clockMs);
 
@@ -1893,7 +1893,7 @@ export async function seedScenario(
     },
   };
 
-  try {
+  const seed = async (): Promise<void> => {
     switch (scenario) {
       case "fast-stream":
         await seedFastStream(ctx);
@@ -1932,6 +1932,10 @@ export async function seedScenario(
         await seedDefaultSession(ctx);
         break;
     }
+  };
+
+  try {
+    return await options.simulator.deferPostApprovals(seed);
   } finally {
     options.setClock(null);
   }

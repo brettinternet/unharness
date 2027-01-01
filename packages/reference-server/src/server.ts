@@ -375,6 +375,11 @@ export interface ReferenceServerHandle {
   readonly liveCallRegistry: LiveCallRegistry;
   readonly liveAudioTickets: LiveAudioTicketManager;
   readonly liveVoiceProvider: LiveVoiceProvider | null;
+  /**
+   * Execute approvals a scenario resolved while seeding. The CLI server calls this; in-process
+   * servers leave it alone so captures see only the seeded, fixed-clock events.
+   */
+  startSeededWork: () => void;
   mintPairingCode: (
     options?: MintPairingCodeOptions & { baseUrl?: string },
   ) => Promise<MintedPairingLink>;
@@ -765,6 +770,7 @@ export async function startReferenceServer(
   });
 
   // Rehydrate persisted SQLite state or seed the requested scenario.
+  let startSeededWork = (): void => {};
   const existingSessions = store.listSessions();
   if (existingSessions.length > 0) {
     simulator.setRehydrating(true);
@@ -809,7 +815,7 @@ export async function startReferenceServer(
       simulator.setRehydrating(false);
     }
   } else {
-    await seedScenario(options.scenario, {
+    startSeededWork = await seedScenario(options.scenario, {
       hub,
       store,
       simulator,
@@ -3286,6 +3292,7 @@ export async function startReferenceServer(
     liveCallRegistry,
     liveAudioTickets,
     liveVoiceProvider,
+    startSeededWork,
     async mintPairingCode(mintOptions = {}): Promise<MintedPairingLink> {
       const minted = await store.mintPairingCode(mintOptions);
       const baseUrl = mintOptions.baseUrl ?? serverUrl;
