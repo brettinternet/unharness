@@ -8,12 +8,8 @@ import {
   useRef,
   useState,
 } from "react";
-import {
-  formatAltShortcut,
-  formatPrimaryShortcut,
-  getSettingsShortcutLabel,
-  useFocusTrap,
-} from "../lib/a11y";
+import { formatAltShortcut, formatPrimaryShortcut, getSettingsShortcutLabel } from "../lib/a11y";
+import { useFocusTrap } from "../lib/focus-trap";
 import {
   createInteractiveDragHandlers,
   getEdgeSwipeGuardPx,

@@ -1,7 +1,7 @@
 import type { CreatePairingCodeResponse, DeviceSummary } from "@unharness/protocol";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useFocusTrap } from "../lib/a11y";
 import { createPairingCode, listPairedDevices, revokePairedDevice } from "../lib/devices";
+import { useFocusTrap } from "../lib/focus-trap";
 import type { QrSvgData } from "../lib/qr";
 import { useCopyFeedback } from "../lib/useCopyFeedback";
 import type { BackendState } from "../state/store";

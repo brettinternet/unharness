@@ -1,5 +1,5 @@
 import { type ReactNode, useEffect, useRef } from "react";
-import { useFocusTrap } from "../lib/a11y";
+import { useFocusTrap } from "../lib/focus-trap";
 import { useEnterTransition } from "../lib/motion";
 import { computeCacheHitRatio, formatTokenCount } from "../lib/run-inspector";
 import { CloseIcon } from "./Icons";

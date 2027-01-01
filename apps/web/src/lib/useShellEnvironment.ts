@@ -13,6 +13,7 @@ import {
   isStandalonePwa,
 } from "./gestures";
 import type { DevicePresenceReporter } from "./presence";
+import { loadOnDemand } from "./recovery";
 import { savePersistedDraft } from "./storage";
 import { focusComposerAtEnd } from "./useArtifactCardActions";
 
@@ -277,13 +278,34 @@ export function useShellEnvironment({
       return;
     }
     let cancelled = false;
+    let loading = false;
     let uninstall: (() => void) | undefined;
-    void import("./file-intake").then(({ installFileDrop }) => {
-      if (cancelled) return;
-      uninstall = installFileDrop(setDropActive, handleAttachDroppedFiles);
-    });
+    const load = () => {
+      if (uninstall || loading) return;
+      loading = true;
+      void loadOnDemand(() => import("./file-intake"))
+        .then(({ installFileDrop }) => {
+          if (!cancelled) uninstall = installFileDrop(setDropActive, handleAttachDroppedFiles);
+        })
+        // The next drag tries again.
+        .catch(() => {})
+        .finally(() => {
+          loading = false;
+        });
+    };
+    // Never lets the browser open a dropped file and leave the app, loaded or not.
+    const guard = (event: DragEvent) => {
+      if (!event.dataTransfer?.types.includes("Files")) return;
+      event.preventDefault();
+      load();
+    };
+    window.addEventListener("dragover", guard);
+    window.addEventListener("drop", guard);
+    load();
     return () => {
       cancelled = true;
+      window.removeEventListener("dragover", guard);
+      window.removeEventListener("drop", guard);
       uninstall?.();
     };
   }, [canSend, handleAttachDroppedFiles, settingsOpen]);

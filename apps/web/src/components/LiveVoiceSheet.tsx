@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useRef } from "react";
-import { useFocusTrap } from "../lib/a11y";
+import { useFocusTrap } from "../lib/focus-trap";
 import { createSwipeHandlers } from "../lib/gestures";
 import type { LiveTranscriptLine } from "../state/store";
 import {

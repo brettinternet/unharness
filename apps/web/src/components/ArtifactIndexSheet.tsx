@@ -8,7 +8,6 @@ import {
   useRef,
   useState,
 } from "react";
-import { useFocusTrap } from "../lib/a11y";
 import {
   filterSessionArtifacts,
   filterSessionLinks,
@@ -19,6 +18,7 @@ import {
   splitLinksByRecency,
 } from "../lib/artifact-index";
 import { openExternalLinkInNewTab } from "../lib/external-link";
+import { useFocusTrap } from "../lib/focus-trap";
 import { formatByteSize } from "../lib/format";
 import { readElementTransformOffset } from "../lib/gestures";
 import { useEnterTransition } from "../lib/motion";

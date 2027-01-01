@@ -1,6 +1,7 @@
 import type { SearchMatch, SessionOption, SessionOptionValue } from "@unharness/protocol";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
-import { formatPrimaryShortcut, getSettingsShortcutLabel, useFocusTrap } from "../lib/a11y";
+import { formatPrimaryShortcut, getSettingsShortcutLabel } from "../lib/a11y";
+import { useFocusTrap } from "../lib/focus-trap";
 import { useEnterTransition } from "../lib/motion";
 import {
   filterOptionSearchEntries,

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import type { TouchEvent as ReactTouchEvent } from "react";
 import { SessionPalette, shouldAutofocusPaletteInput } from "../components/SessionPalette";
-import { resolveInitialFocusTarget } from "../lib/a11y";
+import { resolveInitialFocusTarget } from "../lib/focus-trap";
 import {
   attachStandaloneEdgeSwipeGuard,
   createInteractiveDragHandlers,

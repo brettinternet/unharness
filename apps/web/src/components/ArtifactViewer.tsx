@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { isFnModifierActive, useFocusTrap } from "../lib/a11y";
+import { isFnModifierActive } from "../lib/a11y";
 import {
   type ArtifactFetchResult,
   copyTextToClipboard,
@@ -7,6 +7,7 @@ import {
   fetchArtifactBody,
   getSafeImageMimeType,
 } from "../lib/artifacts";
+import { useFocusTrap } from "../lib/focus-trap";
 import { formatByteSize } from "../lib/format";
 import { createInteractiveDragHandlers, readElementTransformOffset } from "../lib/gestures";
 import { useEnterTransition } from "../lib/motion";

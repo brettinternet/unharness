@@ -236,6 +236,23 @@ describe("E2E: offline-resume without duplicates", () => {
       await page.locator('[data-testid="nav-drawer-button"]').tap();
       await page.locator('[data-testid="open-settings-button"]:visible').tap();
       await page.locator('[data-region="settings"]').waitFor();
+      await page.locator('[data-testid="settings-back-button"]').tap();
+
+      // Requests fail and recover while the stream stays up, so nothing announces the reconnect.
+      const renderer = /\/assets\/math-|\/usp\/v1\/info$/;
+      await context.route(renderer, (route) => route.abort());
+      const probed = page.waitForEvent("requestfailed", (request) =>
+        request.url().endsWith("/usp/v1/info"),
+      );
+      server.simulator.appendDurable(session, "message.created", {
+        message_id: "msg_math",
+        role: "assistant",
+        origin: "user",
+        parts: [{ type: "text", text: "$$x^2$$" }],
+      });
+      await probed;
+      await context.unroute(renderer);
+      await page.locator("math").waitFor();
       expect(loads).toBe(0);
     } finally {
       await context.close();

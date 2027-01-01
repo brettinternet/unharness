@@ -423,8 +423,8 @@ reflect pending Needs You and unread attention counts, clearing automatically on
   and read the cached thread with no network. The syntax highlighter, MathML, Mermaid, and the
   Settings, Usage, Run Inspector, and artifact sheets are fetched when first used. Out of reach of
   the backend, a screen that was never fetched says it needs a connection and leaves the thread up,
-  and a diagram says the same in place of its header; diagrams, math, and highlighting render on
-  reconnect without a reload.
+  and a diagram says the same in place of its header; diagrams, math, and highlighting render once
+  the backend answers again, without a reload.
 - **Attachments:** Images and files attach from the system picker, mobile camera, clipboard paste,
   full-window drag-and-drop anywhere over the app shell or thread (with a clear drop-target
   overlay), or the PWA Web Share Target, render as removable chips (with local thumbnails for

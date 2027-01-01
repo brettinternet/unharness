@@ -1,6 +1,6 @@
 import { memo, useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
-import { useFocusTrap } from "../lib/a11y";
+import { useFocusTrap } from "../lib/focus-trap";
 import { useLightboxGestures } from "../lib/useLightboxGestures";
 import { CloseIcon, DownloadIcon } from "./Icons";
 
