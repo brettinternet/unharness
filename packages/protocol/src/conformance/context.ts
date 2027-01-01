@@ -1,5 +1,6 @@
 import { type ErrorCode, ProblemDetailsSchema, USP_BASE_PATH } from "../schemas/common";
 import type { InfoResponse } from "../schemas/info";
+import { SendMessageResponseSchema } from "../schemas/messages";
 import { ListSessionsResponseSchema, type SessionSummary } from "../schemas/sessions";
 import { parseSseStream, type RawSseFrame } from "../sse-client";
 import { generateUuidV7 } from "../uuidv7";
@@ -349,12 +350,22 @@ export function createConformanceContext(options: ConformanceRunnerOptions): Con
       return chosen;
     },
 
+    // Without an advertised command the ping starts a real run, so wait for it to finish: later
+    // checks need an idle session and a `last_seq` that has stopped moving.
     async emitQuickDurableEvent(): Promise<void> {
       const firstCommand = ctx.info?.commands?.[0];
       const text = firstCommand !== undefined ? `/${firstCommand.name}` : "conformance ping";
-      const res = await fetch(
-        ctx.apiUrl(`/sessions/${encodeURIComponent(ctx.sessionId)}/messages`),
-        {
+      const sessionPath = `/sessions/${encodeURIComponent(ctx.sessionId)}`;
+      const stream = await openCollectedStream(
+        ctx.apiUrl(`${sessionPath}/events`),
+        ctx.bearerHeaders(),
+        ctx.timeoutMs,
+      );
+      try {
+        await stream.waitFor((f) => f.event === "replay.complete", "ping replay.complete");
+        const startCount = stream.frames.length;
+
+        const res = await fetch(ctx.apiUrl(`${sessionPath}/messages`), {
           method: "POST",
           headers: ctx.bearerHeaders({ "Content-Type": "application/json" }),
           body: JSON.stringify({
@@ -362,12 +373,25 @@ export function createConformanceContext(options: ConformanceRunnerOptions): Con
             text,
             _usp_unknown_ok: true,
           }),
-        },
-      );
-      assert(
-        res.status === 202,
-        `emitQuickDurableEvent POST /messages returned HTTP ${res.status}`,
-      );
+        });
+        assert(
+          res.status === 202,
+          `emitQuickDurableEvent POST /messages returned HTTP ${res.status}`,
+        );
+        const sent = SendMessageResponseSchema.parse(await res.json());
+        if (sent.disposition !== "handled") {
+          await stream.waitFor(
+            (f) =>
+              f.event === "run.finished" &&
+              stream.frames.indexOf(f) >= startCount &&
+              (sent.run_id === undefined || parseFrameJson(f).run_id === sent.run_id),
+            "ping run.finished",
+            ctx.timeoutMs * 2,
+          );
+        }
+      } finally {
+        stream.close();
+      }
     },
 
     async cleanupScopedCredentials(): Promise<void> {

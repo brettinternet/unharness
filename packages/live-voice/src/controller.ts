@@ -65,6 +65,12 @@ export interface LiveCallBackendBridge {
   delegate(input: LiveDelegationInput): Promise<LiveDelegationResult> | LiveDelegationResult;
   cancelCurrent(): Promise<void> | void;
   cancelSubagent(subagentId?: string): Promise<void> | void;
+  /**
+   * Record a spoken answer. Reject (throw) when the answer was not recorded, for example because
+   * the question is closed or expired or the answer is invalid. A rejection, or omitting this
+   * method, makes the controller tell the voice model `ok: false` so the user answers on screen.
+   * The error itself is never forwarded to the voice model.
+   */
   answerQuestion?(input: {
     questionId: string;
     answer: string;
@@ -747,7 +753,15 @@ export class LiveCallController {
       }
 
       case "action": {
-        await this.handleProviderAction(event.action, event.turnId, event.callId);
+        try {
+          await this.handleProviderAction(event.action, event.turnId, event.callId);
+        } catch {
+          // Backend errors stay out of the voice model; nothing may escape to the host.
+          const msg = `Action "${event.action.kind}" failed and may not have been applied.`;
+          await this.sendActionFeedback(event.callId, { ok: false, error: msg }, msg).catch(
+            () => {},
+          );
+        }
         break;
       }
 
@@ -921,14 +935,28 @@ export class LiveCallController {
       }
 
       case "answer_question": {
-        await this.backend.answerQuestion?.({
-          questionId: action.questionId,
-          answer: action.answer,
-          ...(action.optionId !== undefined ? { optionId: action.optionId } : {}),
-          callId: this.callId,
-        });
-        const msg = `Recorded user answer for question ${action.questionId}.`;
-        await this.sendActionFeedback(callId, { ok: true, message: msg }, msg);
+        let recorded = false;
+        try {
+          if (this.backend.answerQuestion !== undefined) {
+            await this.backend.answerQuestion({
+              questionId: action.questionId,
+              answer: action.answer,
+              ...(action.optionId !== undefined ? { optionId: action.optionId } : {}),
+              callId: this.callId,
+            });
+            recorded = true;
+          }
+        } catch {
+          // Rejected answer: reported below without the backend's error text.
+        }
+        const msg = recorded
+          ? `Recorded user answer for question ${action.questionId}.`
+          : "The answer was not recorded. Tell the user to answer the question on screen.";
+        await this.sendActionFeedback(
+          callId,
+          recorded ? { ok: true, message: msg } : { ok: false, error: msg },
+          msg,
+        );
         break;
       }
 
