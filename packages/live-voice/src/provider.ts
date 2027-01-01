@@ -77,6 +77,8 @@ export type LiveProviderEvent =
   | {
       type: "interrupted";
       turnId?: string;
+      /** Only a tool call was cancelled; this is not a sign that the user barged in. */
+      cancellation?: boolean;
     }
   | {
       type: "error";

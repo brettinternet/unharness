@@ -47,11 +47,12 @@ After an action fails or is rejected, the same kind of action is rejected until 
 again (`delegate` and `steer` are one kind), so a model cannot loop on a failing backend. Other
 kinds still run. Calls the model issued together (`batchId` on the action event: one Gemini
 `toolCall`, one Realtime response) are one request and all run; `GptLiveProvider` has no such
-grouping. Repeated rejections are sent without requesting speech. New speech means a provider turn
-id not seen before, so a late piece of the same utterance does not count. The Gemini id advances
-only on `turnComplete` and on interruption: a transcript piece arriving after either counts as new,
-and speech that gets neither keeps the earlier id. A GPT-Live event without `turn_id` or
-`response_id` also counts as new. A failure reported after the user has spoken again does not block the new request.
+grouping. Repeated rejections are sent without requesting speech. New speech means either a provider
+turn id not seen before, or both a barge-in interruption and user transcript text since the failure,
+in either order (a cancelled tool call alone is not a barge-in). So a late piece of the same
+utterance does not count. The Gemini id advances only on `turnComplete`: a transcript piece arriving
+after it counts as new, and speech that gets neither it nor an interruption keeps the earlier id and
+stays blocked. A GPT-Live event without `turn_id` or `response_id` also counts as new. A failure reported after the user has spoken again does not block the new request.
 
 When `delegate` throws, the staged context it was given stays staged, in order, for the next
 delegation. Items the user removed in the meantime stay removed. Two cases are not covered:

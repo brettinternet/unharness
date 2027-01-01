@@ -192,6 +192,23 @@ describe("LiveCallController", () => {
     speak("turn_2");
     await call("batch_5");
     expect(attempts).toBe(3);
+
+    // Barging in under a counted turn id needs both the interruption and the user's words.
+    const interrupt = (cancellation = false) =>
+      session.emit({ type: "interrupted", turnId: "turn_2", cancellation });
+    interrupt(true);
+    speak("turn_2");
+    await call("batch_6");
+    expect(attempts).toBe(3);
+    interrupt();
+    await call("batch_7");
+    expect(attempts).toBe(4);
+    interrupt();
+    await call("batch_8");
+    expect(attempts).toBe(4);
+    speak("turn_2");
+    await call("batch_9");
+    expect(attempts).toBe(5);
     await controller.end("ended");
   });
 

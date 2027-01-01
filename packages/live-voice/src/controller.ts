@@ -275,8 +275,13 @@ export class LiveCallController {
    */
   private userSpeechTurnOpen = false;
   private readonly spokenTurns = new Set<string>();
-  /** Replaced when a provider turn id not in `spokenTurns` brings new speech. */
+  /** Replaced when the user speaks again, which lifts the block on retries. */
   private failures: ActionFailures = new Map();
+  /**
+   * Signs of speech since the last recorded failure. A barge-in and transcript text together,
+   * in either order, are new speech even under a turn id already counted.
+   */
+  private readonly sinceFailure = new Set<"barge_in" | "text">();
   private lastUserTranscript = "";
   private lastUserTurnId = "";
 
@@ -716,6 +721,9 @@ export class LiveCallController {
         this.clearDisconnectWatchdog();
         this.resetIdleWatchdog();
         this.reserveUtteranceOrder("user", event.turnId);
+        if (event.text.trim().length > 0) {
+          this.noteSinceFailure("text");
+        }
         this.events.onTranscript?.({
           call_id: this.callId,
           role: "user",
@@ -767,6 +775,9 @@ export class LiveCallController {
 
       case "interrupted": {
         this.resetIdleWatchdog();
+        if (!event.cancellation) {
+          this.noteSinceFailure("barge_in");
+        }
         if (!this.paused) {
           this.phase = "listening";
           this.emitStatus();
@@ -813,6 +824,14 @@ export class LiveCallController {
     }
   }
 
+  private noteSinceFailure(sign: "barge_in" | "text"): void {
+    this.sinceFailure.add(sign);
+    if (this.sinceFailure.size === 2) {
+      this.sinceFailure.clear();
+      this.failures = new Map();
+    }
+  }
+
   private async sendActionFeedback(
     call: ActionCall,
     payload: Record<string, unknown>,
@@ -821,6 +840,10 @@ export class LiveCallController {
   ): Promise<void> {
     if (payload.ok === false && !call.failures.has(call.kind)) {
       call.failures.set(call.kind, call.batchId);
+      // A failure from older speech blocks nothing, so it must not discard the current signs.
+      if (call.failures === this.failures) {
+        this.sinceFailure.clear();
+      }
     }
     const { callId } = call;
     if (callId !== undefined && this.providerSession.sendActionResult !== undefined) {
