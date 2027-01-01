@@ -233,6 +233,14 @@ describe("LiveCallController", () => {
     speak("turn_4");
     await call("batch_15");
     expect(attempts).toBe(9);
+
+    // Realtime order: the barge-in that opened an utterance does not pair with its late transcript.
+    interrupt();
+    session.emit({ type: "user_speech_committed", turnId: "turn_5" });
+    await call("batch_16");
+    speak("turn_5");
+    await call("batch_17");
+    expect(attempts).toBe(10);
     await controller.end("ended");
   });
 

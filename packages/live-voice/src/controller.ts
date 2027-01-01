@@ -821,6 +821,8 @@ export class LiveCallController {
     if (!this.spokenTurns.has(turnId)) {
       this.spokenTurns.add(turnId);
       this.failures = new Map();
+      // An earlier barge-in opened this speech, so it must not count a second time.
+      this.speechSigns.delete("barge_in");
     }
   }
 
