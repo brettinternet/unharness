@@ -78,7 +78,9 @@ function announceRejectedReply(record: PersistedOutboxRecord, reason: string): v
           ? { kind: "session", sessionId }
           : { kind: "session", backendId, sessionId };
         navigateAppRoute(route, "push");
-        useAppStore.getState().setRoute(route);
+        const store = useAppStore.getState();
+        store.setRoute(route);
+        store.setPendingOpenTarget({ backendId, sessionId, targetId: idempotencyKey });
       },
     },
   });

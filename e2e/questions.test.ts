@@ -524,6 +524,9 @@ describe("E2E: late answers from another session's card", () => {
           const failed = page.locator('[data-optimistic-status="failed"]');
           await failed.waitFor({ timeout: 15000 });
           expect(await failed.textContent()).toContain("Typed too late.");
+          await page
+            .locator('[data-optimistic-status="failed"][data-open-target="true"]')
+            .waitFor();
           expect(await notice.count()).toBe(0);
           await failed.getByTestId("optimistic-edit").click();
           const restored = () =>
