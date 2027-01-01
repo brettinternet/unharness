@@ -1133,6 +1133,24 @@ describe("named deterministic scenarios", () => {
     }
   });
 
+  test("seeded scenarios stay unchanged over time until seeded work is started", async () => {
+    for (const scenario of NAMED_SCENARIOS) {
+      const handle = trackServer(await startReferenceServer({ port: 0, scenario }));
+      const lastSeqs = () => handle.hub.listSessions().map((s) => [s.id, s.last_seq]);
+      const seeded = lastSeqs();
+      // Longer than the simulator's 10 ms post-approval delay.
+      await Bun.sleep(50);
+      expect(lastSeqs()).toEqual(seeded);
+
+      if (scenario === "live-voice") {
+        handle.startSeededWork();
+        await Bun.sleep(100);
+        const main = handle.hub.getSession("main");
+        expect(main?.getLastSeq()).toBe(13);
+      }
+    }
+  });
+
   test("long-thread seeds 2,000 durable events and pages cleanly via history", async () => {
     const handle = trackServer(await startReferenceServer({ port: 0, scenario: "long-thread" }));
     const { token } = await pairBearer(handle, "Perf");
