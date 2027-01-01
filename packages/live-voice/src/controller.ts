@@ -278,10 +278,10 @@ export class LiveCallController {
   /** Replaced when the user speaks again, which lifts the block on retries. */
   private failures: ActionFailures = new Map();
   /**
-   * Signs of speech since the last recorded failure. A barge-in and transcript text together,
-   * in either order, are new speech even under a turn id already counted.
+   * A barge-in and transcript text together, in either order, are new speech even under a turn
+   * id already counted. Text from before an action ran is what it answered, so it is dropped then.
    */
-  private readonly sinceFailure = new Set<"barge_in" | "text">();
+  private readonly speechSigns = new Set<"barge_in" | "text">();
   private lastUserTranscript = "";
   private lastUserTurnId = "";
 
@@ -722,7 +722,7 @@ export class LiveCallController {
         this.resetIdleWatchdog();
         this.reserveUtteranceOrder("user", event.turnId);
         if (event.text.trim().length > 0) {
-          this.noteSinceFailure("text");
+          this.noteSpeechSign("text");
         }
         this.events.onTranscript?.({
           call_id: this.callId,
@@ -776,7 +776,7 @@ export class LiveCallController {
       case "interrupted": {
         this.resetIdleWatchdog();
         if (!event.cancellation) {
-          this.noteSinceFailure("barge_in");
+          this.noteSpeechSign("barge_in");
         }
         if (!this.paused) {
           this.phase = "listening";
@@ -821,13 +821,15 @@ export class LiveCallController {
     if (!this.spokenTurns.has(turnId)) {
       this.spokenTurns.add(turnId);
       this.failures = new Map();
+      // An earlier barge-in opened this speech, so it must not count a second time.
+      this.speechSigns.delete("barge_in");
     }
   }
 
-  private noteSinceFailure(sign: "barge_in" | "text"): void {
-    this.sinceFailure.add(sign);
-    if (this.sinceFailure.size === 2) {
-      this.sinceFailure.clear();
+  private noteSpeechSign(sign: "barge_in" | "text"): void {
+    this.speechSigns.add(sign);
+    if (this.speechSigns.size === 2) {
+      this.speechSigns.clear();
       this.failures = new Map();
     }
   }
@@ -840,10 +842,6 @@ export class LiveCallController {
   ): Promise<void> {
     if (payload.ok === false && !call.failures.has(call.kind)) {
       call.failures.set(call.kind, call.batchId);
-      // A failure from older speech blocks nothing, so it must not discard the current signs.
-      if (call.failures === this.failures) {
-        this.sinceFailure.clear();
-      }
     }
     const { callId } = call;
     if (callId !== undefined && this.providerSession.sendActionResult !== undefined) {
@@ -909,6 +907,7 @@ export class LiveCallController {
     }
 
     this.resetIdleWatchdog();
+    this.speechSigns.delete("text");
 
     switch (action.kind) {
       case "delegate":

@@ -209,6 +209,38 @@ describe("LiveCallController", () => {
     speak("turn_2");
     await call("batch_9");
     expect(attempts).toBe(5);
+
+    // An interruption while the call is pending is not new speech by itself.
+    speak("turn_3");
+    const pending = call("batch_10");
+    interrupt();
+    await pending;
+    await call("batch_11");
+    expect(attempts).toBe(6);
+
+    // A transcript ahead of the failure still counts when its interruption follows.
+    speak("turn_4");
+    const failing = call("batch_12");
+    speak("turn_4");
+    await failing;
+    interrupt();
+    await call("batch_13");
+    expect(attempts).toBe(8);
+
+    // An action that runs between a barge-in and its transcript does not discard the barge-in.
+    interrupt();
+    await call("batch_14", "status");
+    speak("turn_4");
+    await call("batch_15");
+    expect(attempts).toBe(9);
+
+    // Realtime order: the barge-in that opened an utterance does not pair with its late transcript.
+    interrupt();
+    session.emit({ type: "user_speech_committed", turnId: "turn_5" });
+    await call("batch_16");
+    speak("turn_5");
+    await call("batch_17");
+    expect(attempts).toBe(10);
     await controller.end("ended");
   });
 
