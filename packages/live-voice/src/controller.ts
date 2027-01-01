@@ -70,13 +70,18 @@ export interface LiveCallBackendBridge {
    * the question is closed or expired or the answer is invalid. A rejection, or omitting this
    * method, makes the controller tell the voice model `ok: false` so the user answers on screen.
    * The error itself is never forwarded to the voice model.
+   *
+   * Resolve with `{ followUpStarted: false }` when the answer was recorded but the turn that
+   * should follow it did not start. The voice model is then told `ok: true`, that the answer was
+   * recorded and no follow-up is coming. Resolving with nothing means the answer was recorded.
    */
   answerQuestion?(input: {
     questionId: string;
     answer: string;
     optionId?: string;
     callId: string;
-  }): Promise<void> | void;
+    // biome-ignore lint/suspicious/noConfusingVoidType: existing backends return nothing.
+  }): Promise<void | { followUpStarted: false }> | void | { followUpStarted: false };
   getStatus?(): {
     activeRun: boolean;
     queuedCount: number;
@@ -127,7 +132,17 @@ export interface LiveCallMeteringSample {
 export interface RejectedLiveActionRecord {
   action: LiveProviderAction;
   turnId: string;
-  reason: "non_user_turn" | "screen_only_approval";
+  reason: "non_user_turn" | "screen_only_approval" | "after_failure";
+}
+
+/** Failed action kinds since the user last spoke, each with the batch that first failed. */
+type ActionFailures = Map<string, string | undefined>;
+
+interface ActionCall {
+  kind: string;
+  callId?: string;
+  batchId?: string;
+  failures: ActionFailures;
 }
 
 export interface LiveCallControllerOptions {
@@ -259,6 +274,14 @@ export class LiveCallController {
    * before `turn_done` or a `speakable` backend context injection triggers a new response.
    */
   private userSpeechTurnOpen = false;
+  private readonly spokenTurns = new Set<string>();
+  /** Replaced when the user speaks again, which lifts the block on retries. */
+  private failures: ActionFailures = new Map();
+  /**
+   * Signs of speech since the last recorded failure. A barge-in and transcript text together,
+   * in either order, are new speech even under a turn id already counted.
+   */
+  private readonly sinceFailure = new Set<"barge_in" | "text">();
   private lastUserTranscript = "";
   private lastUserTurnId = "";
 
@@ -269,6 +292,8 @@ export class LiveCallController {
   private nextUtteranceOrder = 0;
   private readonly missedUpdates: string[] = [];
   private readonly stagedContext: StagedLiveContextItem[] = [];
+  /** Staged items handed to a delegation that has not settled; they stay in `stagedContext`. */
+  private readonly claimedStaged = new Set<StagedLiveContextItem>();
   private readonly artifacts = new Map<string, ArtifactMetadata>();
 
   private unsubscribeProvider: (() => void) | null = null;
@@ -378,7 +403,7 @@ export class LiveCallController {
     return {
       recentUtterances: this.recentUtterances.map((u) => ({ ...u })),
       missedUpdates: [...this.missedUpdates],
-      stagedContext: this.stagedContext.map((item) => ({
+      stagedContext: this.unclaimedStaged().map((item) => ({
         ...item,
         ...(item.attachments !== undefined ? { attachments: [...item.attachments] } : {}),
       })),
@@ -685,6 +710,7 @@ export class LiveCallController {
         this.clearDisconnectWatchdog();
         this.resetIdleWatchdog();
         this.userSpeechTurnOpen = true;
+        this.noteSpeech(event.turnId);
         this.lastUserTurnId = event.turnId;
         this.lastUserTranscript = "";
         this.reserveUtteranceOrder("user", event.turnId);
@@ -695,6 +721,9 @@ export class LiveCallController {
         this.clearDisconnectWatchdog();
         this.resetIdleWatchdog();
         this.reserveUtteranceOrder("user", event.turnId);
+        if (event.text.trim().length > 0) {
+          this.noteSinceFailure("text");
+        }
         this.events.onTranscript?.({
           call_id: this.callId,
           role: "user",
@@ -704,6 +733,7 @@ export class LiveCallController {
         });
         if (event.finalized && event.text.trim().length > 0) {
           this.userSpeechTurnOpen = true;
+          this.noteSpeech(event.turnId);
           this.lastUserTranscript = event.text.trim();
           this.lastUserTurnId = event.turnId;
           this.recordUtterance("user", event.text.trim(), event.turnId);
@@ -745,6 +775,9 @@ export class LiveCallController {
 
       case "interrupted": {
         this.resetIdleWatchdog();
+        if (!event.cancellation) {
+          this.noteSinceFailure("barge_in");
+        }
         if (!this.paused) {
           this.phase = "listening";
           this.emitStatus();
@@ -753,14 +786,19 @@ export class LiveCallController {
       }
 
       case "action": {
+        const call: ActionCall = {
+          // Both reach `backend.delegate`, so a `steer` can retry a `delegate`.
+          kind: event.action.kind === "steer" ? "delegate" : event.action.kind,
+          callId: event.callId,
+          batchId: event.batchId,
+          failures: this.failures,
+        };
         try {
-          await this.handleProviderAction(event.action, event.turnId, event.callId);
+          await this.handleProviderAction(event.action, event.turnId, call);
         } catch {
           // Backend errors stay out of the voice model; nothing may escape to the host.
           const msg = `Action "${event.action.kind}" failed and may not have been applied.`;
-          await this.sendActionFeedback(event.callId, { ok: false, error: msg }, msg).catch(
-            () => {},
-          );
+          await this.sendActionFeedback(call, { ok: false, error: msg }, msg).catch(() => {});
         }
         break;
       }
@@ -779,16 +817,40 @@ export class LiveCallController {
     }
   }
 
+  private noteSpeech(turnId: string): void {
+    if (!this.spokenTurns.has(turnId)) {
+      this.spokenTurns.add(turnId);
+      this.failures = new Map();
+    }
+  }
+
+  private noteSinceFailure(sign: "barge_in" | "text"): void {
+    this.sinceFailure.add(sign);
+    if (this.sinceFailure.size === 2) {
+      this.sinceFailure.clear();
+      this.failures = new Map();
+    }
+  }
+
   private async sendActionFeedback(
-    callId: string | undefined,
+    call: ActionCall,
     payload: Record<string, unknown>,
     fallbackText: string,
+    speak = true,
   ): Promise<void> {
+    if (payload.ok === false && !call.failures.has(call.kind)) {
+      call.failures.set(call.kind, call.batchId);
+      // A failure from older speech blocks nothing, so it must not discard the current signs.
+      if (call.failures === this.failures) {
+        this.sinceFailure.clear();
+      }
+    }
+    const { callId } = call;
     if (callId !== undefined && this.providerSession.sendActionResult !== undefined) {
       await this.providerSession.sendActionResult({
         callId,
         output: JSON.stringify(payload),
-        speak: true,
+        speak,
       });
       return;
     }
@@ -801,8 +863,14 @@ export class LiveCallController {
   private async handleProviderAction(
     action: LiveProviderAction,
     turnId: string,
-    callId?: string,
+    call: ActionCall,
   ): Promise<void> {
+    const { callId } = call;
+    // A retry is rejected silently, so the model is not kept talking.
+    const retry =
+      call.failures.has(call.kind) &&
+      (call.batchId === undefined || call.failures.get(call.kind) !== call.batchId);
+
     // 1. Content-bound approvals stay strictly screen-only.
     if (action.kind === "approve") {
       this.onActionRejected?.({
@@ -812,7 +880,7 @@ export class LiveCallController {
       });
       const msg =
         "Action rejected: approvals cannot be approved by voice. Tell the user to review and confirm the approval on screen in the Needs You dock.";
-      await this.sendActionFeedback(callId, { ok: false, error: msg }, msg);
+      await this.sendActionFeedback(call, { ok: false, error: msg }, msg, !retry);
       return;
     }
 
@@ -824,7 +892,19 @@ export class LiveCallController {
         reason: "non_user_turn",
       });
       const msg = `Action "${action.kind}" rejected: actions are only accepted in response to user speech, never in response to backend-injected context.`;
-      await this.sendActionFeedback(callId, { ok: false, error: msg }, msg);
+      await this.sendActionFeedback(call, { ok: false, error: msg }, msg, !retry);
+      return;
+    }
+
+    // 3. A failed action is not repeated until the user speaks again.
+    if (retry) {
+      this.onActionRejected?.({
+        action,
+        turnId,
+        reason: "after_failure",
+      });
+      const msg = `Action "${action.kind}" rejected: it already failed. Do not try it again until the user speaks.`;
+      await this.sendActionFeedback(call, { ok: false, error: msg }, msg, false);
       return;
     }
 
@@ -842,27 +922,44 @@ export class LiveCallController {
                 ? this.defaultBusyMode
                 : "steer";
 
-        const staged = this.stagedContext.splice(0, this.stagedContext.length);
+        const staged = this.unclaimedStaged();
+        for (const item of staged) {
+          this.claimedStaged.add(item);
+        }
         const effectiveTurnId = this.lastUserTurnId || turnId;
         const userTranscript = this.lastUserTranscript || action.task;
 
-        await this.traceSink.appendDelegatedTurn({
-          sessionId: this.sessionId,
-          callId: this.callId,
-          task: action.task,
-          userTranscript,
-          turnId: effectiveTurnId,
-          mode,
-          stagedContext: staged,
-        });
+        let result: LiveDelegationResult;
+        try {
+          await this.traceSink.appendDelegatedTurn({
+            sessionId: this.sessionId,
+            callId: this.callId,
+            task: action.task,
+            userTranscript,
+            turnId: effectiveTurnId,
+            mode,
+            stagedContext: staged,
+          });
 
-        const result = await this.backend.delegate({
-          task: action.task,
-          userTranscript,
-          turnId: effectiveTurnId,
-          mode,
-          stagedContext: staged,
-        });
+          result = await this.backend.delegate({
+            task: action.task,
+            userTranscript,
+            turnId: effectiveTurnId,
+            mode,
+            stagedContext: staged,
+          });
+        } finally {
+          for (const item of staged) {
+            this.claimedStaged.delete(item);
+          }
+        }
+        for (const item of staged) {
+          // The user may have removed it while the delegation was running.
+          const index = this.stagedContext.indexOf(item);
+          if (index !== -1) {
+            this.stagedContext.splice(index, 1);
+          }
+        }
 
         if (result.disposition === "queued") {
           this.queuedDelegations += 1;
@@ -879,6 +976,12 @@ export class LiveCallController {
             }),
             speak: false,
           });
+        } else if (this.providerSession.sendActionResult !== undefined) {
+          // The adapter has results but this call has no id to attach one to.
+          await this.providerSession.appendContext({
+            channel: "commentary",
+            text: `The ${action.kind} call was accepted.`,
+          });
         }
         break;
       }
@@ -889,7 +992,7 @@ export class LiveCallController {
         this.phase = this.paused ? "paused" : "listening";
         this.emitStatus();
         const msg = "Current durable agent run cancellation requested.";
-        await this.sendActionFeedback(callId, { ok: true, message: msg }, msg);
+        await this.sendActionFeedback(call, { ok: true, message: msg }, msg);
         break;
       }
 
@@ -900,7 +1003,7 @@ export class LiveCallController {
         const msg = action.subagentId
           ? `Cancellation requested for background worker ${action.subagentId}.`
           : "Cancellation requested for active background worker.";
-        await this.sendActionFeedback(callId, { ok: true, message: msg }, msg);
+        await this.sendActionFeedback(call, { ok: true, message: msg }, msg);
         break;
       }
 
@@ -936,24 +1039,28 @@ export class LiveCallController {
 
       case "answer_question": {
         let recorded = false;
+        let followUpMissing = false;
         try {
           if (this.backend.answerQuestion !== undefined) {
-            await this.backend.answerQuestion({
+            const outcome = await this.backend.answerQuestion({
               questionId: action.questionId,
               answer: action.answer,
               ...(action.optionId !== undefined ? { optionId: action.optionId } : {}),
               callId: this.callId,
             });
             recorded = true;
+            followUpMissing = typeof outcome === "object" && outcome?.followUpStarted === false;
           }
         } catch {
           // Rejected answer: reported below without the backend's error text.
         }
-        const msg = recorded
-          ? `Recorded user answer for question ${action.questionId}.`
-          : "The answer was not recorded. Tell the user to answer the question on screen.";
+        const msg = !recorded
+          ? "The answer was not recorded. Tell the user to answer the question on screen."
+          : followUpMissing
+            ? "The answer was recorded, but the follow-up did not start. Do not ask the question again and do not promise a result."
+            : `Recorded user answer for question ${action.questionId}.`;
         await this.sendActionFeedback(
-          callId,
+          call,
           recorded ? { ok: true, message: msg } : { ok: false, error: msg },
           msg,
         );
@@ -964,7 +1071,7 @@ export class LiveCallController {
         const pulled = await this.requestComposerPull(action.reason);
         if (pulled === null) {
           const msg = "Composer draft is empty or unavailable.";
-          await this.sendActionFeedback(callId, { ok: false, empty: true, message: msg }, msg);
+          await this.sendActionFeedback(call, { ok: false, empty: true, message: msg }, msg);
           break;
         }
         const summary =
@@ -999,6 +1106,10 @@ export class LiveCallController {
         break;
       }
     }
+  }
+
+  private unclaimedStaged(): StagedLiveContextItem[] {
+    return this.stagedContext.filter((item) => !this.claimedStaged.has(item));
   }
 
   private requestComposerPull(reason?: string): Promise<StagedLiveContextItem | null> {

@@ -10,6 +10,7 @@ import type {
 import {
   buildResumeInstructions,
   FakeLiveVoiceProvider,
+  type LiveCallBackendBridge,
   LiveCallController,
   type LiveCallMeteringSample,
   type LiveDelegationInput,
@@ -26,7 +27,7 @@ function createTestHarness(
     initialMemory?: ReturnType<LiveCallController["exportMemory"]>;
     now?: () => number;
     /** `null` builds a backend without `answerQuestion`. */
-    answerQuestion?: ((input: { answer: string }) => Promise<void> | void) | null;
+    answerQuestion?: LiveCallBackendBridge["answerQuestion"] | null;
   } = {},
 ) {
   const provider = new FakeLiveVoiceProvider();
@@ -150,6 +151,122 @@ function createTestHarness(
 }
 
 describe("LiveCallController", () => {
+  test("stops retries of a failed action until the user speaks again", async () => {
+    let attempts = 0;
+    const h = createTestHarness();
+    const { controller, session } = await h.init();
+    const spoken: boolean[] = [];
+    Object.assign(session, {
+      sendActionResult: (input: { speak?: boolean }) => {
+        spoken.push(input.speak !== false);
+      },
+    });
+    h.delegations.push = () => {
+      attempts += 1;
+      throw new Error("backend down");
+    };
+    const speak = (turnId: string) =>
+      session.emit({ type: "input_transcript", text: "Do it", finalized: true, turnId });
+    const call = async (batchId: string, kind: "delegate" | "steer" | "status" = "delegate") => {
+      const action = kind === "status" ? { kind } : { kind, task: "t" };
+      session.emit({ type: "action", action, turnId: "turn_1", callId: batchId, batchId });
+      await Bun.sleep(1);
+    };
+
+    // No turn_done anywhere: nothing here depends on the provider ending the turn.
+    speak("turn_1");
+    await call("batch_1");
+    // A call issued with the failed one is part of the same request, not a retry.
+    await call("batch_1");
+    // A late piece of the same utterance is not new speech, and `steer` is a retry too.
+    speak("turn_1");
+    await call("batch_2");
+    await call("batch_3", "steer");
+    expect(attempts).toBe(2);
+    expect(spoken).toEqual([true, true, false, false]);
+
+    // Another kind of action still runs.
+    await call("batch_4", "status");
+    expect(spoken.at(-1)).toBe(true);
+
+    speak("turn_2");
+    await call("batch_5");
+    expect(attempts).toBe(3);
+
+    // Barging in under a counted turn id needs both the interruption and the user's words.
+    const interrupt = (cancellation = false) =>
+      session.emit({ type: "interrupted", turnId: "turn_2", cancellation });
+    interrupt(true);
+    speak("turn_2");
+    await call("batch_6");
+    expect(attempts).toBe(3);
+    interrupt();
+    await call("batch_7");
+    expect(attempts).toBe(4);
+    interrupt();
+    await call("batch_8");
+    expect(attempts).toBe(4);
+    speak("turn_2");
+    await call("batch_9");
+    expect(attempts).toBe(5);
+    await controller.end("ended");
+  });
+
+  test("keeps staged context for the next delegation when delegate throws", async () => {
+    const h = createTestHarness();
+    const { controller, session } = await h.init();
+    await controller.stageContext({ stagedId: "a", text: "a" });
+    await controller.stageContext({ stagedId: "b", text: "b" });
+    const delegate = async (task: string) => {
+      session.emit({ type: "input_transcript", text: task, finalized: true, turnId: task });
+      session.emit({ type: "action", action: { kind: "delegate", task }, turnId: task });
+      await Bun.sleep(5);
+    };
+
+    // While the first delegation runs, the user stages one item and removes another.
+    const push = h.delegations.push.bind(h.delegations);
+    h.delegations.push = (input) => {
+      h.delegations.push = push;
+      push(input);
+      void controller.stageContext({ stagedId: "c", text: "c" });
+      controller.unstageContext("b");
+      throw new Error("backend down");
+    };
+    await delegate("first");
+    expect(controller.getStatus().staged_count).toBe(2);
+    await delegate("second");
+
+    expect(h.delegations[1]?.stagedContext.map((item) => item.stagedId)).toEqual(["a", "c"]);
+    expect(controller.getStatus().staged_count).toBe(0);
+    await controller.end("ended");
+  });
+
+  test("tells the model when a recorded answer started no follow-up", async () => {
+    const harness = createTestHarness({
+      answerQuestion: async () => ({ followUpStarted: false }),
+    });
+    const { controller, session } = await harness.init();
+    const outputs: string[] = [];
+    Object.assign(session, {
+      sendActionResult: (input: { output: string }) => {
+        outputs.push(input.output);
+      },
+    });
+    session.emit({ type: "input_transcript", text: "Yes", finalized: true, turnId: "turn_1" });
+    session.emit({
+      type: "action",
+      action: { kind: "answer_question", questionId: "q_1", answer: "yes" },
+      turnId: "turn_1",
+      callId: "fc_1",
+    });
+    await Bun.sleep(5);
+
+    expect(outputs).toHaveLength(1);
+    expect(JSON.parse(outputs[0] ?? "{}")).toMatchObject({ ok: true });
+    expect(outputs[0]).toContain("follow-up did not start");
+    await controller.end("ended");
+  });
+
   test("reports a spoken answer as recorded only when the backend accepted it", async () => {
     const rejecting = (input: { answer: string }) => {
       if (input.answer === "late") throw new Error("BACKEND_DETAIL question expired");

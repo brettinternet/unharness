@@ -285,7 +285,7 @@ describe("GeminiLiveProvider (recorded-fixture tests)", () => {
     await Bun.sleep(10);
     expect(delegatedTasks).toEqual(["Run the test suite now"]);
 
-    // Verify silent toolResponse was sent back to Gemini
+    // A successful delegation is reported once, silently
     const toolResponseFrame = upstreamSocket.sent
       .map((s) => JSON.parse(s) as Record<string, unknown>)
       .find((f) => "toolResponse" in f) as
@@ -295,7 +295,7 @@ describe("GeminiLiveProvider (recorded-fixture tests)", () => {
               id: string;
               name: string;
               scheduling: string;
-              response: { status: string };
+              response: unknown;
             }>;
           };
         }
@@ -304,7 +304,7 @@ describe("GeminiLiveProvider (recorded-fixture tests)", () => {
       {
         id: "fc_1",
         name: "delegate",
-        response: { status: "accepted" },
+        response: { ok: true, disposition: "started" },
         scheduling: "SILENT",
       },
     ]);
@@ -401,5 +401,95 @@ describe("GeminiLiveProvider (recorded-fixture tests)", () => {
     });
 
     await session.close("ended");
+  });
+
+  test("answers each tool call once with its outcome, through cancellation and resumption", async () => {
+    const sockets: RecordedGeminiSocket[] = [];
+    const provider = new GeminiLiveProvider({
+      apiKey: "synthetic-gemini-key",
+      createWebSocket: () => {
+        const sock = new RecordedGeminiSocket();
+        sockets.push(sock);
+        return sock;
+      },
+    });
+    const call = await provider.startWebSocketCall({ instructions: "Help.", sessionId: "main" });
+    const failures: Array<(error: Error) => void> = [];
+    const controller = new LiveCallController({
+      sessionId: "main",
+      callId: call.providerCallId,
+      deviceId: "dev_1",
+      transport: "websocket",
+      providerSession: call.session,
+      backend: {
+        delegate: () => new Promise<never>((_, reject) => failures.push(reject)),
+        cancelCurrent: async () => {},
+        cancelSubagent: async () => {},
+      },
+      traceSink: { appendDelegatedTurn: async () => {}, appendCallSummary: async () => {} },
+      events: {},
+    });
+    controller.start();
+
+    const frames = (socket: number, key: "toolResponse" | "clientContent") =>
+      (sockets[socket]?.sent ?? []).filter((frame) => key in JSON.parse(frame));
+    const responses = (socket: number) =>
+      frames(socket, "toolResponse").flatMap(
+        (frame) =>
+          (JSON.parse(frame) as { toolResponse: { functionResponses: unknown[] } }).toolResponse
+            .functionResponses,
+      );
+    const delegate = (id: string) => ({ id, name: "delegate", args: { task: id } });
+
+    sockets[0]?.emitFixture({
+      serverContent: { inputTranscription: { text: "Do these", finished: true } },
+    });
+    sockets[0]?.emitFixture({
+      toolCall: {
+        functionCalls: [
+          delegate("fc_fail"),
+          { id: "fc_cancel_run", name: "cancel_current", args: {} },
+          delegate("fc_cancelled"),
+        ],
+      },
+    });
+    await Bun.sleep(5);
+
+    // A pending delegation holds no other call's response.
+    expect(responses(0)).toMatchObject([{ id: "fc_cancel_run", scheduling: "SILENT" }]);
+
+    sockets[0]?.emitFixture({ toolCallCancellation: { ids: ["fc_cancelled"] } });
+    failures[0]?.(new Error("BACKEND_DETAIL"));
+    failures[1]?.(new Error("BACKEND_DETAIL"));
+    await Bun.sleep(5);
+
+    expect(responses(0)).toMatchObject([
+      { id: "fc_cancel_run" },
+      { id: "fc_fail", response: { ok: false }, scheduling: "WHEN_IDLE" },
+    ]);
+    // The cancelled call gets no response; its outcome is silent context.
+    expect(frames(0, "clientContent")).toHaveLength(1);
+    expect(frames(0, "clientContent")[0]).toContain('"turnComplete":false');
+
+    // The model ends its turn; what the user says next is new speech.
+    sockets[0]?.emitFixture({ serverContent: { turnComplete: true } });
+    sockets[0]?.emitFixture({
+      serverContent: { inputTranscription: { text: "And this", finished: true } },
+    });
+    sockets[0]?.emitFixture({ toolCall: { functionCalls: [delegate("fc_resumed")] } });
+    await Bun.sleep(5);
+    sockets[0]?.emitFixture({ sessionResumptionUpdate: { newHandle: "h_1", resumable: true } });
+    sockets[0]?.emitFixture({ goAway: {} });
+    // Fails while the replacement socket is still connecting.
+    failures[2]?.(new Error("BACKEND_DETAIL"));
+    await Bun.sleep(15);
+
+    expect(responses(0)).toHaveLength(2);
+    expect(responses(1)).toHaveLength(0);
+    expect(frames(1, "clientContent")).toHaveLength(1);
+    expect(frames(1, "clientContent")[0]).toContain("may not have been applied");
+    expect(sockets.flatMap((sock) => sock.sent).join()).not.toContain("BACKEND_DETAIL");
+
+    await controller.end("ended");
   });
 });

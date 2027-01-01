@@ -23,12 +23,41 @@ provider sample rates.
 
 `answerQuestion` must reject (throw) when the answer was not recorded, for example because the
 question is closed or expired or the answer is invalid. On a rejection, or when the method is not
-provided, the voice model receives `ok: false` and is told to have the user answer on screen. Any
+provided, the voice model receives `ok: false` and is told to have the user answer on screen.
+
+When the answer was recorded but the turn that should follow it did not start, resolve
+`answerQuestion` with `{ followUpStarted: false }` instead of rejecting. The voice model receives
+`ok: true` with a fixed message saying so, so it neither asks again nor promises a result. Resolving
+with nothing means the answer was recorded.
+
+Any
 other backend action that throws is also reported as `ok: false`. Backend error text is never
 forwarded to the voice model, and the call continues.
 
-Gemini Live has no action-result channel: its tool call is acknowledged on receipt, and the failure
-reaches the model only as the same message in silent context.
+Both action-result adapters report the failure as the call's result:
+
+- `RealtimeWebSocketProvider` sends a `function_call_output` and requests a response.
+- `GeminiLiveProvider` sends the call's `FunctionResponse` with `scheduling: "WHEN_IDLE"`, so the
+  model mentions it once it is idle.
+
+An adapter without an action-result channel (`GptLiveProvider`) gets the same message as silent
+context.
+
+After an action fails or is rejected, the same kind of action is rejected until the user speaks
+again (`delegate` and `steer` are one kind), so a model cannot loop on a failing backend. Other
+kinds still run. Calls the model issued together (`batchId` on the action event: one Gemini
+`toolCall`, one Realtime response) are one request and all run; `GptLiveProvider` has no such
+grouping. Repeated rejections are sent without requesting speech. New speech means either a provider
+turn id not seen before, or both a barge-in interruption and user transcript text since the failure,
+in either order (a cancelled tool call alone is not a barge-in). So a late piece of the same
+utterance does not count. The Gemini id advances only on `turnComplete`: a transcript piece arriving
+after it counts as new, and speech that gets neither it nor an interruption keeps the earlier id and
+stays blocked. A GPT-Live event without `turn_id` or `response_id` also counts as new. A failure reported after the user has spoken again does not block the new request.
+
+When `delegate` throws, the staged context it was given stays staged, in order, for the next
+delegation. Items the user removed in the meantime stay removed. Two cases are not covered:
+removing an item while a delegation that then succeeds is running is too late, and a model transfer
+while a delegation that then fails is running loses that staged context.
 
 ---
 
@@ -65,8 +94,15 @@ const provider = new GeminiLiveProvider({
   resampling, while `audioSink.write()` resamples 24 kHz -> 16 kHz on ingest.
 - **Async tool calls:** Tool declarations use `behavior: "NON_BLOCKING"`. Before emitting an
   `action` event, any buffered `inputTranscription` is flushed as finalized so
-  `LiveCallController` enforces finalized-user-speech-only delegation. The adapter acknowledges
-  each call with `toolResponse` using `scheduling: "SILENT"` and honors `toolCallCancellation`.
+  `LiveCallController` enforces finalized-user-speech-only delegation.
+- **Action results:** Each call gets one `toolResponse`, sent when the controller knows the outcome;
+  the `NON_BLOCKING` model keeps talking until then. Failures and `status` results use
+  `scheduling: "WHEN_IDLE"`, other successes `"SILENT"`. A call cancelled by
+  `toolCallCancellation` or issued on a connection that `goAway` replaced is not answered: its
+  outcome is sent as silent `clientContent` instead. Results that arrive during a reconnect wait
+  for it to finish.
+  Synchronous-only models such as `gemini-3.1-flash-live-preview` pause until `delegate` returns.
+  A call without an `id` gets no `toolResponse`; its outcome is reported as `clientContent`.
 - **Context channels:** `commentary` sends `clientContent` with `turnComplete: false` (silent
   context update); `speakable` sends `clientContent` with `turnComplete: true` (triggers spoken
   narration). Model `thought: true` parts are ignored.
@@ -75,7 +111,8 @@ const provider = new GeminiLiveProvider({
   browser). Client `flush` clears queued output audio and sends `realtimeInput.audioStreamEnd`.
 - **Session resumption:** Tracks `sessionResumptionUpdate.newHandle` and, when `autoResume` is
   enabled (default `true`), transparently opens a replacement WebSocket on `goAway` using
-  `setup.sessionResumption.handle` without dropping the call.
+  `setup.sessionResumption.handle` without dropping the call. Gemini issues no resumption handle
+  while a function call is executing, so a `goAway` while `delegate` is pending can disconnect.
 
 ### Live Smoke Test
 

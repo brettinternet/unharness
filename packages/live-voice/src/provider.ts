@@ -71,10 +71,14 @@ export type LiveProviderEvent =
       action: LiveProviderAction;
       turnId: string;
       callId?: string;
+      /** Shared by the calls the model issued together; a later retry gets another value. */
+      batchId?: string;
     }
   | {
       type: "interrupted";
       turnId?: string;
+      /** Only a tool call was cancelled; this is not a sign that the user barged in. */
+      cancellation?: boolean;
     }
   | {
       type: "error";

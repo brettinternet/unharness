@@ -474,6 +474,7 @@ class RealtimeWsSession implements LiveProviderSession {
             action,
             turnId,
             ...(typeof payload.call_id === "string" ? { callId: payload.call_id } : {}),
+            ...(typeof payload.response_id === "string" ? { batchId: payload.response_id } : {}),
           });
         }
         break;

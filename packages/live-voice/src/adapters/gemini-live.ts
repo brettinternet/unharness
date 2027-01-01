@@ -3,6 +3,7 @@ import { resamplePcm16Mono } from "../audio-relay";
 import type {
   AppendLiveContextInput,
   LiveAudioSink,
+  LiveProviderActionResultInput,
   LiveProviderEvent,
   LiveProviderSession,
   LiveVoiceProvider,
@@ -201,6 +202,10 @@ export class GeminiLiveSession implements LiveProviderSession {
   private readonly audioQueue: Uint8Array[] = [];
   private readonly audioWaiters: Array<(result: IteratorResult<Uint8Array>) => void> = [];
   private readonly cancelledCallIds = new Set<string>();
+  /** Calls handed to the controller and not yet answered, with the socket that issued them. */
+  private readonly pendingCalls = new Map<string, { name: string; socket: AdapterWebSocketLike }>();
+  /** Results that arrived during a reconnect, replayed once it succeeds or fails. */
+  private readonly deferredResults: LiveProviderActionResultInput[] = [];
 
   private ws: AdapterWebSocketLike;
   private resumptionHandle?: string;
@@ -208,6 +213,7 @@ export class GeminiLiveSession implements LiveProviderSession {
   private muted = false;
   private resuming = false;
   private turnCounter = 0;
+  private toolCallCounter = 0;
   private currentTurnId = "gemini_turn_1";
   private pendingInputTranscript = "";
   private pendingOutputTranscript = "";
@@ -254,6 +260,42 @@ export class GeminiLiveSession implements LiveProviderSession {
         },
       }),
     );
+  }
+
+  /**
+   * Send the one `FunctionResponse` of a pending call. Failures and `status` results are
+   * scheduled `WHEN_IDLE` so the model speaks; other successes stay `SILENT`. A cancelled call,
+   * or one whose socket was replaced, can no longer be answered: its outcome goes into silent
+   * context, which cannot start a response while the action gate is still open.
+   */
+  sendActionResult(input: LiveProviderActionResultInput): void {
+    const call = this.pendingCalls.get(input.callId);
+    if (this.closed || call === undefined) {
+      return;
+    }
+    if (this.resuming) {
+      this.deferredResults.push(input);
+      return;
+    }
+    this.pendingCalls.delete(input.callId);
+    const response = parseJsonRecord(input.output) ?? { output: input.output };
+
+    if (!this.cancelledCallIds.has(input.callId) && call.socket === this.ws) {
+      const speak = input.speak !== false && (response.ok === false || call.name === "status");
+      this.sendFunctionResponse({
+        id: input.callId,
+        name: call.name,
+        response,
+        scheduling: speak ? "WHEN_IDLE" : "SILENT",
+      });
+      return;
+    }
+
+    const text = response.error ?? response.message ?? response.summary;
+    this.appendContext({
+      channel: "commentary",
+      text: typeof text === "string" ? text : `The ${call.name} call was accepted.`,
+    });
   }
 
   mute(muted: boolean): void {
@@ -464,6 +506,7 @@ export class GeminiLiveSession implements LiveProviderSession {
       }
       this.ws = nextSocket;
       this.resuming = false;
+      this.replayDeferredResults();
       try {
         previousSocket.close(1000, "session_resumed");
       } catch {
@@ -471,6 +514,7 @@ export class GeminiLiveSession implements LiveProviderSession {
       }
     } catch (err) {
       this.resuming = false;
+      this.replayDeferredResults();
       if (!this.closed) {
         this.emit({
           type: "error",
@@ -483,6 +527,12 @@ export class GeminiLiveSession implements LiveProviderSession {
           reason: "go_away_resume_failed",
         });
       }
+    }
+  }
+
+  private replayDeferredResults(): void {
+    for (const result of this.deferredResults.splice(0)) {
+      this.sendActionResult(result);
     }
   }
 
@@ -522,7 +572,7 @@ export class GeminiLiveSession implements LiveProviderSession {
           this.cancelledCallIds.add(id);
         }
       }
-      this.emit({ type: "interrupted", turnId: this.currentTurnId });
+      this.emit({ type: "interrupted", turnId: this.currentTurnId, cancellation: true });
     }
 
     if ("toolCall" in payload) {
@@ -557,8 +607,9 @@ export class GeminiLiveSession implements LiveProviderSession {
     // Ensure any streamed user inputTranscription is finalized before emitting actions so
     // LiveCallController recognizes an open finalized user speech turn.
     this.flushPendingInputTranscript();
+    this.toolCallCounter += 1;
+    const batchId = `gemini_tool_call_${String(this.toolCallCounter)}`;
 
-    const functionResponses: Array<Record<string, unknown>> = [];
     for (const rawFc of functionCalls) {
       const fc = asRecord(rawFc);
       if (fc === null) continue;
@@ -569,42 +620,41 @@ export class GeminiLiveSession implements LiveProviderSession {
       }
 
       const action = parseProviderAction(name, fc.args);
+      if (action !== null && id !== undefined) {
+        // Answered by `sendActionResult`, which the controller may call before `emit` returns.
+        // The tools are NON_BLOCKING, so the model keeps talking while the call is pending.
+        this.pendingCalls.set(id, { name, socket: this.ws });
+      } else if (action === null && name.length > 0) {
+        this.sendFunctionResponse({
+          ...(id !== undefined ? { id } : {}),
+          name,
+          response: { status: "rejected", reason: "unknown_tool" },
+          scheduling: "SILENT",
+        });
+      }
       if (action !== null) {
         this.emit({
           type: "action",
           action,
           turnId: this.currentTurnId,
+          batchId,
           ...(id !== undefined ? { callId: id } : {}),
         });
       }
-
-      if (name.length > 0) {
-        functionResponses.push({
-          ...(id !== undefined ? { id } : {}),
-          name,
-          response:
-            action !== null
-              ? { status: "accepted" }
-              : { status: "rejected", reason: "unknown_tool" },
-          scheduling: "SILENT",
-        });
-      }
     }
+  }
 
-    if (
-      functionResponses.length > 0 &&
-      !this.closed &&
-      !this.resuming &&
-      this.ws.readyState === 1
-    ) {
-      this.ws.send(
-        JSON.stringify({
-          toolResponse: {
-            functionResponses,
-          },
-        }),
-      );
+  private sendFunctionResponse(functionResponse: Record<string, unknown>): void {
+    if (this.closed || this.resuming || this.ws.readyState !== 1) {
+      return;
     }
+    this.ws.send(
+      JSON.stringify({
+        toolResponse: {
+          functionResponses: [functionResponse],
+        },
+      }),
+    );
   }
 
   private handleServerContent(rawContent: unknown): void {
@@ -766,7 +816,7 @@ export class GeminiLiveSession implements LiveProviderSession {
  * Proves `LiveVoiceProvider` against a non-OpenAI wire model:
  * - `x-goog-api-key` handshake header (never query-string credentials)
  * - `setup` / `setupComplete` handshake with `NON_BLOCKING` async tool declarations
- * - silent `toolResponse` acks + `toolCallCancellation`
+ * - one `toolResponse` per call, sent with the action's outcome + `toolCallCancellation`
  * - `commentary` (`turnComplete: false`) and `speakable` (`turnComplete: true`) `clientContent`
  * - asymmetric PCM16 audio (16 kHz input resampled from 24 kHz relay; 24 kHz native output)
  * - barge-in (`serverContent.interrupted` + `realtimeInput.audioStreamEnd`)
