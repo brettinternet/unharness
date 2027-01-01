@@ -76,6 +76,17 @@ describe("E2E: secondary cross-origin backends with bearer credentials (UNH-25)"
 
       const secPair = await secondary.mintPairingCode({ baseUrl: secondary.url });
       await page.locator('[data-testid="secondary-backend-link-input"]').fill(secPair.url);
+      // Unreachable at first: the link survives a reload and is only sent again by the user.
+      const secondaryPair = `${secondary.url}/usp/v1/pair`;
+      await context.route(secondaryPair, (route) => route.abort());
+      await page.locator('[data-testid="add-secondary-backend-submit"]').click();
+      await page.locator('[data-testid="add-secondary-backend-error"]').waitFor();
+      await page.reload({ waitUntil: "domcontentloaded" });
+      await page.locator('[data-testid="secondary-backend-link-input"]').waitFor();
+      expect(await page.locator('[data-testid="secondary-backend-link-input"]').inputValue()).toBe(
+        secPair.url,
+      );
+      await context.unroute(secondaryPair);
       await page.locator('[data-testid="add-secondary-backend-submit"]').click();
 
       // Secondary backend appears in Settings -> Connection

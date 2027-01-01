@@ -20,7 +20,8 @@ type BackendChange = { ok: true } | { ok: false; error: string };
 
 /** The backend read the code and said no. A busy or unreachable one has not, so the code is kept. */
 function isRejection(err: unknown): boolean {
-  return err instanceof UspApiError && err.status < 500 && err.status !== 429;
+  // Status 0 is a request that never got an answer.
+  return err instanceof UspApiError && err.status >= 400 && err.status < 500 && err.status !== 429;
 }
 
 export async function exchangePairingCode(code: string, closeStream: CloseStream): Promise<void> {
