@@ -298,6 +298,8 @@ export function Shell({
   const notices = useSyncExternalStore(noticeManager.subscribe, noticeManager.getSnapshot);
 
   useEffect(() => () => noticeManager.clear(), []);
+  // Loaded up front so this tab hears what other tabs queue, even when it never sends.
+  useEffect(() => void import("../lib/outbox"), []);
 
   // Surface newly precached PWA builds without interrupting an active session, and apply
   // automatically when returning to the tab if idle (no live voice call or focused input).

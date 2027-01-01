@@ -42,17 +42,69 @@ export interface SendMessageParams extends OutboxDeliveryOptions {
 
 type DeliveryOutcome = "delivered" | "retry" | "failed" | "unauthorized";
 
+// IndexedDB is the one record of what is queued. Tabs announce each change and re-read it.
+
 const inFlightFlushes = new Map<string, Promise<void>>();
 const pendingReflush = new Set<string>();
 const inFlightKeys = new Set<string>();
+/** Records IndexedDB has not (or could not) take. */
 const inMemoryOutbox = new Map<string, PersistedOutboxRecord>();
+const retries = new Map<string, { delay: number; timer?: ReturnType<typeof setTimeout> }>();
+const RETRY_FIRST_MS = 2_000;
+const RETRY_MAX_MS = 60_000;
+
+interface OutboxChange {
+  backendId: string;
+  sessionId: string;
+  idempotencyKey: string;
+  delivered?: boolean;
+}
+
+const changes =
+  typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel("unharness-outbox");
 
 function outboxRecordKey(backendId: string, idempotencyKey: string): string {
   return `${backendId}:${idempotencyKey}`;
 }
 
+async function readRecords(backendId: string): Promise<PersistedOutboxRecord[]> {
+  const byKey = new Map<string, PersistedOutboxRecord>();
+  for (const record of await loadPersistedOutbox(backendId)) {
+    byKey.set(record.idempotencyKey, record);
+  }
+  for (const record of inMemoryOutbox.values()) {
+    if (record.backendId === backendId) byKey.set(record.idempotencyKey, record);
+  }
+  return [...byKey.values()].sort((a, b) => a.idempotencyKey.localeCompare(b.idempotencyKey));
+}
+
+async function readRecord(backendId: string, idempotencyKey: string) {
+  const records = await readRecords(backendId);
+  return records.find((record) => record.idempotencyKey === idempotencyKey);
+}
+
+function tellOtherTabs(record: PersistedOutboxRecord, delivered?: boolean): void {
+  const { backendId, sessionId, idempotencyKey } = record;
+  changes?.postMessage({ backendId, sessionId, idempotencyKey, delivered });
+}
+
+async function putRecord(record: PersistedOutboxRecord): Promise<void> {
+  const key = outboxRecordKey(record.backendId, record.idempotencyKey);
+  inMemoryOutbox.set(key, record);
+  if ((await savePersistedOutboxItem(record)) && inMemoryOutbox.get(key) === record) {
+    inMemoryOutbox.delete(key);
+  }
+  tellOtherTabs(record);
+}
+
+async function removeRecord(record: PersistedOutboxRecord, delivered?: boolean): Promise<void> {
+  inMemoryOutbox.delete(outboxRecordKey(record.backendId, record.idempotencyKey));
+  await deletePersistedOutboxItem(record.backendId, record.idempotencyKey);
+  tellOtherTabs(record, delivered);
+}
+
 /** Rejected replies already announced, so reconnect flushes do not repeat a dismissed notice. */
-const announced = new Set<string>();
+const announced = new Map<string, { backendId: string; sessionId: string }>();
 
 const rejectedNoticeId = (idempotencyKey: string) => `rejected:${idempotencyKey}`;
 
@@ -65,7 +117,7 @@ function announceRejectedReply(record: PersistedOutboxRecord, reason: string): v
   const session = backend?.sessions[sessionId];
   if (!record.replyTo || !session || announced.has(idempotencyKey)) return;
   if (activeBackendId === backendId && backend.activeSessionId === sessionId) return;
-  announced.add(idempotencyKey);
+  announced.set(idempotencyKey, { backendId, sessionId });
   edgeNotices.push({
     id: rejectedNoticeId(idempotencyKey),
     message: `${session.title || sessionId}: ${reason}`,
@@ -89,32 +141,153 @@ function announceRejectedReply(record: PersistedOutboxRecord, reason: string): v
   });
 }
 
-/** Put a stored rejection on its thread, including one that another tab recorded. */
-function showRejectedRecord(record: PersistedOutboxRecord, error: string): void {
-  const { backendId, sessionId, idempotencyKey } = record;
-  const store = useAppStore.getState();
-  store.addOptimisticMessage(backendId, sessionId, {
-    ...toOptimisticFields(record),
-    status: "failed",
-    error,
-  });
-  store.updateOptimisticMessage(backendId, sessionId, idempotencyKey, { status: "failed", error });
-  announceRejectedReply(record, error);
-}
-
 function toOptimisticFields(record: PersistedOutboxRecord) {
   const { backendId: _, error: __, ...fields } = record;
   return { ...fields, attachmentNames: record.attachments?.map((a) => a.name) };
 }
 
-/** Forget a failed message once the user has retried, edited, or discarded it. */
-function forgetFailedMessage(idempotencyKey: string): void {
+/** Make the thread agree with a stored record, which this or another tab may have written. */
+function showRecord(record: PersistedOutboxRecord): void {
+  const { backendId, sessionId, idempotencyKey, error } = record;
+  const store = useAppStore.getState();
+  const status = error === undefined ? "waiting" : "failed";
+  store.addOptimisticMessage(backendId, sessionId, {
+    ...toOptimisticFields(record),
+    status,
+    error,
+  });
+  const shown = useAppStore
+    .getState()
+    .backends[backendId]?.threads[sessionId]?.optimisticMessages.find(
+      (message) => message.idempotencyKey === idempotencyKey,
+    );
+  // A message being sent right now stays that way until its own outcome.
+  if (shown && (error !== undefined || shown.status === "failed")) {
+    store.updateOptimisticMessage(backendId, sessionId, idempotencyKey, { status, error });
+  }
+  if (error === undefined) {
+    forgetNotice(idempotencyKey);
+  } else {
+    announceRejectedReply(record, error);
+  }
+}
+
+function dropMessage(backendId: string, sessionId: string, idempotencyKey: string): void {
+  forgetNotice(idempotencyKey);
+  useAppStore.getState().removeOptimisticMessage(backendId, sessionId, idempotencyKey);
+}
+
+function forgetNotice(idempotencyKey: string): void {
   announced.delete(idempotencyKey);
   edgeNotices.dismiss(rejectedNoticeId(idempotencyKey));
 }
 
+async function applyChange(change: OutboxChange): Promise<void> {
+  const { backendId, sessionId, idempotencyKey, delivered } = change;
+  const record = await readRecord(backendId, idempotencyKey);
+  if (record) {
+    showRecord(record);
+    const origin = useAppStore.getState().backends[backendId]?.origin;
+    // The tab that queued it may be closed before it gets through.
+    if (record.error === undefined && origin) scheduleRetry(backendId, origin);
+  } else if (delivered) {
+    forgetNotice(idempotencyKey);
+    useAppStore.getState().updateOptimisticMessage(backendId, sessionId, idempotencyKey, {
+      status: "sent",
+      error: undefined,
+    });
+  } else {
+    dropMessage(backendId, sessionId, idempotencyKey);
+  }
+}
+
+if (changes) {
+  changes.onmessage = (event: MessageEvent<OutboxChange>) => void applyChange(event.data);
+}
+
+/** One pending retry per backend, backing off; nothing runs while nothing is waiting. */
+function scheduleRetry(backendId: string, origin: string, options?: OutboxDeliveryOptions): void {
+  // Offline, the `online` event flushes.
+  if (typeof navigator !== "undefined" && navigator.onLine === false) return;
+  const previous = retries.get(backendId);
+  if (previous?.timer !== undefined) return;
+  const delay = previous ? Math.min(previous.delay * 2, RETRY_MAX_MS) : RETRY_FIRST_MS;
+  const timer = setTimeout(() => {
+    retries.set(backendId, { delay });
+    void flushOutboxForBackend(backendId, origin, options);
+  }, delay);
+  retries.set(backendId, { delay, timer });
+}
+
+function clearRetry(backendId: string): void {
+  clearTimeout(retries.get(backendId)?.timer);
+  retries.delete(backendId);
+}
+
+/** Records of a session the backend no longer has can never be sent or looked at. */
+async function dropDeletedSessions(backendId: string, fetchFn?: FetchLike): Promise<void> {
+  const backend = useAppStore.getState().backends[backendId];
+  if (!backend?.sessionsLoaded) return;
+  const orphans = (await readRecords(backendId)).filter(
+    (record) => !backend.sessions[record.sessionId],
+  );
+  for (const sessionId of new Set(orphans.map((record) => record.sessionId))) {
+    try {
+      // The list may just not have caught up, so ask before deleting anything.
+      const { fetchSessionHistory } = await import("./session-actions");
+      const auth = getBackendAuth(backend);
+      await fetchSessionHistory(backend.origin, sessionId, { limit: 1 }, fetchFn, auth);
+    } catch (err) {
+      if (!(err instanceof UspApiError && err.status === 404)) continue;
+      for (const record of orphans.filter((orphan) => orphan.sessionId === sessionId)) {
+        await removeRecord(record);
+        dropMessage(backendId, sessionId, record.idempotencyKey);
+      }
+    }
+  }
+}
+
+/** Catch up after a backend or some of its sessions went away. */
+async function syncBackend(backendId: string): Promise<void> {
+  const backend = useAppStore.getState().backends[backendId];
+  for (const [key, owner] of announced) {
+    if (owner.backendId === backendId && !backend?.sessions[owner.sessionId]) forgetNotice(key);
+  }
+  if (!backend) {
+    clearRetry(backendId);
+    return;
+  }
+  await dropDeletedSessions(backendId);
+  for (const record of await readRecords(backendId)) {
+    showRecord(record);
+  }
+}
+
+useAppStore.subscribe(({ backends }, { backends: previous }) => {
+  if (backends === previous) return;
+  for (const [backendId, before] of Object.entries(previous)) {
+    const next = backends[backendId];
+    if (next?.sessions === before.sessions && next.sessionsLoaded === before.sessionsLoaded) {
+      continue;
+    }
+    if (
+      !next ||
+      (next.sessionsLoaded &&
+        (!before.sessionsLoaded || Object.keys(before.sessions).some((id) => !next.sessions[id])))
+    ) {
+      void syncBackend(backendId);
+    }
+  }
+});
+
+// Another tab may have changed the outbox before this module loaded.
+for (const backendId of Object.keys(useAppStore.getState().backends)) {
+  void syncBackend(backendId);
+}
+
 export function clearInMemoryOutbox(): void {
   inMemoryOutbox.clear();
+  for (const backendId of [...retries.keys()]) clearRetry(backendId);
 }
 
 export function buildClientContext(input: ClientContext["input"] = "text"): ClientContext {
@@ -166,8 +339,7 @@ async function deliverOutboxRecord(
   const store = useAppStore.getState();
   const thread = store.backends[record.backendId]?.threads[record.sessionId];
   if (thread && hasDurableMessageByKey(thread.events, record.idempotencyKey)) {
-    inMemoryOutbox.delete(key);
-    await deletePersistedOutboxItem(record.backendId, record.idempotencyKey);
+    await removeRecord(record, true);
     useAppStore
       .getState()
       .removeOptimisticMessage(record.backendId, record.sessionId, record.idempotencyKey);
@@ -176,6 +348,15 @@ async function deliverOutboxRecord(
 
   inFlightKeys.add(key);
   try {
+    const stored = await readRecord(record.backendId, record.idempotencyKey);
+    if (!stored) {
+      dropMessage(record.backendId, record.sessionId, record.idempotencyKey);
+      return "delivered";
+    }
+    if (stored.error !== undefined) {
+      showRecord(stored);
+      return "failed";
+    }
     const request: SendMessageRequest = {
       idempotency_key: record.idempotencyKey,
     };
@@ -204,8 +385,7 @@ async function deliverOutboxRecord(
     const auth = backendState ? getBackendAuth(backendState) : { mode: "cookie" as const };
     const res = await sendSessionMessage(origin, record.sessionId, request, options.fetchFn, auth);
 
-    inMemoryOutbox.delete(key);
-    await deletePersistedOutboxItem(record.backendId, record.idempotencyKey);
+    await removeRecord(record, true);
     useAppStore
       .getState()
       .updateOptimisticMessage(record.backendId, record.sessionId, record.idempotencyKey, {
@@ -221,9 +401,16 @@ async function deliverOutboxRecord(
         options.onUnauthorized?.();
         return "unauthorized";
       }
+      // Another tab may have dealt with it while this send was in flight.
+      if (
+        isPermanentClientError(err) &&
+        !(await readRecord(record.backendId, record.idempotencyKey))
+      ) {
+        dropMessage(record.backendId, record.sessionId, record.idempotencyKey);
+        return "failed";
+      }
       if (isRestorableAttachmentError(err)) {
-        inMemoryOutbox.delete(key);
-        await deletePersistedOutboxItem(record.backendId, record.idempotencyKey);
+        await removeRecord(record);
         const latest = useAppStore.getState();
         latest.removeOptimisticMessage(record.backendId, record.sessionId, record.idempotencyKey);
         const currentDraft =
@@ -248,13 +435,7 @@ async function deliverOutboxRecord(
         return "failed";
       }
       if (isPermanentClientError(err)) {
-        inMemoryOutbox.delete(key);
-        const sessions = useAppStore.getState().backends[record.backendId]?.sessions;
-        if (err.status === 404 && !sessions?.[record.sessionId]) {
-          await deletePersistedOutboxItem(record.backendId, record.idempotencyKey);
-        } else {
-          await savePersistedOutboxItem({ ...record, error: err.message });
-        }
+        await putRecord({ ...record, error: err.message });
         useAppStore
           .getState()
           .updateOptimisticMessage(record.backendId, record.sessionId, record.idempotencyKey, {
@@ -271,6 +452,7 @@ async function deliverOutboxRecord(
       .updateOptimisticMessage(record.backendId, record.sessionId, record.idempotencyKey, {
         status: "waiting",
       });
+    scheduleRetry(record.backendId, origin, options);
     return "retry";
   } finally {
     inFlightKeys.delete(key);
@@ -315,8 +497,6 @@ export function sendOrQueueMessage(params: SendMessageParams): {
     clientContext,
   };
 
-  inMemoryOutbox.set(outboxRecordKey(params.backendId, idempotencyKey), record);
-
   // Same-frame optimistic bubble before any async I/O.
   useAppStore.getState().addOptimisticMessage(params.backendId, params.sessionId, {
     idempotencyKey,
@@ -334,8 +514,9 @@ export function sendOrQueueMessage(params: SendMessageParams): {
     status: isOffline ? "waiting" : "sending",
   });
 
+  const stored = putRecord(record);
   const promise = (async () => {
-    await savePersistedOutboxItem(record);
+    await stored;
     if (isOffline) {
       return;
     }
@@ -362,37 +543,23 @@ export interface RetryOptimisticMessageParams extends OutboxDeliveryOptions {
 export async function retryFailedOptimisticMessage(
   params: RetryOptimisticMessageParams,
 ): Promise<void> {
-  const store = useAppStore.getState();
-  const thread = store.backends[params.backendId]?.threads[params.sessionId];
-  const item = thread?.optimisticMessages.find(
-    (m) => m.idempotencyKey === params.idempotencyKey && m.status === "failed",
-  );
-  if (!item) return;
+  const { backendId, sessionId, idempotencyKey } = params;
+  const failed = await readRecord(backendId, idempotencyKey);
+  if (!failed) {
+    dropMessage(backendId, sessionId, idempotencyKey);
+    return;
+  }
+  if (failed.error === undefined) return;
 
   const isOffline = typeof navigator !== "undefined" && navigator.onLine === false;
-  const record: PersistedOutboxRecord = {
-    backendId: params.backendId,
-    sessionId: params.sessionId,
-    idempotencyKey: item.idempotencyKey,
-    text: item.text,
-    attachments: item.attachments && item.attachments.length > 0 ? item.attachments : undefined,
-    mode: item.replyTo !== undefined ? undefined : item.mode,
-    replyTo: item.replyTo,
-    optionIds: item.optionIds,
-    answerNote: item.answerNote,
-    answers: item.answers,
-    createdAt: item.createdAt,
-    clientContext: item.clientContext,
-  };
-
-  inMemoryOutbox.set(outboxRecordKey(params.backendId, item.idempotencyKey), record);
-  forgetFailedMessage(item.idempotencyKey);
-  store.updateOptimisticMessage(params.backendId, params.sessionId, item.idempotencyKey, {
+  const { error: _, ...record } = failed;
+  forgetNotice(idempotencyKey);
+  useAppStore.getState().updateOptimisticMessage(backendId, sessionId, idempotencyKey, {
     status: isOffline ? "waiting" : "sending",
     error: undefined,
   });
 
-  await savePersistedOutboxItem(record);
+  await putRecord(record);
   if (isOffline) {
     return;
   }
@@ -408,10 +575,8 @@ export function discardFailedOptimisticMessage(
   sessionId: string,
   idempotencyKey: string,
 ): void {
-  inMemoryOutbox.delete(outboxRecordKey(backendId, idempotencyKey));
-  forgetFailedMessage(idempotencyKey);
-  void deletePersistedOutboxItem(backendId, idempotencyKey);
-  useAppStore.getState().removeOptimisticMessage(backendId, sessionId, idempotencyKey);
+  dropMessage(backendId, sessionId, idempotencyKey);
+  void removeRecord({ backendId, sessionId, idempotencyKey, text: "", createdAt: "" });
 }
 
 /**
@@ -467,58 +632,21 @@ export function flushOutboxForBackend(
       do {
         pendingReflush.delete(backendId);
 
-        const persisted = await loadPersistedOutbox(backendId);
-        const byKey = new Map<string, PersistedOutboxRecord>();
-        for (const rec of persisted) {
-          if (rec.error === undefined) {
-            byKey.set(rec.idempotencyKey, rec);
-          } else {
-            // Now, before any await: the user may edit or retry it while others are sending.
-            showRejectedRecord(rec, rec.error);
-          }
+        await dropDeletedSessions(backendId, options.fetchFn);
+        const records = await readRecords(backendId);
+        // Rejections first, before any send: the user may act on one while others are sending.
+        for (const rec of records) {
+          if (rec.error !== undefined) showRecord(rec);
         }
 
-        // Also include any in-memory waiting optimistic messages (e.g. when IndexedDB is unavailable).
-        const backend = useAppStore.getState().backends[backendId];
-        if (backend) {
-          for (const thread of Object.values(backend.threads)) {
-            for (const opt of thread.optimisticMessages) {
-              if (opt.status === "waiting" && !byKey.has(opt.idempotencyKey)) {
-                const memRec = inMemoryOutbox.get(outboxRecordKey(backendId, opt.idempotencyKey));
-                byKey.set(
-                  opt.idempotencyKey,
-                  memRec ?? {
-                    backendId,
-                    sessionId: thread.sessionId,
-                    idempotencyKey: opt.idempotencyKey,
-                    text: opt.text,
-                    attachments: opt.attachments,
-                    mode: opt.mode,
-                    replyTo: opt.replyTo,
-                    optionIds: opt.optionIds,
-                    answerNote: opt.answerNote,
-                    answers: opt.answers,
-                    clientContext: opt.clientContext,
-                    createdAt: opt.createdAt,
-                  },
-                );
-              }
-            }
-          }
-        }
-
-        const ordered = Array.from(byKey.values()).sort((a, b) =>
-          a.idempotencyKey.localeCompare(b.idempotencyKey),
-        );
-
-        for (const rec of ordered) {
+        for (const rec of records) {
+          if (rec.error !== undefined) continue;
           const latestBackend = useAppStore.getState().backends[backendId];
           if (!latestBackend) return;
 
           const thread = latestBackend.threads[rec.sessionId];
           if (thread && hasDurableMessageByKey(thread.events, rec.idempotencyKey)) {
-            inMemoryOutbox.delete(outboxRecordKey(backendId, rec.idempotencyKey));
-            await deletePersistedOutboxItem(backendId, rec.idempotencyKey);
+            await removeRecord(rec, true);
             useAppStore
               .getState()
               .removeOptimisticMessage(backendId, rec.sessionId, rec.idempotencyKey);
@@ -526,10 +654,7 @@ export function flushOutboxForBackend(
           }
 
           // Ensure optimistic bubble is visible while flushing (e.g. cold-start recovery).
-          useAppStore.getState().addOptimisticMessage(backendId, rec.sessionId, {
-            ...toOptimisticFields(rec),
-            status: "sending",
-          });
+          showRecord(rec);
           useAppStore
             .getState()
             .updateOptimisticMessage(backendId, rec.sessionId, rec.idempotencyKey, {
@@ -542,6 +667,7 @@ export function flushOutboxForBackend(
           }
         }
       } while (pendingReflush.has(backendId));
+      clearRetry(backendId);
     } finally {
       inFlightFlushes.delete(backendId);
       pendingReflush.delete(backendId);

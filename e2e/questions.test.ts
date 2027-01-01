@@ -625,3 +625,137 @@ describe("E2E: first tap with the composer focused", () => {
     );
   }, 60_000);
 });
+
+describe("E2E: one outbox across tabs", () => {
+  const queued = (page: Page) =>
+    page.evaluate(
+      () =>
+        new Promise<number>((resolve) => {
+          const open = indexedDB.open("unharness-client");
+          open.onsuccess = () => {
+            const count = open.result.transaction("outbox").objectStore("outbox").count();
+            count.onsuccess = () => {
+              open.result.close();
+              resolve(count.result);
+            };
+          };
+        }),
+    );
+
+  const secondTab = async (page: Page) => {
+    const other = await page.context().newPage();
+    await other.goto(page.url());
+    await other.locator('[data-testid="thread-items"]').waitFor({ timeout: 15000 });
+    return other;
+  };
+
+  const rejectOnce = (page: Page, status: number) =>
+    page.route(
+      "**/messages",
+      (route) =>
+        route.fulfill({
+          status,
+          contentType: "application/problem+json",
+          body: JSON.stringify({ status, code: "invalid_request", detail: "Not now" }),
+        }),
+      { times: 1 },
+    );
+
+  const send = async (page: Page, text: string) => {
+    await page.locator("#composer-input").fill(text);
+    await page.locator("#composer-input").press("Enter");
+  };
+
+  const sent = (server: ReferenceServerHandle) => answers(server, "idempotency_key");
+
+  test("an answer queued in one tab locks the card in the other and is sent once", async () => {
+    await withScenario(browser, {}, async ({ server, context, page }) => {
+      const other = await secondTab(page);
+      const session = server.hub.getSession("main");
+      if (!session) throw new Error("Missing main session");
+      const questionId = server.simulator.requestQuestion(session, {
+        prompt: "Pick one",
+        options: [{ id: "one", label: "One" }],
+        allow_text: false,
+      }).question_id;
+      const card = (tab: Page) =>
+        tab.locator(`[data-question-surface="thread"][data-question-id="${questionId}"]`);
+      await card(page).waitFor();
+      await card(other).waitFor();
+
+      await context.setOffline(true);
+      await card(page).getByRole("button", { name: "One" }).click();
+      await card(other).getByText("Waiting to send").waitFor();
+      await context.setOffline(false);
+
+      await card(other).waitFor({ state: "detached", timeout: 15000 });
+      expect(answers(server, "reply_to")).toHaveLength(1);
+      expect(await queued(page)).toBe(0);
+    });
+  }, 60_000);
+
+  test("a message that fails once while online is retried without a reconnect", async () => {
+    // A stream that stays up: a reconnect would flush the outbox and hide a missing retry.
+    await withScenario(
+      browser,
+      { serverOptions: { keepaliveIntervalMs: 2000 } },
+      async ({ server, page }) => {
+        await rejectOnce(page, 500);
+        await send(page, "patient");
+        await until(() => sent(server).length > 0);
+        expect(sent(server)).toHaveLength(1);
+        await page.locator("[data-optimistic-status]").waitFor({ state: "detached" });
+      },
+    );
+  }, 60_000);
+
+  test("a rejected message dismissed in one tab leaves the other and is not sent again", async () => {
+    await withScenario(browser, {}, async ({ server, context, page }) => {
+      const other = await secondTab(page);
+      const failed = (tab: Page) => tab.locator('[data-optimistic-status="failed"]');
+      await rejectOnce(page, 422);
+      await send(page, "doomed");
+      await failed(other).getByTestId("optimistic-dismiss").click();
+      await failed(page).waitFor({ state: "detached" });
+
+      // Reconnecting flushes both tabs.
+      await context.setOffline(true);
+      await context.setOffline(false);
+      await send(page, "after");
+      await until(() => sent(server).length > 0);
+      expect(sent(server)).toHaveLength(1);
+      expect(await queued(page)).toBe(0);
+    });
+  }, 60_000);
+
+  test("a session deleted elsewhere takes its rejected message with it", async () => {
+    await withScenario(browser, {}, async ({ server, page }) => {
+      const token = await mintBearerToken(server);
+      const headers = { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
+      const created = await fetch(`${server.url}/usp/v1/sessions`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ idempotency_key: generateUuidV7(), title: "Scratch" }),
+      });
+      const sessionId = /sess_[\w-]+/.exec(await created.text())?.[0];
+      expect(sessionId).toBeDefined();
+      await page.goto(`${server.url}/s/${sessionId}`);
+      await page.getByText("Scratch").first().waitFor({ timeout: 15000 });
+      await rejectOnce(page, 422);
+      await send(page, "doomed");
+      await page.locator('[data-optimistic-status="failed"]').waitFor({ timeout: 15000 });
+
+      // Deleted while this client is closed, so only the next load can learn of it.
+      await page.goto("about:blank");
+      const deleted = await fetch(`${server.url}/usp/v1/sessions/${sessionId}`, {
+        method: "DELETE",
+        headers,
+      });
+      expect(deleted.status).toBe(204);
+      await page.goto(server.url);
+      await page.locator('[data-testid="thread-items"]').waitFor({ timeout: 15000 });
+      for (let tries = 0; (await queued(page)) > 0 && tries < 100; tries++) await Bun.sleep(100);
+      expect(await queued(page)).toBe(0);
+    });
+  }, 60_000);
+});

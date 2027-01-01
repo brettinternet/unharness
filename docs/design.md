@@ -409,12 +409,15 @@ reflect pending Needs You and unread attention counts, clearing automatically on
 - **Same-frame optimistic feedback:** User messages appear immediately with a client-generated
   `idempotency_key` and reconcile when echoed on the SSE stream. If a send fails with a client
   error, the bubble offers Retry (reusing the same `idempotency_key`), Edit in composer (restoring
-  text and attachments), and Dismiss. The failed bubble survives reloads until one of those is used.
-  A rejected answer to a question in a session that is not on screen also raises an edge notice with
-  the reason and `View`, which stays until dismissed or the message is dealt with.
-- **Nothing typed is lost:** Unsent text persists per session across reloads, and messages sent
-  offline wait in an IndexedDB outbox and retry with the same `idempotency_key` when the network
-  returns.
+  text and attachments), and Dismiss. The failed bubble survives reloads until one of those is used,
+  or its session is deleted. A rejected answer to a question in a session that is not on screen also
+  raises an edge notice with the reason and `View`, which stays until dismissed or the message is
+  dealt with.
+- **Nothing typed is lost:** Unsent text persists per session across reloads. Messages that cannot
+  be sent, offline or because the backend did not respond, wait in an IndexedDB outbox and retry
+  with the same `idempotency_key`: when the network returns, and while online with a backoff from
+  2 s to 60 s. Every open tab shows the same outbox, so queuing, retrying or dismissing in one
+  applies to all. Deleting a session or removing a backend drops its messages and notices.
 - **Opens offline:** One online visit, or an update that has activated, is enough to start the app
   and read the cached thread with no network. The syntax highlighter, MathML, Mermaid, and the
   Settings, Usage, Run Inspector, and artifact sheets are fetched when first used.
