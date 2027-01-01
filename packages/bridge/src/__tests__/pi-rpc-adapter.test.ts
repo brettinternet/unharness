@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   DurableEventEnvelopeSchema,
@@ -38,6 +38,56 @@ describe("Pi RPC adapter (docs/protocol.md §10.3)", () => {
     expect(lines).toHaveLength(2);
     expect(JSON.parse(lines[0] as string)).toEqual({ type: "text", body: "a\u2028b\u2029c" });
     expect(JSON.parse(lines[1] as string)).toEqual({ type: "done", ok: true });
+  });
+
+  test("never emits run.finished before run.started when a run settles as the prompt resolves", async () => {
+    const tmp = makeTempDir();
+    const adapter = new PiRpcAdapter({
+      config: {
+        id: "pi-order",
+        label: "Pi",
+        tier: "pi_rpc",
+        argv: fakePiPeerArgv(["--no-session"]),
+        permission_policy: { mode: "safe", allow_unprompted_tools: true },
+      },
+    });
+    const session = await adapter.startSession({
+      sessionId: "ses_order",
+      root: { id: "repo", label: "Repo", configuredPath: tmp.dir, realPath: realpathSync(tmp.dir) },
+    });
+    // Subprocess chunking cannot be forced, so drive the interleaving directly: the rest of the
+    // run is read after the prompt response resolves but before run.started is queued.
+    const internals = session as unknown as {
+      client: { command: () => Promise<unknown> };
+      handleRpcEvent: (record: Record<string, unknown>) => void;
+    };
+    internals.client.command = () => {
+      internals.handleRpcEvent({ type: "agent_start" });
+      return new Promise((resolve) => {
+        queueMicrotask(() => {
+          resolve({ disposition: "started" });
+          queueMicrotask(() => internals.handleRpcEvent({ type: "agent_settled" }));
+        });
+      });
+    };
+
+    try {
+      await session.prompt({
+        runId: "run_order",
+        messageId: "msg_order",
+        idempotencyKey: generateUuidV7(),
+        text: "hi",
+      });
+      const seen: string[] = [];
+      for await (const ev of session.events()) {
+        seen.push(ev.type);
+        if (seen.length === 2) break;
+      }
+      expect(seen).toEqual(["run.started", "run.finished"]);
+    } finally {
+      await session.close();
+      tmp.cleanup();
+    }
   });
 
   test("requires explicit operator opt-in allow_unprompted_tools: true (fail-closed)", () => {

@@ -1127,9 +1127,10 @@ class PiRpcAdapterSession implements AdapterSession {
       const disposition =
         rawDisposition === "handled" || rawDisposition === "queued" ? rawDisposition : "started";
 
-      const buffered = this.deferredEvents;
-      this.deferredEvents = [];
-      this.bufferingPromptEvents = false;
+      if (disposition !== "started") {
+        this.deferredEvents = [];
+        this.bufferingPromptEvents = false;
+      }
 
       if (disposition === "handled") {
         this.activeRunId = prevRunId;
@@ -1147,8 +1148,13 @@ class PiRpcAdapterSession implements AdapterSession {
         return { accepted: true, runId: input.runId, disposition: "queued" };
       }
 
-      // disposition === "started": defer run.started + buffered events to microtask so server appends user message.created first
+      // disposition === "started": defer run.started + buffered events to microtask so server appends user message.created first.
+      // Keep buffering until then: an event read in between must not overtake run.started, or a
+      // run.finished that arrives first leaves the run active forever.
       queueMicrotask(() => {
+        const buffered = this.deferredEvents;
+        this.deferredEvents = [];
+        this.bufferingPromptEvents = false;
         if (!this.runStartedEmitted && this.activeRunId === input.runId) {
           this.runStartedEmitted = true;
           this.queue.push({

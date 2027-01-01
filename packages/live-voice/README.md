@@ -27,6 +27,9 @@ provided, the voice model receives `ok: false` and is told to have the user answ
 other backend action that throws is also reported as `ok: false`. Backend error text is never
 forwarded to the voice model, and the call continues.
 
+Gemini Live has no action-result channel: its tool call is acknowledged on receipt, and the failure
+reaches the model only as the same message in silent context.
+
 ---
 
 ## Gemini Live (`GeminiLiveProvider`)
