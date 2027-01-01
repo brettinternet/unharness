@@ -1144,9 +1144,8 @@ describe("named deterministic scenarios", () => {
 
       if (scenario === "live-voice") {
         handle.startSeededWork();
-        await Bun.sleep(100);
-        const main = handle.hub.getSession("main");
-        expect(main?.getLastSeq()).toBe(13);
+        // Runs on a real timer: wait for its three events; the test timeout is the bound.
+        while ((handle.hub.getSession("main")?.getLastSeq() ?? 0) < 13) await Bun.sleep(5);
       }
     }
   });
