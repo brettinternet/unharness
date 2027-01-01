@@ -311,6 +311,18 @@ export function recoverFromChunkError(options: ChunkRecoveryOptions = {}): () =>
   };
 }
 
+let onDemandLoads = 0;
+
+/** Run a load whose failure the caller handles, so a lost connection does not arm a reload. */
+export async function loadOnDemand<T>(load: () => Promise<T>): Promise<T> {
+  onDemandLoads += 1;
+  try {
+    return await load();
+  } finally {
+    onDemandLoads -= 1;
+  }
+}
+
 /**
  * Listen for Vite's `vite:preloadError` event so dynamic-import failures outside React render
  * trees also trigger redeploy recovery. Intentionally does NOT call `event.preventDefault()` so
@@ -322,6 +334,6 @@ export function installChunkErrorRecovery(): void {
   }
   preloadListenerInstalled = true;
   window.addEventListener("vite:preloadError", () => {
-    recoverFromChunkError();
+    if (onDemandLoads === 0) recoverFromChunkError();
   });
 }

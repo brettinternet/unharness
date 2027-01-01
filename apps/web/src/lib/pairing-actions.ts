@@ -10,7 +10,7 @@ import {
   unpairHomeBackend,
   unpairSecondaryBackend,
 } from "./pairing";
-import { keepPairingInput } from "./pairing-boot";
+import { keepPairingInput, SECONDARY_SLOT } from "./pairing-boot";
 import { purgeBackendStorage, savePersistedBackend } from "./storage";
 
 /** Credential changes the user asks for; loaded on demand, so none of it is in the first paint. */
@@ -18,11 +18,17 @@ import { purgeBackendStorage, savePersistedBackend } from "./storage";
 type CloseStream = (backendId: string) => void;
 type BackendChange = { ok: true } | { ok: false; error: string };
 
+/** The backend read the code and said no. A busy or unreachable one has not, so the code is kept. */
+function isRejection(err: unknown): boolean {
+  // Status 0 is a request that never got an answer.
+  return err instanceof UspApiError && err.status >= 400 && err.status < 500 && err.status !== 429;
+}
+
 export async function exchangePairingCode(code: string, closeStream: CloseStream): Promise<void> {
-  keepPairingInput(null);
   const origin = window.location.origin;
   const store = useAppStore.getState();
   if (store.pairBusy) return;
+  keepPairingInput(code);
   store.setPairBusy(true);
   store.setPairError(null);
   store.setPairRetryAfterUntil(null);
@@ -32,6 +38,7 @@ export async function exchangePairingCode(code: string, closeStream: CloseStream
       code,
       deviceName: detectDeviceName(),
     });
+    keepPairingInput(null);
     const infoRes = await fetchHomeInfo(origin);
     if (infoRes.status !== "ok") {
       throw new Error(
@@ -55,6 +62,7 @@ export async function exchangePairingCode(code: string, closeStream: CloseStream
     useAppStore.getState().setPendingPair(null, false);
     await savePersistedBackend(toPersistedBackendRecord(updated));
   } catch (err) {
+    if (isRejection(err)) keepPairingInput(null);
     const message =
       err instanceof UspApiError || err instanceof Error ? err.message : "Pairing failed";
     const nextStore = useAppStore.getState();
@@ -91,10 +99,12 @@ export async function addSecondaryBackend(
     if (!parsed.ok) {
       return { ok: false, error: parsed.message };
     }
+    keepPairingInput(rawInput, SECONDARY_SLOT);
     const pairRes = await pairSecondaryBackend(parsed.origin, {
       code: parsed.code,
       deviceName: detectDeviceName(),
     });
+    keepPairingInput(null, SECONDARY_SLOT);
     const infoRes = await fetchBackendInfo(parsed.origin, fetch, {
       mode: "bearer",
       token: pairRes.token,
@@ -126,6 +136,7 @@ export async function addSecondaryBackend(
     await savePersistedBackend(toPersistedBackendRecord(updated));
     return { ok: true };
   } catch (err) {
+    if (isRejection(err)) keepPairingInput(null, SECONDARY_SLOT);
     return {
       ok: false,
       error: err instanceof Error ? err.message : "Failed to add secondary backend",

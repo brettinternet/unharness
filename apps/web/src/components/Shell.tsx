@@ -21,7 +21,6 @@ import {
   useSyncExternalStore,
 } from "react";
 import { focusNeedsYouDock } from "../lib/a11y";
-import { UspApiError } from "../lib/api-error";
 import { clearClearedThroughSeq, getClearedThroughSeq, setClearedThroughSeq } from "../lib/clear";
 import {
   buildDraftSessionSetup,
@@ -35,6 +34,7 @@ import {
 import type { MessageJumpTarget } from "../lib/markdown";
 import { useAnimatedPresence } from "../lib/motion";
 import { edgeNotices as noticeManager } from "../lib/notices";
+import { onDemandScreen } from "../lib/on-demand";
 import {
   type AppRoute,
   getRouteBackendId,
@@ -80,25 +80,25 @@ const SessionSidebar = lazy(() =>
 const SessionDrawer = lazy(() =>
   import("./SessionDrawer").then((m) => ({ default: m.SessionDrawer })),
 );
-const SessionPalette = lazy(() =>
-  import("./SessionPalette").then((m) => ({ default: m.SessionPalette })),
+const SessionPalette = onDemandScreen("Command palette", () =>
+  import("./SessionPalette").then((m) => m.SessionPalette),
 );
 const ThreadSearchBar = lazy(() =>
   import("./ThreadSearchBar").then((m) => ({ default: m.ThreadSearchBar })),
 );
-const ArtifactViewer = lazy(() =>
-  import("./ArtifactViewer").then((m) => ({ default: m.ArtifactViewer })),
+const ArtifactViewer = onDemandScreen("Artifact", () =>
+  import("./ArtifactViewer").then((m) => m.ArtifactViewer),
 );
-const ArtifactIndexSheet = lazy(() =>
-  import("./ArtifactIndexSheet").then((m) => ({ default: m.ArtifactIndexSheet })),
+const ArtifactIndexSheet = onDemandScreen("Artifact list", () =>
+  import("./ArtifactIndexSheet").then((m) => m.ArtifactIndexSheet),
 );
-const RunInspectorSheet = lazy(() =>
-  import("./RunInspectorSheet").then((m) => ({ default: m.RunInspectorSheet })),
+const RunInspectorSheet = onDemandScreen("Run Inspector", () =>
+  import("./RunInspectorSheet").then((m) => m.RunInspectorSheet),
 );
-const UsageSheet = lazy(() => import("./UsageSheet").then((m) => ({ default: m.UsageSheet })));
+const UsageSheet = onDemandScreen("Usage", () => import("./UsageSheet").then((m) => m.UsageSheet));
 const Dock = lazy(() => import("./Dock").then((m) => ({ default: m.Dock })));
-const SettingsView = lazy(() =>
-  import("./SettingsView").then((m) => ({ default: m.SettingsView })),
+const SettingsView = onDemandScreen("Settings", () =>
+  import("./SettingsView").then((m) => m.SettingsView),
 );
 const DeleteSessionDialog = lazy(() =>
   import("./Dialogs").then((m) => ({ default: m.DeleteSessionDialog })),
@@ -428,6 +428,8 @@ export function Shell({
       if (isLocalDraftSessionId(nextSessionId)) {
         const rootRoute: AppRoute = { kind: "root" };
         navigateAppRoute(rootRoute, "replace");
+        // `/` names no draft, and the record is shared by every tab: history keeps this tab's.
+        history.replaceState(nextSessionId, "");
         useAppStore.getState().setRoute(rootRoute);
         return;
       }
@@ -1085,109 +1087,51 @@ export function Shell({
     [backend.backendId, search.close, search.open, sessionId],
   );
 
+  /** Commands behind a click, loaded on demand; each reports its own failure. */
+  const runCommand = useCallback(
+    (run: (commands: typeof import("../lib/session-commands")) => Promise<void>) =>
+      import("../lib/session-commands").then(run).catch(() => {
+        noticeManager.push({ id: "command-load-error", message: "That needs a connection" });
+      }),
+    [],
+  );
+  const commandContext = useCallback(
+    (targetBackendId?: string) => ({
+      owner:
+        (targetBackendId ? useAppStore.getState().backends[targetBackendId] : undefined) ?? backend,
+      onUnauthorized,
+    }),
+    [backend, onUnauthorized],
+  );
+
   const handleDeleteMessage = useCallback(
-    async (messageId: string) => {
-      try {
-        const { deleteSessionMessage } = await import("../lib/session-actions");
-        await deleteSessionMessage(backend.origin, sessionId, messageId);
-        useAppStore.getState().announce("Message removed from thread");
-        noticeManager.push({
-          id: `delete:${messageId}`,
-          message: "Message removed from thread",
-        });
-      } catch (err) {
-        if (err instanceof UspApiError && err.status === 401) {
-          onUnauthorized?.();
-          return;
-        }
-        noticeManager.push({
-          id: `delete-error:${messageId}`,
-          message: err instanceof Error ? err.message : "Could not remove message",
-        });
-      }
-    },
-    [backend.origin, onUnauthorized, sessionId],
+    (messageId: string) =>
+      runCommand((c) => c.removeMessage(commandContext(), sessionId, messageId)),
+    [commandContext, runCommand, sessionId],
   );
 
   const handleFeedbackMessage = useCallback(
-    async (messageId: string, body: MessageFeedbackRequest) => {
-      try {
-        const { setMessageFeedback } = await import("../lib/session-actions");
-        await setMessageFeedback(backend.origin, sessionId, messageId, body);
-      } catch (err) {
-        if (err instanceof UspApiError && err.status === 401) {
-          onUnauthorized?.();
-          return;
-        }
-        noticeManager.push({
-          id: `feedback-error:${messageId}`,
-          message: err instanceof Error ? err.message : "Could not save feedback",
-        });
-      }
-    },
-    [backend.origin, onUnauthorized, sessionId],
+    (messageId: string, body: MessageFeedbackRequest) =>
+      runCommand((c) => c.sendFeedback(commandContext(), sessionId, messageId, body)),
+    [commandContext, runCommand, sessionId],
   );
 
   const handleResolveMessage = useCallback(
     async (messageId: string, body: MessageResolutionRequest) => {
-      try {
-        const { setMessageResolution } = await import("../lib/session-actions");
-        await setMessageResolution(backend.origin, sessionId, messageId, body);
-      } catch (err) {
-        if (err instanceof UspApiError && err.status === 401) {
-          onUnauthorized?.();
-          throw err;
-        }
-        noticeManager.push({
-          id: `resolution-error:${messageId}`,
-          message: err instanceof Error ? err.message : "Could not update card status",
-        });
-        throw err;
-      }
+      const { resolveMessage } = await import("../lib/session-commands");
+      await resolveMessage(commandContext(), sessionId, messageId, body);
     },
-    [backend.origin, onUnauthorized, sessionId],
+    [commandContext, sessionId],
   );
 
   const handleRetryWait = useCallback(
-    async (runId?: string) => {
-      try {
-        const { retrySessionWait } = await import("../lib/session-actions");
-        await retrySessionWait(backend.origin, sessionId, {
-          ...(runId !== undefined ? { run_id: runId } : {}),
-        });
-      } catch (err) {
-        if (err instanceof UspApiError && err.status === 401) {
-          onUnauthorized?.();
-          return;
-        }
-        noticeManager.push({
-          id: `wait-retry-error:${sessionId}`,
-          message: err instanceof Error ? err.message : "Could not retry right now",
-        });
-      }
-    },
-    [backend.origin, onUnauthorized, sessionId],
+    (runId?: string) => runCommand((c) => c.retryWait(commandContext(), sessionId, runId)),
+    [commandContext, runCommand, sessionId],
   );
 
   const handleStopWait = useCallback(
-    async (runId?: string) => {
-      try {
-        const { stopSessionWork } = await import("../lib/session-actions");
-        await stopSessionWork(backend.origin, sessionId, {
-          ...(runId !== undefined ? { target_id: runId } : {}),
-        });
-      } catch (err) {
-        if (err instanceof UspApiError && err.status === 401) {
-          onUnauthorized?.();
-          return;
-        }
-        noticeManager.push({
-          id: `wait-stop-error:${sessionId}`,
-          message: err instanceof Error ? err.message : "Could not stop wait",
-        });
-      }
-    },
-    [backend.origin, onUnauthorized, sessionId],
+    (runId?: string) => runCommand((c) => c.stopWait(commandContext(), sessionId, runId)),
+    [commandContext, runCommand, sessionId],
   );
 
   const settingsPresence = useAnimatedPresence(settingsOpen);
@@ -1210,22 +1154,9 @@ export function Shell({
         : { kind: "session", backendId: backend.backendId, sessionId };
     navigateAppRoute(nextRoute, settingsPushedInAppRef.current ? "push" : "replace");
     settingsPushedInAppRef.current = false;
+    if (isLocalDraftSessionId(sessionId)) history.replaceState(sessionId, "");
     useAppStore.getState().setRoute(nextRoute);
   }, [backend.backendId, backend.isHome, sessionId]);
-
-  const applySessionSummary = useCallback(
-    (summary: SessionSummary, targetBackendId: string = backend.backendId) => {
-      useAppStore.getState().applyStreamEvent(targetBackendId, {
-        stream: "backend",
-        event: {
-          known: true,
-          event: "session.updated",
-          data: summary,
-        },
-      });
-    },
-    [backend.backendId],
-  );
 
   const openLocalDraftSession = useCallback(
     (targetBackendId: string = defaultCreateBackendId ?? backend.backendId) => {
@@ -1273,30 +1204,17 @@ export function Shell({
     const currentBackend = store.backends[backend.backendId];
     const draft = currentBackend?.localDraftSessions[sessionId];
     if (!currentBackend || !draft) return null;
-    if (currentBackend.connectionState === "unreachable") {
+    // The stream takes a while to notice; asking now would only fail, and reload on the way back.
+    if (currentBackend.connectionState === "unreachable" || !navigator.onLine) {
       store.setComposerError(backend.backendId, sessionId, "Offline — reconnect to start session");
       return null;
     }
-    try {
-      const { createSession } = await import("../lib/session-actions");
-      const res = await createSession(currentBackend.origin, {
-        idempotency_key: generateUuidV7(),
-        ...draft.createRequest,
-      });
-      applySessionSummary(res.session, backend.backendId);
-      useAppStore.getState().removeLocalDraftSession(backend.backendId, draft.id);
-      handleSelectSession(res.session.id, backend.backendId);
-      return res.session.id;
-    } catch (err) {
-      if (err instanceof UspApiError && err.status === 401) {
-        onUnauthorized?.(backend.backendId);
-        return null;
-      }
-      const message = err instanceof Error ? err.message : "Could not create session";
-      useAppStore.getState().setComposerError(backend.backendId, sessionId, message);
-      return null;
-    }
-  }, [applySessionSummary, backend.backendId, handleSelectSession, onUnauthorized, sessionId]);
+    let created: string | null = null;
+    await runCommand(async (c) => {
+      created = await c.startSession(commandContext(), draft, handleSelectSession);
+    });
+    return created;
+  }, [backend.backendId, commandContext, handleSelectSession, runCommand, sessionId]);
 
   const handleStartNewSession = useCallback(() => {
     if (!canCreateSession || createSessionDisabled) return;
@@ -1343,52 +1261,17 @@ export function Shell({
           );
         return;
       }
-      try {
-        const { renameSession } = await import("../lib/session-actions");
-        const res = await renameSession(owner.origin, targetSessionId, nextTitle);
-        applySessionSummary(res.session, owner.backendId);
-        useAppStore
-          .getState()
-          .announce(
-            nextTitle === null
-              ? `Reset session title to ${res.session.title}`
-              : `Renamed session to ${res.session.title}`,
-          );
-      } catch (err) {
-        if (err instanceof UspApiError && err.status === 401) {
-          onUnauthorized?.(owner.backendId);
-          return;
-        }
-        noticeManager.push({
-          id: `rename-error:${targetSessionId}`,
-          message: err instanceof Error ? err.message : "Could not rename session",
-        });
-      }
+      await runCommand((c) =>
+        c.renameSession(commandContext(targetBackendId), targetSessionId, nextTitle),
+      );
     },
-    [applySessionSummary, backend, onUnauthorized],
+    [backend, commandContext, runCommand],
   );
 
   const handleRestoreSession = useCallback(
-    async (targetSessionId: string, targetBackendId?: string) => {
-      const owner =
-        (targetBackendId ? useAppStore.getState().backends[targetBackendId] : undefined) ?? backend;
-      try {
-        const { restoreSession } = await import("../lib/session-actions");
-        const res = await restoreSession(owner.origin, targetSessionId);
-        applySessionSummary(res.session, owner.backendId);
-        useAppStore.getState().announce(`Restored session ${res.session.title}`);
-      } catch (err) {
-        if (err instanceof UspApiError && err.status === 401) {
-          onUnauthorized?.(owner.backendId);
-          return;
-        }
-        noticeManager.push({
-          id: `restore-error:${targetSessionId}`,
-          message: err instanceof Error ? err.message : "Could not restore session",
-        });
-      }
-    },
-    [applySessionSummary, backend, onUnauthorized],
+    (targetSessionId: string, targetBackendId?: string) =>
+      runCommand((c) => c.restoreSession(commandContext(targetBackendId), targetSessionId)),
+    [commandContext, runCommand],
   );
 
   const selectFallbackSessionAfterRemoval = useCallback(
@@ -1417,36 +1300,13 @@ export function Shell({
         selectFallbackSessionAfterRemoval(owner.backendId, targetSessionId);
         return;
       }
-      const title = owner.sessions[targetSessionId]?.title || targetSessionId;
-      try {
-        const { deleteSession } = await import("../lib/session-actions");
-        await deleteSession(owner.origin, targetSessionId);
-        useAppStore.getState().applyStreamEvent(owner.backendId, {
-          stream: "backend",
-          event: {
-            known: true,
-            event: "session.deleted",
-            data: { session_id: targetSessionId },
-          },
-        });
-        const updated = useAppStore.getState().backends[owner.backendId];
-        if (updated) {
-          void savePersistedBackend(toPersistedBackendRecord(updated));
-        }
-        useAppStore.getState().announce(`Deleted session ${title}`);
-        selectFallbackSessionAfterRemoval(owner.backendId, targetSessionId);
-      } catch (err) {
-        if (err instanceof UspApiError && err.status === 401) {
-          onUnauthorized?.(owner.backendId);
-          return;
-        }
-        noticeManager.push({
-          id: `delete-error:${targetSessionId}`,
-          message: err instanceof Error ? err.message : "Could not delete session",
-        });
-      }
+      await runCommand((c) =>
+        c.deleteSession(commandContext(targetBackendId), targetSessionId, () =>
+          selectFallbackSessionAfterRemoval(owner.backendId, targetSessionId),
+        ),
+      );
     },
-    [backend, onUnauthorized, selectFallbackSessionAfterRemoval],
+    [backend, commandContext, runCommand, selectFallbackSessionAfterRemoval],
   );
 
   const handleDeleteSession = useCallback(
@@ -1506,41 +1366,18 @@ export function Shell({
         await performDeleteSession(targetSessionId, owner.backendId);
         return;
       }
-      try {
-        const { archiveSession } = await import("../lib/session-actions");
-        const res = await archiveSession(owner.origin, targetSessionId);
-        applySessionSummary(res.session, owner.backendId);
-        useAppStore.getState().announce(`Archived session ${res.session.title}`);
-        noticeManager.push({
-          id: `archive:${targetSessionId}`,
-          message: `Archived "${res.session.title}"`,
-          action: {
-            label: "Undo",
-            onAction: () => {
-              void handleRestoreSession(targetSessionId, owner.backendId);
-            },
-          },
-        });
-        selectFallbackSessionAfterRemoval(owner.backendId, targetSessionId);
-      } catch (err) {
-        if (err instanceof UspApiError && err.status === 401) {
-          onUnauthorized?.(owner.backendId);
-          return;
-        }
-        noticeManager.push({
-          id: `archive-error:${targetSessionId}`,
-          message: err instanceof Error ? err.message : "Could not archive session",
-        });
-      }
+      await runCommand((c) =>
+        c.archiveSession(commandContext(targetBackendId), targetSessionId, () =>
+          selectFallbackSessionAfterRemoval(owner.backendId, targetSessionId),
+        ),
+      );
     },
     [
-      applySessionSummary,
       backend,
       canDeleteSessionFor,
-      handleRestoreSession,
-      noticeManager,
-      onUnauthorized,
+      commandContext,
       performDeleteSession,
+      runCommand,
       selectFallbackSessionAfterRemoval,
     ],
   );
@@ -1659,29 +1496,27 @@ export function Shell({
         expiresAt: Date.now() + 4000,
       };
 
-      try {
-        const { setSessionOption } = await import("../lib/session-actions");
-        const res = await setSessionOption(backend.origin, sessionId, optionId, value);
-        useAppStore.getState().setSessionOptions(backend.backendId, sessionId, res.options, true);
-      } catch (err) {
-        pendingLocalOptionPutRef.current = null;
-        if (err instanceof UspApiError && err.status === 401) {
-          onUnauthorized?.();
-          return;
-        }
-        const latestThread = useAppStore.getState().backends[backend.backendId]?.threads[sessionId];
-        if ((latestThread?.optionsVersion ?? 0) === previousVersion) {
-          useAppStore
-            .getState()
-            .setSessionOptions(backend.backendId, sessionId, previousOptions, false);
-        }
-        noticeManager.push({
-          id: `session-options-error:${sessionId}`,
-          message: err instanceof Error ? err.message : "Could not update session option",
+      let loaded = false;
+      await runCommand(async (c) => {
+        loaded = true;
+        const saved = await c.changeOption(commandContext(), sessionId, {
+          optionId,
+          value,
+          previousOptions,
+          previousVersion,
         });
+        if (!saved) pendingLocalOptionPutRef.current = null;
+      });
+      // The revert on a failed save lives in that chunk; without it, put the old value back here.
+      const latest = useAppStore.getState().backends[backend.backendId]?.threads[sessionId];
+      if (!loaded && (latest?.optionsVersion ?? 0) === previousVersion) {
+        pendingLocalOptionPutRef.current = null;
+        useAppStore
+          .getState()
+          .setSessionOptions(backend.backendId, sessionId, previousOptions, false);
       }
     },
-    [backend.backendId, backend.origin, onUnauthorized, sessionId],
+    [backend.backendId, commandContext, runCommand, sessionId],
   );
 
   const draftSessionSetup = useMemo<DraftSessionSetup | null>(() => {

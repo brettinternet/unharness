@@ -1,6 +1,6 @@
 import type { SessionOption, SessionOptionValue } from "@unharness/protocol";
 import { type KeyboardEvent, useEffect, useId, useMemo, useRef } from "react";
-import { useFocusTrap } from "../lib/a11y";
+import { useFocusTrap } from "../lib/focus-trap";
 import { createSwipeHandlers } from "../lib/gestures";
 import { useEnterTransition } from "../lib/motion";
 import { groupSessionOptions } from "../lib/session-options";

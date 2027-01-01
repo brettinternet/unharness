@@ -378,3 +378,57 @@ describe("E2E: pairing chunk that fails to load", () => {
     }, 30000);
   }
 });
+
+describe("E2E: pairing link opened while the backend is unreachable", () => {
+  test("keeps the code in this tab, unpaired or paired, until the user sends it again", async () => {
+    const server = await startReferenceServer({
+      port: 0,
+      dbPath: ":memory:",
+      webDistDir: WEB_DIST_DIR,
+      keepaliveIntervalMs: 20000,
+    });
+    const context = await browser.newContext({ serviceWorkers: "block" });
+    const api = "**/usp/v1/**";
+    try {
+      const page = await context.newPage();
+      const kept = () => page.evaluate(() => sessionStorage.getItem("unharness:pair"));
+      const thread = page.locator('[data-testid="thread-items"]');
+
+      await context.route(api, (route) => route.abort());
+      const first = await server.mintPairingCode();
+      await page.goto(first.url);
+      await page.getByRole("alert").waitFor();
+      await page.reload();
+      const input = page.locator("#pairing-input");
+      await input.waitFor();
+      expect(await input.inputValue()).toBe(first.code);
+      expect(page.url()).not.toContain(first.code);
+
+      await context.unroute(api);
+      await page.getByRole("button", { name: "Pair" }).click();
+      await thread.waitFor({ timeout: 15000 });
+      expect(await kept()).toBeNull();
+
+      // Already paired, and the next link arrives without a navigation.
+      await context.route(api, (route) => route.abort());
+      const second = await server.mintPairingCode();
+      await page.evaluate((code) => {
+        location.hash = `pair=${code}`;
+      }, second.code);
+      const replace = page.getByRole("button", { name: "Replace", exact: true });
+      await replace.waitFor();
+      const failed = page.waitForEvent("requestfailed", (r) => r.url().endsWith("/usp/v1/pair"));
+      await replace.click();
+      await failed;
+      expect(await kept()).toBe(second.code);
+
+      await context.unroute(api);
+      await replace.click();
+      await replace.waitFor({ state: "hidden" });
+      expect(await kept()).toBeNull();
+    } finally {
+      await context.close();
+      server.stop();
+    }
+  }, 30000);
+});

@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { Browser } from "playwright";
-import { launchE2EBrowser, withScenario } from "./helpers";
+import { startReferenceServer } from "../packages/reference-server/src/server";
+import { launchE2EBrowser, WEB_DIST_DIR, withScenario } from "./helpers";
 
 let browser: Browser;
 
@@ -186,5 +187,76 @@ describe("E2E: offline-resume without duplicates", () => {
           .waitFor({ state: "visible", timeout: 15000 });
       },
     );
+  }, 30000);
+
+  test("keeps the thread up when a screen or renderer cannot be fetched, and recovers without a reload", async () => {
+    const server = await startReferenceServer({
+      port: 0,
+      dbPath: ":memory:",
+      webDistDir: WEB_DIST_DIR,
+      keepaliveIntervalMs: 20000,
+    });
+    // A service worker would serve the chunks from its cache.
+    const context = await browser.newContext({
+      serviceWorkers: "block",
+      viewport: { width: 390, height: 844 },
+      hasTouch: true,
+    });
+    try {
+      const page = await context.newPage();
+      await page.goto((await server.mintPairingCode()).url);
+      await page.locator('[data-testid="thread-items"]').waitFor({ timeout: 15000 });
+      let loads = 0;
+      page.on("load", () => {
+        loads += 1;
+      });
+
+      // The chunks fail, and so does the request that tells a stale build from no connection.
+      const outOfReach = /\/assets\/(mermaid-|SettingsView-)|\/usp\/v1\/info$/;
+      await context.route(outOfReach, (route) => route.abort());
+      const session = server.hub.getSession("main");
+      if (!session) throw new Error("no main session");
+      server.simulator.appendDurable(session, "message.created", {
+        message_id: "msg_diagram",
+        role: "assistant",
+        origin: "user",
+        parts: [{ type: "text", text: "```mermaid\ngraph TD\n  A-->B\n```" }],
+      });
+      await page.getByText("mermaid · needs a connection").waitFor();
+
+      await page.locator('[data-testid="nav-drawer-button"]').tap();
+      await page.locator('[data-testid="open-settings-button"]:visible').tap();
+      await page.getByText("Settings needs a connection").waitFor();
+      expect(await page.locator("#composer-input").isVisible()).toBe(true);
+
+      await context.unroute(outOfReach);
+      await context.setOffline(true);
+      await context.setOffline(false);
+      await page.locator('[data-mermaid-diagram="img"]').waitFor();
+      await page.locator('[data-testid="nav-drawer-button"]').tap();
+      await page.locator('[data-testid="open-settings-button"]:visible').tap();
+      await page.locator('[data-region="settings"]').waitFor();
+      await page.locator('[data-testid="settings-back-button"]').tap();
+
+      // Requests fail and recover while the stream stays up, so nothing announces the reconnect.
+      const renderer = /\/assets\/math-|\/usp\/v1\/info$/;
+      await context.route(renderer, (route) => route.abort());
+      const probed = page.waitForEvent("requestfailed", (request) =>
+        request.url().endsWith("/usp/v1/info"),
+      );
+      server.simulator.appendDurable(session, "message.created", {
+        message_id: "msg_math",
+        role: "assistant",
+        origin: "user",
+        parts: [{ type: "text", text: "$$x^2$$" }],
+      });
+      await probed;
+      await context.unroute(renderer);
+      await page.locator("math").waitFor();
+      expect(loads).toBe(0);
+    } finally {
+      await context.close();
+      server.stop();
+    }
   }, 30000);
 });

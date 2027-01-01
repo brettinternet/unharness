@@ -209,37 +209,38 @@ function storageKey(backendId: string): string {
   return `unharness:${backendId}:draft-sessions`;
 }
 
+/** The stored index, whatever other tabs have put in it. */
+function readIndex(backendId: string): LocalDraftSession[] {
+  try {
+    const parsed: unknown = JSON.parse(localStorage.getItem(storageKey(backendId)) ?? "[]");
+    if (!Array.isArray(parsed)) return [];
+    return (parsed as LocalDraftSession[]).filter(
+      (item) =>
+        typeof item === "object" &&
+        item !== null &&
+        typeof item.id === "string" &&
+        isLocalDraftSessionId(item.id) &&
+        typeof item.title === "string" &&
+        typeof item.createdAt === "string" &&
+        typeof item.createRequest === "object" &&
+        item.createRequest !== null,
+    );
+  } catch {
+    // Unreadable storage or a damaged index.
+    return [];
+  }
+}
+
 export function readPersistedLocalDraftSessions(
   backendId: string,
   composerDrafts: Readonly<Record<string, string>>,
 ): Record<string, LocalDraftSession> {
   const result: Record<string, LocalDraftSession> = {};
-  try {
-    if (typeof localStorage === "undefined") return result;
-    const raw = localStorage.getItem(storageKey(backendId));
-    if (!raw) return result;
-    const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return result;
-    for (const item of parsed) {
-      if (
-        typeof item === "object" &&
-        item !== null &&
-        typeof (item as LocalDraftSession).id === "string" &&
-        isLocalDraftSessionId((item as LocalDraftSession).id) &&
-        typeof (item as LocalDraftSession).title === "string" &&
-        typeof (item as LocalDraftSession).createdAt === "string" &&
-        typeof (item as LocalDraftSession).createRequest === "object" &&
-        (item as LocalDraftSession).createRequest !== null
-      ) {
-        const draft = item as LocalDraftSession;
-        // Only restore draft sessions that actually have non-empty prompt text.
-        if ((composerDrafts[draft.id]?.trim().length ?? 0) > 0) {
-          result[draft.id] = draft;
-        }
-      }
+  for (const draft of readIndex(backendId)) {
+    // Only restore draft sessions that actually have non-empty prompt text.
+    if ((composerDrafts[draft.id]?.trim().length ?? 0) > 0) {
+      result[draft.id] = draft;
     }
-  } catch {
-    // Ignore storage/parse errors.
   }
   return result;
 }
@@ -251,9 +252,17 @@ export function writePersistedLocalDraftSessions(
 ): void {
   try {
     if (typeof localStorage === "undefined") return;
-    const toPersist = Object.values(localDraftSessions).filter(
-      (draft) => (composerDrafts[draft.id]?.trim().length ?? 0) > 0,
-    );
+    const toPersist = [
+      // Another tab's drafts, which this one must not erase, for as long as they have text.
+      ...readIndex(backendId).filter(
+        (draft) =>
+          !(draft.id in localDraftSessions) &&
+          localStorage.getItem(`unharness:${backendId}:draft:${draft.id}`)?.trim(),
+      ),
+      ...Object.values(localDraftSessions).filter(
+        (draft) => (composerDrafts[draft.id]?.trim().length ?? 0) > 0,
+      ),
+    ];
     if (toPersist.length === 0) {
       localStorage.removeItem(storageKey(backendId));
     } else {

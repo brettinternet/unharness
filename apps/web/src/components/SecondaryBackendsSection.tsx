@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { keepPairingInput, keptPairingInput, SECONDARY_SLOT } from "../lib/pairing-boot";
 import type { BackendState } from "../state/store";
 import { CONNECTION_LABEL } from "./SessionSwitcher";
 
@@ -20,7 +21,7 @@ export function SecondaryBackendsSection({
   onRemoveSecondaryBackend,
   onRetrySecondaryBackend,
 }: SecondaryBackendsSectionProps) {
-  const [linkInput, setLinkInput] = useState("");
+  const [linkInput, setLinkInput] = useState(() => keptPairingInput(SECONDARY_SLOT) ?? "");
   const [adding, setAdding] = useState(false);
   const [addError, setAddError] = useState<string | null>(null);
   const [removingId, setRemovingId] = useState<string | null>(null);
@@ -142,6 +143,7 @@ export function SecondaryBackendsSection({
             disabled={adding}
             onChange={(event) => {
               setLinkInput(event.target.value);
+              if (!event.target.value) keepPairingInput(null, SECONDARY_SLOT);
               if (addError) setAddError(null);
             }}
             className="min-h-10 min-w-0 flex-1 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-3 text-base text-[var(--text-primary)] outline-none placeholder:text-[var(--text-muted)] focus:border-[var(--accent)]"

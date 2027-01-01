@@ -796,4 +796,46 @@ describe("E2E: session lifecycle, multi-agent metadata/overrides, keyboard-only,
     },
     { timeout: 25000 },
   );
+
+  test("a new-session draft typed offline survives a reload and a second tab, then sends once", async () => {
+    await withScenario(
+      browser,
+      { viewport: { width: 1120, height: 740 }, serverOptions: { keepaliveIntervalMs: 20000 } },
+      async ({ server, context, page }) => {
+        const composer = page.locator("#composer-input");
+        const newSession = '[data-testid="new-session-button"]:visible';
+
+        await page.locator('[data-testid="nav-drawer-button"]').click();
+        await context.setOffline(true);
+        await page.locator(newSession).first().click();
+        await composer.fill("written offline");
+        await composer.press("Enter");
+        await page.getByRole("alert").filter({ hasText: "Offline" }).waitFor();
+        await context.setOffline(false);
+
+        // Another tab's draft must neither erase this one nor take its place.
+        const other = await context.newPage();
+        await other.goto(server.url);
+        // The open sidebar is remembered, so the second tab has it already.
+        await other.locator(newSession).first().click();
+        await other.locator("#composer-input").fill("second tab");
+
+        await page.reload();
+        await page.waitForFunction(
+          () =>
+            document.querySelector<HTMLTextAreaElement>("#composer-input")?.value ===
+            "written offline",
+        );
+        await composer.press("Enter");
+        await page.waitForURL(/\/s\//);
+        await page.locator('[data-row-kind="message"][data-role="user"]').waitFor();
+        const sessionId = new URL(page.url()).pathname.split("/")[2] ?? "";
+        const sent = server.hub
+          .getSession(sessionId)
+          ?.getHistory({ limit: 50 })
+          .events.filter((e) => e.event === "message.created" && e.data.role === "user");
+        expect(sent?.length).toBe(1);
+      },
+    );
+  }, 30000);
 });

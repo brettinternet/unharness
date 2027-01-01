@@ -76,6 +76,17 @@ describe("E2E: secondary cross-origin backends with bearer credentials (UNH-25)"
 
       const secPair = await secondary.mintPairingCode({ baseUrl: secondary.url });
       await page.locator('[data-testid="secondary-backend-link-input"]').fill(secPair.url);
+      // Unreachable at first: the link survives a reload and is only sent again by the user.
+      const secondaryPair = `${secondary.url}/usp/v1/pair`;
+      await context.route(secondaryPair, (route) => route.abort());
+      await page.locator('[data-testid="add-secondary-backend-submit"]').click();
+      await page.locator('[data-testid="add-secondary-backend-error"]').waitFor();
+      await page.reload({ waitUntil: "domcontentloaded" });
+      await page.locator('[data-testid="secondary-backend-link-input"]').waitFor();
+      expect(await page.locator('[data-testid="secondary-backend-link-input"]').inputValue()).toBe(
+        secPair.url,
+      );
+      await context.unroute(secondaryPair);
       await page.locator('[data-testid="add-secondary-backend-submit"]').click();
 
       // Secondary backend appears in Settings -> Connection
@@ -127,12 +138,14 @@ describe("E2E: secondary cross-origin backends with bearer credentials (UNH-25)"
         .locator('[data-testid="approval-card"]')
         .first()
         .waitFor({ state: "visible", timeout: 10000 });
+      // Settled: one of the three approvals is in view and the Dock lists the other two. Fewer rows
+      // than cards is already true of the empty Dock, before the rows that move the thread.
       await page.waitForFunction(() => {
         const cards = document.querySelectorAll('[data-testid="approval-card"]').length;
         const dockRows = document.querySelectorAll(
           '[data-dock-group="needs_you"][data-backend-id="dev-bridge"]',
         ).length;
-        return cards > 0 && dockRows < cards;
+        return cards === 3 && dockRows === 2;
       });
 
       // 6. Stop secondary backend -> Dev Bridge shows floating unreachable pill beneath header with

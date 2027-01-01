@@ -1,13 +1,12 @@
-import {
-  type Attachment,
-  type BusyMode,
-  type ClientContext,
-  type CommandInfo,
-  generateUuidV7,
-  type LiveComposerPresence,
-  type QuestionRequest,
-  type SessionOption,
-  type SessionOptionValue,
+import type {
+  Attachment,
+  BusyMode,
+  ClientContext,
+  CommandInfo,
+  LiveComposerPresence,
+  QuestionRequest,
+  SessionOption,
+  SessionOptionValue,
 } from "@unharness/protocol";
 import {
   type ChangeEvent,
@@ -42,10 +41,10 @@ import { useAnimatedPresence } from "../lib/motion";
 import type { RecoveredQueuedMessage } from "../lib/queued-followups";
 import { resolveSessionCapabilities, resolveSessionCommands } from "../lib/session-capabilities";
 import { formatOptionsButtonSummary } from "../lib/session-options";
-import { savePersistedDraft } from "../lib/storage";
+import { savePersistedBackend, savePersistedDraft } from "../lib/storage";
 import { useComposerFeatures } from "../lib/useComposerFeatures";
 import { mergeTranscriptIntoDraft } from "../lib/voice-draft";
-import { type BackendState, useAppStore } from "../state/store";
+import { type BackendState, toPersistedBackendRecord, useAppStore } from "../state/store";
 import { ComposerActionButton } from "./ComposerActionButton";
 import type { DraftSessionSetup } from "./DraftSessionBar";
 import { ChevronDownIcon, CloseIcon, MicIcon, PlusIcon, SlidersIcon } from "./Icons";
@@ -253,6 +252,11 @@ export function Composer({
     (nextValue: string) => {
       setComposerDraft(backend.backendId, sessionId, nextValue);
       void savePersistedDraft(backend.backendId, sessionId, nextValue);
+      // A local draft is only reopened after a reload once the record names it, which needs text.
+      const current = useAppStore.getState().backends[backend.backendId];
+      if (current && isLocalDraftSessionId(sessionId)) {
+        void savePersistedBackend(toPersistedBackendRecord(current));
+      }
       if (nextValue.trim().length === 0) {
         setDraftInput("text");
       }
@@ -595,37 +599,16 @@ export function Composer({
     if (!isRunActive || !canStop || stopBusyRef.current) return;
     stopBusyRef.current = true;
     setStopBusy(true);
-    const queuedItems = backend.dockItems
-      .filter(
-        (item): item is typeof item & { targetId: string } =>
-          item.group === "queued" && typeof item.targetId === "string" && item.targetId.length > 0,
-      )
-      .map((item) => ({
-        targetId: item.targetId,
-        text: item.text ?? "",
-      }));
-
-    const stopPromise =
-      queuedItems.length > 0
-        ? import("../lib/queued-followups").then(({ stopRunAndRecoverQueued }) =>
-            stopRunAndRecoverQueued({
-              origin: backend.origin,
-              sessionId,
-              queuedItems,
-            }).then((result) => {
-              if (result.recovered.length > 0) {
-                setRecoveredQueuedBySession((prev) => ({
-                  ...prev,
-                  [sessionId]: [...(prev[sessionId] ?? []), ...result.recovered],
-                }));
-              }
-            }),
-          )
-        : import("../lib/session-actions").then(({ stopSessionWork }) =>
-            stopSessionWork(backend.origin, sessionId, {
-              idempotency_key: generateUuidV7(),
-            }),
-          );
+    const stopPromise = import("../lib/queued-followups").then(({ stopRun }) =>
+      stopRun(backend.origin, sessionId, backend.dockItems).then((recovered) => {
+        if (recovered.length > 0) {
+          setRecoveredQueuedBySession((prev) => ({
+            ...prev,
+            [sessionId]: [...(prev[sessionId] ?? []), ...recovered],
+          }));
+        }
+      }),
+    );
 
     void stopPromise
       .catch((err: unknown) => {

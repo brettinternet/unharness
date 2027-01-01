@@ -69,22 +69,26 @@ export function checkHomeOriginTransport(
 
 export const PAIR_LOAD_ERROR = "Pairing didn't load. Try again.";
 
+export const SECONDARY_SLOT = "pair-secondary";
+
 /**
- * Keep a link or code whose pairing chunk failed to load, so the recovery reload does not lose it.
- * Tab-scoped, and dropped as soon as pairing runs. It is never submitted without the user.
+ * Keep a link or code that could not be used yet (its chunk did not load, or the backend was out of
+ * reach), so neither a retry nor a reload needs the link again. Tab-scoped, dropped once it is used,
+ * cancelled or rejected. It is never submitted without the user. A secondary backend's link has its
+ * own slot, so it is never offered as a new home credential.
  */
-export function keepPairingInput(input: string | null): void {
+export function keepPairingInput(input: string | null, slot = "pair"): void {
   try {
-    if (input === null) sessionStorage.removeItem("unharness:pair");
-    else sessionStorage.setItem("unharness:pair", input);
+    if (input === null) sessionStorage.removeItem(`unharness:${slot}`);
+    else sessionStorage.setItem(`unharness:${slot}`, input);
   } catch {
     // Restricted storage: the input only lasts until the reload.
   }
 }
 
-export function keptPairingInput(): string | null {
+export function keptPairingInput(slot = "pair"): string | null {
   try {
-    return sessionStorage.getItem("unharness:pair");
+    return sessionStorage.getItem(`unharness:${slot}`);
   } catch {
     return null;
   }

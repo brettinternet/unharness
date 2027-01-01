@@ -9,8 +9,8 @@ import {
   getSettingsShortcutLabel,
   isFnModifierActive,
   isPrimaryShortcutModifier,
-  trapTabKey,
 } from "../lib/a11y";
+import { trapTabKey } from "../lib/focus-trap";
 import { isSettingsShortcut } from "../lib/useShellEnvironment";
 
 describe("a11y focus trap and dock focus helpers", () => {

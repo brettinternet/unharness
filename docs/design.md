@@ -413,7 +413,7 @@ reflect pending Needs You and unread attention counts, clearing automatically on
   or its session is deleted. A rejected answer to a question in a session that is not on screen also
   raises an edge notice with the reason and `View`, which stays until dismissed or the message is
   dealt with.
-- **Nothing typed is lost:** Unsent text persists per session across reloads. Messages that cannot
+- **Nothing typed is lost:** Unsent text persists per session across reloads. A new session not yet created keeps its draft too: a reload reopens it, and `Enter` while offline leaves the text in the composer to send after reconnecting. Messages that cannot
   be sent, offline or because the backend did not respond, wait in an IndexedDB outbox and retry
   with the same `idempotency_key`: when the network returns, and while online with a backoff from
   2 s to 60 s. Open tabs share one outbox: messages waiting or rejected show in all of them, and
@@ -421,7 +421,10 @@ reflect pending Needs You and unread attention counts, clearing automatically on
   sending it, though an answer locks its card everywhere. Deleting a session or removing a backend drops its messages and notices.
 - **Opens offline:** One online visit, or an update that has activated, is enough to start the app
   and read the cached thread with no network. The syntax highlighter, MathML, Mermaid, and the
-  Settings, Usage, Run Inspector, and artifact sheets are fetched when first used.
+  Settings, Usage, Run Inspector, and artifact sheets are fetched when first used. Out of reach of
+  the backend, a screen that was never fetched says it needs a connection and leaves the thread up,
+  and a diagram says the same in place of its header; diagrams, math, and highlighting render once
+  the backend answers again, without a reload.
 - **Attachments:** Images and files attach from the system picker, mobile camera, clipboard paste,
   full-window drag-and-drop anywhere over the app shell or thread (with a clear drop-target
   overlay), or the PWA Web Share Target, render as removable chips (with local thumbnails for
