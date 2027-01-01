@@ -29,7 +29,7 @@ export function PairingScreen({
     if (kept !== null) setInput(kept);
   }, [kept]);
   // After the recovery reload only the kept input says that loading failed.
-  const shownError = error ?? (kept === null ? null : PAIR_LOAD_ERROR);
+  const shownError = error ?? (kept === null || busy ? null : PAIR_LOAD_ERROR);
   const [cooldownSeconds, setCooldownSeconds] = useState(() =>
     remainingCooldownSeconds(retryAfterUntil, Date.now()),
   );

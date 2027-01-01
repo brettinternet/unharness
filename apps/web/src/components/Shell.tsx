@@ -1106,13 +1106,13 @@ export function Shell({
 
   const handleDeleteMessage = useCallback(
     (messageId: string) =>
-      void runCommand((c) => c.removeMessage(commandContext(), sessionId, messageId)),
+      runCommand((c) => c.removeMessage(commandContext(), sessionId, messageId)),
     [commandContext, runCommand, sessionId],
   );
 
   const handleFeedbackMessage = useCallback(
     (messageId: string, body: MessageFeedbackRequest) =>
-      void runCommand((c) => c.sendFeedback(commandContext(), sessionId, messageId, body)),
+      runCommand((c) => c.sendFeedback(commandContext(), sessionId, messageId, body)),
     [commandContext, runCommand, sessionId],
   );
 
@@ -1125,12 +1125,12 @@ export function Shell({
   );
 
   const handleRetryWait = useCallback(
-    (runId?: string) => void runCommand((c) => c.retryWait(commandContext(), sessionId, runId)),
+    (runId?: string) => runCommand((c) => c.retryWait(commandContext(), sessionId, runId)),
     [commandContext, runCommand, sessionId],
   );
 
   const handleStopWait = useCallback(
-    (runId?: string) => void runCommand((c) => c.stopWait(commandContext(), sessionId, runId)),
+    (runId?: string) => runCommand((c) => c.stopWait(commandContext(), sessionId, runId)),
     [commandContext, runCommand, sessionId],
   );
 
@@ -1154,6 +1154,7 @@ export function Shell({
         : { kind: "session", backendId: backend.backendId, sessionId };
     navigateAppRoute(nextRoute, settingsPushedInAppRef.current ? "push" : "replace");
     settingsPushedInAppRef.current = false;
+    if (isLocalDraftSessionId(sessionId)) history.replaceState(sessionId, "");
     useAppStore.getState().setRoute(nextRoute);
   }, [backend.backendId, backend.isHome, sessionId]);
 
@@ -1495,7 +1496,9 @@ export function Shell({
         expiresAt: Date.now() + 4000,
       };
 
+      let loaded = false;
       await runCommand(async (c) => {
+        loaded = true;
         const saved = await c.changeOption(commandContext(), sessionId, {
           optionId,
           value,
@@ -1504,6 +1507,14 @@ export function Shell({
         });
         if (!saved) pendingLocalOptionPutRef.current = null;
       });
+      // The revert on a failed save lives in that chunk; without it, put the old value back here.
+      const latest = useAppStore.getState().backends[backend.backendId]?.threads[sessionId];
+      if (!loaded && (latest?.optionsVersion ?? 0) === previousVersion) {
+        pendingLocalOptionPutRef.current = null;
+        useAppStore
+          .getState()
+          .setSessionOptions(backend.backendId, sessionId, previousOptions, false);
+      }
     },
     [backend.backendId, commandContext, runCommand, sessionId],
   );

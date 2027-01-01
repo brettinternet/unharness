@@ -49,6 +49,12 @@ function useEffectiveTheme(): MermaidTheme {
   return theme;
 }
 
+const FAILURE_LABEL = {
+  offline: "needs a connection",
+  missing: "didn't load",
+  error: "syntax error",
+} as const;
+
 export interface MermaidBlockProps {
   code: string;
   closed: boolean;
@@ -62,13 +68,13 @@ export interface MermaidBlockProps {
  * - Renders offscreen, sanitizes the SVG, converts to a `blob:` URL, and displays strictly
  *   through `<img src="blob:...">` (never inline `<svg>`).
  * - Tap opens a full-screen lightbox with zoom and download.
- * - A syntax error, or no connection to fetch the renderer, falls back to escaped source with Copy.
+ * - A syntax error, or a renderer that cannot be fetched, falls back to escaped source with Copy.
  */
 export const MermaidBlock = memo(function MermaidBlock({ code, closed }: MermaidBlockProps) {
   const theme = useEffectiveTheme();
   const { copied, copy } = useCopyFeedback(code);
   const [blobUrl, setBlobUrl] = useState<string | null>(null);
-  const [error, setError] = useState<"syntax error" | "needs a connection" | null>(null);
+  const [error, setError] = useState<keyof typeof FAILURE_LABEL | null>(null);
   const [lightboxOpen, setLightboxOpen] = useState(false);
 
   useEffect(() => {
@@ -83,16 +89,17 @@ export const MermaidBlock = memo(function MermaidBlock({ code, closed }: Mermaid
     const cancel = loadWhenConnected(
       async () => {
         const mod = await import("../lib/mermaid");
-        return mod.createSvgBlobUrl(await mod.renderMermaidToSvg(trimmed, theme));
+        return { mod, svg: await mod.renderMermaidToSvg(trimmed, theme) };
       },
-      (url) => {
-        createdUrl = url;
-        setBlobUrl(url);
+      // The URL is made here so a cancelled render never leaves one behind.
+      ({ mod, svg }) => {
+        createdUrl = mod.createSvgBlobUrl(svg);
+        setBlobUrl(createdUrl);
         setError(null);
       },
-      (offline) => {
+      (reason) => {
         setBlobUrl(null);
-        setError(offline ? "needs a connection" : "syntax error");
+        setError(reason);
       },
     );
 
@@ -115,7 +122,9 @@ export const MermaidBlock = memo(function MermaidBlock({ code, closed }: Mermaid
         className="my-2 overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-code)]"
       >
         <div className="flex items-center justify-between gap-2 bg-[var(--surface-code-header)] py-1 pr-1.5 pl-3 text-xs text-[var(--text-muted)]">
-          <span className="truncate font-mono">{error ? `mermaid · ${error}` : "mermaid"}</span>
+          <span className="truncate font-mono">
+            {error ? `mermaid · ${FAILURE_LABEL[error]}` : "mermaid"}
+          </span>
           <button
             type="button"
             data-testid="copy-code-button"

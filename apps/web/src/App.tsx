@@ -8,6 +8,7 @@ import {
   keepPairingInput,
   keptPairingInput,
   PAIR_LOAD_ERROR,
+  SECONDARY_SLOT,
 } from "./lib/pairing-boot";
 import { isChunkLoadError, recoverFromChunkError } from "./lib/recovery";
 import {
@@ -476,6 +477,7 @@ export function App() {
         const { addSecondaryBackend } = await import("./lib/pairing-actions");
         return await addSecondaryBackend(rawInput, closeStream);
       } catch (err) {
+        keepPairingInput(rawInput, SECONDARY_SLOT);
         return { ok: false as const, error: String(err) };
       }
     },
