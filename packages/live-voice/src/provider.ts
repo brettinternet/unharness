@@ -71,6 +71,8 @@ export type LiveProviderEvent =
       action: LiveProviderAction;
       turnId: string;
       callId?: string;
+      /** Shared by the calls the model issued together; a later retry gets another value. */
+      batchId?: string;
     }
   | {
       type: "interrupted";

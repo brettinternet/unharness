@@ -132,7 +132,14 @@ export interface LiveCallMeteringSample {
 export interface RejectedLiveActionRecord {
   action: LiveProviderAction;
   turnId: string;
-  reason: "non_user_turn" | "screen_only_approval";
+  reason: "non_user_turn" | "screen_only_approval" | "after_failure";
+}
+
+interface ActionCall {
+  callId?: string;
+  batchId?: string;
+  /** `userSpeechCount` when the action arrived. */
+  speech: number;
 }
 
 export interface LiveCallControllerOptions {
@@ -264,6 +271,13 @@ export class LiveCallController {
    * before `turn_done` or a `speakable` backend context injection triggers a new response.
    */
   private userSpeechTurnOpen = false;
+  private userSpeechCount = 0;
+  private readonly committedSpeechTurns = new Set<string>();
+  /**
+   * First failure reported since the user last spoke. Later actions are retries and are
+   * rejected, so a model cannot loop on a failing backend without new speech.
+   */
+  private turnFailure: { speech: number; batchId?: string } | null = null;
   private lastUserTranscript = "";
   private lastUserTurnId = "";
 
@@ -692,6 +706,8 @@ export class LiveCallController {
         this.clearDisconnectWatchdog();
         this.resetIdleWatchdog();
         this.userSpeechTurnOpen = true;
+        this.userSpeechCount += 1;
+        this.committedSpeechTurns.add(event.turnId);
         this.lastUserTurnId = event.turnId;
         this.lastUserTranscript = "";
         this.reserveUtteranceOrder("user", event.turnId);
@@ -711,6 +727,10 @@ export class LiveCallController {
         });
         if (event.finalized && event.text.trim().length > 0) {
           this.userSpeechTurnOpen = true;
+          // A committed turn was counted already; its late transcript is not new speech.
+          if (!this.committedSpeechTurns.has(event.turnId)) {
+            this.userSpeechCount += 1;
+          }
           this.lastUserTranscript = event.text.trim();
           this.lastUserTurnId = event.turnId;
           this.recordUtterance("user", event.text.trim(), event.turnId);
@@ -760,14 +780,17 @@ export class LiveCallController {
       }
 
       case "action": {
+        const call: ActionCall = {
+          callId: event.callId,
+          batchId: event.batchId,
+          speech: this.userSpeechCount,
+        };
         try {
-          await this.handleProviderAction(event.action, event.turnId, event.callId);
+          await this.handleProviderAction(event.action, event.turnId, call);
         } catch {
           // Backend errors stay out of the voice model; nothing may escape to the host.
           const msg = `Action "${event.action.kind}" failed and may not have been applied.`;
-          await this.sendActionFeedback(event.callId, { ok: false, error: msg }, msg).catch(
-            () => {},
-          );
+          await this.sendActionFeedback(call, { ok: false, error: msg }, msg).catch(() => {});
         }
         break;
       }
@@ -786,16 +809,30 @@ export class LiveCallController {
     }
   }
 
+  /** Whether a failure was already reported for this speech, outside the call's own batch. */
+  private isRetry(call: ActionCall): boolean {
+    const failure = this.turnFailure;
+    return (
+      failure?.speech === call.speech &&
+      (call.batchId === undefined || failure.batchId !== call.batchId)
+    );
+  }
+
   private async sendActionFeedback(
-    callId: string | undefined,
+    call: ActionCall,
     payload: Record<string, unknown>,
     fallbackText: string,
+    speak = true,
   ): Promise<void> {
+    if (payload.ok === false && this.turnFailure?.speech !== call.speech) {
+      this.turnFailure = { speech: call.speech, batchId: call.batchId };
+    }
+    const { callId } = call;
     if (callId !== undefined && this.providerSession.sendActionResult !== undefined) {
       await this.providerSession.sendActionResult({
         callId,
         output: JSON.stringify(payload),
-        speak: true,
+        speak,
       });
       return;
     }
@@ -808,8 +845,12 @@ export class LiveCallController {
   private async handleProviderAction(
     action: LiveProviderAction,
     turnId: string,
-    callId?: string,
+    call: ActionCall,
   ): Promise<void> {
+    const { callId } = call;
+    // A repeated rejection stays silent, so a model that keeps retrying is not kept talking.
+    const retry = this.isRetry(call);
+
     // 1. Content-bound approvals stay strictly screen-only.
     if (action.kind === "approve") {
       this.onActionRejected?.({
@@ -819,7 +860,7 @@ export class LiveCallController {
       });
       const msg =
         "Action rejected: approvals cannot be approved by voice. Tell the user to review and confirm the approval on screen in the Needs You dock.";
-      await this.sendActionFeedback(callId, { ok: false, error: msg }, msg);
+      await this.sendActionFeedback(call, { ok: false, error: msg }, msg, !retry);
       return;
     }
 
@@ -831,7 +872,19 @@ export class LiveCallController {
         reason: "non_user_turn",
       });
       const msg = `Action "${action.kind}" rejected: actions are only accepted in response to user speech, never in response to backend-injected context.`;
-      await this.sendActionFeedback(callId, { ok: false, error: msg }, msg);
+      await this.sendActionFeedback(call, { ok: false, error: msg }, msg, !retry);
+      return;
+    }
+
+    // 3. After a reported failure, nothing more runs until the user speaks again.
+    if (retry) {
+      this.onActionRejected?.({
+        action,
+        turnId,
+        reason: "after_failure",
+      });
+      const msg = `Action "${action.kind}" rejected: an earlier action failed. Do not try again until the user speaks.`;
+      await this.sendActionFeedback(call, { ok: false, error: msg }, msg, false);
       return;
     }
 
@@ -903,6 +956,12 @@ export class LiveCallController {
             }),
             speak: false,
           });
+        } else if (this.providerSession.sendActionResult !== undefined) {
+          // The adapter has results but this call has no id to attach one to.
+          await this.providerSession.appendContext({
+            channel: "commentary",
+            text: `The ${action.kind} call was accepted.`,
+          });
         }
         break;
       }
@@ -913,7 +972,7 @@ export class LiveCallController {
         this.phase = this.paused ? "paused" : "listening";
         this.emitStatus();
         const msg = "Current durable agent run cancellation requested.";
-        await this.sendActionFeedback(callId, { ok: true, message: msg }, msg);
+        await this.sendActionFeedback(call, { ok: true, message: msg }, msg);
         break;
       }
 
@@ -924,7 +983,7 @@ export class LiveCallController {
         const msg = action.subagentId
           ? `Cancellation requested for background worker ${action.subagentId}.`
           : "Cancellation requested for active background worker.";
-        await this.sendActionFeedback(callId, { ok: true, message: msg }, msg);
+        await this.sendActionFeedback(call, { ok: true, message: msg }, msg);
         break;
       }
 
@@ -981,7 +1040,7 @@ export class LiveCallController {
             ? "The answer was recorded, but the follow-up did not start. Do not ask the question again and do not promise a result."
             : `Recorded user answer for question ${action.questionId}.`;
         await this.sendActionFeedback(
-          callId,
+          call,
           recorded ? { ok: true, message: msg } : { ok: false, error: msg },
           msg,
         );
@@ -992,7 +1051,7 @@ export class LiveCallController {
         const pulled = await this.requestComposerPull(action.reason);
         if (pulled === null) {
           const msg = "Composer draft is empty or unavailable.";
-          await this.sendActionFeedback(callId, { ok: false, empty: true, message: msg }, msg);
+          await this.sendActionFeedback(call, { ok: false, empty: true, message: msg }, msg);
           break;
         }
         const summary =

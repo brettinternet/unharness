@@ -43,8 +43,17 @@ Both action-result adapters report the failure as the call's result:
 An adapter without an action-result channel (`GptLiveProvider`) gets the same message as silent
 context.
 
+After any failure is reported, later actions are rejected until the user speaks again, so a model
+cannot loop on a failing backend. Calls the model issued together (`batchId` on the action event:
+one Gemini `toolCall`, one Realtime response) are one request and still run. `GptLiveProvider` has no
+such grouping, so there a second action that arrives after the first one failed is rejected too.
+Repeated rejections are sent without requesting speech. A failure that arrives after the user has
+spoken again does not block the new request.
+
 When `delegate` throws, the staged context it was given stays staged, in order, for the next
-delegation. Items the user removed in the meantime stay removed.
+delegation. Items the user removed in the meantime stay removed. Two cases are not covered:
+removing an item while a delegation that then succeeds is running is too late, and a model transfer
+while a delegation that then fails is running loses that staged context.
 
 ---
 
@@ -89,6 +98,7 @@ const provider = new GeminiLiveProvider({
   outcome is sent as silent `clientContent` instead. Results that arrive during a reconnect wait
   for it to finish.
   Synchronous-only models such as `gemini-3.1-flash-live-preview` pause until `delegate` returns.
+  A call without an `id` gets no `toolResponse`; its outcome is reported as `clientContent`.
 - **Context channels:** `commentary` sends `clientContent` with `turnComplete: false` (silent
   context update); `speakable` sends `clientContent` with `turnComplete: true` (triggers spoken
   narration). Model `thought: true` parts are ignored.
@@ -97,7 +107,8 @@ const provider = new GeminiLiveProvider({
   browser). Client `flush` clears queued output audio and sends `realtimeInput.audioStreamEnd`.
 - **Session resumption:** Tracks `sessionResumptionUpdate.newHandle` and, when `autoResume` is
   enabled (default `true`), transparently opens a replacement WebSocket on `goAway` using
-  `setup.sessionResumption.handle` without dropping the call.
+  `setup.sessionResumption.handle` without dropping the call. Gemini issues no resumption handle
+  while a function call is executing, so a `goAway` while `delegate` is pending can disconnect.
 
 ### Live Smoke Test
 

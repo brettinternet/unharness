@@ -151,6 +151,45 @@ function createTestHarness(
 }
 
 describe("LiveCallController", () => {
+  test("stops retries of a failed action until the user speaks again", async () => {
+    let attempts = 0;
+    const h = createTestHarness();
+    const { controller, session } = await h.init();
+    const spoken: boolean[] = [];
+    Object.assign(session, {
+      sendActionResult: (input: { speak?: boolean }) => {
+        spoken.push(input.speak !== false);
+      },
+    });
+    h.delegations.push = () => {
+      attempts += 1;
+      throw new Error("backend down");
+    };
+    const speak = () =>
+      session.emit({ type: "input_transcript", text: "Do it", finalized: true, turnId: "turn_1" });
+    const call = async (batchId: string) => {
+      const action = { kind: "delegate", task: "t" } as const;
+      session.emit({ type: "action", action, turnId: "turn_1", callId: batchId, batchId });
+      await Bun.sleep(1);
+    };
+
+    // The same turn id throughout: nothing here depends on the provider ending the turn.
+    speak();
+    await call("batch_1");
+    // A call issued with the failed one is part of the same request, not a retry.
+    await call("batch_1");
+    for (let i = 2; i < 6; i++) {
+      await call(`batch_${i}`);
+    }
+    expect(attempts).toBe(2);
+    expect(spoken).toEqual([true, true, false, false, false, false]);
+
+    speak();
+    await call("batch_6");
+    expect(attempts).toBe(3);
+    await controller.end("ended");
+  });
+
   test("keeps staged context for the next delegation when delegate throws", async () => {
     const h = createTestHarness();
     const { controller, session } = await h.init();

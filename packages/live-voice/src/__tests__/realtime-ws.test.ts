@@ -201,7 +201,13 @@ describe("RealtimeWebSocketProvider + LiveAudioRelay (recorded-fixture tests)", 
         finalized: true,
         turnId: "item_1",
       },
-      { type: "action", action: { kind: "cancel_current" }, turnId: "resp_1", callId: "fn_1" },
+      {
+        type: "action",
+        action: { kind: "cancel_current" },
+        turnId: "resp_1",
+        callId: "fn_1",
+        batchId: "resp_1",
+      },
       { type: "turn_done", turnId: "resp_1" },
     ]);
 

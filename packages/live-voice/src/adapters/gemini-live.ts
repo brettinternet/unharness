@@ -213,6 +213,7 @@ export class GeminiLiveSession implements LiveProviderSession {
   private muted = false;
   private resuming = false;
   private turnCounter = 0;
+  private toolCallCounter = 0;
   private currentTurnId = "gemini_turn_1";
   private pendingInputTranscript = "";
   private pendingOutputTranscript = "";
@@ -606,6 +607,8 @@ export class GeminiLiveSession implements LiveProviderSession {
     // Ensure any streamed user inputTranscription is finalized before emitting actions so
     // LiveCallController recognizes an open finalized user speech turn.
     this.flushPendingInputTranscript();
+    this.toolCallCounter += 1;
+    const batchId = `gemini_tool_call_${String(this.toolCallCounter)}`;
 
     for (const rawFc of functionCalls) {
       const fc = asRecord(rawFc);
@@ -621,14 +624,11 @@ export class GeminiLiveSession implements LiveProviderSession {
         // Answered by `sendActionResult`, which the controller may call before `emit` returns.
         // The tools are NON_BLOCKING, so the model keeps talking while the call is pending.
         this.pendingCalls.set(id, { name, socket: this.ws });
-      } else if (name.length > 0) {
+      } else if (action === null && name.length > 0) {
         this.sendFunctionResponse({
           ...(id !== undefined ? { id } : {}),
           name,
-          response:
-            action !== null
-              ? { status: "accepted" }
-              : { status: "rejected", reason: "unknown_tool" },
+          response: { status: "rejected", reason: "unknown_tool" },
           scheduling: "SILENT",
         });
       }
@@ -637,6 +637,7 @@ export class GeminiLiveSession implements LiveProviderSession {
           type: "action",
           action,
           turnId: this.currentTurnId,
+          batchId,
           ...(id !== undefined ? { callId: id } : {}),
         });
       }
