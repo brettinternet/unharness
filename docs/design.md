@@ -116,7 +116,8 @@ Mobile                               Desktop (>1 session + artifact open)
   existing home-backend links unchanged, and `/settings` opens Settings directly. Single-use
   `#pair=<code>` credentials and `#share=<id>` handoffs remain stripped URL fragments;
   unauthenticated visits render the pairing screen in place and resume the requested route after
-  pairing.
+  pairing. If pairing itself fails to load, a lasting error appears with the link or code still
+  there to retry.
 
 ## 3. Thread
 
