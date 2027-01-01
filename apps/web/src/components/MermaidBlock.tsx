@@ -1,26 +1,9 @@
 import { memo, useEffect, useState } from "react";
 import type { MermaidTheme } from "../lib/mermaid";
+import { loadWhenConnected } from "../lib/on-demand";
 import { useCopyFeedback } from "../lib/useCopyFeedback";
 import { CheckIcon, CopyIcon, ExpandIcon } from "./Icons";
 import { MediaLightbox } from "./MediaLightbox";
-
-type MermaidModule = typeof import("../lib/mermaid");
-
-let cachedMermaidModule: MermaidModule | null = null;
-let mermaidModulePromise: Promise<MermaidModule> | null = null;
-
-function loadMermaidModule(): Promise<MermaidModule> {
-  if (cachedMermaidModule) {
-    return Promise.resolve(cachedMermaidModule);
-  }
-  if (!mermaidModulePromise) {
-    mermaidModulePromise = import("../lib/mermaid").then((mod) => {
-      cachedMermaidModule = mod;
-      return mod;
-    });
-  }
-  return mermaidModulePromise;
-}
 
 function detectTheme(): MermaidTheme {
   if (typeof document === "undefined") {
@@ -79,48 +62,42 @@ export interface MermaidBlockProps {
  * - Renders offscreen, sanitizes the SVG, converts to a `blob:` URL, and displays strictly
  *   through `<img src="blob:...">` (never inline `<svg>`).
  * - Tap opens a full-screen lightbox with zoom and download.
- * - Syntax errors gracefully fall back to escaped source code with Copy action.
+ * - A syntax error, or no connection to fetch the renderer, falls back to escaped source with Copy.
  */
 export const MermaidBlock = memo(function MermaidBlock({ code, closed }: MermaidBlockProps) {
   const theme = useEffectiveTheme();
   const { copied, copy } = useCopyFeedback(code);
   const [blobUrl, setBlobUrl] = useState<string | null>(null);
-  const [error, setError] = useState<boolean>(false);
+  const [error, setError] = useState<"syntax error" | "needs a connection" | null>(null);
   const [lightboxOpen, setLightboxOpen] = useState(false);
 
   useEffect(() => {
     const trimmed = code.trim();
+    setError(null);
     if (!closed || trimmed.length === 0) {
       setBlobUrl(null);
-      setError(false);
       return;
     }
 
-    let cancelled = false;
     let createdUrl: string | null = null;
-    setError(false);
-
-    void loadMermaidModule()
-      .then((mod) =>
-        mod.renderMermaidToSvg(trimmed, theme).then((svg) => mod.createSvgBlobUrl(svg)),
-      )
-      .then((url) => {
-        if (cancelled) {
-          URL.revokeObjectURL(url);
-          return;
-        }
+    const cancel = loadWhenConnected(
+      async () => {
+        const mod = await import("../lib/mermaid");
+        return mod.createSvgBlobUrl(await mod.renderMermaidToSvg(trimmed, theme));
+      },
+      (url) => {
         createdUrl = url;
         setBlobUrl(url);
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setBlobUrl(null);
-          setError(true);
-        }
-      });
+        setError(null);
+      },
+      (offline) => {
+        setBlobUrl(null);
+        setError(offline ? "needs a connection" : "syntax error");
+      },
+    );
 
     return () => {
-      cancelled = true;
+      cancel();
       if (createdUrl) {
         URL.revokeObjectURL(createdUrl);
       }
@@ -138,7 +115,7 @@ export const MermaidBlock = memo(function MermaidBlock({ code, closed }: Mermaid
         className="my-2 overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-code)]"
       >
         <div className="flex items-center justify-between gap-2 bg-[var(--surface-code-header)] py-1 pr-1.5 pl-3 text-xs text-[var(--text-muted)]">
-          <span className="truncate font-mono">{error ? "mermaid · syntax error" : "mermaid"}</span>
+          <span className="truncate font-mono">{error ? `mermaid · ${error}` : "mermaid"}</span>
           <button
             type="button"
             data-testid="copy-code-button"

@@ -1,24 +1,10 @@
 import { createElement, memo, type ReactNode, useEffect, useMemo, useState } from "react";
 import type { MathMlNode } from "../lib/math";
+import { loadWhenConnected } from "../lib/on-demand";
 
 type RenderMathFn = (tex: string, displayMode: boolean) => MathMlNode | null;
 
 let cachedRenderer: RenderMathFn | null = null;
-let rendererPromise: Promise<RenderMathFn> | null = null;
-
-function loadMathRenderer(): Promise<RenderMathFn> {
-  if (cachedRenderer) {
-    return Promise.resolve(cachedRenderer);
-  }
-  if (!rendererPromise) {
-    rendererPromise = import("../lib/math").then((mod) => {
-      cachedRenderer = mod.renderLatexToMathTree;
-      return mod.renderLatexToMathTree;
-    });
-  }
-  return rendererPromise;
-}
-
 function renderMathMlNode(node: MathMlNode, key: string): ReactNode {
   if (node.kind === "text") {
     return node.text;
@@ -47,15 +33,13 @@ export const MathContent = memo(function MathContent({ tex, displayMode }: MathC
     if (cachedRenderer !== null) {
       return;
     }
-    let cancelled = false;
-    void loadMathRenderer().then(() => {
-      if (!cancelled) {
+    return loadWhenConnected(
+      () => import("../lib/math"),
+      (mod) => {
+        cachedRenderer = mod.renderLatexToMathTree;
         setReady(true);
-      }
-    });
-    return () => {
-      cancelled = true;
-    };
+      },
+    );
   }, []);
 
   const tree = useMemo(() => {

@@ -1,24 +1,10 @@
 import { Fragment, memo, useEffect, useMemo, useState } from "react";
 import type { HighlightToken, TokenKind } from "../lib/highlight";
+import { loadWhenConnected } from "../lib/on-demand";
 
 type HighlightFn = (code: string, lang: string) => HighlightToken[];
 
 let cachedHighlighter: HighlightFn | null = null;
-let highlighterPromise: Promise<HighlightFn> | null = null;
-
-function loadHighlighter(): Promise<HighlightFn> {
-  if (cachedHighlighter) {
-    return Promise.resolve(cachedHighlighter);
-  }
-  if (!highlighterPromise) {
-    highlighterPromise = import("../lib/highlight").then((mod) => {
-      cachedHighlighter = mod.highlightCode;
-      return mod.highlightCode;
-    });
-  }
-  return highlighterPromise;
-}
-
 const TOKEN_CLASSES: Record<Exclude<TokenKind, "plain">, string> = {
   keyword: "text-[var(--syntax-keyword)]",
   string: "text-[var(--syntax-string)]",
@@ -50,15 +36,13 @@ export const HighlightedCode = memo(function HighlightedCode({ code, lang }: Hig
     if (normalizedLang.length === 0 || cachedHighlighter !== null) {
       return;
     }
-    let cancelled = false;
-    void loadHighlighter().then(() => {
-      if (!cancelled) {
+    return loadWhenConnected(
+      () => import("../lib/highlight"),
+      (mod) => {
+        cachedHighlighter = mod.highlightCode;
         setReady(true);
-      }
-    });
-    return () => {
-      cancelled = true;
-    };
+      },
+    );
   }, [normalizedLang]);
 
   const tokens = useMemo(() => {

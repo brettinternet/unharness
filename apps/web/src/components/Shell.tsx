@@ -34,6 +34,7 @@ import {
 import type { MessageJumpTarget } from "../lib/markdown";
 import { useAnimatedPresence } from "../lib/motion";
 import { edgeNotices as noticeManager } from "../lib/notices";
+import { onDemandScreen } from "../lib/on-demand";
 import {
   type AppRoute,
   getRouteBackendId,
@@ -79,25 +80,25 @@ const SessionSidebar = lazy(() =>
 const SessionDrawer = lazy(() =>
   import("./SessionDrawer").then((m) => ({ default: m.SessionDrawer })),
 );
-const SessionPalette = lazy(() =>
-  import("./SessionPalette").then((m) => ({ default: m.SessionPalette })),
+const SessionPalette = onDemandScreen("Command palette", () =>
+  import("./SessionPalette").then((m) => m.SessionPalette),
 );
 const ThreadSearchBar = lazy(() =>
   import("./ThreadSearchBar").then((m) => ({ default: m.ThreadSearchBar })),
 );
-const ArtifactViewer = lazy(() =>
-  import("./ArtifactViewer").then((m) => ({ default: m.ArtifactViewer })),
+const ArtifactViewer = onDemandScreen("Artifact", () =>
+  import("./ArtifactViewer").then((m) => m.ArtifactViewer),
 );
-const ArtifactIndexSheet = lazy(() =>
-  import("./ArtifactIndexSheet").then((m) => ({ default: m.ArtifactIndexSheet })),
+const ArtifactIndexSheet = onDemandScreen("Artifact list", () =>
+  import("./ArtifactIndexSheet").then((m) => m.ArtifactIndexSheet),
 );
-const RunInspectorSheet = lazy(() =>
-  import("./RunInspectorSheet").then((m) => ({ default: m.RunInspectorSheet })),
+const RunInspectorSheet = onDemandScreen("Run Inspector", () =>
+  import("./RunInspectorSheet").then((m) => m.RunInspectorSheet),
 );
-const UsageSheet = lazy(() => import("./UsageSheet").then((m) => ({ default: m.UsageSheet })));
+const UsageSheet = onDemandScreen("Usage", () => import("./UsageSheet").then((m) => m.UsageSheet));
 const Dock = lazy(() => import("./Dock").then((m) => ({ default: m.Dock })));
-const SettingsView = lazy(() =>
-  import("./SettingsView").then((m) => ({ default: m.SettingsView })),
+const SettingsView = onDemandScreen("Settings", () =>
+  import("./SettingsView").then((m) => m.SettingsView),
 );
 const DeleteSessionDialog = lazy(() =>
   import("./Dialogs").then((m) => ({ default: m.DeleteSessionDialog })),
