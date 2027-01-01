@@ -451,7 +451,7 @@ function ResolvedOptions({
             data-testid="question-expanded-option"
             data-option-id={option.id}
             data-chosen={chosen ? "true" : undefined}
-            className={`inline-flex items-start gap-1 rounded-lg border bg-[var(--surface-elevated)] px-2.5 py-1 text-xs font-medium ${
+            className={`inline-flex items-start gap-1 rounded-lg border bg-[var(--surface-elevated)] px-2.5 py-1 text-xs font-medium [overflow-wrap:anywhere] ${
               chosen
                 ? "border-[var(--accent)] text-[var(--text-primary)]"
                 : "border-[var(--border-subtle)] text-[var(--text-secondary)]"
@@ -539,7 +539,7 @@ export const CollapsedQuestionRow = memo(function CollapsedQuestionRow({
           <div className="collapse-grid-inner">
             <div
               data-testid="question-expanded-detail"
-              className="flex flex-col gap-2 border-t border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-3 py-2.5 text-xs text-[var(--text-secondary)] [overflow-wrap:anywhere]"
+              className="flex flex-col gap-2 border-t border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-3 py-2.5 text-xs text-[var(--text-secondary)]"
             >
               {row.question.prompt.trim().length > 0 ? (
                 <div data-testid="question-expanded-prompt">
@@ -561,11 +561,15 @@ export const CollapsedQuestionRow = memo(function CollapsedQuestionRow({
                       data-item-id={item.id}
                       className="flex flex-col gap-1.5"
                     >
-                      <span className="font-medium text-[var(--text-primary)]">{item.header}</span>
+                      <span className="font-medium text-[var(--text-primary)] [overflow-wrap:anywhere]">
+                        {item.header}
+                      </span>
                       <MarkdownContent text={item.prompt} compact className="min-w-0 text-sm" />
                       <ResolvedOptions options={item.options} chosenIds={answer?.option_ids} />
                       {answer?.text ? (
-                        <span className="whitespace-pre-wrap">{answer.text}</span>
+                        <span className="whitespace-pre-wrap [overflow-wrap:anywhere]">
+                          {answer.text}
+                        </span>
                       ) : null}
                     </div>
                   );
