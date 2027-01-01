@@ -34,8 +34,17 @@ Any
 other backend action that throws is also reported as `ok: false`. Backend error text is never
 forwarded to the voice model, and the call continues.
 
-Gemini Live has no action-result channel: its tool call is acknowledged on receipt, and the failure
-reaches the model only as the same message in silent context.
+Both action-result adapters report the failure as the call's result:
+
+- `RealtimeWebSocketProvider` sends a `function_call_output` and requests a response.
+- `GeminiLiveProvider` sends the call's `FunctionResponse` with `scheduling: "WHEN_IDLE"`, so the
+  model mentions it once it is idle.
+
+An adapter without an action-result channel (`GptLiveProvider`) gets the same message as silent
+context.
+
+When `delegate` throws, the staged context it was given stays staged, in order, for the next
+delegation. Items the user removed in the meantime stay removed.
 
 ---
 
@@ -72,8 +81,14 @@ const provider = new GeminiLiveProvider({
   resampling, while `audioSink.write()` resamples 24 kHz -> 16 kHz on ingest.
 - **Async tool calls:** Tool declarations use `behavior: "NON_BLOCKING"`. Before emitting an
   `action` event, any buffered `inputTranscription` is flushed as finalized so
-  `LiveCallController` enforces finalized-user-speech-only delegation. The adapter acknowledges
-  each call with `toolResponse` using `scheduling: "SILENT"` and honors `toolCallCancellation`.
+  `LiveCallController` enforces finalized-user-speech-only delegation.
+- **Action results:** Each call gets one `toolResponse`, sent when the controller knows the outcome;
+  the `NON_BLOCKING` model keeps talking until then. Failures and `status` results use
+  `scheduling: "WHEN_IDLE"`, other successes `"SILENT"`. A call cancelled by
+  `toolCallCancellation` or issued on a connection that `goAway` replaced is not answered: its
+  outcome is sent as silent `clientContent` instead. Results that arrive during a reconnect wait
+  for it to finish.
+  Synchronous-only models such as `gemini-3.1-flash-live-preview` pause until `delegate` returns.
 - **Context channels:** `commentary` sends `clientContent` with `turnComplete: false` (silent
   context update); `speakable` sends `clientContent` with `turnComplete: true` (triggers spoken
   narration). Model `thought: true` parts are ignored.

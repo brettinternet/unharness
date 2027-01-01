@@ -151,6 +151,35 @@ function createTestHarness(
 }
 
 describe("LiveCallController", () => {
+  test("keeps staged context for the next delegation when delegate throws", async () => {
+    const h = createTestHarness();
+    const { controller, session } = await h.init();
+    await controller.stageContext({ stagedId: "a", text: "a" });
+    await controller.stageContext({ stagedId: "b", text: "b" });
+    const delegate = async (task: string) => {
+      session.emit({ type: "input_transcript", text: task, finalized: true, turnId: task });
+      session.emit({ type: "action", action: { kind: "delegate", task }, turnId: task });
+      await Bun.sleep(5);
+    };
+
+    // While the first delegation runs, the user stages one item and removes another.
+    const push = h.delegations.push.bind(h.delegations);
+    h.delegations.push = (input) => {
+      h.delegations.push = push;
+      push(input);
+      void controller.stageContext({ stagedId: "c", text: "c" });
+      controller.unstageContext("b");
+      throw new Error("backend down");
+    };
+    await delegate("first");
+    expect(controller.getStatus().staged_count).toBe(2);
+    await delegate("second");
+
+    expect(h.delegations[1]?.stagedContext.map((item) => item.stagedId)).toEqual(["a", "c"]);
+    expect(controller.getStatus().staged_count).toBe(0);
+    await controller.end("ended");
+  });
+
   test("tells the model when a recorded answer started no follow-up", async () => {
     const harness = createTestHarness({
       answerQuestion: async () => ({ followUpStarted: false }),

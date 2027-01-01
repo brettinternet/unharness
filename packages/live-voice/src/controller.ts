@@ -274,6 +274,8 @@ export class LiveCallController {
   private nextUtteranceOrder = 0;
   private readonly missedUpdates: string[] = [];
   private readonly stagedContext: StagedLiveContextItem[] = [];
+  /** Staged items handed to a delegation that has not settled; they stay in `stagedContext`. */
+  private readonly claimedStaged = new Set<StagedLiveContextItem>();
   private readonly artifacts = new Map<string, ArtifactMetadata>();
 
   private unsubscribeProvider: (() => void) | null = null;
@@ -383,7 +385,7 @@ export class LiveCallController {
     return {
       recentUtterances: this.recentUtterances.map((u) => ({ ...u })),
       missedUpdates: [...this.missedUpdates],
-      stagedContext: this.stagedContext.map((item) => ({
+      stagedContext: this.unclaimedStaged().map((item) => ({
         ...item,
         ...(item.attachments !== undefined ? { attachments: [...item.attachments] } : {}),
       })),
@@ -847,27 +849,44 @@ export class LiveCallController {
                 ? this.defaultBusyMode
                 : "steer";
 
-        const staged = this.stagedContext.splice(0, this.stagedContext.length);
+        const staged = this.unclaimedStaged();
+        for (const item of staged) {
+          this.claimedStaged.add(item);
+        }
         const effectiveTurnId = this.lastUserTurnId || turnId;
         const userTranscript = this.lastUserTranscript || action.task;
 
-        await this.traceSink.appendDelegatedTurn({
-          sessionId: this.sessionId,
-          callId: this.callId,
-          task: action.task,
-          userTranscript,
-          turnId: effectiveTurnId,
-          mode,
-          stagedContext: staged,
-        });
+        let result: LiveDelegationResult;
+        try {
+          await this.traceSink.appendDelegatedTurn({
+            sessionId: this.sessionId,
+            callId: this.callId,
+            task: action.task,
+            userTranscript,
+            turnId: effectiveTurnId,
+            mode,
+            stagedContext: staged,
+          });
 
-        const result = await this.backend.delegate({
-          task: action.task,
-          userTranscript,
-          turnId: effectiveTurnId,
-          mode,
-          stagedContext: staged,
-        });
+          result = await this.backend.delegate({
+            task: action.task,
+            userTranscript,
+            turnId: effectiveTurnId,
+            mode,
+            stagedContext: staged,
+          });
+        } finally {
+          for (const item of staged) {
+            this.claimedStaged.delete(item);
+          }
+        }
+        for (const item of staged) {
+          // The user may have removed it while the delegation was running.
+          const index = this.stagedContext.indexOf(item);
+          if (index !== -1) {
+            this.stagedContext.splice(index, 1);
+          }
+        }
 
         if (result.disposition === "queued") {
           this.queuedDelegations += 1;
@@ -951,7 +970,7 @@ export class LiveCallController {
               callId: this.callId,
             });
             recorded = true;
-            followUpMissing = typeof outcome === "object" && !outcome.followUpStarted;
+            followUpMissing = typeof outcome === "object" && outcome?.followUpStarted === false;
           }
         } catch {
           // Rejected answer: reported below without the backend's error text.
@@ -1008,6 +1027,10 @@ export class LiveCallController {
         break;
       }
     }
+  }
+
+  private unclaimedStaged(): StagedLiveContextItem[] {
+    return this.stagedContext.filter((item) => !this.claimedStaged.has(item));
   }
 
   private requestComposerPull(reason?: string): Promise<StagedLiveContextItem | null> {
