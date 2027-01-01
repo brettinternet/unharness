@@ -80,10 +80,31 @@ function announceRejectedReply(record: PersistedOutboxRecord, reason: string): v
         navigateAppRoute(route, "push");
         const store = useAppStore.getState();
         store.setRoute(route);
-        store.setPendingOpenTarget({ backendId, sessionId, targetId: idempotencyKey });
+        const messages = store.backends[backendId]?.threads[sessionId]?.optimisticMessages;
+        if (messages?.some((message) => message.idempotencyKey === idempotencyKey)) {
+          store.setPendingOpenTarget({ backendId, sessionId, targetId: idempotencyKey });
+        }
       },
     },
   });
+}
+
+/** Put a stored rejection on its thread, including one that another tab recorded. */
+function showRejectedRecord(record: PersistedOutboxRecord, error: string): void {
+  const { backendId, sessionId, idempotencyKey } = record;
+  const store = useAppStore.getState();
+  store.addOptimisticMessage(backendId, sessionId, {
+    ...toOptimisticFields(record),
+    status: "failed",
+    error,
+  });
+  store.updateOptimisticMessage(backendId, sessionId, idempotencyKey, { status: "failed", error });
+  announceRejectedReply(record, error);
+}
+
+function toOptimisticFields(record: PersistedOutboxRecord) {
+  const { backendId: _, error: __, ...fields } = record;
+  return { ...fields, attachmentNames: record.attachments?.map((a) => a.name) };
 }
 
 /** Forget a failed message once the user has retried, edited, or discarded it. */
@@ -228,7 +249,12 @@ async function deliverOutboxRecord(
       }
       if (isPermanentClientError(err)) {
         inMemoryOutbox.delete(key);
-        await savePersistedOutboxItem({ ...record, error: err.message });
+        const sessions = useAppStore.getState().backends[record.backendId]?.sessions;
+        if (err.status === 404 && !sessions?.[record.sessionId]) {
+          await deletePersistedOutboxItem(record.backendId, record.idempotencyKey);
+        } else {
+          await savePersistedOutboxItem({ ...record, error: err.message });
+        }
         useAppStore
           .getState()
           .updateOptimisticMessage(record.backendId, record.sessionId, record.idempotencyKey, {
@@ -444,7 +470,12 @@ export function flushOutboxForBackend(
         const persisted = await loadPersistedOutbox(backendId);
         const byKey = new Map<string, PersistedOutboxRecord>();
         for (const rec of persisted) {
-          byKey.set(rec.idempotencyKey, rec);
+          if (rec.error === undefined) {
+            byKey.set(rec.idempotencyKey, rec);
+          } else {
+            // Now, before any await: the user may edit or retry it while others are sending.
+            showRejectedRecord(rec, rec.error);
+          }
         }
 
         // Also include any in-memory waiting optimistic messages (e.g. when IndexedDB is unavailable).
@@ -496,24 +527,9 @@ export function flushOutboxForBackend(
 
           // Ensure optimistic bubble is visible while flushing (e.g. cold-start recovery).
           useAppStore.getState().addOptimisticMessage(backendId, rec.sessionId, {
-            idempotencyKey: rec.idempotencyKey,
-            sessionId: rec.sessionId,
-            text: rec.text,
-            attachmentNames: rec.attachments?.map((a) => a.name),
-            attachments: rec.attachments,
-            mode: rec.mode,
-            replyTo: rec.replyTo,
-            optionIds: rec.optionIds,
-            answerNote: rec.answerNote,
-            answers: rec.answers,
-            createdAt: rec.createdAt,
-            status: rec.error ? "failed" : "sending",
-            error: rec.error,
+            ...toOptimisticFields(rec),
+            status: "sending",
           });
-          if (rec.error) {
-            announceRejectedReply(rec, rec.error);
-            continue;
-          }
           useAppStore
             .getState()
             .updateOptimisticMessage(backendId, rec.sessionId, rec.idempotencyKey, {
