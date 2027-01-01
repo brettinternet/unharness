@@ -10,6 +10,7 @@ import type {
 import {
   buildResumeInstructions,
   FakeLiveVoiceProvider,
+  type LiveCallBackendBridge,
   LiveCallController,
   type LiveCallMeteringSample,
   type LiveDelegationInput,
@@ -26,7 +27,7 @@ function createTestHarness(
     initialMemory?: ReturnType<LiveCallController["exportMemory"]>;
     now?: () => number;
     /** `null` builds a backend without `answerQuestion`. */
-    answerQuestion?: ((input: { answer: string }) => Promise<void> | void) | null;
+    answerQuestion?: LiveCallBackendBridge["answerQuestion"] | null;
   } = {},
 ) {
   const provider = new FakeLiveVoiceProvider();
@@ -150,6 +151,32 @@ function createTestHarness(
 }
 
 describe("LiveCallController", () => {
+  test("tells the model when a recorded answer started no follow-up", async () => {
+    const harness = createTestHarness({
+      answerQuestion: async () => ({ followUpStarted: false }),
+    });
+    const { controller, session } = await harness.init();
+    const outputs: string[] = [];
+    Object.assign(session, {
+      sendActionResult: (input: { output: string }) => {
+        outputs.push(input.output);
+      },
+    });
+    session.emit({ type: "input_transcript", text: "Yes", finalized: true, turnId: "turn_1" });
+    session.emit({
+      type: "action",
+      action: { kind: "answer_question", questionId: "q_1", answer: "yes" },
+      turnId: "turn_1",
+      callId: "fc_1",
+    });
+    await Bun.sleep(5);
+
+    expect(outputs).toHaveLength(1);
+    expect(JSON.parse(outputs[0] ?? "{}")).toMatchObject({ ok: true });
+    expect(outputs[0]).toContain("follow-up did not start");
+    await controller.end("ended");
+  });
+
   test("reports a spoken answer as recorded only when the backend accepted it", async () => {
     const rejecting = (input: { answer: string }) => {
       if (input.answer === "late") throw new Error("BACKEND_DETAIL question expired");

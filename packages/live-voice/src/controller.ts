@@ -70,13 +70,18 @@ export interface LiveCallBackendBridge {
    * the question is closed or expired or the answer is invalid. A rejection, or omitting this
    * method, makes the controller tell the voice model `ok: false` so the user answers on screen.
    * The error itself is never forwarded to the voice model.
+   *
+   * Resolve with `{ followUpStarted: false }` when the answer was recorded but the turn that
+   * should follow it did not start. The voice model is then told `ok: true`, that the answer was
+   * recorded and no follow-up is coming. Resolving with nothing means the answer was recorded.
    */
   answerQuestion?(input: {
     questionId: string;
     answer: string;
     optionId?: string;
     callId: string;
-  }): Promise<void> | void;
+    // biome-ignore lint/suspicious/noConfusingVoidType: existing backends return nothing.
+  }): Promise<void | { followUpStarted: false }> | void | { followUpStarted: false };
   getStatus?(): {
     activeRun: boolean;
     queuedCount: number;
@@ -936,22 +941,26 @@ export class LiveCallController {
 
       case "answer_question": {
         let recorded = false;
+        let followUpMissing = false;
         try {
           if (this.backend.answerQuestion !== undefined) {
-            await this.backend.answerQuestion({
+            const outcome = await this.backend.answerQuestion({
               questionId: action.questionId,
               answer: action.answer,
               ...(action.optionId !== undefined ? { optionId: action.optionId } : {}),
               callId: this.callId,
             });
             recorded = true;
+            followUpMissing = typeof outcome === "object" && !outcome.followUpStarted;
           }
         } catch {
           // Rejected answer: reported below without the backend's error text.
         }
-        const msg = recorded
-          ? `Recorded user answer for question ${action.questionId}.`
-          : "The answer was not recorded. Tell the user to answer the question on screen.";
+        const msg = !recorded
+          ? "The answer was not recorded. Tell the user to answer the question on screen."
+          : followUpMissing
+            ? "The answer was recorded, but the follow-up did not start. Do not ask the question again and do not promise a result."
+            : `Recorded user answer for question ${action.questionId}.`;
         await this.sendActionFeedback(
           callId,
           recorded ? { ok: true, message: msg } : { ok: false, error: msg },

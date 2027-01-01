@@ -23,7 +23,14 @@ provider sample rates.
 
 `answerQuestion` must reject (throw) when the answer was not recorded, for example because the
 question is closed or expired or the answer is invalid. On a rejection, or when the method is not
-provided, the voice model receives `ok: false` and is told to have the user answer on screen. Any
+provided, the voice model receives `ok: false` and is told to have the user answer on screen.
+
+When the answer was recorded but the turn that should follow it did not start, resolve
+`answerQuestion` with `{ followUpStarted: false }` instead of rejecting. The voice model receives
+`ok: true` with a fixed message saying so, so it neither asks again nor promises a result. Resolving
+with nothing means the answer was recorded.
+
+Any
 other backend action that throws is also reported as `ok: false`. Backend error text is never
 forwarded to the voice model, and the call continues.
 
