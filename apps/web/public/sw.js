@@ -177,7 +177,9 @@ self.addEventListener("fetch", (event) => {
   // Static shell assets: cache-first with network fallback.
   event.respondWith(
     caches.open(CACHE_NAME).then(async (cache) => {
-      const cached = await cache.match(request);
+      // The server answers `crossorigin` asset requests with `Vary: Origin`, which the precache
+      // requests do not carry. These are same-origin static files, so the header does not matter.
+      const cached = await cache.match(request, { ignoreVary: true });
       if (cached) {
         return cached;
       }

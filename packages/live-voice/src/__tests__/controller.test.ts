@@ -25,6 +25,8 @@ function createTestHarness(
     composerPullTimeoutMs?: number;
     initialMemory?: ReturnType<LiveCallController["exportMemory"]>;
     now?: () => number;
+    /** `null` builds a backend without `answerQuestion`. */
+    answerQuestion?: ((input: { answer: string }) => Promise<void> | void) | null;
   } = {},
 ) {
   const provider = new FakeLiveVoiceProvider();
@@ -78,9 +80,14 @@ function createTestHarness(
         cancelSubagent(subagentId) {
           canceledSubagents.push(subagentId);
         },
-        answerQuestion(input) {
-          answeredQuestions.push(input);
-        },
+        ...(options.answerQuestion === null
+          ? {}
+          : {
+              answerQuestion(input) {
+                answeredQuestions.push(input);
+                return options.answerQuestion?.(input);
+              },
+            }),
         getStatus() {
           return {
             activeRun: true,
@@ -143,6 +150,45 @@ function createTestHarness(
 }
 
 describe("LiveCallController", () => {
+  test("reports a spoken answer as recorded only when the backend accepted it", async () => {
+    const rejecting = (input: { answer: string }) => {
+      if (input.answer === "late") throw new Error("BACKEND_DETAIL question expired");
+    };
+    for (const [answerQuestion, expected] of [
+      [rejecting, [true, false]],
+      [null, [false, false]],
+    ] as const) {
+      const { controller, session } = await createTestHarness({ answerQuestion }).init();
+      const outputs: string[] = [];
+      Object.assign(session, {
+        sendActionResult: (input: { output: string }) => {
+          outputs.push(input.output);
+        },
+      });
+
+      session.emit({
+        type: "input_transcript",
+        text: "Pick the first one",
+        finalized: true,
+        turnId: "turn_1",
+      });
+      for (const answer of ["first", "late"]) {
+        session.emit({
+          type: "action",
+          action: { kind: "answer_question", questionId: "q_1", answer },
+          turnId: "turn_1",
+          callId: `fc_${answer}`,
+        });
+        await Bun.sleep(5);
+      }
+
+      expect(outputs.map((output) => JSON.parse(output).ok)).toEqual([...expected]);
+      expect(outputs.join()).not.toContain("BACKEND_DETAIL");
+      expect(controller.isEnded()).toBe(false);
+      await controller.end("ended");
+    }
+  });
+
   test("handles delegation queueing, steering, cancellation, staged text/image forwarding, and durable trace", async () => {
     const h = createTestHarness();
     const { controller, session } = await h.init();

@@ -315,6 +315,7 @@ export async function runCli(
     allowedOrigins: flags.origins,
     webDistDir: flags.webDistDir,
   });
+  handle.startSeededWork();
 
   // Preserve exact log format matched by hum.yaml (`ready.match`)
   io.stdout(`reference-server listening on http://${handle.hostname}:${handle.port}`);

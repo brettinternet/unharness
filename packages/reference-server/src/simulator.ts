@@ -296,6 +296,7 @@ export class ReferenceSimulator {
   private readonly activeRuns = new Map<string, ActiveRunControl>();
   private readonly queuedMessages = new Map<string, QueuedFollowUp[]>();
   private readonly pendingPostApprovalTimers = new Set<ReturnType<typeof setTimeout>>();
+  private deferredPostApprovals: Array<() => void> | null = null;
   private idCounter = 0;
   private rehydrating = false;
 
@@ -1206,14 +1207,45 @@ export class ReferenceSimulator {
     }
 
     // Run post-approval execution asynchronously so POST /approvals/resolve returns 200 promptly.
-    const timer = setTimeout(
-      () => {
-        this.pendingPostApprovalTimers.delete(timer);
-        void this.executePostApproval(approval, executionModel, approved, resolvedEvent.option_id);
-      },
-      Math.min(this.stepDelayMs, 10),
-    );
-    this.pendingPostApprovalTimers.add(timer);
+    const schedule = () => {
+      const timer = setTimeout(
+        () => {
+          this.pendingPostApprovalTimers.delete(timer);
+          void this.executePostApproval(
+            approval,
+            executionModel,
+            approved,
+            resolvedEvent.option_id,
+          );
+        },
+        Math.min(this.stepDelayMs, 10),
+      );
+      this.pendingPostApprovalTimers.add(timer);
+    };
+    if (this.deferredPostApprovals !== null) {
+      this.deferredPostApprovals.push(schedule);
+    } else {
+      schedule();
+    }
+  }
+
+  /**
+   * Run `seed` without putting post-approval execution on a real timer, so seeded state does not
+   * depend on how long seeding or a later capture takes. Returns a function that schedules it.
+   */
+  async deferPostApprovals(seed: () => Promise<void>): Promise<() => void> {
+    const deferred: Array<() => void> = [];
+    this.deferredPostApprovals = deferred;
+    try {
+      await seed();
+    } finally {
+      this.deferredPostApprovals = null;
+    }
+    return () => {
+      for (const schedule of deferred.splice(0)) {
+        schedule();
+      }
+    };
   }
 
   private async executePostApproval(
