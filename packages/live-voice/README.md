@@ -43,12 +43,15 @@ Both action-result adapters report the failure as the call's result:
 An adapter without an action-result channel (`GptLiveProvider`) gets the same message as silent
 context.
 
-After any failure is reported, later actions are rejected until the user speaks again, so a model
-cannot loop on a failing backend. Calls the model issued together (`batchId` on the action event:
-one Gemini `toolCall`, one Realtime response) are one request and still run. `GptLiveProvider` has no
-such grouping, so there a second action that arrives after the first one failed is rejected too.
-Repeated rejections are sent without requesting speech. A failure that arrives after the user has
-spoken again does not block the new request.
+After an action fails or is rejected, the same kind of action is rejected until the user speaks
+again (`delegate` and `steer` are one kind), so a model cannot loop on a failing backend. Other
+kinds still run. Calls the model issued together (`batchId` on the action event: one Gemini
+`toolCall`, one Realtime response) are one request and all run; `GptLiveProvider` has no such
+grouping. Repeated rejections are sent without requesting speech. New speech means a provider turn
+id not seen before, so a late piece of the same utterance does not count. The Gemini id advances
+only on `turnComplete` and on interruption: a transcript piece arriving after either counts as new,
+and speech that gets neither keeps the earlier id. A GPT-Live event without `turn_id` or
+`response_id` also counts as new. A failure reported after the user has spoken again does not block the new request.
 
 When `delegate` throws, the staged context it was given stays staged, in order, for the next
 delegation. Items the user removed in the meantime stay removed. Two cases are not covered:

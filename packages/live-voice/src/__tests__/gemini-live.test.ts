@@ -471,6 +471,8 @@ describe("GeminiLiveProvider (recorded-fixture tests)", () => {
     expect(frames(0, "clientContent")).toHaveLength(1);
     expect(frames(0, "clientContent")[0]).toContain('"turnComplete":false');
 
+    // The model ends its turn; what the user says next is new speech.
+    sockets[0]?.emitFixture({ serverContent: { turnComplete: true } });
     sockets[0]?.emitFixture({
       serverContent: { inputTranscription: { text: "And this", finished: true } },
     });

@@ -135,11 +135,14 @@ export interface RejectedLiveActionRecord {
   reason: "non_user_turn" | "screen_only_approval" | "after_failure";
 }
 
+/** Failed action kinds since the user last spoke, each with the batch that first failed. */
+type ActionFailures = Map<string, string | undefined>;
+
 interface ActionCall {
+  kind: string;
   callId?: string;
   batchId?: string;
-  /** `userSpeechCount` when the action arrived. */
-  speech: number;
+  failures: ActionFailures;
 }
 
 export interface LiveCallControllerOptions {
@@ -271,13 +274,9 @@ export class LiveCallController {
    * before `turn_done` or a `speakable` backend context injection triggers a new response.
    */
   private userSpeechTurnOpen = false;
-  private userSpeechCount = 0;
-  private readonly committedSpeechTurns = new Set<string>();
-  /**
-   * First failure reported since the user last spoke. Later actions are retries and are
-   * rejected, so a model cannot loop on a failing backend without new speech.
-   */
-  private turnFailure: { speech: number; batchId?: string } | null = null;
+  private readonly spokenTurns = new Set<string>();
+  /** Replaced when a provider turn id not in `spokenTurns` brings new speech. */
+  private failures: ActionFailures = new Map();
   private lastUserTranscript = "";
   private lastUserTurnId = "";
 
@@ -706,8 +705,7 @@ export class LiveCallController {
         this.clearDisconnectWatchdog();
         this.resetIdleWatchdog();
         this.userSpeechTurnOpen = true;
-        this.userSpeechCount += 1;
-        this.committedSpeechTurns.add(event.turnId);
+        this.noteSpeech(event.turnId);
         this.lastUserTurnId = event.turnId;
         this.lastUserTranscript = "";
         this.reserveUtteranceOrder("user", event.turnId);
@@ -727,10 +725,7 @@ export class LiveCallController {
         });
         if (event.finalized && event.text.trim().length > 0) {
           this.userSpeechTurnOpen = true;
-          // A committed turn was counted already; its late transcript is not new speech.
-          if (!this.committedSpeechTurns.has(event.turnId)) {
-            this.userSpeechCount += 1;
-          }
+          this.noteSpeech(event.turnId);
           this.lastUserTranscript = event.text.trim();
           this.lastUserTurnId = event.turnId;
           this.recordUtterance("user", event.text.trim(), event.turnId);
@@ -781,9 +776,11 @@ export class LiveCallController {
 
       case "action": {
         const call: ActionCall = {
+          // Both reach `backend.delegate`, so a `steer` can retry a `delegate`.
+          kind: event.action.kind === "steer" ? "delegate" : event.action.kind,
           callId: event.callId,
           batchId: event.batchId,
-          speech: this.userSpeechCount,
+          failures: this.failures,
         };
         try {
           await this.handleProviderAction(event.action, event.turnId, call);
@@ -809,13 +806,11 @@ export class LiveCallController {
     }
   }
 
-  /** Whether a failure was already reported for this speech, outside the call's own batch. */
-  private isRetry(call: ActionCall): boolean {
-    const failure = this.turnFailure;
-    return (
-      failure?.speech === call.speech &&
-      (call.batchId === undefined || failure.batchId !== call.batchId)
-    );
+  private noteSpeech(turnId: string): void {
+    if (!this.spokenTurns.has(turnId)) {
+      this.spokenTurns.add(turnId);
+      this.failures = new Map();
+    }
   }
 
   private async sendActionFeedback(
@@ -824,8 +819,8 @@ export class LiveCallController {
     fallbackText: string,
     speak = true,
   ): Promise<void> {
-    if (payload.ok === false && this.turnFailure?.speech !== call.speech) {
-      this.turnFailure = { speech: call.speech, batchId: call.batchId };
+    if (payload.ok === false && !call.failures.has(call.kind)) {
+      call.failures.set(call.kind, call.batchId);
     }
     const { callId } = call;
     if (callId !== undefined && this.providerSession.sendActionResult !== undefined) {
@@ -848,8 +843,10 @@ export class LiveCallController {
     call: ActionCall,
   ): Promise<void> {
     const { callId } = call;
-    // A repeated rejection stays silent, so a model that keeps retrying is not kept talking.
-    const retry = this.isRetry(call);
+    // A retry is rejected silently, so the model is not kept talking.
+    const retry =
+      call.failures.has(call.kind) &&
+      (call.batchId === undefined || call.failures.get(call.kind) !== call.batchId);
 
     // 1. Content-bound approvals stay strictly screen-only.
     if (action.kind === "approve") {
@@ -876,14 +873,14 @@ export class LiveCallController {
       return;
     }
 
-    // 3. After a reported failure, nothing more runs until the user speaks again.
+    // 3. A failed action is not repeated until the user speaks again.
     if (retry) {
       this.onActionRejected?.({
         action,
         turnId,
         reason: "after_failure",
       });
-      const msg = `Action "${action.kind}" rejected: an earlier action failed. Do not try again until the user speaks.`;
+      const msg = `Action "${action.kind}" rejected: it already failed. Do not try it again until the user speaks.`;
       await this.sendActionFeedback(call, { ok: false, error: msg }, msg, false);
       return;
     }

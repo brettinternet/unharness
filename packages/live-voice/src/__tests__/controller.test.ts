@@ -165,27 +165,32 @@ describe("LiveCallController", () => {
       attempts += 1;
       throw new Error("backend down");
     };
-    const speak = () =>
-      session.emit({ type: "input_transcript", text: "Do it", finalized: true, turnId: "turn_1" });
-    const call = async (batchId: string) => {
-      const action = { kind: "delegate", task: "t" } as const;
+    const speak = (turnId: string) =>
+      session.emit({ type: "input_transcript", text: "Do it", finalized: true, turnId });
+    const call = async (batchId: string, kind: "delegate" | "steer" | "status" = "delegate") => {
+      const action = kind === "status" ? { kind } : { kind, task: "t" };
       session.emit({ type: "action", action, turnId: "turn_1", callId: batchId, batchId });
       await Bun.sleep(1);
     };
 
-    // The same turn id throughout: nothing here depends on the provider ending the turn.
-    speak();
+    // No turn_done anywhere: nothing here depends on the provider ending the turn.
+    speak("turn_1");
     await call("batch_1");
     // A call issued with the failed one is part of the same request, not a retry.
     await call("batch_1");
-    for (let i = 2; i < 6; i++) {
-      await call(`batch_${i}`);
-    }
+    // A late piece of the same utterance is not new speech, and `steer` is a retry too.
+    speak("turn_1");
+    await call("batch_2");
+    await call("batch_3", "steer");
     expect(attempts).toBe(2);
-    expect(spoken).toEqual([true, true, false, false, false, false]);
+    expect(spoken).toEqual([true, true, false, false]);
 
-    speak();
-    await call("batch_6");
+    // Another kind of action still runs.
+    await call("batch_4", "status");
+    expect(spoken.at(-1)).toBe(true);
+
+    speak("turn_2");
+    await call("batch_5");
     expect(attempts).toBe(3);
     await controller.end("ended");
   });

@@ -667,6 +667,8 @@ export class GeminiLiveSession implements LiveProviderSession {
       this.audioQueue.length = 0;
       this.pendingOutputTranscript = "";
       this.emit({ type: "interrupted", turnId: this.currentTurnId });
+      // Speech that barged in is a new utterance, even if no `turnComplete` follows.
+      this.advanceTurn();
     }
 
     const inputTranscription = asRecord(content.inputTranscription);
@@ -752,10 +754,14 @@ export class GeminiLiveSession implements LiveProviderSession {
       this.flushPendingInputTranscript();
       this.flushPendingOutputTranscript();
       const completedTurnId = this.currentTurnId;
-      this.turnCounter += 1;
-      this.currentTurnId = `gemini_turn_${String(this.turnCounter)}`;
+      this.advanceTurn();
       this.emit({ type: "turn_done", turnId: completedTurnId });
     }
+  }
+
+  private advanceTurn(): void {
+    this.turnCounter += 1;
+    this.currentTurnId = `gemini_turn_${String(this.turnCounter)}`;
   }
 
   private flushPendingInputTranscript(): void {
