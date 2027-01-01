@@ -116,7 +116,8 @@ Mobile                               Desktop (>1 session + artifact open)
   existing home-backend links unchanged, and `/settings` opens Settings directly. Single-use
   `#pair=<code>` credentials and `#share=<id>` handoffs remain stripped URL fragments;
   unauthenticated visits render the pairing screen in place and resume the requested route after
-  pairing.
+  pairing. If pairing itself fails to load, a lasting error appears with the link or code still
+  there to retry.
 
 ## 3. Thread
 
@@ -410,6 +411,9 @@ reflect pending Needs You and unread attention counts, clearing automatically on
 - **Nothing typed is lost:** Unsent text persists per session across reloads, and messages sent
   offline wait in an IndexedDB outbox and retry with the same `idempotency_key` when the network
   returns.
+- **Opens offline:** One online visit, or an update that has activated, is enough to start the app
+  and read the cached thread with no network. The syntax highlighter, MathML, Mermaid, and the
+  Settings, Usage, Run Inspector, and artifact sheets are fetched when first used.
 - **Attachments:** Images and files attach from the system picker, mobile camera, clipboard paste,
   full-window drag-and-drop anywhere over the app shell or thread (with a clear drop-target
   overlay), or the PWA Web Share Target, render as removable chips (with local thumbnails for

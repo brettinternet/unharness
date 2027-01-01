@@ -10,6 +10,7 @@ import {
   unpairHomeBackend,
   unpairSecondaryBackend,
 } from "./pairing";
+import { keepPairingInput } from "./pairing-boot";
 import { purgeBackendStorage, savePersistedBackend } from "./storage";
 
 /** Credential changes the user asks for; loaded on demand, so none of it is in the first paint. */
@@ -18,6 +19,7 @@ type CloseStream = (backendId: string) => void;
 type BackendChange = { ok: true } | { ok: false; error: string };
 
 export async function exchangePairingCode(code: string, closeStream: CloseStream): Promise<void> {
+  keepPairingInput(null);
   const origin = window.location.origin;
   const store = useAppStore.getState();
   if (store.pairBusy) return;
@@ -71,6 +73,7 @@ export async function exchangePairingCode(code: string, closeStream: CloseStream
 
 /** Pair the home backend from a typed pairing link or code. */
 export async function pairFromInput(rawInput: string, closeStream: CloseStream): Promise<void> {
+  keepPairingInput(null);
   const parsed = parsePairingInput(rawInput, window.location.origin);
   if (!parsed.ok) {
     useAppStore.getState().setPairError(parsed.message);

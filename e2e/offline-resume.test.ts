@@ -101,6 +101,36 @@ describe("E2E: offline-resume without duplicates", () => {
     );
   }, 30000);
 
+  test("opens the cached thread offline after a single online visit", async () => {
+    await withScenario(browser, {}, async ({ context, page }) => {
+      // Installed means the precache is complete; nothing is reloaded or revisited online.
+      await page.waitForFunction(() => navigator.serviceWorker.controller?.state === "activated");
+      const messageId = await page
+        .locator("[data-message-id]")
+        .first()
+        .getAttribute("data-message-id");
+      await page.waitForFunction(
+        (id) =>
+          new Promise<boolean>((resolve) => {
+            const open = indexedDB.open("unharness-client");
+            open.onsuccess = () => {
+              const read = open.result.transaction("threads").objectStore("threads").getAll();
+              read.onsuccess = () => {
+                open.result.close();
+                resolve(JSON.stringify(read.result).includes(id));
+              };
+            };
+          }),
+        messageId ?? "",
+      );
+
+      await context.setOffline(true);
+      await page.reload({ waitUntil: "domcontentloaded" });
+      await page.locator(`[data-message-id="${messageId}"]`).waitFor({ timeout: 15000 });
+      expect(await page.locator('[data-region="app-recovery"]').count()).toBe(0);
+    });
+  }, 30000);
+
   test("survives a container redeploy (502 on SSE and asset fetches) without blanking and auto-recovers when back", async () => {
     await withScenario(
       browser,

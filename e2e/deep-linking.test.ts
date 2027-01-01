@@ -332,3 +332,49 @@ describe("E2E: path-based deep linking (/s/<id>, /s/<id>/<target>, /s/<id>/artif
     );
   }, 30_000);
 });
+
+describe("E2E: pairing chunk that fails to load", () => {
+  for (const via of ["link", "typed code"] as const) {
+    test(`keeps the ${via} and a lasting error across the recovery reload, then retries`, async () => {
+      const server = await startReferenceServer({
+        port: 0,
+        dbPath: ":memory:",
+        webDistDir: WEB_DIST_DIR,
+      });
+      // A service worker would serve the chunk from its precache.
+      const context = await browser.newContext({ serviceWorkers: "block" });
+      try {
+        const page = await context.newPage();
+        let loads = 0;
+        const reloaded = new Promise<void>((resolve) => {
+          page.on("load", () => {
+            loads += 1;
+            if (loads === 2) resolve();
+          });
+        });
+        await page.route("**/assets/pairing-actions-*.js", (route) => route.abort());
+        const pair = await server.mintPairingCode();
+        const input = page.locator("#pairing-input");
+        if (via === "link") {
+          await page.goto(pair.url);
+        } else {
+          await page.goto(server.url);
+          await input.fill(pair.code);
+          await page.getByRole("button", { name: "Pair" }).click();
+        }
+
+        await reloaded;
+        await page.getByRole("alert").waitFor();
+        expect(await input.inputValue()).toBe(pair.code);
+
+        await page.unroute("**/assets/pairing-actions-*.js");
+        await page.getByRole("button", { name: "Pair" }).click();
+        await page.locator('[data-testid="thread-items"]').waitFor({ timeout: 15000 });
+        expect(loads).toBe(2);
+      } finally {
+        await context.close();
+        server.stop();
+      }
+    }, 30000);
+  }
+});

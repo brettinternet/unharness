@@ -66,3 +66,26 @@ export function checkHomeOriginTransport(
     return { ok: false, message: "Invalid backend origin" };
   }
 }
+
+export const PAIR_LOAD_ERROR = "Pairing didn't load. Try again.";
+
+/**
+ * Keep a link or code whose pairing chunk failed to load, so the recovery reload does not lose it.
+ * Tab-scoped, and dropped as soon as pairing runs. It is never submitted without the user.
+ */
+export function keepPairingInput(input: string | null): void {
+  try {
+    if (input === null) sessionStorage.removeItem("unharness:pair");
+    else sessionStorage.setItem("unharness:pair", input);
+  } catch {
+    // Restricted storage: the input only lasts until the reload.
+  }
+}
+
+export function keptPairingInput(): string | null {
+  try {
+    return sessionStorage.getItem("unharness:pair");
+  } catch {
+    return null;
+  }
+}
