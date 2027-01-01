@@ -481,7 +481,6 @@ export const ThreadView = memo(function ThreadView({
   onJumpToMessage,
   onUnauthorized,
 }: ThreadViewProps) {
-  const removeOptimisticMessage = useAppStore((s) => s.removeOptimisticMessage);
   const homeBackendId = useAppStore((s) => s.homeBackendId);
   const showRunTelemetry = useSyncExternalStore(
     subscribeRunTelemetry,
@@ -559,6 +558,7 @@ export const ThreadView = memo(function ThreadView({
     }
     return raw.filter(
       (opt) =>
+        opt.status !== "elsewhere" &&
         !settledKeys.has(opt.idempotencyKey) &&
         (opt.messageId === undefined || !settledIds.has(opt.messageId)),
     );
@@ -658,9 +658,11 @@ export const ThreadView = memo(function ThreadView({
 
   const handleDismissOptimistic = useCallback(
     (idempotencyKey: string) => {
-      removeOptimisticMessage(backendId, sessionId, idempotencyKey);
+      void import("../lib/outbox").then(({ discardFailedOptimisticMessage }) =>
+        discardFailedOptimisticMessage(backendId, sessionId, idempotencyKey),
+      );
     },
-    [backendId, removeOptimisticMessage, sessionId],
+    [backendId, sessionId],
   );
 
   const { handleReviseDraft, cardActions } = useArtifactCardActions({

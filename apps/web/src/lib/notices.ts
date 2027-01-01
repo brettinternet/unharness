@@ -238,3 +238,6 @@ export class NoticeManager {
     }
   }
 }
+
+/** The app's one notice queue: the shell renders it, and lazy chunks push into it. */
+export const edgeNotices = new NoticeManager();

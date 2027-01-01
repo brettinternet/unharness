@@ -129,6 +129,10 @@ export interface PersistedOutboxRecord {
   answerNote?: string;
   createdAt: string;
   clientContext?: ClientContext;
+  /** Online and not yet failed: while its sender holds the lock, other tabs do not show it. */
+  firstSend?: boolean;
+  /** Why the backend rejected it. Such a record is kept, never resent, until the user acts. */
+  error?: string;
 }
 
 export interface BackendColdStartEntry {
@@ -493,15 +497,17 @@ export async function loadPersistedOutbox(backendId: string): Promise<PersistedO
   }
 }
 
-export async function savePersistedOutboxItem(record: PersistedOutboxRecord): Promise<void> {
+/** False when the record could not be stored. */
+export async function savePersistedOutboxItem(record: PersistedOutboxRecord): Promise<boolean> {
   const db = await openDb();
-  if (!db) return;
+  if (!db) return false;
   try {
     await runWriteTx(db, [OUTBOX_STORE], (tx) => {
       tx.objectStore(OUTBOX_STORE).put(record);
     });
+    return true;
   } catch {
-    // Non-fatal.
+    return false;
   }
 }
 

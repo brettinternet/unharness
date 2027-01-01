@@ -82,6 +82,30 @@ const preventBlur = (event: { preventDefault(): void }) => {
   event.preventDefault();
 };
 
+// A tap's mousedown blurs the composer before its click, so a reflow then would move the target.
+let pressing = false;
+let afterClick: (() => void) | null = null;
+if (typeof document !== "undefined") {
+  const release = () => {
+    pressing = false;
+    if (afterClick) setTimeout(afterClick);
+    afterClick = null;
+  };
+  // Only the primary button clicks. Any other way a press ends (drag, menu, key) also releases.
+  document.addEventListener("mousedown", (event) => (pressing = event.button === 0), true);
+  for (const type of ["mouseup", "dragstart", "contextmenu", "keydown"]) {
+    document.addEventListener(type, release, true);
+  }
+  document.addEventListener("mousemove", (event) => event.buttons === 0 && release(), true);
+  window.addEventListener("blur", release);
+}
+
+/** Run now, or after the click of the press that is under way. */
+function afterPress(run: () => void): void {
+  if (pressing) afterClick = run;
+  else run();
+}
+
 const EMPTY_ATTACHMENTS: readonly ComposerAttachment[] = [];
 const EMPTY_OPTIONS: readonly SessionOption[] = [];
 const CLEAR_COMMAND: CommandInfo = {
@@ -1089,7 +1113,7 @@ export function Composer({
                   onFocus?.();
                 }}
                 onBlur={() => {
-                  setFocused(false);
+                  afterPress(() => setFocused(document.activeElement === textareaRef.current));
                   features.disarmQuote();
                 }}
                 className="relative z-10 block min-h-[var(--touch-target-min)] max-h-48 w-full resize-none bg-transparent px-2.5 py-2.5 text-base leading-[var(--leading-ui)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus-visible:outline-none"

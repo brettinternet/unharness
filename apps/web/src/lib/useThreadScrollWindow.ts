@@ -545,7 +545,11 @@ export function useThreadScrollWindow({
 
     const container = scrollContainerRef.current;
     if (container) {
-      const el = container.querySelector(`[data-message-id="${CSS.escape(targetId)}"]`);
+      // A message the backend never accepted is only known by its idempotency key.
+      const id = CSS.escape(targetId);
+      const el = container.querySelector(
+        `[data-message-id="${id}"],[data-idempotency-key="${id}"]`,
+      );
       if (el instanceof HTMLElement) {
         pendingUnreadScrollRef.current = false;
         pinnedToBottomRef.current = false;

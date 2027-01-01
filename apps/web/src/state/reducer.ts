@@ -44,7 +44,15 @@ export interface DockItem {
   targetId?: string;
 }
 
-export type OptimisticMessageStatus = "sending" | "waiting" | "sent" | "failed";
+/** `elsewhere`: another tab is sending it, so it holds its question but is not shown. */
+export type OptimisticMessageStatus = "sending" | "waiting" | "sent" | "failed" | "elsewhere";
+
+/** The queued or sent reply that holds a question: only a failed one leaves it open to answer. */
+export function findQueuedReply(thread: ThreadState | undefined, questionId: string) {
+  return thread?.optimisticMessages.find(
+    (message) => message.replyTo === questionId && message.status !== "failed",
+  );
+}
 
 export interface OptimisticMessage {
   idempotencyKey: string;

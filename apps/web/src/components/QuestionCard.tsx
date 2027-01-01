@@ -5,11 +5,13 @@ import { ExpiryBadge, useExpiryCountdown } from "../lib/approvals";
 import { summarizeMarkdownPrompt } from "../lib/markdown";
 import { useAnimatedPresence } from "../lib/motion";
 import type { QuestionRow } from "../lib/timeline";
+import { findQueuedReply } from "../state/reducer";
 import { useAppStore } from "../state/store";
 import { CheckIcon, ChevronDownIcon, ChevronRightIcon, CloseIcon, MinimizeIcon } from "./Icons";
 import { MarkdownContent } from "./MarkdownContent";
 import { QuestionGroupForm } from "./QuestionGroupForm";
 import {
+  type DraftEntry,
   EMPTY_ENTRY,
   NoteInput,
   OptionChoices,
@@ -153,24 +155,45 @@ export const QuestionCard = memo(function QuestionCard({
 }: QuestionCardProps) {
   const [submitting, setSubmitting] = useState(false);
   const draftState = useQuestionDraft(`${backendId}:${question.question_id}`);
-  const { selectedIds, note } = draftState.draft.entries.get("") ?? EMPTY_ENTRY;
   const { updateEntry } = draftState;
   const [dismissing, setDismissing] = useState(false);
   const [dismissError, setDismissError] = useState<string | null>(null);
   const busy = submitting || dismissing;
   const countdown = useExpiryCountdown(question.expires_at);
-  // A group is submitted once: hold it while its reply waits in the outbox.
+  // A question is answered once: hold it while its reply waits in the outbox.
   const queued = useAppStore((state) =>
-    question.questions
-      ? state.backends[backendId]?.threads[question.session_id]?.optimisticMessages.find(
-          (message) => message.replyTo === question.question_id && message.status !== "failed",
-        )
-      : undefined,
+    findQueuedReply(state.backends[backendId]?.threads[question.session_id], question.question_id),
   );
+  // After a reload only the outbox still holds what was answered.
+  const queuedEntries: Array<[string, DraftEntry]> | undefined =
+    queued &&
+    (queued.answers
+      ? queued.answers.map((answer) => [
+          answer.id,
+          { selectedIds: new Set(answer.option_ids), note: answer.text ?? "" },
+        ])
+      : [
+          [
+            "",
+            {
+              selectedIds: new Set(queued.optionIds),
+              note: (queued.optionIds ? queued.answerNote : queued.text) ?? "",
+            },
+          ],
+        ]);
+  const shownState = queuedEntries
+    ? { ...draftState, draft: { ...draftState.draft, entries: new Map(queuedEntries) } }
+    : draftState;
+  const { selectedIds, note } = shownState.draft.entries.get("") ?? EMPTY_ENTRY;
   const locked = !canSend || busy || queued !== undefined || countdown?.expired === true;
   const multiSelect = question.multi_select === true;
   const described = question.options.some((option) => option.description);
   const noteText = question.allow_text ? note.trim() : "";
+  // A typed reply that no control on this card holds.
+  const typedReply =
+    queued && !queued.answers && !queued.optionIds && !(multiSelect && question.allow_text)
+      ? queued.text
+      : null;
   const descriptionIdPrefix = useId();
   const optionTones = useMemo(
     () => classifyQuestionOptionTones(question.options),
@@ -303,23 +326,7 @@ export const QuestionCard = memo(function QuestionCard({
       {question.questions ? (
         <QuestionGroupForm
           items={question.questions}
-          // After a reload only the outbox still holds what was answered.
-          state={
-            queued?.answers
-              ? {
-                  ...draftState,
-                  draft: {
-                    ...draftState.draft,
-                    entries: new Map(
-                      queued.answers.map((answer) => [
-                        answer.id,
-                        { selectedIds: new Set(answer.option_ids), note: answer.text ?? "" },
-                      ]),
-                    ),
-                  },
-                }
-              : draftState
-          }
+          state={shownState}
           locked={locked}
           onSubmit={(answers, text) => send({ answers, text })}
           actions={dismissButton}
@@ -382,13 +389,17 @@ export const QuestionCard = memo(function QuestionCard({
                 data-testid="question-option"
                 data-option-id={option.id}
                 data-option-tone={tone}
+                aria-pressed={queued ? selectedIds.has(option.id) : undefined}
                 aria-labelledby={described ? `${descriptionIdPrefix}-label-${index}` : undefined}
                 aria-describedby={
                   option.description ? `${descriptionIdPrefix}-${index}` : undefined
                 }
                 onClick={() => submitReply([option], "")}
-                className={`touch-target state-transition rounded-xl px-3.5 text-sm disabled:cursor-not-allowed disabled:opacity-40 ${described ? "flex w-full py-2 text-left" : ""} ${toneClass}`}
+                className={`touch-target state-transition rounded-xl px-3.5 text-sm disabled:cursor-not-allowed ${selectedIds.has(option.id) ? "ring-2 ring-[var(--accent)]" : "disabled:opacity-40"} ${described ? "flex w-full items-start gap-1.5 py-2 text-left" : ""} ${toneClass}`}
               >
+                {queued && selectedIds.has(option.id) ? (
+                  <CheckIcon size={14} className="mr-1 inline shrink-0" />
+                ) : null}
                 {described ? (
                   <OptionText
                     option={option}
@@ -404,7 +415,7 @@ export const QuestionCard = memo(function QuestionCard({
           {question.allow_text && !isBoundToComposer && onBindToComposer ? (
             <button
               type="button"
-              disabled={busy}
+              disabled={locked}
               data-testid="question-reply-in-composer"
               onClick={() => {
                 onBindToComposer(question);
@@ -417,6 +428,14 @@ export const QuestionCard = memo(function QuestionCard({
           ) : null}
           {dismissButton}
         </div>
+      ) : null}
+      {typedReply ? (
+        <p
+          data-testid="question-queued-reply"
+          className="whitespace-pre-wrap text-sm [overflow-wrap:anywhere]"
+        >
+          {typedReply}
+        </p>
       ) : null}
       {queued?.status === "waiting" ? (
         <p role="status" className="text-xs text-[var(--text-muted)]">

@@ -31,6 +31,7 @@ export interface ScenarioSession {
 export interface OpenScenarioOptions {
   scenario?: ScenarioName;
   viewport?: { width: number; height: number };
+  hasTouch?: boolean;
   serverOptions?: Omit<ReferenceServerOptions, "port" | "scenario" | "webDistDir">;
   /** Optional hook executed after the server starts and before the page navigates. */
   beforeNavigate?: (server: ReferenceServerHandle, page: Page) => Promise<void> | void;
@@ -99,6 +100,7 @@ export async function withScenario<T>(
 
   const context = await browser.newContext({
     viewport: options.viewport ?? { width: 1024, height: 700 },
+    hasTouch: options.hasTouch,
     timezoneId: Intl.DateTimeFormat().resolvedOptions().timeZone,
   });
   const page = await context.newPage();

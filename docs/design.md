@@ -321,9 +321,10 @@ It holds, in this order:
    their label as plain text, a card with a deadline shows the time left, and dismissing the bar sends an unrelated message without closing the question.
    A grouped question is one item and one card: a button per question header (marked once
    answered) moves between them, `Next` steps forward, and one `Submit` sends everything once
-   every question is answered. Choosing a selected radio again clears it, a reply queued offline
-   locks the card, the card keeps one height across questions, and unsent answers
-   survive minimizing it.
+   every question is answered. Choosing a selected radio again clears it,
+   the card keeps one height across questions, and unsent answers
+   survive minimizing it. Once any reply is queued its card locks, marks the queued answer, says
+   `Waiting to send` while offline, and the composer stops answering it; only a failed reply reopens it.
    Items from another session show that session's title and resolve without switching threads.
 2. **Background work:** The active session's current agent plan and any subagents or deep workers
    still running after their turn ended (each with its own stop control). The plan is one collapsed
@@ -352,7 +353,8 @@ reflect pending Needs You and unread attention counts, clearing automatically on
 - **Generous pill-to-card composer:** On mobile, the idle empty composer is a spacious rounded pill
   (`+`, full-width textarea, voice button) that expands smoothly into a bordered two-row card on
   focus, input, attachments, or desktop so the text area always spans the full width without
-  competing with utility icons. Secondary actions (`Take photo`, `Attach file or photo`, `Commands`)
+  competing with utility icons. It collapses only once the tap or click that took focus has landed,
+  so the control under the finger never moves out from under it. Secondary actions (`Take photo`, `Attach file or photo`, `Commands`)
   tuck cleanly into the `+` popover menu. Sending a message preserves composer focus so follow-ups
   stay fluid; swiping down on the composer or thread dismisses the virtual keyboard. When the soft
   keyboard opens on mobile, the viewport resizes via `visualViewport`, drops redundant bottom
@@ -407,10 +409,16 @@ reflect pending Needs You and unread attention counts, clearing automatically on
 - **Same-frame optimistic feedback:** User messages appear immediately with a client-generated
   `idempotency_key` and reconcile when echoed on the SSE stream. If a send fails with a client
   error, the bubble offers Retry (reusing the same `idempotency_key`), Edit in composer (restoring
-  text and attachments), and Dismiss.
-- **Nothing typed is lost:** Unsent text persists per session across reloads, and messages sent
-  offline wait in an IndexedDB outbox and retry with the same `idempotency_key` when the network
-  returns.
+  text and attachments), and Dismiss. The failed bubble survives reloads until one of those is used,
+  or its session is deleted. A rejected answer to a question in a session that is not on screen also
+  raises an edge notice with the reason and `View`, which stays until dismissed or the message is
+  dealt with.
+- **Nothing typed is lost:** Unsent text persists per session across reloads. Messages that cannot
+  be sent, offline or because the backend did not respond, wait in an IndexedDB outbox and retry
+  with the same `idempotency_key`: when the network returns, and while online with a backoff from
+  2 s to 60 s. Open tabs share one outbox: messages waiting or rejected show in all of them, and
+  retrying or dismissing in one applies to all. A message still being sent shows only in the tab
+  sending it, though an answer locks its card everywhere. Deleting a session or removing a backend drops its messages and notices.
 - **Opens offline:** One online visit, or an update that has activated, is enough to start the app
   and read the cached thread with no network. The syntax highlighter, MathML, Mermaid, and the
   Settings, Usage, Run Inspector, and artifact sheets are fetched when first used.
