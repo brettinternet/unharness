@@ -352,7 +352,8 @@ reflect pending Needs You and unread attention counts, clearing automatically on
 - **Generous pill-to-card composer:** On mobile, the idle empty composer is a spacious rounded pill
   (`+`, full-width textarea, voice button) that expands smoothly into a bordered two-row card on
   focus, input, attachments, or desktop so the text area always spans the full width without
-  competing with utility icons. Secondary actions (`Take photo`, `Attach file or photo`, `Commands`)
+  competing with utility icons. It collapses only once the tap or click that took focus has landed,
+  so the control under the finger never moves out from under it. Secondary actions (`Take photo`, `Attach file or photo`, `Commands`)
   tuck cleanly into the `+` popover menu. Sending a message preserves composer focus so follow-ups
   stay fluid; swiping down on the composer or thread dismisses the virtual keyboard. When the soft
   keyboard opens on mobile, the viewport resizes via `visualViewport`, drops redundant bottom

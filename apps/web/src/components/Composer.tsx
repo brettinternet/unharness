@@ -82,6 +82,19 @@ const preventBlur = (event: { preventDefault(): void }) => {
   event.preventDefault();
 };
 
+// A tap's mousedown blurs the composer before its click, so a reflow then would move the target.
+let pressing = false;
+if (typeof document !== "undefined") {
+  document.addEventListener("mousedown", () => (pressing = true), true);
+  document.addEventListener("mouseup", () => (pressing = false), true);
+}
+
+/** Run now, or after the click of the press that is under way. */
+function afterPress(run: () => void): void {
+  if (!pressing) run();
+  else document.addEventListener("mouseup", () => setTimeout(run), { capture: true, once: true });
+}
+
 const EMPTY_ATTACHMENTS: readonly ComposerAttachment[] = [];
 const EMPTY_OPTIONS: readonly SessionOption[] = [];
 const CLEAR_COMMAND: CommandInfo = {
@@ -1089,7 +1102,7 @@ export function Composer({
                   onFocus?.();
                 }}
                 onBlur={() => {
-                  setFocused(false);
+                  afterPress(() => setFocused(document.activeElement === textareaRef.current));
                   features.disarmQuote();
                 }}
                 className="relative z-10 block min-h-[var(--touch-target-min)] max-h-48 w-full resize-none bg-transparent px-2.5 py-2.5 text-base leading-[var(--leading-ui)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus-visible:outline-none"

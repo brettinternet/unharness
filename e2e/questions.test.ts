@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import type { Browser, Page } from "playwright";
+import type { Browser, Locator, Page } from "playwright";
 import { generateUuidV7 } from "../packages/protocol/src/conformance";
 import { openPreview, randomBase64Url } from "../packages/protocol/src/server";
 import type { ReferenceServerHandle } from "../packages/reference-server/src/server";
@@ -541,4 +541,84 @@ describe("E2E: late answers from another session's card", () => {
       );
     }, 60_000);
   }
+});
+
+describe("E2E: first tap with the composer focused", () => {
+  test("at 390px touch: card controls and the dock line act on the first tap and the composer still collapses", async () => {
+    await withScenario(
+      browser,
+      { scenario: "proactive-briefing", viewport: { width: 390, height: 844 }, hasTouch: true },
+      async ({ server, page }) => {
+        const main = server.hub.getSession("main");
+        const alerts = server.hub.getSession("alerts");
+        if (!main || !alerts) throw new Error("Missing sessions");
+        const ask = (session: typeof main) =>
+          server.simulator.requestQuestion(session, sampleQuestionGroup()).question_id;
+        const composer = page.locator("#composer-input");
+        const composerCard = (expanded: boolean) =>
+          page.locator(`[data-testid="composer-card"][data-expanded="${expanded}"]`);
+        /** One tap on `target` while the composer is focused, which also dismisses it. */
+        const tapFocused = async (target: Locator, effect: () => Promise<unknown>) => {
+          await target.scrollIntoViewIfNeeded();
+          await composer.tap();
+          await composerCard(true).waitFor();
+          await target.tap();
+          await effect();
+          await composerCard(false).waitFor({ timeout: 5000 });
+        };
+        const focused = (target: Locator) =>
+          target.evaluate((element) => element === document.activeElement);
+
+        const first = ask(main);
+        const card = page.locator(`[data-question-surface="thread"][data-question-id="${first}"]`);
+        await card.waitFor({ timeout: 15000 });
+        const step = (name: string) => card.getByRole("button", { name: new RegExp(`^${name}`) });
+        const next = card.getByTestId("question-next");
+        const staging = card.getByRole("radio", { name: "Staging" });
+        await tapFocused(card.getByText("Staging", { exact: true }), async () => {
+          expect(await staging.isChecked()).toBe(true);
+        });
+        await tapFocused(next, async () => {
+          expect(await step("Checks").getAttribute("aria-current")).toBe("step");
+        });
+        await card.getByRole("checkbox", { name: "Lint" }).tap();
+        await step("Timing").tap();
+        await card.getByRole("radio", { name: "Now" }).tap();
+        await step("Notes").tap();
+        const note = card.getByRole("textbox", { name: "Notes" });
+        await tapFocused(note, async () => {
+          expect(await focused(note)).toBe(true);
+        });
+        await note.fill("Ship it.");
+        await tapFocused(card.getByTestId("question-submit"), () =>
+          card.waitFor({ state: "detached", timeout: 15000 }),
+        );
+
+        const second = ask(main);
+        const dismissed = page.locator(
+          `[data-question-surface="thread"][data-question-id="${second}"]`,
+        );
+        await dismissed.waitFor({ timeout: 15000 });
+        await tapFocused(dismissed.getByTestId("question-dismiss"), () =>
+          dismissed.waitFor({ state: "detached", timeout: 15000 }),
+        );
+
+        // A tap on nothing in particular still dismisses the keyboard.
+        await composer.tap();
+        await composerCard(true).waitFor();
+        await page.getByTestId("thread-items").tap({ position: { x: 5, y: 5 } });
+        await composerCard(false).waitFor({ timeout: 5000 });
+        expect(await focused(composer)).toBe(false);
+
+        const docked = ask(alerts);
+        const row = page.locator(`[data-testid="dock-question-row"][data-question-id="${docked}"]`);
+        await row.waitFor({ timeout: 15000 });
+        await tapFocused(row, () =>
+          page
+            .locator(`[data-question-surface="dock"][data-question-id="${docked}"]`)
+            .waitFor({ timeout: 5000 }),
+        );
+      },
+    );
+  }, 60_000);
 });
