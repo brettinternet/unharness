@@ -41,10 +41,10 @@ import { useAnimatedPresence } from "../lib/motion";
 import type { RecoveredQueuedMessage } from "../lib/queued-followups";
 import { resolveSessionCapabilities, resolveSessionCommands } from "../lib/session-capabilities";
 import { formatOptionsButtonSummary } from "../lib/session-options";
-import { savePersistedDraft } from "../lib/storage";
+import { savePersistedBackend, savePersistedDraft } from "../lib/storage";
 import { useComposerFeatures } from "../lib/useComposerFeatures";
 import { mergeTranscriptIntoDraft } from "../lib/voice-draft";
-import { type BackendState, useAppStore } from "../state/store";
+import { type BackendState, toPersistedBackendRecord, useAppStore } from "../state/store";
 import { ComposerActionButton } from "./ComposerActionButton";
 import type { DraftSessionSetup } from "./DraftSessionBar";
 import { ChevronDownIcon, CloseIcon, MicIcon, PlusIcon, SlidersIcon } from "./Icons";
@@ -252,6 +252,11 @@ export function Composer({
     (nextValue: string) => {
       setComposerDraft(backend.backendId, sessionId, nextValue);
       void savePersistedDraft(backend.backendId, sessionId, nextValue);
+      // A local draft is only reopened after a reload once the record names it, which needs text.
+      const current = useAppStore.getState().backends[backend.backendId];
+      if (current && isLocalDraftSessionId(sessionId)) {
+        void savePersistedBackend(toPersistedBackendRecord(current));
+      }
       if (nextValue.trim().length === 0) {
         setDraftInput("text");
       }

@@ -413,7 +413,7 @@ reflect pending Needs You and unread attention counts, clearing automatically on
   or its session is deleted. A rejected answer to a question in a session that is not on screen also
   raises an edge notice with the reason and `View`, which stays until dismissed or the message is
   dealt with.
-- **Nothing typed is lost:** Unsent text persists per session across reloads. Messages that cannot
+- **Nothing typed is lost:** Unsent text persists per session across reloads. A new session not yet created keeps its draft too: a reload reopens it, and `Enter` while offline leaves the text in the composer to send after reconnecting. Messages that cannot
   be sent, offline or because the backend did not respond, wait in an IndexedDB outbox and retry
   with the same `idempotency_key`: when the network returns, and while online with a backoff from
   2 s to 60 s. Open tabs share one outbox: messages waiting or rejected show in all of them, and

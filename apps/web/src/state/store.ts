@@ -27,11 +27,12 @@ import type { OpenTarget } from "../lib/open-target";
 import { isPlanCompleted } from "../lib/plan-helpers";
 import { type AppRoute, getRouteSessionId } from "../lib/router";
 import type { ShareTargetPayload } from "../lib/share-target";
-import type {
-  PersistedBackendCacheRecord,
-  PersistedBackendRecord,
-  PersistedOutboxRecord,
-  PersistedThreadRecord,
+import {
+  type PersistedBackendCacheRecord,
+  type PersistedBackendRecord,
+  type PersistedOutboxRecord,
+  type PersistedThreadRecord,
+  savePersistedDraft,
 } from "../lib/storage";
 import {
   applyLiveDeltaBatchToThread,
@@ -362,6 +363,10 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         ...(existing?.localDraftSessions ?? {}),
       };
 
+      const tabDraft =
+        state.route.kind === "root" ? (globalThis.history?.state as string | null) : null;
+      const openDraft = tabDraft && tabDraft in localDraftSessions ? tabDraft : null;
+
       const baseBackend: BackendState = {
         backendId: record.backendId,
         origin: record.origin,
@@ -381,7 +386,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
             : (existing?.acceptedAttachmentTypes ?? null),
         connectionState,
         connectionRetrying: false,
-        activeSessionId,
+        activeSessionId: openDraft ?? activeSessionId,
         sessionsLoaded: existing?.sessionsLoaded ?? false,
         pinnedSessionIds,
         sessionRecency,
@@ -403,8 +408,9 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
 
       return {
         homeBackendId: record.isHome ? record.backendId : state.homeBackendId,
-        activeBackendId:
-          state.activeBackendId ?? (record.isHome ? record.backendId : state.homeBackendId),
+        activeBackendId: openDraft
+          ? record.backendId
+          : (state.activeBackendId ?? (record.isHome ? record.backendId : state.homeBackendId)),
         backends: {
           ...state.backends,
           [record.backendId]: nextBackend,
@@ -793,6 +799,8 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       const nextThreads = { ...existing.threads };
       delete nextThreads[sessionId];
       const nextPinned = existing.pinnedSessionIds.filter((id) => id !== sessionId);
+      // Before the index is written, which keeps any draft that still has stored text.
+      void savePersistedDraft(backendId, sessionId, "");
       writePersistedLocalDraftSessions(backendId, nextLocalDrafts, nextComposerDrafts);
       return {
         backends: {

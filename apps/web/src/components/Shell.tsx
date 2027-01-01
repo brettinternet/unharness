@@ -427,6 +427,8 @@ export function Shell({
       if (isLocalDraftSessionId(nextSessionId)) {
         const rootRoute: AppRoute = { kind: "root" };
         navigateAppRoute(rootRoute, "replace");
+        // `/` names no draft, and the record is shared by every tab: history keeps this tab's.
+        history.replaceState(nextSessionId, "");
         useAppStore.getState().setRoute(rootRoute);
         return;
       }
@@ -1200,7 +1202,8 @@ export function Shell({
     const currentBackend = store.backends[backend.backendId];
     const draft = currentBackend?.localDraftSessions[sessionId];
     if (!currentBackend || !draft) return null;
-    if (currentBackend.connectionState === "unreachable") {
+    // The stream takes a while to notice; asking now would only fail, and reload on the way back.
+    if (currentBackend.connectionState === "unreachable" || !navigator.onLine) {
       store.setComposerError(backend.backendId, sessionId, "Offline — reconnect to start session");
       return null;
     }
