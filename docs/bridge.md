@@ -282,7 +282,8 @@ Options for `pair`:
 - **Idle shutdown & crash recovery**: Idle child processes close cleanly after `idle_timeout_ms`
   and lazily resume on the next message. If an agent process crashes mid-run, the run is marked
   failed with a recoverable `agent_crashed` session error and the next message resumes it without
-  losing durable events. Archiving a session closes its agent process (`session/close`).
+  losing durable events. Messages that Pi had queued but not started are gone with its process and
+  are marked canceled. Archiving a session closes its agent process (`session/close`).
 
 ## Security Model
 

@@ -65,6 +65,7 @@ import {
 } from "@unharness/protocol/server";
 import { AcpAdapter } from "./acp/adapter";
 import {
+  type AdapterEvent,
   AdapterRegistry,
   type AdapterSession,
   type AdapterTier,
@@ -152,6 +153,18 @@ interface LiveSessionEntry {
   runPrompts: Map<string, string>;
   runTraces: Map<string, ActiveRunTrace>;
 }
+
+/** Events that show the agent worked in a session, so it must have saved one. */
+const AGENT_WORK_EVENTS: ReadonlySet<AdapterEvent["type"]> = new Set([
+  "text.delta",
+  "thinking.delta",
+  "message.created",
+  "tool.started",
+  "tool.progress",
+  "tool.completed",
+  "compaction",
+  "run.finished",
+]);
 
 function sanitizeSpanName(raw: string | undefined, fallback: string): string {
   const cleaned = (raw ?? "").replace(/\s+/g, " ").trim();
@@ -294,6 +307,8 @@ export async function startBridgeServer(
 
   const liveSessions = new Map<string, LiveSessionEntry>();
   const sessionResumeLocks = new Map<string, Promise<LiveSessionEntry>>();
+  /** Sessions created by this process, not found on disk, whose agent has done no work yet. */
+  const unusedSessions = new Set<string>();
 
   const doorbellPolicy = {
     on_approval: config.doorbell?.on_approval ?? true,
@@ -544,6 +559,10 @@ export async function startBridgeServer(
         text: next.text,
       });
     } catch (err) {
+      appendDurable(sessionId, "message.updated", {
+        message_id: next.message_id,
+        status: "canceled",
+      });
       const log = hub.getSession(sessionId);
       log?.setSessionError({
         kind: "agent_crashed",
@@ -557,8 +576,12 @@ export async function startBridgeServer(
 
   const consumeAdapterEvents = async (entry: LiveSessionEntry): Promise<void> => {
     const { sessionId, adapterSession } = entry;
+    let exited = false;
     for await (const ev of adapterSession.events()) {
       entry.lastActivityMs = now();
+      // A run that ends after the exit was ended by the adapter, not by the agent.
+      if (ev.type === "process.exited") exited = true;
+      else if (!exited && AGENT_WORK_EVENTS.has(ev.type)) unusedSessions.delete(sessionId);
       const log = hub.getSession(sessionId);
       if (log === null) {
         break;
@@ -1123,6 +1146,7 @@ export async function startBridgeServer(
           root,
           replayFrom: stored.native_cursor_id ?? undefined,
           knownNativeEventKeys: store.listNativeEventKeys(sessionId),
+          neverSaved: unusedSessions.has(sessionId),
         });
       } else {
         adapterSession = await adapter.startSession({
@@ -1695,6 +1719,7 @@ export async function startBridgeServer(
               updated_at: summary.updated_at,
             });
 
+            unusedSessions.add(sessionId);
             const liveEntry = attachLiveSession(sessionId, adapter.id, adapterSession);
 
             let initialMessageId: string | undefined;
@@ -2754,40 +2779,56 @@ export async function startBridgeServer(
             );
           }
           const targetId = parsed.data.target_id;
-          if (targetId !== undefined && store.cancelFollowUp(sessionId, targetId)) {
-            appendDurable(sessionId, "message.updated", {
-              message_id: targetId,
-              status: "canceled",
-            });
-            return jsonResponse({ stopped: true }, 200, corsHeaders);
-          }
-
-          const live = liveSessions.get(sessionId);
-          if (live !== undefined) {
-            await live.adapterSession.cancel(
-              targetId !== undefined ? { toolCallId: targetId, messageId: targetId } : undefined,
-            );
-          }
-          for (const activeRun of s.getActiveRuns()) {
-            if (
-              (targetId === undefined || activeRun.run_id === targetId) &&
-              !live?.runPrompts.has(activeRun.run_id)
-            ) {
-              if (activeRun.wait !== undefined) {
-                s.setRunWait(activeRun.run_id, null);
+          const idemResult = await idempotency.execute(
+            {
+              deviceId: auth.device.device_id,
+              route: `POST /sessions/${sessionId}/stop`,
+              idempotencyKey: parsed.data.idempotency_key,
+            },
+            parsed.data,
+            async () => {
+              if (targetId !== undefined && store.cancelFollowUp(sessionId, targetId)) {
+                appendDurable(sessionId, "message.updated", {
+                  message_id: targetId,
+                  status: "canceled",
+                });
+                return { stopped: true };
               }
-              appendDurable(sessionId, "run.finished", {
-                run_id: activeRun.run_id,
-                status: "stopped",
-              });
-            }
+
+              const live = liveSessions.get(sessionId);
+              if (live !== undefined) {
+                await live.adapterSession.cancel(
+                  targetId !== undefined
+                    ? { toolCallId: targetId, messageId: targetId }
+                    : undefined,
+                );
+              }
+              for (const activeRun of s.getActiveRuns()) {
+                if (
+                  (targetId === undefined || activeRun.run_id === targetId) &&
+                  !live?.runPrompts.has(activeRun.run_id)
+                ) {
+                  if (activeRun.wait !== undefined) {
+                    s.setRunWait(activeRun.run_id, null);
+                  }
+                  appendDurable(sessionId, "run.finished", {
+                    run_id: activeRun.run_id,
+                    status: "stopped",
+                  });
+                }
+              }
+              if (targetId === undefined && s.getActiveRuns().length > 0) {
+                for (const appr of s.getPendingApprovals()) {
+                  await hub.approvals.withdrawApproval(appr.approval_id);
+                }
+              }
+              return { stopped: true };
+            },
+          );
+          if (idemResult.status === "conflict") {
+            return sendProblem(idemResult.problem, corsHeaders);
           }
-          if (targetId === undefined && s.getActiveRuns().length > 0) {
-            for (const appr of s.getPendingApprovals()) {
-              await hub.approvals.withdrawApproval(appr.approval_id);
-            }
-          }
-          return jsonResponse({ stopped: true }, 200, corsHeaders);
+          return jsonResponse(idemResult.value, 200, corsHeaders);
         }
 
         if (method === "POST" && action === "retry") {
@@ -2934,9 +2975,8 @@ export async function startBridgeServer(
       clearInterval(idleTimer);
       pushDispatcherRef?.shutdown();
       hub.closeAllStreams();
-      for (const sessionId of Array.from(liveSessions.keys())) {
-        await closeLiveSession(sessionId);
-      }
+      // All at once: a signal to the process group ends every agent now, and none of them crashed.
+      await Promise.all(Array.from(liveSessions.keys(), closeLiveSession));
       server.stop(true);
       store.close();
     },

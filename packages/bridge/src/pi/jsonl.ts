@@ -93,6 +93,8 @@ interface PendingCommand {
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
 const MAX_STDERR_BYTES = 4096;
+/** How long output written before the exit may take to arrive once the process is gone. */
+const EXIT_DRAIN_MS = 250;
 
 export class PiRpcClient {
   private readonly proc: ReturnType<typeof Bun.spawn>;
@@ -107,6 +109,7 @@ export class PiRpcClient {
   private readonly splitter = new LfJsonlSplitter();
   private readonly pending = new Map<string, PendingCommand>();
 
+  private readonly exitReported: Promise<void>;
   private nextId = 1;
   private closed = false;
   private stderrBuf = "";
@@ -124,9 +127,9 @@ export class PiRpcClient {
       stderr: "pipe",
     });
 
-    void this.readStdout();
+    const stdoutDone = this.readStdout();
     void this.readStderr();
-    void this.watchExit();
+    this.exitReported = this.watchExit(stdoutDone);
   }
 
   private async readStdout(): Promise<void> {
@@ -182,10 +185,13 @@ export class PiRpcClient {
     }
   }
 
-  private async watchExit(): Promise<void> {
+  private async watchExit(stdoutDone: Promise<void>): Promise<void> {
     const code = await this.proc.exited;
     const signal = typeof this.proc.signalCode === "string" ? this.proc.signalCode : null;
     this.closed = true;
+    // The last records can still be in the pipe, such as the end of a run that did finish. A child
+    // of the process may hold the pipe open, so the wait is bounded.
+    await Promise.race([stdoutDone, Bun.sleep(EXIT_DRAIN_MS)]);
 
     const exitErr = new Error(
       `Pi RPC process exited (code=${String(code)}, signal=${String(signal)})`,
@@ -195,6 +201,8 @@ export class PiRpcClient {
       entry.reject(exitErr);
       this.pending.delete(id);
     }
+    // Callers record the outcome of their command before the exit is reported.
+    await Bun.sleep(0);
 
     this.onExit?.({
       code: typeof code === "number" ? code : null,
@@ -319,5 +327,6 @@ export class PiRpcClient {
         }
       }
     }
+    await this.exitReported;
   }
 }

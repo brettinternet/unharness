@@ -56,6 +56,8 @@ export interface ResumeSessionInput {
   readonly replayFrom?: string;
   /** Known native event keys already stored in SQLite (used for ACP v1 deduplication). */
   readonly knownNativeEventKeys?: ReadonlySet<string>;
+  /** The bridge started this session and recorded no work from the agent, so it may have no file. */
+  readonly neverSaved: boolean;
 }
 
 export interface AdapterPromptInput {

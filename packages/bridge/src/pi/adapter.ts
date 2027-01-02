@@ -564,6 +564,15 @@ interface TrackedQueuedMessage {
   readonly text: string;
 }
 
+/** A message given to Pi that it has not started, kept until Pi starts it or it is canceled. */
+interface WaitingMessage {
+  readonly messageId: string;
+  readonly kind: TrackedQueuedMessage["kind"];
+  readonly text: string;
+  /** The text Pi queued, which differs from `text` for skills and templates. */
+  piText?: string;
+}
+
 interface PendingDialog {
   readonly method: "confirm" | "select" | "input" | "editor";
 }
@@ -604,6 +613,11 @@ class PiRpcAdapterSession implements AdapterSession {
   private deferredEvents: AdapterEvent[] = [];
 
   private readonly queuedMessages: TrackedQueuedMessage[] = [];
+  private readonly waitingMessages: WaitingMessage[] = [];
+  private readonly piQueueLengths = { steering: 0, followUp: 0 };
+  private clearsInFlight = 0;
+  /** Messages that left Pi's queue during a clear, until its answer tells whether they started. */
+  private readonly maybeCleared = new Set<WaitingMessage>();
   private readonly pendingDialogs = new Map<string, PendingDialog>();
   private readonly activeToolCalls = new Map<
     string,
@@ -726,12 +740,6 @@ class PiRpcAdapterSession implements AdapterSession {
         const msg = record.message as Record<string, unknown> | undefined;
         if (msg?.role === "assistant") {
           this.activeMessageId = randomId("msg");
-        } else if (msg?.role === "user") {
-          const text = extractTextFromPiContent(msg.content);
-          const idx = this.queuedMessages.findIndex((q) => q.text === text);
-          if (idx !== -1) {
-            this.queuedMessages.splice(idx, 1);
-          }
         }
         break;
       }
@@ -960,6 +968,8 @@ class PiRpcAdapterSession implements AdapterSession {
         const followUp = Array.isArray(record.followUp)
           ? record.followUp.filter((s): s is string => typeof s === "string")
           : [];
+        this.trackWaitingMessages("steering", steering);
+        this.trackWaitingMessages("followUp", followUp);
         const remainingSteering = [...steering];
         const remainingFollowUp = [...followUp];
         for (let i = this.queuedMessages.length - 1; i >= 0; i -= 1) {
@@ -1033,12 +1043,78 @@ class PiRpcAdapterSession implements AdapterSession {
     }
   }
 
+  private trackWaitingMessages(kind: WaitingMessage["kind"], pool: readonly string[]): void {
+    const grew = pool.length > this.piQueueLengths[kind];
+    this.piQueueLengths[kind] = pool.length;
+    const ours = this.waitingMessages.filter((m) => m.kind === kind);
+    if (grew) {
+      const added = pool[pool.length - 1];
+      const unmatched = ours.filter((m) => m.piText === undefined);
+      const message = unmatched.find((m) => m.text === added) ?? unmatched[0];
+      if (message !== undefined) message.piText = added;
+      return;
+    }
+    const held = ours.filter((m) => m.piText !== undefined);
+    if (pool.length === 0 && this.clearsInFlight > 0) {
+      for (const message of held) this.maybeCleared.add(message);
+      return;
+    }
+    this.forgetStarted(held, pool);
+  }
+
+  /** Forget the messages Pi no longer holds. It starts the oldest of equal ones first. */
+  private forgetStarted(held: WaitingMessage[], pool: readonly unknown[]): void {
+    const remaining = [...pool];
+    for (const message of held.reverse()) {
+      const idx = remaining.lastIndexOf(message.piText);
+      if (idx === -1) this.forgetWaiting(message);
+      else remaining.splice(idx, 1);
+    }
+  }
+
+  private forgetWaiting(message: WaitingMessage): void {
+    const idx = this.waitingMessages.indexOf(message);
+    if (idx !== -1) this.waitingMessages.splice(idx, 1);
+  }
+
+  /** Send a message for Pi's queue, tracked from before Pi can report it. */
+  private async sendToQueue(
+    command: "steer" | "follow_up",
+    input: AdapterPromptInput,
+  ): Promise<"queued" | "handled"> {
+    const message: WaitingMessage = {
+      messageId: input.messageId,
+      kind: command === "steer" ? "steering" : "followUp",
+      text: input.text,
+    };
+    this.waitingMessages.push(message);
+    try {
+      const data = await this.client.command<Record<string, unknown> | undefined>(command, {
+        message: input.text,
+      });
+      if (data?.disposition !== "handled") return "queued";
+      this.forgetWaiting(message);
+      return "handled";
+    } catch (err) {
+      this.forgetWaiting(message);
+      throw err;
+    }
+  }
+
   handleProcessExit(info: {
     code: number | null;
     signal: string | null;
     stderrExcerpt: string;
   }): void {
     const unexpected = !this.closing;
+    if (unexpected) {
+      // Pi held these in memory only.
+      for (const { messageId } of this.waitingMessages.splice(0)) {
+        this.queue.push({ type: "message.updated", messageId, status: "canceled" });
+      }
+    }
+    // Reported before the run ends, so that the bridge starts its next queued message in a fresh
+    // process instead of sending it to this one.
     this.queue.push({
       type: "process.exited",
       code: info.code,
@@ -1046,6 +1122,10 @@ class PiRpcAdapterSession implements AdapterSession {
       unexpected,
       ...(info.stderrExcerpt.length > 0 ? { stderrExcerpt: info.stderrExcerpt } : {}),
     });
+    if (unexpected && this.activeRunId !== null) {
+      this.lastAssistantError = `Agent process exited unexpectedly (code ${String(info.code)})`;
+      this.handleRpcEvent({ type: "agent_settled" });
+    }
     this.queue.close();
   }
 
@@ -1181,11 +1261,7 @@ class PiRpcAdapterSession implements AdapterSession {
   }
 
   async steer(input: AdapterPromptInput): Promise<AdapterPromptResult> {
-    const data = (await this.client.command<Record<string, unknown>>("steer", {
-      message: input.text,
-    })) as Record<string, unknown> | undefined;
-    const rawDisposition = typeof data?.disposition === "string" ? data.disposition : "queued";
-    if (rawDisposition === "handled") {
+    if ((await this.sendToQueue("steer", input)) === "handled") {
       return { accepted: true, runId: input.runId, disposition: "handled" };
     }
     this.queuedMessages.push({
@@ -1197,11 +1273,7 @@ class PiRpcAdapterSession implements AdapterSession {
   }
 
   async followUp(input: AdapterPromptInput): Promise<AdapterPromptResult> {
-    const data = (await this.client.command<Record<string, unknown>>("follow_up", {
-      message: input.text,
-    })) as Record<string, unknown> | undefined;
-    const rawDisposition = typeof data?.disposition === "string" ? data.disposition : "queued";
-    if (rawDisposition === "handled") {
+    if ((await this.sendToQueue("follow_up", input)) === "handled") {
       return { accepted: true, runId: input.runId, disposition: "handled" };
     }
     this.queuedMessages.push({
@@ -1216,16 +1288,46 @@ class PiRpcAdapterSession implements AdapterSession {
     if (target?.messageId !== undefined) {
       const idx = this.queuedMessages.findIndex((q) => q.messageId === target.messageId);
       if (idx !== -1) {
-        const remaining = this.queuedMessages.filter((q) => q.messageId !== target.messageId);
-        await this.client.command("clear_queue");
+        let remaining = this.queuedMessages.filter((q) => q.messageId !== target.messageId);
+        const canceled = this.waitingMessages.find((m) => m.messageId === target.messageId);
+        this.clearsInFlight += 1;
+        let cleared: Record<string, unknown> | undefined;
+        try {
+          cleared = await this.client.command("clear_queue");
+        } finally {
+          this.clearsInFlight -= 1;
+        }
+        // Taken at once, so that a second cancel does not settle the same messages again.
+        const taken = new Set(this.maybeCleared);
+        this.maybeCleared.clear();
         this.queuedMessages.length = 0;
-        for (const item of remaining) {
-          if (item.kind === "steering") {
-            await this.client.command("steer", { message: item.text });
-          } else {
-            await this.client.command("follow_up", { message: item.text });
+        if (Array.isArray(cleared?.steering) && Array.isArray(cleared.followUp)) {
+          const held = [...taken];
+          this.forgetStarted(
+            held.filter((m) => m.kind === "steering"),
+            cleared.steering,
+          );
+          this.forgetStarted(
+            held.filter((m) => m.kind === "followUp"),
+            cleared.followUp,
+          );
+          remaining = this.waitingMessages.filter((m) => taken.has(m) && m !== canceled);
+        }
+        if (canceled !== undefined) this.forgetWaiting(canceled);
+        for (const message of taken) message.piText = undefined;
+        try {
+          for (const item of remaining) {
+            if (item.kind === "steering") {
+              await this.client.command("steer", { message: item.text });
+            } else {
+              await this.client.command("follow_up", { message: item.text });
+            }
+            this.queuedMessages.push(item);
           }
-          this.queuedMessages.push(item);
+        } catch (err) {
+          // Not reported as canceled yet, so the exit still has to.
+          if (canceled !== undefined) this.waitingMessages.push(canceled);
+          throw err;
         }
         this.queue.push({
           type: "message.updated",
@@ -1415,6 +1517,7 @@ export class PiRpcAdapter implements AgentAdapter {
   private async spawnAndInitialize(params: {
     root: ResolvedRoot;
     sessionFilePath?: string;
+    nativeSessionId?: string;
     initialOptions?: Record<string, SessionOptionValue>;
     title?: string;
     knownNativeEventKeys?: ReadonlySet<string>;
@@ -1423,6 +1526,9 @@ export class PiRpcAdapter implements AgentAdapter {
     const canonicalCwd = assertPathWithinRoot(params.root, params.root.realPath);
     const env = buildChildEnv(this.config.env_allowlist);
     const argv = this.buildSpawnArgv(params.sessionFilePath);
+    if (params.nativeSessionId !== undefined) {
+      argv.push("--session-id", params.nativeSessionId);
+    }
 
     let sessionRef: PiRpcAdapterSession | null = null;
     const earlyEvents: Record<string, unknown>[] = [];
@@ -1540,6 +1646,10 @@ export class PiRpcAdapter implements AgentAdapter {
 
   async resumeSession(input: ResumeSessionInput): Promise<AdapterSession> {
     const found = this.findSessionFile(input.root, input.nativeSessionId);
+    if (found === null && input.neverSaved) {
+      // Pi saves a session with its first message, so one that exited before that has no file.
+      return this.spawnAndInitialize({ root: input.root, nativeSessionId: input.nativeSessionId });
+    }
     if (found === null) {
       throw new Error(
         `Pi session "${input.nativeSessionId}" not found inside allowed root "${input.root.id}"`,

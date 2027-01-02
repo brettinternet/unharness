@@ -395,6 +395,159 @@ describe("Pi RPC adapter (docs/protocol.md §10.3)", () => {
     }
   });
 
+  const startPiBridge = async () => {
+    const tmp = makeTempDir();
+    const sessionsDir = makeTempDir("unh-pi-sessions-");
+    const handle = await startBridgeServer({
+      config: {
+        db_path: ":memory:",
+        web_dist_dir: false,
+        roots: [{ id: "repo", label: "acme/repo", path: tmp.dir }],
+        agents: [
+          {
+            id: "pi-native",
+            label: "Pi (RPC)",
+            tier: "pi_rpc",
+            argv: fakePiPeerArgv(),
+            session_dir: sessionsDir.dir,
+            permission_policy: { mode: "safe", allow_unprompted_tools: true },
+          },
+        ],
+      },
+    });
+    const token = await pairBearer(handle, ["read", "send"]);
+    const sessionId = await createBridgeSession(handle, token, {
+      agent_id: "pi-native",
+      context_id: "repo",
+    });
+    const log = handle.hub.getSession(sessionId);
+    return {
+      handle,
+      token,
+      sessionId,
+      activeRuns: () => log?.getActiveRuns().length ?? 0,
+      events: () => log?.getHistory({ limit: 200 }).events ?? [],
+      cleanup: async () => {
+        await handle.stop();
+        tmp.cleanup();
+        sessionsDir.cleanup();
+      },
+    };
+  };
+
+  test("a Pi process that dies during a run fails the run, cancels what only it had queued, and the next message resumes", async () => {
+    const { handle, token, sessionId, activeRuns, events, cleanup } = await startPiBridge();
+    const killPi = () => {
+      const live = handle.getLiveSession(sessionId) as unknown as {
+        client: { proc: { pid: number } };
+      };
+      process.kill(live.client.proc.pid, "SIGKILL");
+    };
+    try {
+      // Pi has saved nothing yet, so there is no session file to resume from.
+      killPi();
+      await waitUntil(() => handle.getLiveSession(sessionId) === null);
+      const run = await sendPrompt(handle, token, sessionId, "Start [slow] run");
+      await waitUntil(() => activeRuns() === 1);
+      // Same text twice: losing track of one would leave it queued forever.
+      // Pi reports a template by its expanded text, also once another message is queued after it.
+      const queued = [
+        await sendPrompt(handle, token, sessionId, "/review it", { mode: "follow_up" }),
+        await sendPrompt(handle, token, sessionId, "continue", { mode: "follow_up" }),
+        await sendPrompt(handle, token, sessionId, "continue", { mode: "follow_up" }),
+      ];
+      killPi();
+      await waitUntil(() => activeRuns() === 0);
+
+      const finished = events().filter((e) => e.event === "run.finished");
+      expect(finished.map((e) => e.data)).toEqual([
+        expect.objectContaining({
+          run_id: run.body.run_id,
+          status: "failed",
+          error: "Agent process exited unexpectedly (code 137)",
+        }),
+      ]);
+      expect(events().flatMap((e) => (e.event === "message.updated" ? [e.data] : []))).toEqual(
+        queued.map((q) =>
+          expect.objectContaining({ message_id: q.body.message_id, status: "canceled" }),
+        ),
+      );
+
+      const next = await sendPrompt(handle, token, sessionId, "after the crash");
+      expect(next.body.disposition).toBe("started");
+      await waitUntil(() =>
+        events().some(
+          (e) =>
+            e.event === "run.finished" &&
+            e.data.run_id === next.body.run_id &&
+            e.data.status === "completed",
+        ),
+      );
+
+      // A cancel must put a waiting template back, or it is lost and the next one is mistaken for it.
+      await sendPrompt(handle, token, sessionId, "Another [slow] run");
+      await waitUntil(() => activeRuns() === 1);
+      await sendPrompt(handle, token, sessionId, "/review one", { mode: "follow_up" });
+      const plain = await sendPrompt(handle, token, sessionId, "plain", { mode: "follow_up" });
+      await handle.getLiveSession(sessionId)?.cancel({ messageId: String(plain.body.message_id) });
+      await sendPrompt(handle, token, sessionId, "/review two [slow]", { mode: "follow_up" });
+      await waitUntil(() =>
+        events().some((e) =>
+          JSON.stringify(e.data).includes("reply to: Review the code changes: one"),
+        ),
+      );
+      await Bun.sleep(100);
+      killPi();
+      await waitUntil(() => activeRuns() === 0);
+      expect(
+        events()
+          .flatMap((e) => (e.event === "message.updated" ? [e.data.message_id] : []))
+          .slice(queued.length),
+      ).toEqual([plain.body.message_id]);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  test("a repeated stop key returns the first answer and leaves a newer run alone", async () => {
+    const { handle, token, sessionId, activeRuns, events, cleanup } = await startPiBridge();
+    const stop = (body: Record<string, unknown>) =>
+      fetch(`${handle.url}/usp/v1/sessions/${sessionId}/stop`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    const statusOf = (runId: unknown) =>
+      events().flatMap((e) =>
+        e.event === "run.finished" && e.data.run_id === runId ? [e.data.status] : [],
+      );
+    try {
+      const key = generateUuidV7();
+      const first = await sendPrompt(handle, token, sessionId, "first [slow]");
+      await waitUntil(() => activeRuns() === 1);
+      const answer = await (await stop({ idempotency_key: key })).json();
+      await waitUntil(() => activeRuns() === 0);
+      expect(statusOf(first.body.run_id)).toEqual(["stopped"]);
+
+      const second = await sendPrompt(handle, token, sessionId, "second [slow]");
+      await waitUntil(() => activeRuns() === 1);
+      const repeated = await stop({ idempotency_key: key });
+      expect(repeated.status).toBe(200);
+      expect(await repeated.json()).toEqual(answer);
+      expect((await stop({ idempotency_key: key, target_id: "other" })).status).toBe(409);
+      await waitUntil(() => activeRuns() === 0);
+      expect(statusOf(second.body.run_id)).toEqual(["completed"]);
+
+      const third = await sendPrompt(handle, token, sessionId, "third [slow]");
+      await waitUntil(() => activeRuns() === 1);
+      await stop({ idempotency_key: generateUuidV7() });
+      await waitUntil(() => activeRuns() === 0);
+      expect(statusOf(third.body.run_id)).toEqual(["stopped"]);
+    } finally {
+      await cleanup();
+    }
+  });
+
   test("discovers and resumes a terminal-started Pi session JSONL file without duplicating history", async () => {
     const tmp = makeTempDir();
     const sessionsDir = makeTempDir("unh-pi-resume-");
