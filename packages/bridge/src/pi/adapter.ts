@@ -571,7 +571,6 @@ interface WaitingMessage {
   readonly text: string;
   /** The text Pi queued, which differs from `text` for skills and templates. */
   piText?: string;
-  answered?: boolean;
 }
 
 interface PendingDialog {
@@ -617,6 +616,8 @@ class PiRpcAdapterSession implements AdapterSession {
   private readonly waitingMessages: WaitingMessage[] = [];
   private readonly piQueueLengths = { steering: 0, followUp: 0 };
   private clearsInFlight = 0;
+  /** Messages that left Pi's queue during a clear, until its answer tells whether they started. */
+  private readonly maybeCleared = new Set<WaitingMessage>();
   private readonly pendingDialogs = new Map<string, PendingDialog>();
   private readonly activeToolCalls = new Map<
     string,
@@ -1053,15 +1054,18 @@ class PiRpcAdapterSession implements AdapterSession {
       if (message !== undefined) message.piText = added;
       return;
     }
+    const held = ours.filter((m) => m.piText !== undefined);
     if (pool.length === 0 && this.clearsInFlight > 0) {
-      // Emptied by a cancel, which queues the other messages again.
-      for (const message of ours) message.piText = undefined;
+      for (const message of held) this.maybeCleared.add(message);
       return;
     }
-    // Pi starts the oldest of equal messages first, so match from the newest.
+    this.forgetStarted(held, pool);
+  }
+
+  /** Forget the messages Pi no longer holds. It starts the oldest of equal ones first. */
+  private forgetStarted(held: WaitingMessage[], pool: readonly unknown[]): void {
     const remaining = [...pool];
-    for (const message of ours.reverse()) {
-      if (message.piText === undefined) continue;
+    for (const message of held.reverse()) {
       const idx = remaining.lastIndexOf(message.piText);
       if (idx === -1) this.forgetWaiting(message);
       else remaining.splice(idx, 1);
@@ -1088,10 +1092,7 @@ class PiRpcAdapterSession implements AdapterSession {
       const data = await this.client.command<Record<string, unknown> | undefined>(command, {
         message: input.text,
       });
-      if (data?.disposition !== "handled") {
-        message.answered = true;
-        return "queued";
-      }
+      if (data?.disposition !== "handled") return "queued";
       this.forgetWaiting(message);
       return "handled";
     } catch (err) {
@@ -1287,27 +1288,33 @@ class PiRpcAdapterSession implements AdapterSession {
     if (target?.messageId !== undefined) {
       const idx = this.queuedMessages.findIndex((q) => q.messageId === target.messageId);
       if (idx !== -1) {
-        const remaining = this.queuedMessages.filter((q) => q.messageId !== target.messageId);
-        // Skills and templates drop out of queuedMessages, but Pi still holds them.
-        const unlisted = this.waitingMessages.filter(
-          (m) =>
-            m.answered &&
-            m.piText !== undefined &&
-            !this.queuedMessages.some((q) => q.messageId === m.messageId),
-        );
+        let remaining = this.queuedMessages.filter((q) => q.messageId !== target.messageId);
         const canceled = this.waitingMessages.find((m) => m.messageId === target.messageId);
         this.clearsInFlight += 1;
+        let cleared: Record<string, unknown> | undefined;
         try {
-          await this.client.command("clear_queue");
+          cleared = await this.client.command("clear_queue");
         } finally {
           this.clearsInFlight -= 1;
         }
-        if (canceled !== undefined) this.forgetWaiting(canceled);
+        // Taken at once, so that a second cancel does not settle the same messages again.
+        const taken = new Set(this.maybeCleared);
+        this.maybeCleared.clear();
         this.queuedMessages.length = 0;
-        // What the clear took from Pi goes back in the order it was sent, unless it had started.
-        const sentOrder = this.waitingMessages.map((m) => m.messageId);
-        remaining.push(...unlisted.filter((m) => sentOrder.includes(m.messageId)));
-        remaining.sort((a, b) => sentOrder.indexOf(a.messageId) - sentOrder.indexOf(b.messageId));
+        if (Array.isArray(cleared?.steering) && Array.isArray(cleared.followUp)) {
+          const held = [...taken];
+          this.forgetStarted(
+            held.filter((m) => m.kind === "steering"),
+            cleared.steering,
+          );
+          this.forgetStarted(
+            held.filter((m) => m.kind === "followUp"),
+            cleared.followUp,
+          );
+          remaining = this.waitingMessages.filter((m) => taken.has(m) && m !== canceled);
+        }
+        if (canceled !== undefined) this.forgetWaiting(canceled);
+        for (const message of taken) message.piText = undefined;
         try {
           for (const item of remaining) {
             if (item.kind === "steering") {
