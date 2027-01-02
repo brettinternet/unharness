@@ -73,6 +73,12 @@ export interface AdapterPromptResult {
   readonly disposition?: "started" | "queued" | "steered" | "handled";
 }
 
+/** The agent refused a message, for the reason it gives in its own words. */
+export class AgentRejectedError extends Error {}
+
+/** The agent could not be started or reached, so it never saw the message. */
+export class AgentUnavailableError extends Error {}
+
 export type AdapterEvent =
   | {
       type: "run.started";

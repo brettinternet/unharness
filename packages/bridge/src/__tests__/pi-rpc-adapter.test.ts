@@ -509,6 +509,53 @@ describe("Pi RPC adapter (docs/protocol.md §10.3)", () => {
     }
   });
 
+  test("a refused prompt is canceled with the agent's reason, and the next message starts a run", async () => {
+    const { handle, token, sessionId, activeRuns, events, cleanup } = await startPiBridge();
+    try {
+      const key = generateUuidV7();
+      const refused = await sendPrompt(handle, token, sessionId, "[reject]", {
+        idempotency_key: key,
+      });
+      expect(refused).toEqual({
+        status: 422,
+        body: {
+          title: "Agent Rejected",
+          status: 422,
+          code: "agent_rejected",
+          detail: "No API key found for the selected model.",
+        },
+      });
+      const recorded = events();
+      expect(recorded.map((e) => e.data)).toEqual([
+        expect.objectContaining({ role: "user", idempotency_key: key }),
+        expect.objectContaining({ status: "canceled" }),
+        expect.objectContaining({
+          role: "system",
+          parts: [
+            {
+              type: "text",
+              text: "The agent refused this message: No API key found for the selected model.",
+            },
+          ],
+        }),
+      ]);
+      expect(handle.hub.getSession(sessionId)?.getSummary().status).toBe("idle");
+
+      const repeated = await sendPrompt(handle, token, sessionId, "[reject]", {
+        idempotency_key: key,
+      });
+      expect(repeated).toEqual(refused);
+      expect(events()).toEqual(recorded);
+
+      const next = await sendPrompt(handle, token, sessionId, "accepted");
+      expect(next.body.disposition).toBe("started");
+      await waitUntil(() => events().some((e) => e.event === "run.finished"));
+      expect(activeRuns()).toBe(0);
+    } finally {
+      await cleanup();
+    }
+  });
+
   test("a repeated stop key returns the first answer and leaves a newer run alone", async () => {
     const { handle, token, sessionId, activeRuns, events, cleanup } = await startPiBridge();
     const stop = (body: Record<string, unknown>) =>

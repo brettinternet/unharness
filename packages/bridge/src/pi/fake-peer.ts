@@ -585,6 +585,10 @@ function handleRecord(rec: Record<string, unknown>): void {
         respond(id, "prompt", { disposition: "handled" });
         break;
       }
+      if (message.includes("[reject]")) {
+        respondError(id, "prompt", "No API key found for the selected model.\n");
+        break;
+      }
       if (isStreaming) {
         const behavior = typeof rec.streamingBehavior === "string" ? rec.streamingBehavior : "";
         if (behavior === "steer") {

@@ -6,10 +6,13 @@
  * paragraph separators (`U+2028`, `U+2029`), which are valid inside JSON strings.
  */
 
+import { AgentRejectedError, AgentUnavailableError } from "../adapter";
+
 const LF_BYTE = 0x0a;
 const CR_BYTE = 0x0d;
 
-export class PiRpcError extends Error {
+/** Pi answered a command with an error. */
+export class PiRpcError extends AgentRejectedError {
   readonly command: string;
 
   constructor(command: string, message: string) {
@@ -250,11 +253,11 @@ export class PiRpcClient {
 
   sendRaw(record: Record<string, unknown>): void {
     if (this.closed) {
-      throw new Error("Cannot write to closed Pi RPC process");
+      throw new AgentUnavailableError("Cannot write to closed Pi RPC process");
     }
     const stdin = this.proc.stdin;
     if (stdin === undefined || typeof stdin === "number") {
-      throw new Error("Pi RPC stdin is not writable");
+      throw new AgentUnavailableError("Pi RPC stdin is not writable");
     }
     const payload = `${JSON.stringify(record)}\n`;
     stdin.write(this.encoder.encode(payload));
@@ -266,13 +269,15 @@ export class PiRpcClient {
     timeoutMs = this.requestTimeoutMs,
   ): Promise<T> {
     if (this.closed) {
-      return Promise.reject(new Error(`Pi RPC process is closed (command=${type})`));
+      return Promise.reject(
+        new AgentUnavailableError(`Pi RPC process is closed (command=${type})`),
+      );
     }
     const id = `rpc_${this.nextId++}`;
     return new Promise<T>((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id);
-        reject(new PiRpcError(type, `Pi RPC command "${type}" timed out after ${timeoutMs}ms`));
+        reject(new Error(`Pi RPC command "${type}" timed out after ${timeoutMs}ms`));
       }, timeoutMs);
 
       this.pending.set(id, {

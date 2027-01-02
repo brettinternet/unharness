@@ -9,6 +9,8 @@ import {
   type DurableEventType,
   HistoryQuerySchema,
   type InfoResponse,
+  type MessageDisposition,
+  type MessagePart,
   PairRequestSchema,
   type ProblemDetails,
   PushSubscriptionRequestSchema,
@@ -44,6 +46,7 @@ import {
   formatPairingUrl,
   handleCorsPreflight,
   hasScope,
+  type IdempotencyScope,
   IdempotencyStore,
   jsonResponse,
   type MintedPairingCode,
@@ -66,9 +69,13 @@ import {
 import { AcpAdapter } from "./acp/adapter";
 import {
   type AdapterEvent,
+  type AdapterPromptInput,
+  type AdapterPromptResult,
   AdapterRegistry,
   type AdapterSession,
   type AdapterTier,
+  AgentRejectedError,
+  AgentUnavailableError,
   type ResolvedRoot,
 } from "./adapter";
 import {
@@ -251,6 +258,37 @@ function sendProblem(problem: ProblemDetails, extraHeaders?: Record<string, stri
   });
 }
 
+/** Say why an agent did not take a message. Its own text is untrusted, and ours may hold paths. */
+function agentProblem(err: unknown): ProblemDetails {
+  if (err instanceof AgentRejectedError) {
+    const reason = err.message
+      .replace(/\p{Cc}+/gu, " ")
+      .trim()
+      .slice(0, 500);
+    return problemDetails(422, "agent_rejected", { detail: reason || "No reason given" });
+  }
+  if (err instanceof AgentUnavailableError) {
+    return problemDetails(503, "agent_unavailable", {
+      detail: "The agent could not be started or reached, so it did not get this message",
+    });
+  }
+  return problemDetails(409, "delivery_unconfirmed", {
+    detail: "The agent did not confirm this message, so it may still run",
+  });
+}
+
+/** An agent that fails to start or resume has seen no message. */
+function notStarted(err: unknown): never {
+  console.error("Agent could not be started:", err instanceof Error ? err.message : err);
+  throw new AgentUnavailableError("Agent could not be started");
+}
+
+/** Answer 503 outside the idempotency store, so that the same key may run the message later. */
+function answerUnavailable(err: unknown) {
+  if (!(err instanceof AgentUnavailableError)) throw err;
+  return { status: "executed" as const, value: { status: 503, body: agentProblem(err) } };
+}
+
 function defaultContextEntries(root: ResolvedRoot) {
   return [
     { kind: "cwd" as const, value: basename(root.realPath) || root.label, label: root.label },
@@ -299,6 +337,8 @@ export async function startBridgeServer(
     now,
   });
   const idempotency = new IdempotencyStore({ now });
+  const executeForAgent = <T>(scope: IdempotencyScope, payload: unknown, fn: () => Promise<T>) =>
+    idempotency.execute(scope, payload, fn).catch(answerUnavailable);
   const presence = new DevicePresenceRegistry({ now });
   const pushRegistry = new PushSubscriptionRegistry({
     store: store.createPushSubscriptionStore(),
@@ -538,6 +578,66 @@ export async function startBridgeServer(
     });
   };
 
+  /** Give a message to the agent. `record` runs before the events of a run that it starts. */
+  const sendToAgent = async (
+    live: LiveSessionEntry,
+    method: "prompt" | "steer" | "followUp",
+    input: AdapterPromptInput,
+    record: (disposition: MessageDisposition) => void,
+  ): Promise<MessageDisposition> => {
+    const { adapterSession, runPrompts } = live;
+    live.lastActivityMs = now();
+    if (method === "prompt") runPrompts.set(input.runId, input.text);
+    const reports = adapterSession.reportsPromptDisposition === true;
+    if (!reports) record("started");
+    let result: AdapterPromptResult | undefined;
+    try {
+      result = await adapterSession[method]?.(input);
+    } catch (err) {
+      runPrompts.delete(input.runId);
+      throw err;
+    }
+    const disposition = result?.disposition ?? "started";
+    if (disposition !== "started") runPrompts.delete(input.runId);
+    if (reports) record(disposition);
+    return disposition;
+  };
+
+  const recordUserMessage = (
+    sessionId: string,
+    input: AdapterPromptInput,
+    parts: MessagePart[],
+    disposition?: MessageDisposition,
+  ): void => {
+    appendDurable(sessionId, "message.created", {
+      message_id: input.messageId,
+      ...(disposition === "started" ? { run_id: input.runId } : {}),
+      role: "user",
+      origin: "user",
+      idempotency_key: input.idempotencyKey,
+      ...(disposition !== undefined ? { disposition } : {}),
+      parts,
+    });
+    persistSessionRow(sessionId);
+  };
+
+  /** Say in the transcript what became of a recorded message that the agent did not take. */
+  const recordFailure = (sessionId: string, messageId: string, err: unknown): ProblemDetails => {
+    const problem = agentProblem(err);
+    if (problem.code !== "delivery_unconfirmed") {
+      appendDurable(sessionId, "message.updated", { message_id: messageId, status: "canceled" });
+    }
+    const lead = problem.code === "agent_rejected" ? "The agent refused this message: " : "";
+    appendDurable(sessionId, "message.created", {
+      message_id: `msg_${randomBase64Url(10)}`,
+      role: "system",
+      origin: "user",
+      parts: [{ type: "text", text: `${lead}${problem.detail}` }],
+    });
+    persistSessionRow(sessionId);
+    return problem;
+  };
+
   const dispatchNextQueuedFollowUp = async (sessionId: string): Promise<void> => {
     const next = store.dequeueNextFollowUp(sessionId);
     if (next === null) {
@@ -548,29 +648,16 @@ export async function startBridgeServer(
       status: "started",
     });
     try {
-      const live = await ensureLiveSession(sessionId);
-      const runId = `run_${randomBase64Url(10)}`;
-      live.lastActivityMs = now();
-      live.runPrompts.set(runId, next.text);
-      await live.adapterSession.prompt({
-        runId,
+      const live = await ensureLiveSession(sessionId).catch(notStarted);
+      const input = {
+        runId: `run_${randomBase64Url(10)}`,
         messageId: next.message_id,
         idempotencyKey: next.idempotency_key,
         text: next.text,
-      });
+      };
+      await sendToAgent(live, "prompt", input, () => {});
     } catch (err) {
-      appendDurable(sessionId, "message.updated", {
-        message_id: next.message_id,
-        status: "canceled",
-      });
-      const log = hub.getSession(sessionId);
-      log?.setSessionError({
-        kind: "agent_crashed",
-        message: err instanceof Error ? err.message : String(err),
-        hint: "Send a message to resume the session.",
-        recoverable: true,
-        updated_at: new Date(now()).toISOString(),
-      });
+      recordFailure(sessionId, next.message_id, err);
     }
   };
 
@@ -590,6 +677,8 @@ export async function startBridgeServer(
       switch (ev.type) {
         case "run.started": {
           log.setSessionError(null);
+          // The agent can start a run for a message it did not confirm in time.
+          if (!entry.runPrompts.has(ev.runId)) entry.runPrompts.set(ev.runId, "");
           const startedAtMs = now();
           entry.runTraces.set(ev.runId, {
             runId: ev.runId,
@@ -1654,7 +1743,7 @@ export async function startBridgeServer(
           }
         }
 
-        const idemResult = await idempotency.execute(
+        const idemResult = await executeForAgent(
           {
             deviceId: auth.device.device_id,
             route: "POST /sessions",
@@ -1675,12 +1764,14 @@ export async function startBridgeServer(
             const hasCustomTitle = customTitleInput.length > 0;
             const title = hasCustomTitle ? customTitleInput : defaultTitle;
 
-            const adapterSession = await adapter.startSession({
-              sessionId,
-              root: selectedRoot,
-              title,
-              initialOptions: reqData.options,
-            });
+            const adapterSession = await adapter
+              .startSession({
+                sessionId,
+                root: selectedRoot,
+                title,
+                initialOptions: reqData.options,
+              })
+              .catch(notStarted);
 
             const log = hub.createSession({
               id: sessionId,
@@ -1732,23 +1823,27 @@ export async function startBridgeServer(
                   : null;
             if (seedPrompt !== null) {
               initialMessageId = `msg_${randomBase64Url(10)}`;
-              initialRunId = `run_${randomBase64Url(10)}`;
-              appendDurable(sessionId, "message.created", {
-                message_id: initialMessageId,
-                run_id: initialRunId,
-                role: "user",
-                origin: "user",
-                idempotency_key: reqData.idempotency_key,
-                disposition: "started",
-                parts: [{ type: "text", text: seedPrompt }],
-              });
-              liveEntry.runPrompts.set(initialRunId, seedPrompt);
-              await adapterSession.prompt({
-                runId: initialRunId,
+              const input = {
+                runId: `run_${randomBase64Url(10)}`,
                 messageId: initialMessageId,
                 idempotencyKey: reqData.idempotency_key,
                 text: seedPrompt,
-              });
+              };
+              const record = (disposition?: MessageDisposition) =>
+                recordUserMessage(
+                  sessionId,
+                  input,
+                  [{ type: "text", text: seedPrompt }],
+                  disposition,
+                );
+              try {
+                const disposition = await sendToAgent(liveEntry, "prompt", input, record);
+                if (disposition === "started") initialRunId = input.runId;
+              } catch (err) {
+                // The session exists, so the answer names it and its transcript tells the rest.
+                record();
+                recordFailure(sessionId, initialMessageId, err);
+              }
             }
 
             return {
@@ -1764,6 +1859,9 @@ export async function startBridgeServer(
 
         if (idemResult.status === "conflict") {
           return sendProblem(idemResult.problem, corsHeaders);
+        }
+        if (idemResult.value.status >= 400) {
+          return sendProblem(idemResult.value.body as ProblemDetails, corsHeaders);
         }
         return jsonResponse(idemResult.value.body, idemResult.value.status, corsHeaders);
       }
@@ -2453,7 +2551,7 @@ export async function startBridgeServer(
           const msgText =
             answer?.messageText ?? msgData.text ?? msgData.option_ids?.join(", ") ?? "";
 
-          const idemResult = await idempotency.execute(
+          const idemResult = await executeForAgent(
             {
               deviceId: auth.device.device_id,
               route: `POST /sessions/${sessionId}/messages`,
@@ -2561,70 +2659,28 @@ export async function startBridgeServer(
               const hasActiveRun =
                 s.getActiveRuns().length > 0 ||
                 (liveSessions.get(sessionId)?.runPrompts.size ?? 0) > 0;
-              const messageId = `msg_${randomBase64Url(10)}`;
-              const built = buildUserParts(messageId);
-              for (const art of built.artifacts) {
-                appendDurable(sessionId, "artifact.created", art);
-              }
-
-              if (hasActiveRun) {
-                const liveBusy = liveSessions.get(sessionId);
-                if (msgData.mode === "steer" && liveBusy?.adapterSession.steer !== undefined) {
-                  liveBusy.lastActivityMs = now();
-                  const activeRunId = s.getActiveRuns()[0]?.run_id ?? `run_${randomBase64Url(10)}`;
-                  const steerRes = await liveBusy.adapterSession.steer({
-                    runId: activeRunId,
-                    messageId,
-                    idempotencyKey: msgData.idempotency_key,
-                    text: msgText,
-                  });
-                  const disposition =
-                    steerRes.disposition === "handled"
-                      ? ("handled" as const)
-                      : ("steered" as const);
-                  appendDurable(sessionId, "message.created", {
-                    message_id: messageId,
-                    role: "user",
-                    origin: "user",
-                    idempotency_key: msgData.idempotency_key,
-                    disposition,
-                    parts: built.parts,
-                  });
-                  persistSessionRow(sessionId);
-                  return {
-                    status: 202,
-                    body: { message_id: messageId, disposition },
-                  };
+              const input = {
+                runId: `run_${randomBase64Url(10)}`,
+                messageId: `msg_${randomBase64Url(10)}`,
+                idempotencyKey: msgData.idempotency_key,
+                text: msgText,
+              };
+              const { messageId } = input;
+              const record = (disposition?: MessageDisposition): void => {
+                const built = buildUserParts(messageId);
+                for (const art of built.artifacts) {
+                  appendDurable(sessionId, "artifact.created", art);
                 }
+                recordUserMessage(sessionId, input, built.parts, disposition);
+              };
 
-                if (liveBusy?.adapterSession.followUp !== undefined) {
-                  liveBusy.lastActivityMs = now();
-                  const activeRunId = s.getActiveRuns()[0]?.run_id ?? `run_${randomBase64Url(10)}`;
-                  const followRes = await liveBusy.adapterSession.followUp({
-                    runId: activeRunId,
-                    messageId,
-                    idempotencyKey: msgData.idempotency_key,
-                    text: msgText,
-                  });
-                  const disposition =
-                    followRes.disposition === "handled"
-                      ? ("handled" as const)
-                      : ("queued" as const);
-                  appendDurable(sessionId, "message.created", {
-                    message_id: messageId,
-                    role: "user",
-                    origin: "user",
-                    idempotency_key: msgData.idempotency_key,
-                    disposition,
-                    parts: built.parts,
-                  });
-                  persistSessionRow(sessionId);
-                  return {
-                    status: 202,
-                    body: { message_id: messageId, disposition },
-                  };
-                }
-
+              const liveBusy = hasActiveRun ? liveSessions.get(sessionId) : undefined;
+              const method = !hasActiveRun
+                ? "prompt"
+                : msgData.mode === "steer" && liveBusy?.adapterSession.steer !== undefined
+                  ? "steer"
+                  : "followUp";
+              if (hasActiveRun && liveBusy?.adapterSession[method] === undefined) {
                 store.enqueueFollowUp({
                   session_id: sessionId,
                   message_id: messageId,
@@ -2632,91 +2688,37 @@ export async function startBridgeServer(
                   text: msgText,
                   created_at: new Date(now()).toISOString(),
                 });
-                appendDurable(sessionId, "message.created", {
-                  message_id: messageId,
-                  role: "user",
-                  origin: "user",
-                  idempotency_key: msgData.idempotency_key,
-                  disposition: "queued",
-                  parts: built.parts,
-                });
-                persistSessionRow(sessionId);
+                record("queued");
                 return {
                   status: 202,
                   body: { message_id: messageId, disposition: "queued" as const },
                 };
               }
 
-              const live = await ensureLiveSession(sessionId);
-              const runId = `run_${randomBase64Url(10)}`;
-              live.lastActivityMs = now();
-              live.runPrompts.set(runId, msgText);
-
-              if (live.adapterSession.reportsPromptDisposition === true) {
-                const promptRes = await live.adapterSession.prompt({
-                  runId,
-                  messageId,
-                  idempotencyKey: msgData.idempotency_key,
-                  text: msgText,
-                });
-                const disposition =
-                  promptRes.disposition === "handled"
-                    ? ("handled" as const)
-                    : promptRes.disposition === "queued"
-                      ? ("queued" as const)
-                      : ("started" as const);
-                if (disposition !== "started") {
-                  live.runPrompts.delete(runId);
-                }
-                appendDurable(sessionId, "message.created", {
-                  message_id: messageId,
-                  ...(disposition === "started" ? { run_id: runId } : {}),
-                  role: "user",
-                  origin: "user",
-                  idempotency_key: msgData.idempotency_key,
-                  disposition,
-                  parts: built.parts,
-                });
-                persistSessionRow(sessionId);
+              const live = liveBusy ?? (await ensureLiveSession(sessionId).catch(notStarted));
+              try {
+                const disposition = await sendToAgent(live, method, input, record);
                 return {
                   status: 202,
                   body: {
                     message_id: messageId,
-                    ...(disposition === "started" ? { run_id: runId } : {}),
+                    ...(disposition === "started" ? { run_id: input.runId } : {}),
                     disposition,
                   },
                 };
+              } catch (err) {
+                if (err instanceof AgentUnavailableError) throw err;
+                record();
+                const problem = recordFailure(sessionId, messageId, err);
+                return { status: problem.status, body: problem };
               }
-
-              appendDurable(sessionId, "message.created", {
-                message_id: messageId,
-                run_id: runId,
-                role: "user",
-                origin: "user",
-                idempotency_key: msgData.idempotency_key,
-                disposition: "started",
-                parts: built.parts,
-              });
-              persistSessionRow(sessionId);
-
-              await live.adapterSession.prompt({
-                runId,
-                messageId,
-                idempotencyKey: msgData.idempotency_key,
-                text: msgText,
-              });
-
-              return {
-                status: 202,
-                body: { message_id: messageId, run_id: runId, disposition: "started" as const },
-              };
             },
           );
 
           if (idemResult.status === "conflict") {
             return sendProblem(idemResult.problem, corsHeaders);
           }
-          if (idemResult.value.status === 409) {
+          if (idemResult.value.status >= 400) {
             return sendProblem(idemResult.value.body as ProblemDetails, corsHeaders);
           }
           return jsonResponse(idemResult.value.body, idemResult.value.status, corsHeaders);

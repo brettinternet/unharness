@@ -29,6 +29,8 @@ export {
   type AdapterSession,
   type AdapterTier,
   type AgentAdapter,
+  AgentRejectedError,
+  AgentUnavailableError,
   type DiscoveredSession,
   type ResolvedRoot,
   type ResumeSessionInput,
