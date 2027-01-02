@@ -619,9 +619,16 @@ describe("Pi RPC adapter (docs/protocol.md §10.3)", () => {
 
       const third = await sendPrompt(handle, token, sessionId, "third [slow]");
       await waitUntil(() => activeRuns() === 1);
+      const onItsWay = sendPrompt(handle, token, sessionId, "fourth [input] [slow]", {
+        mode: "follow_up",
+      });
+      const live = handle.getLiveSession(sessionId) as unknown as { sendsInFlight: number };
+      await waitUntil(() => live.sendsInFlight === 1);
       await stop({ idempotency_key: generateUuidV7() });
-      await waitUntil(() => activeRuns() === 0);
+      const fourth = await onItsWay;
+      await waitUntil(() => statusOf(fourth.body.run_id).length === 1);
       expect(statusOf(third.body.run_id)).toEqual(["stopped"]);
+      expect(statusOf(fourth.body.run_id)).toEqual(["stopped"]);
     } finally {
       await cleanup();
     }

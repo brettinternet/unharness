@@ -567,6 +567,8 @@ interface WaitingMessage {
   readonly messageId: string;
   readonly kind: PiQueue;
   readonly text: string;
+  /** How many stops came before the message. */
+  readonly stops: number;
   /** The text Pi queued, which differs from `text` for skills and templates. */
   piText?: string;
 }
@@ -606,8 +608,7 @@ class PiRpcAdapterSession implements AdapterSession {
   private lastAssistantError: string | undefined;
   private inRetryWait = false;
   private closing = false;
-  /** The user stopped the agent and has sent nothing since. */
-  private stopped = false;
+  private stops = 0;
 
   private bufferingPromptEvents = false;
   private readonly deferredEvents: AdapterEvent[] = [];
@@ -1089,8 +1090,9 @@ class PiRpcAdapterSession implements AdapterSession {
 
   /**
    * Give Pi a message, which it queues into a running turn or starts a run with. Its `steer` and
-   * `follow_up` commands only queue, as a stop leaves the messages that wait. The answer is taken
-   * before the next record, so the events of a run it starts are held for `releaseEvents`.
+   * `follow_up` commands only queue, as a stop leaves the messages that wait. A run that Pi starts
+   * for a message from before a stop is stopped too. The answer is taken before the next record,
+   * so the events of a run it starts are held for `releaseEvents`.
    */
   private async send(message: WaitingMessage, runId: string): Promise<PiDisposition> {
     let disposition: PiDisposition = "started";
@@ -1098,14 +1100,16 @@ class PiRpcAdapterSession implements AdapterSession {
     this.sendsInFlight += 1;
     try {
       await this.client.command(
-        !this.stopped ? "prompt" : steering ? "steer" : "follow_up",
+        message.stops === this.stops ? "prompt" : steering ? "steer" : "follow_up",
         { message: message.text, streamingBehavior: steering ? "steer" : "followUp" },
         (data) => {
           const answer = (data as { disposition?: unknown } | undefined)?.disposition;
           if (answer === "queued" || answer === "handled") disposition = answer;
           this.forgetWaiting(message);
           if (disposition === "queued") this.claimQueued(message);
-          if (disposition === "started") this.startRun(runId);
+          if (disposition !== "started") return;
+          this.startRun(runId);
+          if (message.stops !== this.stops) void this.client.command("abort").catch(() => {});
         },
       );
       return disposition;
@@ -1218,8 +1222,7 @@ class PiRpcAdapterSession implements AdapterSession {
 
   private async deliver(input: AdapterPromptInput, kind: PiQueue): Promise<AdapterPromptResult> {
     const { messageId, text, runId } = input;
-    this.stopped = false;
-    const disposition = await this.send({ messageId, kind, text }, runId);
+    const disposition = await this.send({ messageId, kind, text, stops: this.stops }, runId);
     // In a microtask, so that the bridge records the message before the run that it starts.
     if (disposition === "started") queueMicrotask(() => this.releaseEvents());
     return {
@@ -1299,7 +1302,7 @@ class PiRpcAdapterSession implements AdapterSession {
       }
     }
 
-    this.stopped = true;
+    this.stops += 1;
     if (this.inRetryWait) {
       await this.client.command("abort_retry").catch(() => {});
     }

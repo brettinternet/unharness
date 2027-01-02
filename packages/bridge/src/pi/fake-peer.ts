@@ -516,6 +516,12 @@ function handleRecord(rec: Record<string, unknown>): void {
     return;
   }
 
+  // An `[input]` message is with an input handler until the current turn ends.
+  if (isStreaming && type === "prompt" && String(rec.message).includes("[input]")) {
+    void currentRun.then(() => handleRecord(rec));
+    return;
+  }
+
   switch (type) {
     case "get_state": {
       respond(id, "get_state", {
