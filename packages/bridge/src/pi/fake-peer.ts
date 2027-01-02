@@ -5,7 +5,7 @@
  */
 import { randomBytes } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { encodePiSessionDirName } from "./adapter";
 import { LfJsonlSplitter } from "./jsonl";
 
@@ -64,10 +64,12 @@ const COMMANDS = [
 function parseCliArgs(argv: readonly string[]): {
   sessionFile?: string;
   sessionDir?: string;
+  sessionId?: string;
   noSession: boolean;
 } {
   let sessionFile: string | undefined;
   let sessionDir: string | undefined;
+  let sessionId: string | undefined;
   let noSession = false;
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
@@ -75,17 +77,19 @@ function parseCliArgs(argv: readonly string[]): {
       sessionFile = argv[++i];
     } else if (arg === "--session-dir" && argv[i + 1] !== undefined) {
       sessionDir = argv[++i];
+    } else if (arg === "--session-id" && argv[i + 1] !== undefined) {
+      sessionId = argv[++i];
     } else if (arg === "--no-session") {
       noSession = true;
     }
   }
-  return { sessionFile, sessionDir, noSession };
+  return { sessionFile, sessionDir, sessionId, noSession };
 }
 
 const cli = parseCliArgs(process.argv.slice(2));
 const cwd = process.cwd();
 
-let sessionId = `pi_${randomBytes(6).toString("hex")}`;
+let sessionId = cli.sessionId ?? `pi_${randomBytes(6).toString("hex")}`;
 let sessionFilePath: string | null = null;
 let sessionName: string | undefined;
 let currentModel: FakeModel = MODELS[0] as FakeModel;
@@ -127,8 +131,20 @@ function appendEntry(entry: Record<string, unknown>): void {
   };
   leafId = id;
   entries.push(full);
-  if (sessionFilePath !== null) {
+  if (sessionFilePath === null) return;
+  if (existsSync(sessionFilePath)) {
     appendFileSync(sessionFilePath, `${JSON.stringify(full)}\n`, "utf8");
+  } else if (entry.type === "message") {
+    // Like Pi, save nothing before the first message.
+    const header = {
+      type: "session",
+      version: 3,
+      id: sessionId,
+      timestamp: new Date().toISOString(),
+      cwd,
+    };
+    const lines = [header, ...entries].map((rec) => `${JSON.stringify(rec)}\n`);
+    writeFileSync(sessionFilePath, lines.join(""), "utf8");
   }
 }
 
@@ -168,15 +184,6 @@ function initSessionStorage(): void {
     mkdirSync(dir, { recursive: true });
     const ts = new Date().toISOString().replace(/[:.]/g, "-");
     sessionFilePath = join(dir, `${ts}_${sessionId}.jsonl`);
-    mkdirSync(dirname(sessionFilePath), { recursive: true });
-    const header = {
-      type: "session",
-      version: 3,
-      id: sessionId,
-      timestamp: new Date().toISOString(),
-      cwd,
-    };
-    writeFileSync(sessionFilePath, `${JSON.stringify(header)}\n`, "utf8");
   }
 }
 

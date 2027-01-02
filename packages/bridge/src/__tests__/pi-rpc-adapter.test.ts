@@ -395,6 +395,97 @@ describe("Pi RPC adapter (docs/protocol.md §10.3)", () => {
     }
   });
 
+  const startPiBridge = async () => {
+    const tmp = makeTempDir();
+    const sessionsDir = makeTempDir("unh-pi-sessions-");
+    const handle = await startBridgeServer({
+      config: {
+        db_path: ":memory:",
+        web_dist_dir: false,
+        roots: [{ id: "repo", label: "acme/repo", path: tmp.dir }],
+        agents: [
+          {
+            id: "pi-native",
+            label: "Pi (RPC)",
+            tier: "pi_rpc",
+            argv: fakePiPeerArgv(),
+            session_dir: sessionsDir.dir,
+            permission_policy: { mode: "safe", allow_unprompted_tools: true },
+          },
+        ],
+      },
+    });
+    const token = await pairBearer(handle, ["read", "send"]);
+    const sessionId = await createBridgeSession(handle, token, {
+      agent_id: "pi-native",
+      context_id: "repo",
+    });
+    const log = handle.hub.getSession(sessionId);
+    return {
+      handle,
+      token,
+      sessionId,
+      activeRuns: () => log?.getActiveRuns().length ?? 0,
+      events: () => log?.getHistory({ limit: 200 }).events ?? [],
+      cleanup: async () => {
+        await handle.stop();
+        tmp.cleanup();
+        sessionsDir.cleanup();
+      },
+    };
+  };
+
+  test("a Pi process that dies during a run fails the run, cancels what only it had queued, and the next message resumes", async () => {
+    const { handle, token, sessionId, activeRuns, events, cleanup } = await startPiBridge();
+    const killPi = () => {
+      const live = handle.getLiveSession(sessionId) as unknown as {
+        client: { proc: { pid: number } };
+      };
+      process.kill(live.client.proc.pid, "SIGKILL");
+    };
+    try {
+      // Pi has saved nothing yet, so there is no session file to resume from.
+      killPi();
+      await waitUntil(() => handle.getLiveSession(sessionId) === null);
+      const run = await sendPrompt(handle, token, sessionId, "Start [slow] run");
+      await waitUntil(() => activeRuns() === 1);
+      // Same text twice: losing track of one would leave it queued forever.
+      const queued = [
+        await sendPrompt(handle, token, sessionId, "continue", { mode: "follow_up" }),
+        await sendPrompt(handle, token, sessionId, "continue", { mode: "follow_up" }),
+      ];
+      killPi();
+      await waitUntil(() => activeRuns() === 0);
+
+      const finished = events().filter((e) => e.event === "run.finished");
+      expect(finished.map((e) => e.data)).toEqual([
+        expect.objectContaining({
+          run_id: run.body.run_id,
+          status: "failed",
+          error: "Agent process exited unexpectedly (code 137)",
+        }),
+      ]);
+      expect(events().flatMap((e) => (e.event === "message.updated" ? [e.data] : []))).toEqual(
+        queued.map((q) =>
+          expect.objectContaining({ message_id: q.body.message_id, status: "canceled" }),
+        ),
+      );
+
+      const next = await sendPrompt(handle, token, sessionId, "after the crash");
+      expect(next.body.disposition).toBe("started");
+      await waitUntil(() =>
+        events().some(
+          (e) =>
+            e.event === "run.finished" &&
+            e.data.run_id === next.body.run_id &&
+            e.data.status === "completed",
+        ),
+      );
+    } finally {
+      await cleanup();
+    }
+  });
+
   test("discovers and resumes a terminal-started Pi session JSONL file without duplicating history", async () => {
     const tmp = makeTempDir();
     const sessionsDir = makeTempDir("unh-pi-resume-");

@@ -726,12 +726,6 @@ class PiRpcAdapterSession implements AdapterSession {
         const msg = record.message as Record<string, unknown> | undefined;
         if (msg?.role === "assistant") {
           this.activeMessageId = randomId("msg");
-        } else if (msg?.role === "user") {
-          const text = extractTextFromPiContent(msg.content);
-          const idx = this.queuedMessages.findIndex((q) => q.text === text);
-          if (idx !== -1) {
-            this.queuedMessages.splice(idx, 1);
-          }
         }
         break;
       }
@@ -1039,6 +1033,14 @@ class PiRpcAdapterSession implements AdapterSession {
     stderrExcerpt: string;
   }): void {
     const unexpected = !this.closing;
+    if (unexpected) {
+      // Pi held these in memory only.
+      for (const { messageId } of this.queuedMessages.splice(0)) {
+        this.queue.push({ type: "message.updated", messageId, status: "canceled" });
+      }
+    }
+    // Reported before the run ends, so that the bridge starts its next queued message in a fresh
+    // process instead of sending it to this one.
     this.queue.push({
       type: "process.exited",
       code: info.code,
@@ -1046,6 +1048,10 @@ class PiRpcAdapterSession implements AdapterSession {
       unexpected,
       ...(info.stderrExcerpt.length > 0 ? { stderrExcerpt: info.stderrExcerpt } : {}),
     });
+    if (unexpected && this.activeRunId !== null) {
+      this.lastAssistantError = `Agent process exited unexpectedly (code ${String(info.code)})`;
+      this.handleRpcEvent({ type: "agent_settled" });
+    }
     this.queue.close();
   }
 
@@ -1415,6 +1421,7 @@ export class PiRpcAdapter implements AgentAdapter {
   private async spawnAndInitialize(params: {
     root: ResolvedRoot;
     sessionFilePath?: string;
+    nativeSessionId?: string;
     initialOptions?: Record<string, SessionOptionValue>;
     title?: string;
     knownNativeEventKeys?: ReadonlySet<string>;
@@ -1423,6 +1430,9 @@ export class PiRpcAdapter implements AgentAdapter {
     const canonicalCwd = assertPathWithinRoot(params.root, params.root.realPath);
     const env = buildChildEnv(this.config.env_allowlist);
     const argv = this.buildSpawnArgv(params.sessionFilePath);
+    if (params.nativeSessionId !== undefined) {
+      argv.push("--session-id", params.nativeSessionId);
+    }
 
     let sessionRef: PiRpcAdapterSession | null = null;
     const earlyEvents: Record<string, unknown>[] = [];
@@ -1540,6 +1550,10 @@ export class PiRpcAdapter implements AgentAdapter {
 
   async resumeSession(input: ResumeSessionInput): Promise<AdapterSession> {
     const found = this.findSessionFile(input.root, input.nativeSessionId);
+    if (found === null && !input.hasReply) {
+      // Pi saves a session with its first message, so one that exited before that has no file.
+      return this.spawnAndInitialize({ root: input.root, nativeSessionId: input.nativeSessionId });
+    }
     if (found === null) {
       throw new Error(
         `Pi session "${input.nativeSessionId}" not found inside allowed root "${input.root.id}"`,

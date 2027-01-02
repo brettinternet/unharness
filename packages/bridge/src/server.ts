@@ -544,6 +544,10 @@ export async function startBridgeServer(
         text: next.text,
       });
     } catch (err) {
+      appendDurable(sessionId, "message.updated", {
+        message_id: next.message_id,
+        status: "canceled",
+      });
       const log = hub.getSession(sessionId);
       log?.setSessionError({
         kind: "agent_crashed",
@@ -1123,6 +1127,9 @@ export async function startBridgeServer(
           root,
           replayFrom: stored.native_cursor_id ?? undefined,
           knownNativeEventKeys: store.listNativeEventKeys(sessionId),
+          hasReply: store
+            .listEvents(sessionId)
+            .some((e) => e.event === "message.created" && e.data.role === "assistant"),
         });
       } else {
         adapterSession = await adapter.startSession({
@@ -2934,9 +2941,8 @@ export async function startBridgeServer(
       clearInterval(idleTimer);
       pushDispatcherRef?.shutdown();
       hub.closeAllStreams();
-      for (const sessionId of Array.from(liveSessions.keys())) {
-        await closeLiveSession(sessionId);
-      }
+      // All at once: a signal to the process group ends every agent now, and none of them crashed.
+      await Promise.all(Array.from(liveSessions.keys(), closeLiveSession));
       server.stop(true);
       store.close();
     },
