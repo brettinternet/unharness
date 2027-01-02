@@ -200,6 +200,7 @@ export async function retryWait(
   }
 }
 
+/** Save an option the store already shows; `false` puts the old value back and says why. */
 export async function changeOption(
   context: CommandContext,
   sessionId: string,
