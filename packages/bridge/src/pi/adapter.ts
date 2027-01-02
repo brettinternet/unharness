@@ -571,6 +571,7 @@ interface WaitingMessage {
   readonly text: string;
   /** The text Pi queued, which differs from `text` for skills and templates. */
   piText?: string;
+  answered?: boolean;
 }
 
 interface PendingDialog {
@@ -1087,7 +1088,10 @@ class PiRpcAdapterSession implements AdapterSession {
       const data = await this.client.command<Record<string, unknown> | undefined>(command, {
         message: input.text,
       });
-      if (data?.disposition !== "handled") return "queued";
+      if (data?.disposition !== "handled") {
+        message.answered = true;
+        return "queued";
+      }
       this.forgetWaiting(message);
       return "handled";
     } catch (err) {
@@ -1284,6 +1288,13 @@ class PiRpcAdapterSession implements AdapterSession {
       const idx = this.queuedMessages.findIndex((q) => q.messageId === target.messageId);
       if (idx !== -1) {
         const remaining = this.queuedMessages.filter((q) => q.messageId !== target.messageId);
+        // Skills and templates drop out of queuedMessages, but Pi still holds them.
+        const unlisted = this.waitingMessages.filter(
+          (m) =>
+            m.answered &&
+            m.piText !== undefined &&
+            !this.queuedMessages.some((q) => q.messageId === m.messageId),
+        );
         const canceled = this.waitingMessages.find((m) => m.messageId === target.messageId);
         this.clearsInFlight += 1;
         try {
@@ -1293,6 +1304,10 @@ class PiRpcAdapterSession implements AdapterSession {
         }
         if (canceled !== undefined) this.forgetWaiting(canceled);
         this.queuedMessages.length = 0;
+        // What the clear took from Pi goes back in the order it was sent, unless it had started.
+        const sentOrder = this.waitingMessages.map((m) => m.messageId);
+        remaining.push(...unlisted.filter((m) => sentOrder.includes(m.messageId)));
+        remaining.sort((a, b) => sentOrder.indexOf(a.messageId) - sentOrder.indexOf(b.messageId));
         try {
           for (const item of remaining) {
             if (item.kind === "steering") {

@@ -483,6 +483,27 @@ describe("Pi RPC adapter (docs/protocol.md §10.3)", () => {
             e.data.status === "completed",
         ),
       );
+
+      // A cancel must put a waiting template back, or it is lost and the next one is mistaken for it.
+      await sendPrompt(handle, token, sessionId, "Another [slow] run");
+      await waitUntil(() => activeRuns() === 1);
+      await sendPrompt(handle, token, sessionId, "/review one", { mode: "follow_up" });
+      const plain = await sendPrompt(handle, token, sessionId, "plain", { mode: "follow_up" });
+      await handle.getLiveSession(sessionId)?.cancel({ messageId: String(plain.body.message_id) });
+      await sendPrompt(handle, token, sessionId, "/review two [slow]", { mode: "follow_up" });
+      await waitUntil(() =>
+        events().some((e) =>
+          JSON.stringify(e.data).includes("reply to: Review the code changes: one"),
+        ),
+      );
+      await Bun.sleep(100);
+      killPi();
+      await waitUntil(() => activeRuns() === 0);
+      expect(
+        events()
+          .flatMap((e) => (e.event === "message.updated" ? [e.data.message_id] : []))
+          .slice(queued.length),
+      ).toEqual([plain.body.message_id]);
     } finally {
       await cleanup();
     }
