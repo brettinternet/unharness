@@ -2761,40 +2761,56 @@ export async function startBridgeServer(
             );
           }
           const targetId = parsed.data.target_id;
-          if (targetId !== undefined && store.cancelFollowUp(sessionId, targetId)) {
-            appendDurable(sessionId, "message.updated", {
-              message_id: targetId,
-              status: "canceled",
-            });
-            return jsonResponse({ stopped: true }, 200, corsHeaders);
-          }
-
-          const live = liveSessions.get(sessionId);
-          if (live !== undefined) {
-            await live.adapterSession.cancel(
-              targetId !== undefined ? { toolCallId: targetId, messageId: targetId } : undefined,
-            );
-          }
-          for (const activeRun of s.getActiveRuns()) {
-            if (
-              (targetId === undefined || activeRun.run_id === targetId) &&
-              !live?.runPrompts.has(activeRun.run_id)
-            ) {
-              if (activeRun.wait !== undefined) {
-                s.setRunWait(activeRun.run_id, null);
+          const idemResult = await idempotency.execute(
+            {
+              deviceId: auth.device.device_id,
+              route: `POST /sessions/${sessionId}/stop`,
+              idempotencyKey: parsed.data.idempotency_key,
+            },
+            parsed.data,
+            async () => {
+              if (targetId !== undefined && store.cancelFollowUp(sessionId, targetId)) {
+                appendDurable(sessionId, "message.updated", {
+                  message_id: targetId,
+                  status: "canceled",
+                });
+                return { stopped: true };
               }
-              appendDurable(sessionId, "run.finished", {
-                run_id: activeRun.run_id,
-                status: "stopped",
-              });
-            }
+
+              const live = liveSessions.get(sessionId);
+              if (live !== undefined) {
+                await live.adapterSession.cancel(
+                  targetId !== undefined
+                    ? { toolCallId: targetId, messageId: targetId }
+                    : undefined,
+                );
+              }
+              for (const activeRun of s.getActiveRuns()) {
+                if (
+                  (targetId === undefined || activeRun.run_id === targetId) &&
+                  !live?.runPrompts.has(activeRun.run_id)
+                ) {
+                  if (activeRun.wait !== undefined) {
+                    s.setRunWait(activeRun.run_id, null);
+                  }
+                  appendDurable(sessionId, "run.finished", {
+                    run_id: activeRun.run_id,
+                    status: "stopped",
+                  });
+                }
+              }
+              if (targetId === undefined && s.getActiveRuns().length > 0) {
+                for (const appr of s.getPendingApprovals()) {
+                  await hub.approvals.withdrawApproval(appr.approval_id);
+                }
+              }
+              return { stopped: true };
+            },
+          );
+          if (idemResult.status === "conflict") {
+            return sendProblem(idemResult.problem, corsHeaders);
           }
-          if (targetId === undefined && s.getActiveRuns().length > 0) {
-            for (const appr of s.getPendingApprovals()) {
-              await hub.approvals.withdrawApproval(appr.approval_id);
-            }
-          }
-          return jsonResponse({ stopped: true }, 200, corsHeaders);
+          return jsonResponse(idemResult.value, 200, corsHeaders);
         }
 
         if (method === "POST" && action === "retry") {

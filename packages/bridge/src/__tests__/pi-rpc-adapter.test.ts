@@ -486,6 +486,45 @@ describe("Pi RPC adapter (docs/protocol.md §10.3)", () => {
     }
   });
 
+  test("a repeated stop key returns the first answer and leaves a newer run alone", async () => {
+    const { handle, token, sessionId, activeRuns, events, cleanup } = await startPiBridge();
+    const stop = (body: Record<string, unknown>) =>
+      fetch(`${handle.url}/usp/v1/sessions/${sessionId}/stop`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    const statusOf = (runId: unknown) =>
+      events().flatMap((e) =>
+        e.event === "run.finished" && e.data.run_id === runId ? [e.data.status] : [],
+      );
+    try {
+      const key = generateUuidV7();
+      const first = await sendPrompt(handle, token, sessionId, "first [slow]");
+      await waitUntil(() => activeRuns() === 1);
+      const answer = await (await stop({ idempotency_key: key })).json();
+      await waitUntil(() => activeRuns() === 0);
+      expect(statusOf(first.body.run_id)).toEqual(["stopped"]);
+
+      const second = await sendPrompt(handle, token, sessionId, "second [slow]");
+      await waitUntil(() => activeRuns() === 1);
+      const repeated = await stop({ idempotency_key: key });
+      expect(repeated.status).toBe(200);
+      expect(await repeated.json()).toEqual(answer);
+      expect((await stop({ idempotency_key: key, target_id: "other" })).status).toBe(409);
+      await waitUntil(() => activeRuns() === 0);
+      expect(statusOf(second.body.run_id)).toEqual(["completed"]);
+
+      const third = await sendPrompt(handle, token, sessionId, "third [slow]");
+      await waitUntil(() => activeRuns() === 1);
+      await stop({ idempotency_key: generateUuidV7() });
+      await waitUntil(() => activeRuns() === 0);
+      expect(statusOf(third.body.run_id)).toEqual(["stopped"]);
+    } finally {
+      await cleanup();
+    }
+  });
+
   test("discovers and resumes a terminal-started Pi session JSONL file without duplicating history", async () => {
     const tmp = makeTempDir();
     const sessionsDir = makeTempDir("unh-pi-resume-");

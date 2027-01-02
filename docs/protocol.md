@@ -54,7 +54,9 @@ Design lineage:
   creation, live call creation, live context staging) carry an `idempotency_key` (UUIDv7), scoped
   per `(device_id, route)`. A retry with the same key and payload returns the original result
   (reusing a key with a different payload returns `409 invalid_request`), so mobile reconnects never
-  duplicate messages or approvals. `POST /push/subscriptions` is idempotent by `(device_id, endpoint)`.
+  duplicate messages or approvals. A backend keeps results for up to 24 hours, in memory if it likes,
+  so a restart may forget them; it does not keep a `5xx`. `POST /push/subscriptions` is idempotent
+  by `(device_id, endpoint)`.
 - **Errors:** RFC 9457 Problem Details (`application/problem+json`) with a stable `code`:
   `unauthorized`, `forbidden`, `not_found`, `invalid_request`, `pairing_invalid`, `run_active`,
   `question_closed`, `capability_unsupported`, `payload_too_large`, `unsupported_media_type`,
@@ -646,7 +648,9 @@ user handles a relayed prompt directly on another machine).
 `{"idempotency_key": "...", "target_id": "..."}`. Without `target_id` it stops the active run. A
 `subagent_id` or `tool_call_id` stops only that work; a queued message's `message_id` cancels it
 before it runs and emits durable `message.updated` (`status: "canceled"`). Backends return
-`capability_unsupported` for targets they cannot stop.
+`capability_unsupported` for targets they cannot stop. A repeated key returns the first answer and
+stops nothing else, even when another run has started since; a repeat that arrives while the first is
+still being handled waits for the same answer.
 
 ### `POST /sessions/:id/read`
 
