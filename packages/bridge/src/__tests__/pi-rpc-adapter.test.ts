@@ -58,13 +58,16 @@ describe("Pi RPC adapter (docs/protocol.md §10.3)", () => {
     // Subprocess chunking cannot be forced, so drive the interleaving directly: the rest of the
     // run is read after the prompt response resolves but before run.started is queued.
     const internals = session as unknown as {
-      client: { command: () => Promise<unknown> };
+      client: {
+        command: (type: string, params: unknown, onSuccess: (data: unknown) => void) => unknown;
+      };
       handleRpcEvent: (record: Record<string, unknown>) => void;
     };
-    internals.client.command = () => {
-      internals.handleRpcEvent({ type: "agent_start" });
+    internals.client.command = (_type, _params, onSuccess) => {
       return new Promise((resolve) => {
         queueMicrotask(() => {
+          onSuccess({ disposition: "started" });
+          internals.handleRpcEvent({ type: "agent_start" });
           resolve({ disposition: "started" });
           queueMicrotask(() => internals.handleRpcEvent({ type: "agent_settled" }));
         });
@@ -80,10 +83,10 @@ describe("Pi RPC adapter (docs/protocol.md §10.3)", () => {
       });
       const seen: string[] = [];
       for await (const ev of session.events()) {
-        seen.push(ev.type);
+        seen.push(`${ev.type} ${"runId" in ev ? ev.runId : ""}`);
         if (seen.length === 2) break;
       }
-      expect(seen).toEqual(["run.started", "run.finished"]);
+      expect(seen).toEqual(["run.started run_order", "run.finished run_order"]);
     } finally {
       await session.close();
       tmp.cleanup();
@@ -509,6 +512,82 @@ describe("Pi RPC adapter (docs/protocol.md §10.3)", () => {
     }
   });
 
+  test("a refused prompt is canceled with the agent's reason, and the next message starts a run", async () => {
+    const { handle, token, sessionId, activeRuns, events, cleanup } = await startPiBridge();
+    try {
+      const key = generateUuidV7();
+      const refused = await sendPrompt(handle, token, sessionId, "[reject]", {
+        idempotency_key: key,
+      });
+      expect(refused).toEqual({
+        status: 422,
+        body: {
+          title: "Agent Rejected",
+          status: 422,
+          code: "agent_rejected",
+          detail: "No API key found for the selected model.",
+        },
+      });
+      const recorded = events();
+      expect(recorded.map((e) => e.data)).toEqual([
+        expect.objectContaining({ role: "user", idempotency_key: key }),
+        expect.objectContaining({ status: "canceled" }),
+        expect.objectContaining({
+          role: "system",
+          parts: [
+            {
+              type: "text",
+              text: "The agent refused this message: No API key found for the selected model.",
+            },
+          ],
+        }),
+      ]);
+      expect(handle.hub.getSession(sessionId)?.getSummary().status).toBe("idle");
+
+      const repeated = await sendPrompt(handle, token, sessionId, "[reject]", {
+        idempotency_key: key,
+      });
+      expect(repeated).toEqual(refused);
+      expect(events()).toEqual(recorded);
+
+      const next = await sendPrompt(handle, token, sessionId, "accepted");
+      expect(next.body.disposition).toBe("started");
+      await waitUntil(() => events().some((e) => e.event === "run.finished"));
+      expect(activeRuns()).toBe(0);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  test("a follow-up that reaches Pi after its run settled starts a run of its own", async () => {
+    const { handle, token, sessionId, activeRuns, events, cleanup } = await startPiBridge();
+    try {
+      await sendPrompt(handle, token, sessionId, "first [hold]");
+      await waitUntil(() => activeRuns() === 1);
+      const late = await sendPrompt(handle, token, sessionId, "/review late", {
+        mode: "follow_up",
+      });
+      expect(late.body).toEqual({
+        message_id: expect.any(String),
+        run_id: expect.any(String),
+        disposition: "started",
+      });
+      await waitUntil(() => events().filter((e) => e.event === "run.finished").length === 2);
+      expect(activeRuns()).toBe(0);
+      const ofRun = events().filter(
+        (e) => "run_id" in e.data && e.data.run_id === late.body.run_id,
+      );
+      expect(ofRun.map((e) => ("role" in e.data ? e.data.role : e.event))).toEqual([
+        "user",
+        "run.started",
+        "assistant",
+        "run.finished",
+      ]);
+    } finally {
+      await cleanup();
+    }
+  });
+
   test("a repeated stop key returns the first answer and leaves a newer run alone", async () => {
     const { handle, token, sessionId, activeRuns, events, cleanup } = await startPiBridge();
     const stop = (body: Record<string, unknown>) =>
@@ -540,9 +619,16 @@ describe("Pi RPC adapter (docs/protocol.md §10.3)", () => {
 
       const third = await sendPrompt(handle, token, sessionId, "third [slow]");
       await waitUntil(() => activeRuns() === 1);
+      const onItsWay = sendPrompt(handle, token, sessionId, "fourth [input] [slow]", {
+        mode: "follow_up",
+      });
+      const live = handle.getLiveSession(sessionId) as unknown as { sendsInFlight: number };
+      await waitUntil(() => live.sendsInFlight === 1);
       await stop({ idempotency_key: generateUuidV7() });
-      await waitUntil(() => activeRuns() === 0);
+      const fourth = await onItsWay;
+      await waitUntil(() => statusOf(fourth.body.run_id).length === 1);
       expect(statusOf(third.body.run_id)).toEqual(["stopped"]);
+      expect(statusOf(fourth.body.run_id)).toEqual(["stopped"]);
     } finally {
       await cleanup();
     }

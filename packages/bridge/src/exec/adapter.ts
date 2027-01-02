@@ -12,6 +12,7 @@ import type {
   ResumeSessionInput,
   StartSessionInput,
 } from "../adapter";
+import { AgentUnavailableError } from "../adapter";
 import { type AgentConfig, assertPathWithinRoot, buildChildEnv } from "../config";
 
 export const DEFAULT_EXEC_MAX_OUTPUT_BYTES = 256 * 1024;
@@ -141,6 +142,7 @@ const EXEC_CAPABILITIES: SessionCapabilitiesOverride = {
 class ExecAdapterSession implements AdapterSession {
   readonly nativeSessionId: string;
   readonly capabilities: SessionCapabilitiesOverride = EXEC_CAPABILITIES;
+  readonly reportsPromptDisposition = true;
   readonly commands: CommandInfo[] = [];
   readonly options: SessionOption[] = [];
 
@@ -165,10 +167,10 @@ class ExecAdapterSession implements AdapterSession {
 
   async prompt(input: AdapterPromptInput): Promise<AdapterPromptResult> {
     if (this.closed) {
-      throw new Error("Exec session is closed");
+      throw new AgentUnavailableError("Exec session is closed");
     }
     if (this.activeProc !== null) {
-      throw new Error("Exec session already has an active process");
+      throw new AgentUnavailableError("Exec session already has an active process");
     }
 
     // Re-verify root confinement before every child spawn (fail-closed)
@@ -177,21 +179,24 @@ class ExecAdapterSession implements AdapterSession {
 
     this.stopRequested = false;
 
-    this.queue.push({
-      type: "run.started",
-      runId: input.runId,
-      trigger: "user",
-    });
-
     // Spawn strictly the operator-configured argv array (shell: false; prompt goes ONLY to stdin)
-    const proc = Bun.spawn([...this.config.argv], {
-      cwd: canonicalCwd,
-      env: childEnv,
-      stdin: "pipe",
-      stdout: "pipe",
-      stderr: "pipe",
-    });
+    let proc: ReturnType<typeof Bun.spawn>;
+    try {
+      proc = Bun.spawn([...this.config.argv], {
+        cwd: canonicalCwd,
+        env: childEnv,
+        stdin: "pipe",
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+    } catch (err) {
+      throw new AgentUnavailableError(String(err));
+    }
     this.activeProc = proc;
+    // Deferred, so that the bridge records the message first.
+    queueMicrotask(() =>
+      this.queue.push({ type: "run.started", runId: input.runId, trigger: "user" }),
+    );
 
     // Write prompt to stdin and close stdin immediately (EOF)
     if (proc.stdin !== undefined && typeof proc.stdin !== "number") {

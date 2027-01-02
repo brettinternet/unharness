@@ -419,6 +419,16 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "Agent could not be started",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
           }
         }
       }
@@ -2341,7 +2351,7 @@
             }
           },
           "409": {
-            "description": "Run active, question closed, or idempotency conflict",
+            "description": "Run active, question closed, idempotency conflict, or delivery unconfirmed",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2362,6 +2372,26 @@
           },
           "415": {
             "description": "Attachment MIME type is not accepted by this backend",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Agent refused the message",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Agent could not be started or reached",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -4084,7 +4114,10 @@
               "capability_unsupported",
               "payload_too_large",
               "unsupported_media_type",
-              "rate_limited"
+              "rate_limited",
+              "agent_rejected",
+              "agent_unavailable",
+              "delivery_unconfirmed"
             ]
           }
         },
@@ -7151,7 +7184,10 @@
                   "capability_unsupported",
                   "payload_too_large",
                   "unsupported_media_type",
-                  "rate_limited"
+                  "rate_limited",
+                  "agent_rejected",
+                  "agent_unavailable",
+                  "delivery_unconfirmed"
                 ]
               },
               "message": {

@@ -53,6 +53,9 @@ export const ErrorCodeSchema = z.enum([
   "payload_too_large",
   "unsupported_media_type",
   "rate_limited",
+  "agent_rejected",
+  "agent_unavailable",
+  "delivery_unconfirmed",
 ]);
 export type ErrorCode = z.infer<typeof ErrorCodeSchema>;
 

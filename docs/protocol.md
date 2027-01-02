@@ -60,7 +60,7 @@ Design lineage:
 - **Errors:** RFC 9457 Problem Details (`application/problem+json`) with a stable `code`:
   `unauthorized`, `forbidden`, `not_found`, `invalid_request`, `pairing_invalid`, `run_active`,
   `question_closed`, `capability_unsupported`, `payload_too_large`, `unsupported_media_type`,
-  `rate_limited`.
+  `rate_limited`, `agent_rejected`, `agent_unavailable`, `delivery_unconfirmed`.
 - **Time and IDs:** Timestamps are RFC 3339 UTC. IDs are opaque strings.
 - **Forward compatibility:** Clients MUST ignore event types and fields they do not recognize, and
   servers MUST ignore unrecognized request fields. Anything a client must understand to stay correct
@@ -546,6 +546,20 @@ client replays all golden streams against their expected snapshots and verifies 
 - The response is `202` with `{"message_id": "...", "disposition": "started" | "steered" |
 "queued" | "handled"}`. Clients never need to know the run state in advance, so a scheduled run
   that starts a moment before the user sends cannot cause an error.
+- When the agent behind the backend does not take a message, the code says what became of it:
+
+    | Response                   | Meaning                                                    | Recorded | Same key again |
+    | -------------------------- | ---------------------------------------------------------- | -------- | -------------- |
+    | `422 agent_rejected`       | The agent refused it; `detail` is its reason               | Yes      | Same `422`     |
+    | `503 agent_unavailable`    | The agent could not be started or reached; it never saw it | No       | May run it     |
+    | `409 delivery_unconfirmed` | The agent did not confirm it in time; it may still run     | Yes      | Same `409`     |
+
+    A recorded message is the user `message.created` without `disposition` or `run_id`, then
+    `message.updated` (`status: "canceled"`) unless it may still run, then a `message.created` of
+    `role: "system"` that says why. An active run goes on. A queued message that fails when its turn
+    comes is recorded the same way. So is the `initial_message` of a new session, whatever the
+    reason: the session exists, so the response stays `201`, without `run_id`.
+
 - `reply_to` (plus `option_ids[]` for a quick reply, or `answers[]` for a grouped question)
   answers an open question (§6). Question answers
   bypass busy `mode` checks and MUST NOT fail with `409 run_active` even when `steer: false` and
@@ -1324,8 +1338,11 @@ over strict LF-only JSONL.
       acceptance) + `state_update` (`running` / `idle` with `stopReason` and `usage`) ->
       `run.started` / `run.finished`; ACP v2 `session/list` / `session/resume` / `session/close` ->
       session continuity and archive.
-    - _Pi RPC:_ `prompt` (`disposition: "started" | "queued" | "handled"`), `steer`, `follow_up`,
-      `abort`, `clear_queue` map 1:1 onto USP `POST /messages` and `POST /stop`; `message_update`
+    - _Pi RPC:_ `prompt` (`disposition: "started" | "queued" | "handled"`), `abort`, `clear_queue` map
+      onto USP `POST /messages` and `POST /stop`. Every new message is a `prompt` with
+      `streamingBehavior: "steer" | "followUp"`, which Pi queues into a running turn or starts a run
+      with. Its `steer` and `follow_up` commands only queue, so they serve only to put back waiting
+      messages after a stop, which must not start a run. `message_update`
       deltas -> `text.delta` / `thinking.delta`; `message_end` -> `message.created`;
       `tool_execution_start` / `update` / `end` -> `tool.*`; `agent_start` / `agent_settled` ->
       `run.started` / `run.finished`; `get_commands` (67 commands observed live) -> per-session

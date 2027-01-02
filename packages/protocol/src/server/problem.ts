@@ -15,6 +15,9 @@ const DEFAULT_TITLES: Record<ErrorCode, string> = {
   payload_too_large: "Payload Too Large",
   unsupported_media_type: "Unsupported Media Type",
   rate_limited: "Rate Limited",
+  agent_rejected: "Agent Rejected",
+  agent_unavailable: "Agent Unavailable",
+  delivery_unconfirmed: "Delivery Unconfirmed",
 };
 
 export interface ProblemOptions {
