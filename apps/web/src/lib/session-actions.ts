@@ -22,9 +22,6 @@ import {
   type SessionOptionsResponse,
   SessionOptionsResponseSchema,
   type SessionOptionValue,
-  type StopRequest,
-  type StopResponse,
-  StopResponseSchema,
   type UpdateSessionResponse,
   UpdateSessionResponseSchema,
   type UspAuth,
@@ -221,47 +218,6 @@ export async function setMessageResolution(
   const parsed = MessageResolutionResponseSchema.safeParse(await response.json());
   if (!parsed.success) {
     throw new UspApiError(502, "invalid_response", "Invalid resolution payload from backend");
-  }
-  return parsed.data;
-}
-
-export async function stopSessionWork(
-  origin: string,
-  sessionId: string,
-  request: Omit<StopRequest, "idempotency_key"> & { idempotency_key?: string },
-  fetchFn: FetchLike = fetch,
-  auth?: UspAuth,
-): Promise<StopResponse> {
-  const url = buildHomeEndpoint(origin, `/sessions/${encodeURIComponent(sessionId)}/stop`);
-  const payload: StopRequest = {
-    ...request,
-    idempotency_key: request.idempotency_key ?? generateUuidV7(),
-  };
-  const { credentials, headers } = buildAuthRequestInit(resolveRequestAuth(origin, auth), {
-    "Content-Type": "application/json",
-    Accept: "application/json",
-  });
-  const response = await fetchFn(url, {
-    method: "POST",
-    credentials,
-    headers,
-    body: JSON.stringify(payload),
-  });
-
-  if (!response.ok) {
-    const problem = await readProblem(response);
-    throw new UspApiError(
-      response.status,
-      problem?.code ?? "invalid_request",
-      problem?.detail ?? problem?.title ?? `Stop request failed (HTTP ${response.status})`,
-      problem,
-    );
-  }
-
-  const json: unknown = await response.json();
-  const parsed = StopResponseSchema.safeParse(json);
-  if (!parsed.success) {
-    throw new UspApiError(502, "invalid_response", "Invalid /stop payload from backend");
   }
   return parsed.data;
 }

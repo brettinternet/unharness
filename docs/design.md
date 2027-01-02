@@ -375,7 +375,8 @@ reflect pending Needs You and unread attention counts, clearing automatically on
   sent in the active session while preserving the active draft, and `Ctrl+R` opens an incremental
   client-local search over recent sent prompts (bounded per-session storage, cleared on unpair).
   `Cmd+.` stops the run. `Esc` only closes overlays, so dismissing `Cmd+K` can never kill a long
-  deep-worker run.
+  deep-worker run. Stop and cancel code is part of the first download, so pressing never fetches it.
+  A request that fails says "Couldn't send Stop" and the control works again; nothing retries.
 - **Long-paste folding:** Pasting more than 20 lines collapses into an inline placeholder
   (`[Pasted text #1 · 240 lines]`) persisted per session across reloads, expands in full on send,
   and recovers on native undo if deleted. A compact chip above the textarea (`Pasted #1 · 240 lines`)

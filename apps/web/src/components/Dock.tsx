@@ -30,8 +30,13 @@ import {
 import { summarizeMarkdownPrompt } from "../lib/markdown";
 import { STATE_DURATION_MS, useAnimatedPresence } from "../lib/motion";
 import { summarizePlan } from "../lib/plan-helpers";
+import {
+  promoteQueuedFollowUpToSteer,
+  pullQueuedFollowUpToComposer,
+} from "../lib/queued-followups";
 import { navigateAppRoute } from "../lib/router";
 import { resolveSessionCapabilities } from "../lib/session-capabilities";
+import { reportStopFailure, stopSessionWork } from "../lib/stop";
 import { focusComposerAtEnd } from "../lib/useArtifactCardActions";
 import { type BackendState, useAppStore } from "../state/store";
 import { ChevronDownIcon, ChevronUpIcon, CloseIcon } from "./Icons";
@@ -522,18 +527,11 @@ export const Dock = memo(function Dock({
     (targetId: string) => {
       if (!canStop || stoppingIds[targetId]) return;
       setStoppingIds((prev) => ({ ...prev, [targetId]: true }));
-      void import("../lib/session-actions")
-        .then(({ stopSessionWork }) =>
-          stopSessionWork(backend.origin, sessionId, {
-            idempotency_key: generateUuidV7(),
-            target_id: targetId,
-          }),
-        )
-        .catch((err: unknown) => {
-          if (err instanceof UspApiError && err.status === 401) {
-            onUnauthorized?.();
-          }
-        })
+      void stopSessionWork(backend.origin, sessionId, {
+        idempotency_key: generateUuidV7(),
+        target_id: targetId,
+      })
+        .catch((err: unknown) => reportStopFailure(err, onUnauthorized))
         .finally(() => {
           setStoppingIds((prev) => {
             if (!(targetId in prev)) return prev;
@@ -550,27 +548,20 @@ export const Dock = memo(function Dock({
     (targetId: string, text: string) => {
       if (!canStop || !canSend || stoppingIds[targetId] || !text.trim()) return;
       setStoppingIds((prev) => ({ ...prev, [targetId]: true }));
-      void import("../lib/queued-followups")
-        .then(({ pullQueuedFollowUpToComposer }) =>
-          pullQueuedFollowUpToComposer({
-            backendId: backend.backendId,
-            origin: backend.origin,
-            sessionId,
-            targetId,
-            text,
-            getExistingDraft: () =>
-              useAppStore.getState().backends[backend.backendId]?.composerDrafts[sessionId] ?? "",
-            setDraft: (nextDraft) => {
-              useAppStore.getState().setComposerDraft(backend.backendId, sessionId, nextDraft);
-            },
-            focusComposer: focusComposerAtEnd,
-          }),
-        )
-        .catch((err: unknown) => {
-          if (err instanceof UspApiError && err.status === 401) {
-            onUnauthorized?.();
-          }
-        })
+      void pullQueuedFollowUpToComposer({
+        backendId: backend.backendId,
+        origin: backend.origin,
+        sessionId,
+        targetId,
+        text,
+        getExistingDraft: () =>
+          useAppStore.getState().backends[backend.backendId]?.composerDrafts[sessionId] ?? "",
+        setDraft: (nextDraft) => {
+          useAppStore.getState().setComposerDraft(backend.backendId, sessionId, nextDraft);
+        },
+        focusComposer: focusComposerAtEnd,
+      })
+        .catch((err: unknown) => reportStopFailure(err, onUnauthorized))
         .finally(() => {
           setStoppingIds((prev) => {
             if (!(targetId in prev)) return prev;
@@ -587,27 +578,20 @@ export const Dock = memo(function Dock({
     (targetId: string, text: string) => {
       if (!canStop || !canSteer || !canSend || stoppingIds[targetId] || !text.trim()) return;
       setStoppingIds((prev) => ({ ...prev, [targetId]: true }));
-      void import("../lib/queued-followups")
-        .then(({ promoteQueuedFollowUpToSteer }) =>
-          promoteQueuedFollowUpToSteer({
-            backendId: backend.backendId,
-            origin: backend.origin,
-            sessionId,
-            targetId,
-            text,
-            onUnauthorized,
-          }),
-        )
+      void promoteQueuedFollowUpToSteer({
+        backendId: backend.backendId,
+        origin: backend.origin,
+        sessionId,
+        targetId,
+        text,
+        onUnauthorized,
+      })
         .then((res) => {
           if (res.promoted) {
             onMessageSent?.();
           }
         })
-        .catch((err: unknown) => {
-          if (err instanceof UspApiError && err.status === 401) {
-            onUnauthorized?.();
-          }
-        })
+        .catch((err: unknown) => reportStopFailure(err, onUnauthorized))
         .finally(() => {
           setStoppingIds((prev) => {
             if (!(targetId in prev)) return prev;

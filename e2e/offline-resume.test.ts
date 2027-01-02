@@ -254,6 +254,20 @@ describe("E2E: offline-resume without duplicates", () => {
       await context.unroute(renderer);
       await page.locator("math").waitFor();
       expect(loads).toBe(0);
+
+      // Stop needs no chunk: once a run shows, nothing more can be fetched.
+      server.simulator.appendDurable(session, "run.started", { run_id: "run_1", trigger: "user" });
+      const stop = page.locator('[data-testid="composer-action-button"][data-action="stop"]');
+      await stop.waitFor();
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      await context.route("**/assets/**", (route) => route.abort());
+      await context.route("**/usp/v1/sessions/main/stop", (route) => route.abort(), { times: 1 });
+      await stop.tap();
+      await page.getByText("Couldn't send Stop").waitFor();
+      const stopped = page.waitForResponse((response) => response.url().endsWith("/stop"));
+      await stop.tap();
+      expect((await stopped).status()).toBe(200);
+      expect(loads).toBe(0);
     } finally {
       await context.close();
       server.stop();

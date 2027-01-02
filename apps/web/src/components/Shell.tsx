@@ -43,6 +43,7 @@ import {
 } from "../lib/router";
 import { resolveCreateSessionSpec, resolveSessionCapabilities } from "../lib/session-capabilities";
 import { applyOptimisticOptionValue } from "../lib/session-options";
+import { isStopUnderWay, reportStopFailure, stopSessionWork } from "../lib/stop";
 import { savePersistedBackend, savePersistedDraft } from "../lib/storage";
 import { hasWaitingAppUpdate, onAppUpdateReady } from "../lib/sw";
 import { formatFullTimestamp, insertQuoteIntoDraft } from "../lib/thread-ergonomics";
@@ -322,6 +323,7 @@ export function Shell({
       if (document.visibilityState !== "visible" || !applyPendingUpdate || !hasWaitingAppUpdate()) {
         return;
       }
+      if (isStopUnderWay()) return;
       const activeEl = document.activeElement;
       if (activeEl instanceof HTMLTextAreaElement || activeEl instanceof HTMLInputElement) {
         return;
@@ -1130,8 +1132,13 @@ export function Shell({
   );
 
   const handleStopWait = useCallback(
-    (runId?: string) => runCommand((c) => c.stopWait(commandContext(), sessionId, runId)),
-    [commandContext, runCommand, sessionId],
+    async (runId?: string) => {
+      await stopSessionWork(backend.origin, sessionId, {
+        idempotency_key: generateUuidV7(),
+        ...(runId === undefined ? {} : { target_id: runId }),
+      }).catch((err: unknown) => reportStopFailure(err, handleActiveBackendUnauthorized));
+    },
+    [backend.origin, handleActiveBackendUnauthorized, sessionId],
   );
 
   const settingsPresence = useAnimatedPresence(settingsOpen);
