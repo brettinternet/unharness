@@ -45,8 +45,8 @@ import {
   type TextSizePreference,
   type ThemePreference,
   type ThinkingVisibilityPreference,
-  transitionThemeChange,
 } from "../lib/theme";
+import { transitionThemeChange } from "../lib/theme-transition";
 import { CLIENT_VERSION } from "../lib/version";
 import { resolveEffectiveSttModel, saveStoredSttModel } from "../lib/voice";
 import { resolveEffectiveTtsSelection, saveStoredTtsPreference } from "../lib/voice-tts";

@@ -200,21 +200,6 @@ export async function retryWait(
   }
 }
 
-export async function stopWait(
-  context: CommandContext,
-  sessionId: string,
-  runId?: string,
-): Promise<void> {
-  try {
-    await api.stopSessionWork(context.owner.origin, sessionId, {
-      ...(runId !== undefined ? { target_id: runId } : {}),
-    });
-  } catch (err) {
-    report(context, err, `wait-stop-error:${sessionId}`, "Could not stop wait");
-  }
-}
-
-/** Save an option the store already shows; `false` puts the old value back and says why. */
 export async function changeOption(
   context: CommandContext,
   sessionId: string,

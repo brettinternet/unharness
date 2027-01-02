@@ -24,7 +24,6 @@ import {
   useState,
 } from "react";
 import { isPrimaryShortcutModifier } from "../lib/a11y";
-import { UspApiError } from "../lib/api-error";
 import {
   type ComposerAttachment,
   enqueueAttachmentWork,
@@ -41,6 +40,7 @@ import { useAnimatedPresence } from "../lib/motion";
 import type { RecoveredQueuedMessage } from "../lib/queued-followups";
 import { resolveSessionCapabilities, resolveSessionCommands } from "../lib/session-capabilities";
 import { formatOptionsButtonSummary } from "../lib/session-options";
+import { reportStopFailure, stopRunAndRecoverQueued } from "../lib/stop";
 import { savePersistedBackend, savePersistedDraft } from "../lib/storage";
 import { useComposerFeatures } from "../lib/useComposerFeatures";
 import { mergeTranscriptIntoDraft } from "../lib/voice-draft";
@@ -599,23 +599,23 @@ export function Composer({
     if (!isRunActive || !canStop || stopBusyRef.current) return;
     stopBusyRef.current = true;
     setStopBusy(true);
-    const stopPromise = import("../lib/queued-followups").then(({ stopRun }) =>
-      stopRun(backend.origin, sessionId, backend.dockItems).then((recovered) => {
+    void stopRunAndRecoverQueued({
+      origin: backend.origin,
+      sessionId,
+      queuedItems: backend.dockItems.flatMap((item) =>
+        item.group === "queued" && item.targetId
+          ? [{ targetId: item.targetId, text: item.text ?? "" }]
+          : [],
+      ),
+    })
+      .then(({ recovered, failure }) => {
         if (recovered.length > 0) {
           setRecoveredQueuedBySession((prev) => ({
             ...prev,
             [sessionId]: [...(prev[sessionId] ?? []), ...recovered],
           }));
         }
-      }),
-    );
-
-    void stopPromise
-      .catch((err: unknown) => {
-        if (err instanceof UspApiError && err.status === 401) {
-          onUnauthorized?.();
-        }
-        // Non-fatal: stream state stays authoritative.
+        if (failure) reportStopFailure(failure, onUnauthorized);
       })
       .finally(() => {
         stopBusyRef.current = false;

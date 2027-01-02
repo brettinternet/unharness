@@ -14,8 +14,8 @@ import {
   setThinkingVisibilityPreference,
   subscribeThinkingVisibility,
   THINKING_VISIBILITY_STORAGE_KEY,
-  transitionThemeChange,
 } from "../lib/theme";
+import { transitionThemeChange } from "../lib/theme-transition";
 import { stubProperty } from "./helpers/stub-property";
 
 const g = globalThis as unknown as Record<string, unknown>;

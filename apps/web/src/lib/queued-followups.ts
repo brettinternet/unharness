@@ -1,26 +1,13 @@
+import { type BusyMode, generateUuidV7 } from "@unharness/protocol";
 import {
-  type BusyMode,
-  generateUuidV7,
-  type StopRequest,
-  type StopResponse,
-} from "@unharness/protocol";
+  type RecoveredQueuedMessage,
+  type StopWorkFn,
+  stopRunAndRecoverQueued,
+  stopSessionWork,
+} from "./stop";
 import { savePersistedDraft } from "./storage";
 
-export interface RecoveredQueuedMessage {
-  readonly id: string;
-  readonly text: string;
-}
-
-export interface QueuedFollowUpItem {
-  readonly targetId: string;
-  readonly text: string;
-}
-
-export type StopWorkFn = (
-  origin: string,
-  sessionId: string,
-  request: StopRequest,
-) => Promise<StopResponse>;
+export { type RecoveredQueuedMessage, stopRunAndRecoverQueued };
 
 export type SendFollowUpFn = (params: {
   backendId: string;
@@ -65,7 +52,7 @@ export async function pullQueuedFollowUpToComposer(params: {
   const trimmed = params.text.trim();
   if (!trimmed) return { pulled: false };
 
-  const stopWork = params.stopWork ?? (await import("./session-actions")).stopSessionWork;
+  const stopWork = params.stopWork ?? stopSessionWork;
   const res = await stopWork(params.origin, params.sessionId, {
     idempotency_key: generateUuidV7(),
     target_id: params.targetId,
@@ -95,7 +82,7 @@ export async function promoteQueuedFollowUpToSteer(params: {
   const trimmed = params.text.trim();
   if (!trimmed) return { promoted: false };
 
-  const stopWork = params.stopWork ?? (await import("./session-actions")).stopSessionWork;
+  const stopWork = params.stopWork ?? stopSessionWork;
   const res = await stopWork(params.origin, params.sessionId, {
     idempotency_key: generateUuidV7(),
     target_id: params.targetId,
@@ -115,56 +102,6 @@ export async function promoteQueuedFollowUpToSteer(params: {
     onUnauthorized: params.onUnauthorized,
   });
   return { promoted: true };
-}
-
-/**
- * Cancel pending queued follow-ups before stopping the active run so the server neither
- * immediately drains nor silently drops them, returning the canceled texts for recovery.
- */
-export async function stopRunAndRecoverQueued(params: {
-  origin: string;
-  sessionId: string;
-  queuedItems: readonly QueuedFollowUpItem[];
-  stopWork?: StopWorkFn;
-}): Promise<{ stopped: boolean; recovered: RecoveredQueuedMessage[] }> {
-  const stopWork = params.stopWork ?? (await import("./session-actions")).stopSessionWork;
-  const recovered: RecoveredQueuedMessage[] = [];
-
-  for (const item of params.queuedItems) {
-    const res = await stopWork(params.origin, params.sessionId, {
-      idempotency_key: generateUuidV7(),
-      target_id: item.targetId,
-    });
-    const trimmed = item.text.trim();
-    if (res.stopped && trimmed.length > 0) {
-      recovered.push({ id: item.targetId, text: trimmed });
-    }
-  }
-
-  const runStop = await stopWork(params.origin, params.sessionId, {
-    idempotency_key: generateUuidV7(),
-  });
-
-  return { stopped: runStop.stopped, recovered };
-}
-
-/** Stop the active run, returning the queued follow-ups it canceled first. */
-export async function stopRun(
-  origin: string,
-  sessionId: string,
-  dockItems: ReadonlyArray<{ group: string; targetId?: string; text?: string }>,
-): Promise<RecoveredQueuedMessage[]> {
-  const queuedItems = dockItems.flatMap((item) =>
-    item.group === "queued" && item.targetId
-      ? [{ targetId: item.targetId, text: item.text ?? "" }]
-      : [],
-  );
-  if (queuedItems.length > 0) {
-    return (await stopRunAndRecoverQueued({ origin, sessionId, queuedItems })).recovered;
-  }
-  const { stopSessionWork } = await import("./session-actions");
-  await stopSessionWork(origin, sessionId, { idempotency_key: generateUuidV7() });
-  return [];
 }
 
 export function sendRecoveredQueuedMessages(params: {
