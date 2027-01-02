@@ -480,6 +480,11 @@ async function runLoop(initialPrompt: string): Promise<void> {
   writeRecord({ type: "agent_settled", aborted });
 }
 
+/** Like Pi, queue the expanded text of a prompt template. */
+function expandTemplate(message: string): string {
+  return message.replace(/^\/review\b/, "Review the code changes:");
+}
+
 function handleRecord(rec: Record<string, unknown>): void {
   const id = typeof rec.id === "string" ? rec.id : undefined;
   const type = typeof rec.type === "string" ? rec.type : "";
@@ -601,7 +606,7 @@ function handleRecord(rec: Record<string, unknown>): void {
     }
 
     case "steer": {
-      const message = typeof rec.message === "string" ? rec.message : "";
+      const message = expandTemplate(typeof rec.message === "string" ? rec.message : "");
       steeringQueue.push(message);
       emitQueueUpdate();
       respond(id, "steer", { disposition: "queued" });
@@ -609,7 +614,7 @@ function handleRecord(rec: Record<string, unknown>): void {
     }
 
     case "follow_up": {
-      const message = typeof rec.message === "string" ? rec.message : "";
+      const message = expandTemplate(typeof rec.message === "string" ? rec.message : "");
       followUpQueue.push(message);
       emitQueueUpdate();
       respond(id, "follow_up", { disposition: "queued" });

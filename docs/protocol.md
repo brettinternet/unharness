@@ -474,8 +474,9 @@ Because `session.snapshot` is synthesized on connect as of `last_seq` and `sessi
 no `seq`, reconnecting or advancing `read_seq` never mutates the durable log or increments
 `last_seq`. `run_id` is optional on `tool.*` so host-executed tools approved out of band can emit
 normal tool steps linked via `approval_id` without inventing a synthetic run. `message.updated`
-tracks queued follow-ups transitioning to `started` or `canceled` across all connected devices. A
-queued or steered message that is lost because the agent process exited is `canceled` too.
+tracks queued follow-ups transitioning to `started` or `canceled` across all connected devices. Where
+the agent holds the queue itself (Pi RPC, §10.3), a queued or steered message that it had not started
+when its process crashed is `canceled` too.
 `marker.created` records a point where the agent's working context changed (a reset, an idle
 rollover, a compaction), so the thread shows why earlier turns are no longer in the model's view.
 

@@ -450,7 +450,9 @@ describe("Pi RPC adapter (docs/protocol.md §10.3)", () => {
       const run = await sendPrompt(handle, token, sessionId, "Start [slow] run");
       await waitUntil(() => activeRuns() === 1);
       // Same text twice: losing track of one would leave it queued forever.
+      // Pi reports a template by its expanded text, also once another message is queued after it.
       const queued = [
+        await sendPrompt(handle, token, sessionId, "/review it", { mode: "follow_up" }),
         await sendPrompt(handle, token, sessionId, "continue", { mode: "follow_up" }),
         await sendPrompt(handle, token, sessionId, "continue", { mode: "follow_up" }),
       ];

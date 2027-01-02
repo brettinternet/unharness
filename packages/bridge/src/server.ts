@@ -65,6 +65,7 @@ import {
 } from "@unharness/protocol/server";
 import { AcpAdapter } from "./acp/adapter";
 import {
+  type AdapterEvent,
   AdapterRegistry,
   type AdapterSession,
   type AdapterTier,
@@ -152,6 +153,18 @@ interface LiveSessionEntry {
   runPrompts: Map<string, string>;
   runTraces: Map<string, ActiveRunTrace>;
 }
+
+/** Events that show the agent worked in a session, so it must have saved one. */
+const AGENT_WORK_EVENTS: ReadonlySet<AdapterEvent["type"]> = new Set([
+  "text.delta",
+  "thinking.delta",
+  "message.created",
+  "tool.started",
+  "tool.progress",
+  "tool.completed",
+  "compaction",
+  "run.finished",
+]);
 
 function sanitizeSpanName(raw: string | undefined, fallback: string): string {
   const cleaned = (raw ?? "").replace(/\s+/g, " ").trim();
@@ -294,6 +307,8 @@ export async function startBridgeServer(
 
   const liveSessions = new Map<string, LiveSessionEntry>();
   const sessionResumeLocks = new Map<string, Promise<LiveSessionEntry>>();
+  /** Sessions created by this process, not found on disk, whose agent has done no work yet. */
+  const unusedSessions = new Set<string>();
 
   const doorbellPolicy = {
     on_approval: config.doorbell?.on_approval ?? true,
@@ -561,8 +576,12 @@ export async function startBridgeServer(
 
   const consumeAdapterEvents = async (entry: LiveSessionEntry): Promise<void> => {
     const { sessionId, adapterSession } = entry;
+    let exited = false;
     for await (const ev of adapterSession.events()) {
       entry.lastActivityMs = now();
+      // A run that ends after the exit was ended by the adapter, not by the agent.
+      if (ev.type === "process.exited") exited = true;
+      else if (!exited && AGENT_WORK_EVENTS.has(ev.type)) unusedSessions.delete(sessionId);
       const log = hub.getSession(sessionId);
       if (log === null) {
         break;
@@ -1127,9 +1146,7 @@ export async function startBridgeServer(
           root,
           replayFrom: stored.native_cursor_id ?? undefined,
           knownNativeEventKeys: store.listNativeEventKeys(sessionId),
-          hasReply: store
-            .listEvents(sessionId)
-            .some((e) => e.event === "message.created" && e.data.role === "assistant"),
+          neverSaved: unusedSessions.has(sessionId),
         });
       } else {
         adapterSession = await adapter.startSession({
@@ -1702,6 +1719,7 @@ export async function startBridgeServer(
               updated_at: summary.updated_at,
             });
 
+            unusedSessions.add(sessionId);
             const liveEntry = attachLiveSession(sessionId, adapter.id, adapterSession);
 
             let initialMessageId: string | undefined;
