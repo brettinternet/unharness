@@ -121,7 +121,7 @@ export type AdapterEvent =
   | {
       type: "message.updated";
       messageId: string;
-      status: "canceled";
+      status: "started" | "canceled";
     }
   | {
       type: "tool.started";

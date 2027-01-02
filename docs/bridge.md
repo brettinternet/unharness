@@ -149,9 +149,9 @@ upstream `agentclientprotocol/agent-client-protocol` tag **`schema-v2.0.0-beta.8
 ## Per-Agent Setup (Pi RPC)
 
 Pi's native RPC mode (`pi --mode rpc`) maps directly onto USP: prompt dispositions (`started`,
-`queued`, `handled`), native `steer` and `follow_up`, `abort`, queued-message cancellation via
-`clear_queue`, model and thinking-level options, compaction markers, retry backoff waits, tool
-execution events, run-linked `diff` artifacts for file edits (`edit` / `write`), enriched
+`queued`, `handled`), native steering and follow-ups (`prompt` with `streamingBehavior`),
+`abort`, queued-message cancellation via `clear_queue`, model and thinking-level options,
+compaction markers, retry backoff waits, tool execution events, run-linked `diff` artifacts for file edits (`edit` / `write`), enriched
 `RunUsage` (`model_id`, `thinking_level`, tokens, cache, `cost_usd`, `duration_ms`,
 `tool_calls_count`), interactive extension UI dialogs, and Pi session JSONL list/resume over strict
 LF-only JSONL framing.

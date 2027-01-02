@@ -58,13 +58,16 @@ describe("Pi RPC adapter (docs/protocol.md §10.3)", () => {
     // Subprocess chunking cannot be forced, so drive the interleaving directly: the rest of the
     // run is read after the prompt response resolves but before run.started is queued.
     const internals = session as unknown as {
-      client: { command: () => Promise<unknown> };
+      client: {
+        command: (type: string, params: unknown, onSuccess: (data: unknown) => void) => unknown;
+      };
       handleRpcEvent: (record: Record<string, unknown>) => void;
     };
-    internals.client.command = () => {
-      internals.handleRpcEvent({ type: "agent_start" });
+    internals.client.command = (_type, _params, onSuccess) => {
       return new Promise((resolve) => {
         queueMicrotask(() => {
+          onSuccess({ disposition: "started" });
+          internals.handleRpcEvent({ type: "agent_start" });
           resolve({ disposition: "started" });
           queueMicrotask(() => internals.handleRpcEvent({ type: "agent_settled" }));
         });
@@ -80,10 +83,10 @@ describe("Pi RPC adapter (docs/protocol.md §10.3)", () => {
       });
       const seen: string[] = [];
       for await (const ev of session.events()) {
-        seen.push(ev.type);
+        seen.push(`${ev.type} ${"runId" in ev ? ev.runId : ""}`);
         if (seen.length === 2) break;
       }
-      expect(seen).toEqual(["run.started", "run.finished"]);
+      expect(seen).toEqual(["run.started run_order", "run.finished run_order"]);
     } finally {
       await session.close();
       tmp.cleanup();
@@ -551,6 +554,35 @@ describe("Pi RPC adapter (docs/protocol.md §10.3)", () => {
       expect(next.body.disposition).toBe("started");
       await waitUntil(() => events().some((e) => e.event === "run.finished"));
       expect(activeRuns()).toBe(0);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  test("a follow-up that reaches Pi after its run settled starts a run of its own", async () => {
+    const { handle, token, sessionId, activeRuns, events, cleanup } = await startPiBridge();
+    try {
+      await sendPrompt(handle, token, sessionId, "first [hold]");
+      await waitUntil(() => activeRuns() === 1);
+      const late = await sendPrompt(handle, token, sessionId, "/review late", {
+        mode: "follow_up",
+      });
+      expect(late.body).toEqual({
+        message_id: expect.any(String),
+        run_id: expect.any(String),
+        disposition: "started",
+      });
+      await waitUntil(() => events().filter((e) => e.event === "run.finished").length === 2);
+      expect(activeRuns()).toBe(0);
+      const ofRun = events().filter(
+        (e) => "run_id" in e.data && e.data.run_id === late.body.run_id,
+      );
+      expect(ofRun.map((e) => ("role" in e.data ? e.data.role : e.event))).toEqual([
+        "user",
+        "run.started",
+        "assistant",
+        "run.finished",
+      ]);
     } finally {
       await cleanup();
     }

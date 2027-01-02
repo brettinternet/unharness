@@ -1338,8 +1338,11 @@ over strict LF-only JSONL.
       acceptance) + `state_update` (`running` / `idle` with `stopReason` and `usage`) ->
       `run.started` / `run.finished`; ACP v2 `session/list` / `session/resume` / `session/close` ->
       session continuity and archive.
-    - _Pi RPC:_ `prompt` (`disposition: "started" | "queued" | "handled"`), `steer`, `follow_up`,
-      `abort`, `clear_queue` map 1:1 onto USP `POST /messages` and `POST /stop`; `message_update`
+    - _Pi RPC:_ `prompt` (`disposition: "started" | "queued" | "handled"`), `abort`, `clear_queue` map
+      onto USP `POST /messages` and `POST /stop`. Every new message is a `prompt` with
+      `streamingBehavior: "steer" | "followUp"`, which Pi queues into a running turn or starts a run
+      with. Its `steer` and `follow_up` commands only queue, so they serve only to put back waiting
+      messages after a stop, which must not start a run. `message_update`
       deltas -> `text.delta` / `thinking.delta`; `message_end` -> `message.created`;
       `tool_execution_start` / `update` / `end` -> `tool.*`; `agent_start` / `agent_settled` ->
       `run.started` / `run.finished`; `get_commands` (67 commands observed live) -> per-session

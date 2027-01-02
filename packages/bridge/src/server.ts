@@ -1764,14 +1764,13 @@ export async function startBridgeServer(
             const hasCustomTitle = customTitleInput.length > 0;
             const title = hasCustomTitle ? customTitleInput : defaultTitle;
 
-            const adapterSession = await adapter
-              .startSession({
-                sessionId,
-                root: selectedRoot,
-                title,
-                initialOptions: reqData.options,
-              })
-              .catch(notStarted);
+            const starting = adapter.startSession({
+              sessionId,
+              root: selectedRoot,
+              title,
+              initialOptions: reqData.options,
+            });
+            const adapterSession = await starting.catch(notStarted);
 
             const log = hub.createSession({
               id: sessionId,

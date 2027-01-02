@@ -90,6 +90,7 @@ export interface PiRpcClientOptions {
 interface PendingCommand {
   readonly command: string;
   resolve: (data: unknown) => void;
+  readonly onSuccess?: (data: unknown) => void;
   reject: (err: Error) => void;
   timer: ReturnType<typeof setTimeout>;
 }
@@ -236,6 +237,7 @@ export class PiRpcClient {
         this.pending.delete(record.id);
         clearTimeout(entry.timer);
         if (record.success === true) {
+          entry.onSuccess?.(record.data);
           entry.resolve(record.data);
         } else {
           const errMsg =
@@ -263,9 +265,11 @@ export class PiRpcClient {
     stdin.write(this.encoder.encode(payload));
   }
 
+  /** `onSuccess` runs before the next record is read; the promise resolves after its whole chunk. */
   command<T = unknown>(
     type: string,
     params?: Record<string, unknown>,
+    onSuccess?: (data: unknown) => void,
     timeoutMs = this.requestTimeoutMs,
   ): Promise<T> {
     if (this.closed) {
@@ -283,6 +287,7 @@ export class PiRpcClient {
       this.pending.set(id, {
         command: type,
         resolve: resolve as (data: unknown) => void,
+        onSuccess,
         reject,
         timer,
       });

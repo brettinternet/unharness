@@ -194,6 +194,9 @@ let aborted = false;
 let retryAborted = false;
 const steeringQueue: string[] = [];
 const followUpQueue: string[] = [];
+/** Ends a `[hold]` turn. The next input does so, and is then read by a settled peer. */
+let releaseHold: (() => void) | undefined;
+let currentRun = Promise.resolve();
 const pendingUiWaiters = new Map<string, (resp: Record<string, unknown>) => void>();
 
 function emitQueueUpdate(): void {
@@ -351,6 +354,12 @@ async function executeTurn(promptText: string): Promise<void> {
     });
   }
 
+  if (promptText.includes("[hold]")) {
+    await new Promise<void>((resolve) => {
+      releaseHold = resolve;
+    });
+  }
+
   const isSlow = promptText.includes("[slow]") || promptText.toLowerCase().includes("slow");
   if (isSlow) {
     // Wait long enough for mid-run steer / follow_up / cancel / stop tests
@@ -500,6 +509,13 @@ function handleRecord(rec: Record<string, unknown>): void {
     return;
   }
 
+  if (releaseHold !== undefined && ["prompt", "steer", "follow_up"].includes(type)) {
+    releaseHold();
+    releaseHold = undefined;
+    void currentRun.then(() => handleRecord(rec));
+    return;
+  }
+
   switch (type) {
     case "get_state": {
       respond(id, "get_state", {
@@ -592,11 +608,11 @@ function handleRecord(rec: Record<string, unknown>): void {
       if (isStreaming) {
         const behavior = typeof rec.streamingBehavior === "string" ? rec.streamingBehavior : "";
         if (behavior === "steer") {
-          steeringQueue.push(message);
+          steeringQueue.push(expandTemplate(message));
           emitQueueUpdate();
           respond(id, "prompt", { disposition: "queued" });
         } else if (behavior === "followUp") {
-          followUpQueue.push(message);
+          followUpQueue.push(expandTemplate(message));
           emitQueueUpdate();
           respond(id, "prompt", { disposition: "queued" });
         } else {
@@ -605,7 +621,7 @@ function handleRecord(rec: Record<string, unknown>): void {
         break;
       }
       respond(id, "prompt", { disposition: "started" });
-      void runLoop(message);
+      currentRun = runLoop(message);
       break;
     }
 
